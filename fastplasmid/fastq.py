@@ -1,0 +1,122 @@
+"""Pure-Python FASTQ reading and writing helpers.
+
+ONT FASTQ is strictly 4 lines per record (header / sequence / '+' / quality);
+these helpers assume that layout and do not handle line-wrapped sequences.
+Both plain (``.fastq``) and gzipped (``.fastq.gz``) files are supported.
+"""
+
+from __future__ import annotations
+
+import gzip
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, Iterator
+
+# Recognised FASTQ file extensions (order matters for the ``.gz`` variants).
+FASTQ_SUFFIXES: tuple[str, ...] = (".fastq.gz", ".fq.gz", ".fastq", ".fq")
+
+# Phred offset for Sanger/Illumina 1.8+/ONT FASTQ.
+_QUAL_OFFSET = 33
+# Precomputed error probability for every possible quality byte, so mean quality
+# is a table lookup + sum rather than a pow() per base.
+_ERROR_PROB: list[float] = [
+    10.0 ** (-(o - _QUAL_OFFSET) / 10.0) if o >= _QUAL_OFFSET else 1.0
+    for o in range(256)
+]
+
+
+def mean_error_prob(qual: str) -> float:
+    """Mean per-base error probability for a quality string."""
+    if not qual:
+        return 1.0
+    data = qual.encode("ascii", "replace")
+    return sum(map(_ERROR_PROB.__getitem__, data)) / len(data)
+
+
+def mean_quality(qual: str) -> float:
+    """Mean read quality as a Phred score.
+
+    Computed the way fastcat/ONT report it: average the per-base error
+    probabilities, then convert back to Phred (``-10*log10(mean_p)``). This is
+    more meaningful than a naive mean of Phred scores.
+    """
+    p = mean_error_prob(qual)
+    return -10.0 * math.log10(p) if p > 0 else 0.0
+
+
+@dataclass(frozen=True)
+class FastqRecord:
+    """A single FASTQ record with newlines stripped."""
+
+    header: str  # includes the leading '@'
+    seq: str
+    plus: str  # includes the leading '+'
+    qual: str
+
+    @property
+    def length(self) -> int:
+        return len(self.seq)
+
+    @property
+    def mean_quality(self) -> float:
+        return mean_quality(self.qual)
+
+
+def is_fastq(path: Path) -> bool:
+    """True if *path* looks like a FASTQ file by extension."""
+    return path.name.endswith(FASTQ_SUFFIXES)
+
+
+def open_text(path: Path, mode: str = "rt", *, compresslevel: int = 6) -> IO[str]:
+    """Open *path* as a text stream, transparently handling gzip by extension."""
+    if str(path).endswith(".gz"):
+        return gzip.open(path, mode, compresslevel=compresslevel, encoding="utf-8")
+    return open(path, mode, encoding="utf-8")
+
+
+def iter_records(path: Path) -> Iterator[FastqRecord]:
+    """Yield :class:`FastqRecord` objects from a FASTQ file.
+
+    Raises ``ValueError`` on a truncated final record or an obviously malformed
+    header/separator line, so problems surface loudly rather than silently
+    corrupting downstream steps.
+    """
+    with open_text(path, "rt") as fh:
+        while True:
+            header = fh.readline()
+            if not header:  # clean EOF
+                return
+            seq = fh.readline()
+            plus = fh.readline()
+            qual = fh.readline()
+            if not qual:
+                raise ValueError(f"Truncated FASTQ record at end of {path}")
+
+            header = header.rstrip("\n")
+            seq = seq.rstrip("\n")
+            plus = plus.rstrip("\n")
+            qual = qual.rstrip("\n")
+
+            if not header.startswith("@"):
+                raise ValueError(f"Malformed FASTQ header in {path}: {header[:40]!r}")
+            if not plus.startswith("+"):
+                raise ValueError(f"Malformed FASTQ separator in {path}: {plus[:40]!r}")
+            if len(seq) != len(qual):
+                raise ValueError(
+                    f"Sequence/quality length mismatch in {path} for {header[:40]!r}"
+                )
+
+            yield FastqRecord(header, seq, plus, qual)
+
+
+def write_record(fh: IO[str], record: FastqRecord) -> None:
+    """Write a single record as 4 newline-terminated lines."""
+    fh.write(record.header)
+    fh.write("\n")
+    fh.write(record.seq)
+    fh.write("\n")
+    fh.write(record.plus)
+    fh.write("\n")
+    fh.write(record.qual)
+    fh.write("\n")

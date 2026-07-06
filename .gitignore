@@ -1,0 +1,48 @@
+# ---- Data: never commit sequencing runs (hundreds of MB–GB) ----
+data/
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+*.fast5
+*.pod5
+*.bam
+*.bai
+sequencing_summary*.txt
+# Pipeline working/output directories
+work/
+results/
+outputs/
+runs/
+*.nextflow.log*
+.nextflow/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-version
+
+# ---- Conda ----
+# (environment.yml IS committed; built envs are not)
+envs/
+
+# ---- Tooling / IDE / OS ----
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---- Secrets / local config ----
+.env
+*.local
