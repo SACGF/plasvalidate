@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 
 from ..assembly import Contig
 from ..fastq import find_barcode_files
+from .readdeconcat import deconcatenate_fastq
+from .reconcile import base_barcode
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -36,6 +38,7 @@ class AssembleResult:
     output: Path | None
     contigs: list = field(default_factory=list)
     seconds: float = 0.0
+    reads_deconcatenated: int = 0     # tandem reads collapsed to a monomer pre-Flye
 
     @property
     def n_contigs(self) -> int:
@@ -85,6 +88,10 @@ def assemble_barcode(
     out_dir: Path,
     *,
     threads: int = 1,
+    predicted: int | None = None,
+    deconcat_reads: bool = True,
+    deconcat_copy_tol: float = 0.15,
+    deconcat_min_identity: float = 0.8,
     progress: "BarcodeProgress | None" = None,
 ) -> AssembleResult:
     """Assemble one barcode with Flye."""
@@ -95,10 +102,27 @@ def assemble_barcode(
     bc_dir = out_dir / barcode
     bc_dir.mkdir(parents=True, exist_ok=True)
 
+    # Read-level de-concatenation: collapse tandem-concatemeric reads to a single
+    # monomer before Flye, so a few long tandem reads can't seed a multimer/chimera.
+    flye_reads = reads_path
+    reads_deconcatenated = 0
+    if deconcat_reads and predicted:
+        dc_path = out_dir / f"{barcode}.deconcat.fastq"
+        _reads_in, reads_deconcatenated, bp_removed = deconcatenate_fastq(
+            reads_path, dc_path, predicted,
+            copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
+        )
+        if reads_deconcatenated:
+            log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp)",
+                     barcode, reads_deconcatenated, bp_removed)
+            flye_reads = dc_path
+        else:
+            dc_path.unlink(missing_ok=True)   # nothing changed; don't keep a copy
+
     contigs: list[Contig] = []
     try:
         proc = subprocess.run(
-            ["flye", "--nano-hq", str(reads_path), "--out-dir", str(bc_dir),
+            ["flye", "--nano-hq", str(flye_reads), "--out-dir", str(bc_dir),
              "--threads", str(threads)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
@@ -122,12 +146,17 @@ def assemble_barcode(
     elapsed = time.perf_counter() - start
     if progress is not None:
         progress.finish()
-    return AssembleResult(barcode, output, contigs, elapsed)
+    return AssembleResult(barcode, output, contigs, elapsed, reads_deconcatenated)
 
 
 def _assemble_worker(task) -> AssembleResult:
-    barcode, reads_path, out_dir, threads = task
-    return assemble_barcode(barcode, reads_path, out_dir, threads=threads, progress=None)
+    (barcode, reads_path, out_dir, threads, predicted,
+     deconcat_reads, copy_tol, min_identity) = task
+    return assemble_barcode(
+        barcode, reads_path, out_dir, threads=threads, predicted=predicted,
+        deconcat_reads=deconcat_reads, deconcat_copy_tol=copy_tol,
+        deconcat_min_identity=min_identity, progress=None,
+    )
 
 
 def write_summary(path: Path, results: list[AssembleResult]) -> None:
@@ -144,9 +173,18 @@ def run(
     *,
     processes: int = 1,
     threads: int = 1,
+    sizes: dict[str, int | None] | None = None,
+    deconcat_reads: bool = True,
+    deconcat_copy_tol: float = 0.15,
+    deconcat_min_identity: float = 0.8,
     progress: "BarcodeProgress | None" = None,
 ) -> list[AssembleResult]:
-    """Assemble every per-barcode FASTQ in *reads_dir* with Flye."""
+    """Assemble every per-barcode FASTQ in *reads_dir* with Flye.
+
+    If *sizes* (barcode -> predicted monomer size) is given and *deconcat_reads*
+    is set, each subsample's reads are monomerised (tandem-concatemer reads
+    collapsed) before Flye.
+    """
     reads_dir = Path(reads_dir)
     output_dir = Path(output_dir)
     processes = max(1, processes)
@@ -156,13 +194,21 @@ def run(
         raise FileNotFoundError(f"No FASTQ files found in {reads_dir}.")
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    tasks = [(bc, path, output_dir, threads) for bc, path in files]
+    tasks = [
+        (bc, path, output_dir, threads,
+         (sizes.get(base_barcode(bc)) if sizes else None),
+         deconcat_reads, deconcat_copy_tol, deconcat_min_identity)
+        for bc, path in files
+    ]
     total = len(tasks)
 
     results: list[AssembleResult] = []
     if processes == 1:
-        for bc, path, od, th in tasks:
-            results.append(assemble_barcode(bc, path, od, threads=th, progress=progress))
+        for bc, path, od, th, predicted, dc, ct, mi in tasks:
+            results.append(assemble_barcode(
+                bc, path, od, threads=th, predicted=predicted, deconcat_reads=dc,
+                deconcat_copy_tol=ct, deconcat_min_identity=mi, progress=progress,
+            ))
     else:
         if progress is not None:
             progress.begin_parallel(total)

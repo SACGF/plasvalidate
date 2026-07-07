@@ -27,15 +27,17 @@ from .steps import deconcat as deconcat_step
 from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
+from .steps import readdeconcat as readdeconcat_step
 from .steps import reconcile as reconcile_step
 from .steps import reorient as reorient_step
 from .steps import stats as stats_step
 from .steps import subsample as subsample_step
+from .steps import variants as variants_step
 
 # Ordered pipeline stages for `auto` (the stage vocabulary used by --start).
 AUTO_STAGES = [
     "concat", "filter", "trim", "predict", "subsample", "assemble", "deconcat",
-    "reconcile", "polish", "reorient", "annotate",
+    "reconcile", "polish", "reorient", "annotate", "variants",
 ]
 
 
@@ -116,6 +118,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--threads", type=int, default=1, metavar="N",
         help="assembler threads per barcode (default: 1; combine with -p for "
              "barcode-level parallelism)",
+    )
+    asm_opt.add_argument(
+        "--no-deconcat-reads", action="store_true",
+        help="disable read-level de-concatenation (collapsing tandem-concatemeric "
+             "reads to a monomer before Flye). Requires predicted sizes; on by default.",
+    )
+    asm_opt.add_argument(
+        "--deconcat-read-copy-tol", type=float, default=0.15, metavar="F",
+        help="how close a read length must be to a whole-number multiple of the "
+             "predicted size to be treated as a tandem concatemer (default: 0.15)",
     )
 
     deconcat_opt = argparse.ArgumentParser(add_help=False)
@@ -305,7 +317,39 @@ def build_parser() -> argparse.ArgumentParser:
         "-o", "--output", required=True, type=Path,
         help="output directory for assemblies + assembly_summary.tsv",
     )
+    assemble.add_argument(
+        "--predicted-sizes", type=Path, default=None, metavar="PATH",
+        help="predicted_sizes.tsv (predict output); enables read-level "
+             "de-concatenation before Flye. Skipped if omitted.",
+    )
     assemble.set_defaults(func=cmd_assemble)
+
+    # --- deconcat-reads: read-level de-concatenation (standalone) --------
+    deconcat_reads = subparsers.add_parser(
+        "deconcat-reads", parents=[prog_opt],
+        help="collapse tandem-concatemeric reads to a monomer (pre-assembly)",
+        description="Trim each tandem-concatemeric read to one plasmid copy, using "
+                    "the predicted monomer size. Normally run inside 'assemble'; "
+                    "this standalone form is for inspection/testing.",
+    )
+    deconcat_reads.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="directory of per-barcode/subsample FASTQ files",
+    )
+    deconcat_reads.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for de-concatenated FASTQ + readdeconcat_summary.tsv",
+    )
+    deconcat_reads.add_argument(
+        "--predicted-sizes", required=True, type=Path, metavar="PATH",
+        help="predicted_sizes.tsv (predict output), for the monomer size per barcode",
+    )
+    deconcat_reads.add_argument(
+        "--copy-tol", type=float, default=0.15, metavar="F",
+        help="how close a read length must be to a whole-number multiple of the "
+             "predicted size to be treated as a tandem concatemer (default: 0.15)",
+    )
+    deconcat_reads.set_defaults(func=cmd_deconcat_reads)
 
     # --- deconcat: collapse concatemer assemblies to one unit ------------
     deconcat = subparsers.add_parser(
@@ -394,6 +438,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="output directory for annotations (.gbk/.html/.csv) + summary",
     )
     annotate.set_defaults(func=cmd_annotate)
+
+    # --- variants: call variants vs an expected reference ----------------
+    variants = subparsers.add_parser(
+        "variants", parents=[prog_opt, reorient_opt],
+        help="call SNPs/indels of each assembly vs an expected reference",
+        description="Align each final assembly to its reference and write a VCF of "
+                    "SNPs/insertions/deletions (circular-aware, pure-Python).",
+    )
+    variants.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="directory of final assembly FASTAs (reorient or polish output)",
+    )
+    variants.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for per-barcode .vcf + variant_summary.tsv",
+    )
+    variants.set_defaults(func=cmd_variants)
 
     # --- auto: whole pipeline --------------------------------------------
     auto = subparsers.add_parser(
@@ -566,6 +627,10 @@ def _print_assemble_summary(results, output: Path) -> None:
         length = "n/a" if r.length is None else f"{r.length:,}"
         print(f"{r.barcode:<14}{r.n_contigs:>9}{length:>12}{'yes' if r.circular else '':>10}")
     print("-" * 45)
+    collapsed = sum(r.reads_deconcatenated for r in results)
+    if collapsed:
+        n = sum(1 for r in results if r.reads_deconcatenated)
+        print(f"read-deconcat: collapsed {collapsed} tandem read(s) across {n} subsample(s)")
     print(f"\nassembly_summary.tsv -> {output / 'assembly_summary.tsv'}")
 
 
@@ -573,13 +638,48 @@ def cmd_assemble(args: argparse.Namespace) -> int:
     progress = None if args.no_progress else BarcodeProgress(
         verb_ing="Assembling", verb_ed="Assembled"
     )
+    sizes = (
+        predict_step.read_predicted_sizes(args.predicted_sizes)
+        if args.predicted_sizes else None
+    )
     results = assemble_step.run(
         args.input, args.output,
         processes=args.processes,
         threads=args.threads,
+        sizes=sizes,
+        deconcat_reads=not args.no_deconcat_reads,
+        deconcat_copy_tol=args.deconcat_read_copy_tol,
         progress=progress,
     )
     _print_assemble_summary(results, args.output)
+    return 0
+
+
+def _print_readdeconcat_summary(results, output: Path) -> None:
+    total_in = sum(r.reads_in for r in results)
+    total_collapsed = sum(r.reads_collapsed for r in results)
+    print(f"\nRead-deconcatenated {len(results)} file(s) -> {output}")
+    print(f"{'barcode':<18}{'reads_in':>10}{'collapsed':>10}{'bp_removed':>12}")
+    print("-" * 50)
+    for r in results:
+        if r.reads_collapsed:
+            print(f"{r.barcode:<18}{r.reads_in:>10}{r.reads_collapsed:>10}{r.bp_removed:>12}")
+    print("-" * 50)
+    print(f"{total_collapsed} tandem read(s) collapsed across {total_in} read(s)")
+    print(f"readdeconcat_summary.tsv -> {output / 'readdeconcat_summary.tsv'}")
+
+
+def cmd_deconcat_reads(args: argparse.Namespace) -> int:
+    progress = None if args.no_progress else BarcodeProgress(
+        verb_ing="De-concatenating reads", verb_ed="De-concatenated reads"
+    )
+    results = readdeconcat_step.run(
+        args.input, args.output, args.predicted_sizes,
+        processes=args.processes,
+        copy_tol=args.copy_tol,
+        progress=progress,
+    )
+    _print_readdeconcat_summary(results, args.output)
     return 0
 
 
@@ -726,6 +826,40 @@ def cmd_annotate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_variant_summary(results, output: Path) -> None:
+    print(f"\nCalled variants for {len(results)} barcode(s) -> {output}")
+    print(f"{'barcode':<14}{'SNP':>6}{'INS':>6}{'DEL':>6}{'identity':>10}{'status':>14}")
+    print("-" * 56)
+    for r in results:
+        ident = f"{r.identity * 100:.2f}%" if r.ref_len else "n/a"
+        print(f"{r.barcode:<14}{r.n_snp:>6}{r.n_ins:>6}{r.n_del:>6}{ident:>10}{r.status:>14}")
+    print("-" * 56)
+    clean = [r.barcode for r in results if r.status == "identical"]
+    skipped = [r.barcode for r in results if r.status == "no_reference"]
+    if clean:
+        print(f"{len(clean)} barcode(s) identical to reference (no variants)")
+    if skipped:
+        print(f"{len(skipped)} barcode(s) skipped (no reference)")
+    print(f"variant_summary.tsv -> {output / 'variant_summary.tsv'}")
+
+
+def cmd_variants(args: argparse.Namespace) -> int:
+    if args.references is None:
+        print("variants: no --references given; nothing to call against.")
+        return 0
+    progress = None if args.no_progress else BarcodeProgress(
+        verb_ing="Calling variants", verb_ed="Called variants"
+    )
+    results = variants_step.run(
+        args.input, args.output, args.references,
+        processes=args.processes,
+        min_coverage=args.reorient_min_coverage,
+        progress=progress,
+    )
+    _print_variant_summary(results, args.output)
+    return 0
+
+
 def _print_hostfilter_summary(results, output: Path) -> None:
     reads_in = sum(r.reads_in for r in results)
     reads_kept = sum(r.reads_kept for r in results)
@@ -773,6 +907,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     polish_out = out / "09_polish"
     reorient_out = out / "10_reorient"
     annotate_out = out / "11_annotate"
+    variants_out = out / "12_variants"
     compress = not args.uncompressed
 
     start_i = AUTO_STAGES.index(args.start)
@@ -879,10 +1014,18 @@ def cmd_auto(args: argparse.Namespace) -> int:
         prog = None if args.no_progress else BarcodeProgress(
             verb_ing="Assembling", verb_ed="Assembled"
         )
+        asm_sizes_path = predict_out / predict_step.PREDICTED_SIZES_FILENAME
+        asm_sizes = (
+            predict_step.read_predicted_sizes(asm_sizes_path)
+            if asm_sizes_path.exists() else None
+        )
         asm_results = assemble_step.run(
             subsample_out, assemble_out,
             processes=args.processes,
             threads=args.threads,
+            sizes=asm_sizes,
+            deconcat_reads=not args.no_deconcat_reads,
+            deconcat_copy_tol=args.deconcat_read_copy_tol,
             progress=prog,
         )
         _print_assemble_summary(asm_results, assemble_out)
@@ -963,6 +1106,30 @@ def cmd_auto(args: argparse.Namespace) -> int:
             progress=prog,
         )
         _print_annotate_summary(ann_results, annotate_out)
+
+    # --- variants (SNPs/indels vs expected reference) --------------------
+    if active("variants"):
+        if args.references:
+            # Call variants on the most-processed sequences: reorient if it ran,
+            # else the polished consensus (same choice as annotate).
+            variants_input = (
+                reorient_out
+                if (reorient_out.is_dir() and any(reorient_out.glob("*.fasta")))
+                else polish_out
+            )
+            print("\n== variants ==")
+            prog = None if args.no_progress else BarcodeProgress(
+                verb_ing="Calling variants", verb_ed="Called variants"
+            )
+            var_results = variants_step.run(
+                variants_input, variants_out, args.references,
+                processes=args.processes,
+                min_coverage=args.reorient_min_coverage,
+                progress=prog,
+            )
+            _print_variant_summary(var_results, variants_out)
+        else:
+            print("\n== variants (skipped — no --references) ==")
 
     print(f"\nDone. Outputs in {out}/  (total runtime {_format_duration(time.perf_counter() - start)})")
     return 0
