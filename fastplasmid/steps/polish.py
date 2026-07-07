@@ -122,12 +122,16 @@ def _trim_self_overlap(seq: str, max_overlap: int = 1000, min_identity: float = 
         return seq, 0
     cap = min(max_overlap, n // 2)
     # Exact terminal overlap (any size up to cap), largest first.
+    exact_k = 0
     for k in range(cap, 0, -1):
         if seq[:k] == seq[n - k:]:
-            return seq[: n - k], k
-    # Tolerant terminal over-read (imperfect duplicate copies); ignore tiny hits.
-    k = _tolerant_terminal_overlap(seq, cap, min_identity)
-    if k >= 10:
+            exact_k = k
+            break
+    # Tolerant terminal over-read (imperfect duplicate copies); ignore tiny hits so
+    # a coincidental exact 1 bp match can't hide a larger imperfect over-read.
+    tol_k = _tolerant_terminal_overlap(seq, cap, min_identity)
+    k = max(exact_k, tol_k if tol_k >= 10 else 0)
+    if k:
         return seq[: n - k], k
     return seq, 0
 
