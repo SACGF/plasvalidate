@@ -28,6 +28,8 @@ from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
 from . import benchmark as benchmark_mod
+from . import export as export_mod
+from . import qc as qc_mod
 from . import samplesheet as samplesheet_mod
 from .steps import readdeconcat as readdeconcat_step
 from .steps import reconcile as reconcile_step
@@ -217,10 +219,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="random seed for subsampling (default: 0)",
     )
     subsample_opt.add_argument(
-        "--read-window-low", type=float, default=0.5, metavar="F",
-        help="keep only reads at least this fraction of the predicted plasmid size "
-             "before the coverage draw, to drop fragments (default: 0.5; 0 disables). "
-             "Falls back to all reads if the window would starve coverage.",
+        "--read-window-low", type=float, default=0.0, metavar="F",
+        help="EXPERIMENTAL, default OFF (0). Keep only reads at least this fraction "
+             "of the predicted plasmid size before the coverage draw. Benchmarked as "
+             "a REGRESSION for small circular plasmids (removing shorter reads makes "
+             "Flye fail to circularise -> dimers), so left off; set e.g. 0.5 to try it.",
     )
     subsample_opt.add_argument(
         "--read-window-high", type=float, default=0.0, metavar="F",
@@ -500,6 +503,50 @@ def build_parser() -> argparse.ArgumentParser:
         help="write the per-sample benchmark table here (default: <run>/benchmark.tsv)",
     )
     benchmark.set_defaults(func=cmd_benchmark)
+
+    # --- qc: per-barcode PASS/WARN/FAIL verdict --------------------------
+    qc = subparsers.add_parser(
+        "qc", parents=[prog_opt],
+        help="per-barcode QC verdict (PASS/WARN/FAIL) from the run's outputs",
+        description="Aggregate the pipeline's stage summaries into a per-sample QC "
+                    "verdict using EPI2ME's thresholds (identity 99, coverage 95).",
+    )
+    qc.add_argument(
+        "--run", required=True, type=Path,
+        help="our pipeline output directory (the -o from 'auto')",
+    )
+    qc.add_argument(
+        "--sample-sheet", type=Path, default=None,
+        help="sample sheet (barcode,alias,approx_size); restricts QC to listed "
+             "samples and supplies expected sizes + aliases",
+    )
+    qc.add_argument(
+        "-o", "--output", type=Path, default=None,
+        help="write the QC table here (default: <run>/qc_summary.tsv)",
+    )
+    qc.set_defaults(func=cmd_qc)
+
+    # --- export: EPI2ME-style alias-named deliverables -------------------
+    export = subparsers.add_parser(
+        "export", parents=[prog_opt],
+        help="export per-sample FASTA + annotation, alias-named like EPI2ME",
+        description="Repackage the run's outputs into <alias>.final.fasta + "
+                    "<alias>.annotations.gbk/.csv + <alias>.plasmid_map.html.",
+    )
+    export.add_argument(
+        "--run", required=True, type=Path,
+        help="our pipeline output directory (the -o from 'auto')",
+    )
+    export.add_argument(
+        "--sample-sheet", type=Path, default=None,
+        help="sample sheet (barcode,alias,...) for alias naming; without it, "
+             "files are named by barcode",
+    )
+    export.add_argument(
+        "-o", "--output", type=Path, default=None,
+        help="output directory (default: <run>/export)",
+    )
+    export.set_defaults(func=cmd_export)
 
     # --- auto: whole pipeline --------------------------------------------
     auto = subparsers.add_parser(
@@ -953,6 +1000,45 @@ def cmd_benchmark(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_qc(args: argparse.Namespace) -> int:
+    records = qc_mod.run(args.run, args.sample_sheet)
+    out_path = args.output or (Path(args.run) / "qc_summary.tsv")
+    qc_mod.write_tsv(out_path, records)
+
+    order = {"PASS": 0, "WARN": 1, "FAIL": 2}
+    name_w = max((len(r.alias or r.barcode) for r in records), default=10)
+    print(f"\nQC verdict — {len(records)} sample(s)")
+    print(f"{'sample':<{name_w}}  {'verdict':<7}{'len':>8}{'circ':>6}{'cov':>7}{'ident':>9}  reasons")
+    print("-" * (name_w + 48))
+    for r in sorted(records, key=lambda r: (order.get(r.verdict, 9), r.barcode)):
+        name = r.alias or r.barcode
+        length = f"{r.length:,}" if r.length is not None else "-"
+        cov = f"{r.coverage:.0f}x" if r.coverage is not None else "-"
+        ident = f"{r.ref_identity:.2f}%" if r.ref_identity is not None else "-"
+        circ = "yes" if r.circular else "no"
+        reasons = "; ".join(r.reasons) if r.reasons else "all checks passed"
+        print(f"{name:<{name_w}}  {r.verdict:<7}{length:>8}{circ:>6}{cov:>7}{ident:>9}  {reasons}")
+    print("-" * (name_w + 48))
+    counts = {v: sum(1 for r in records if r.verdict == v) for v in order}
+    print(f"PASS={counts['PASS']}  WARN={counts['WARN']}  FAIL={counts['FAIL']}")
+    print(f"qc_summary.tsv -> {out_path}")
+    return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    out_dir = args.output or (Path(args.run) / "export")
+    results = export_mod.run(args.run, args.sample_sheet, out_dir)
+    exported = [r for r in results if r.status == "ok"]
+    n_files = sum(len(r.files) for r in exported)
+    print(f"\nExported {len(exported)} sample(s), {n_files} file(s) -> {out_dir}")
+    for r in sorted(exported, key=lambda r: r.alias or r.barcode):
+        print(f"  {r.alias or r.barcode:<28} {len(r.files)} files")
+    skipped = [r.barcode for r in results if r.status != "ok"]
+    if skipped:
+        print(f"{len(skipped)} sample(s) had no assembly to export: {', '.join(skipped)}")
+    return 0
+
+
 def _print_hostfilter_summary(results, output: Path) -> None:
     reads_in = sum(r.reads_in for r in results)
     reads_kept = sum(r.reads_kept for r in results)
@@ -1230,6 +1316,15 @@ def cmd_auto(args: argparse.Namespace) -> int:
             _print_variant_summary(var_results, variants_out)
         else:
             print("\n== variants (skipped — no --references) ==")
+
+    # --- QC verdict (aggregates the stage summaries; always runs) ---------
+    print("\n== qc ==")
+    qc_records = qc_mod.run(out, args.sample_sheet)
+    if qc_records:
+        qc_mod.write_tsv(out / "qc_summary.tsv", qc_records)
+        counts = {v: sum(1 for r in qc_records if r.verdict == v) for v in ("PASS", "WARN", "FAIL")}
+        print(f"QC: PASS={counts['PASS']}  WARN={counts['WARN']}  FAIL={counts['FAIL']}  "
+              f"-> {out / 'qc_summary.tsv'}")
 
     print(f"\nDone. Outputs in {out}/  (total runtime {_format_duration(time.perf_counter() - start)})")
     return 0

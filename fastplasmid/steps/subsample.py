@@ -15,10 +15,11 @@ assembler):
     checkIfEnoughReads, 0.8 x target coverage).
 
 Optional **length windowing** (``window_low``/``window_high``, a fraction of the
-predicted size): restrict to near-full-length reads before the coverage draw so
-the budget isn't spent on fragments. Applied only when it still meets the coverage
-gate — otherwise it falls back to all reads, so it never starves or skips a
-barcode. This is the one deliberate improvement over EPI2ME's plain rasusa draw.
+predicted size) can restrict to near-full-length reads before the coverage draw.
+It is **OFF by default** (``window_low=0``): benchmarking showed it REGRESSES small
+circular plasmids — dropping the shorter reads that anchor circularisation makes
+Flye emit dimers / non-circular contigs (e.g. golden barcode33: 3009 circular with
+all reads vs a non-circular 3110 with windowing). Kept as an opt-in knob only.
 
 Output per (passing) barcode: ``<barcode>.sub1``, ``<barcode>.sub2``, ...
 """
@@ -80,7 +81,7 @@ def subsample_barcode(
     min_coverage: float = 48.0,
     subsamples: int = 3,
     seed: int = 0,
-    window_low: float = 0.5,
+    window_low: float = 0.0,
     window_high: float = 0.0,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,
@@ -220,7 +221,7 @@ def run(
     min_coverage_frac: float = 0.8,
     subsamples: int = 3,
     seed: int = 0,
-    window_low: float = 0.5,
+    window_low: float = 0.0,
     window_high: float = 0.0,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,

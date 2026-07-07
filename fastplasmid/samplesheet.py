@@ -23,6 +23,11 @@ class SampleEntry:
     approx_size: int | None
 
 
+def sanitize_alias(alias: str) -> str:
+    """Filename-safe alias: EPI2ME replaces spaces with underscores (e.g. 'AA 1'->'AA_1')."""
+    return alias.strip().replace(" ", "_")
+
+
 def load_sample_sheet(path: Path) -> list[SampleEntry]:
     entries: list[SampleEntry] = []
     with open(path, encoding="utf-8-sig") as fh:
