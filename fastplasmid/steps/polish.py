@@ -1,0 +1,267 @@
+"""Polish each barcode's consensus assembly with Medaka.
+
+Takes the reconcile consensus (draft) per barcode and the barcode's reads, and
+runs Medaka to correct residual assembly/basecalling errors (especially
+homopolymer indels) using the read pileup — the step that delivers final
+per-base accuracy.
+
+Uses the ``medaka_consensus`` wrapper (aligns reads with minimap2, runs the
+Medaka neural-network consensus). Medaka is a subprocess and must be on PATH:
+``conda install -c bioconda medaka``. Matching ``--medaka-model`` to the
+basecaller/chemistry gives the best result; omitted, Medaka uses its default.
+"""
+
+from __future__ import annotations
+
+import logging
+import multiprocessing as mp
+import shlex
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ..fastq import FASTQ_SUFFIXES
+
+if TYPE_CHECKING:
+    from ..progress import BarcodeProgress
+
+log = logging.getLogger(__name__)
+
+SUMMARY_FILENAME = "polish_summary.tsv"
+
+
+@dataclass
+class PolishResult:
+    """Result of polishing one barcode."""
+
+    barcode: str
+    output: Path | None
+    polished_length: int | None
+    status: str = "ok"          # "ok" | "failed" | "no_reads"
+    seconds: float = 0.0
+    trimmed_overlap: int = 0    # terminal self-overlap bp removed from the output
+
+
+def _read_fasta(path: Path) -> list[tuple[str, str]]:
+    records: list[tuple[str, str]] = []
+    name = None
+    seq: list[str] = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            if line.startswith(">"):
+                if name is not None:
+                    records.append((name, "".join(seq)))
+                name = line[1:]
+                seq = []
+            else:
+                seq.append(line)
+    if name is not None:
+        records.append((name, "".join(seq)))
+    return records
+
+
+def _write_fasta(path: Path, records: list[tuple[str, str]]) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        for name, seq in records:
+            fh.write(f">{name}\n")
+            for i in range(0, len(seq), 60):
+                fh.write(seq[i : i + 60] + "\n")
+
+
+def _trim_self_overlap(seq: str, max_overlap: int = 200) -> tuple[str, int]:
+    """Remove terminal redundancy where the sequence's end repeats its start.
+
+    A circular assembly can linearise with a small wrap-around overlap: the first
+    *k* bases are duplicated as the last *k* bases (``seq[:k] == seq[-k:]``). Left
+    in, that redundant fragment ships to the client and, if the sequence is later
+    rotated, moves internally where it reads as an insertion. We trim the largest
+    exact terminal overlap up to *max_overlap* and return ``(sequence, bp_removed)``.
+
+    This targets *wrap-around* redundancy specifically (prefix equal to suffix),
+    which distinct internal repeats such as lentiviral LTRs do not create. As a
+    further guard, if the match fills the whole cap the true repeat may be longer
+    than *max_overlap* (an ambiguous long repeat, better handled by de-concatenation
+    against a size estimate), so we leave the sequence untouched rather than risk
+    cutting real sequence.
+    """
+    n = len(seq)
+    if max_overlap <= 0 or n < 4:
+        return seq, 0
+    cap = min(max_overlap, n // 2)
+    # Overlap fills the cap -> the real repeat may extend further; too ambiguous.
+    if seq[:cap] == seq[n - cap:]:
+        return seq, 0
+    for k in range(cap - 1, 0, -1):
+        if seq[:k] == seq[n - k:]:
+            return seq[: n - k], k
+    return seq, 0
+
+
+def _fasta_length(path: Path) -> int:
+    total = 0
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            if not line.startswith(">"):
+                total += len(line.strip())
+    return total
+
+
+def _find_reads(reads_dir: Path, barcode: str) -> Path | None:
+    for suffix in FASTQ_SUFFIXES:
+        candidate = reads_dir / f"{barcode}{suffix}"
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _error_line(output: str) -> str:
+    lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
+    errors = [ln for ln in lines if "error" in ln.lower()]
+    if errors:
+        return " | ".join(errors[-2:])
+    return lines[-1] if lines else "(no output)"
+
+
+def polish_barcode(
+    barcode: str,
+    draft_path: Path,
+    reads_path: Path | None,
+    out_dir: Path,
+    *,
+    model: str | None = None,
+    threads: int = 1,
+    medaka_cmd: str = "medaka_consensus",
+    max_overlap: int = 200,
+    progress: "BarcodeProgress | None" = None,
+) -> PolishResult:
+    """Polish one barcode's draft with Medaka."""
+    if progress is not None:
+        progress.start(barcode, 0)
+    start = time.perf_counter()
+
+    if reads_path is None:
+        elapsed = time.perf_counter() - start
+        if progress is not None:
+            progress.finish()
+        log.warning("%s: no reads found for polishing, skipped", barcode)
+        return PolishResult(barcode, None, None, "no_reads", elapsed)
+
+    work_dir = out_dir / barcode
+    cmd = shlex.split(medaka_cmd) + [
+        "-i", str(reads_path), "-d", str(draft_path),
+        "-o", str(work_dir), "-t", str(threads),
+    ]
+    if model and model.lower() != "auto":
+        cmd += ["-m", model]
+
+    status = "ok"
+    output: Path | None = None
+    polished_length: int | None = None
+    trimmed_overlap = 0
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            f"'{shlex.split(medaka_cmd)[0]}' not found on PATH "
+            "(conda install -c bioconda medaka, or pass --medaka-cmd)"
+        ) from exc
+
+    consensus = work_dir / "consensus.fasta"
+    if proc.returncode != 0:
+        log.warning("%s: Medaka failed (exit %d): %s", barcode, proc.returncode, _error_line(proc.stdout))
+        status = "failed"
+    elif consensus.exists():
+        out_path = out_dir / f"{barcode}.fasta"
+        # Trim any terminal self-overlap (wrap-around circular redundancy) before
+        # writing the final FASTA, so the deliverable carries no duplicated seam.
+        records = [
+            (name, _trim_self_overlap(seq, max_overlap))
+            for name, seq in _read_fasta(consensus)
+        ]
+        trimmed_overlap = sum(cut for _, (_, cut) in records)
+        out_records = [(name, trimmed) for name, (trimmed, _) in records]
+        _write_fasta(out_path, out_records)
+        if trimmed_overlap:
+            log.info("%s: trimmed %d bp terminal self-overlap", barcode, trimmed_overlap)
+        output = out_path
+        polished_length = sum(len(seq) for _, seq in out_records)
+    else:
+        status = "failed"
+
+    elapsed = time.perf_counter() - start
+    if progress is not None:
+        progress.finish()
+    return PolishResult(barcode, output, polished_length, status, elapsed, trimmed_overlap)
+
+
+def _polish_worker(task) -> PolishResult:
+    barcode, draft_path, reads_path, out_dir, model, threads, medaka_cmd, max_overlap = task
+    return polish_barcode(
+        barcode, draft_path, reads_path, out_dir,
+        model=model, threads=threads, medaka_cmd=medaka_cmd,
+        max_overlap=max_overlap, progress=None,
+    )
+
+
+def write_summary(path: Path, results: list[PolishResult]) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("barcode\tpolished_length\ttrimmed_overlap\tstatus\n")
+        for r in results:
+            length = "" if r.polished_length is None else str(r.polished_length)
+            fh.write(f"{r.barcode}\t{length}\t{r.trimmed_overlap}\t{r.status}\n")
+
+
+def run(
+    drafts_dir: Path,
+    reads_dir: Path,
+    output_dir: Path,
+    *,
+    processes: int = 1,
+    model: str | None = None,
+    threads: int = 1,
+    medaka_cmd: str = "medaka_consensus",
+    max_overlap: int = 200,
+    progress: "BarcodeProgress | None" = None,
+) -> list[PolishResult]:
+    """Polish every consensus FASTA in *drafts_dir* using reads from *reads_dir*."""
+    drafts_dir = Path(drafts_dir)
+    reads_dir = Path(reads_dir)
+    output_dir = Path(output_dir)
+    processes = max(1, processes)
+
+    drafts = sorted(drafts_dir.glob("*.fasta"))
+    if not drafts:
+        raise FileNotFoundError(f"No consensus FASTAs found in {drafts_dir} (run 'reconcile' first).")
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    tasks = [
+        (draft.stem, draft, _find_reads(reads_dir, draft.stem), output_dir,
+         model, threads, medaka_cmd, max_overlap)
+        for draft in drafts
+    ]
+    total = len(tasks)
+
+    results: list[PolishResult] = []
+    if processes == 1:
+        for bc, draft, reads, od, mdl, th, mcmd, mov in tasks:
+            results.append(
+                polish_barcode(bc, draft, reads, od, model=mdl, threads=th,
+                               medaka_cmd=mcmd, max_overlap=mov, progress=progress)
+            )
+    else:
+        if progress is not None:
+            progress.begin_parallel(total)
+        with mp.Pool(processes=processes) as pool:
+            for done, result in enumerate(
+                pool.imap_unordered(_polish_worker, tasks), start=1
+            ):
+                results.append(result)
+                if progress is not None:
+                    progress.complete(result.barcode, 0, result.seconds, done, total)
+        results.sort(key=lambda r: r.barcode)
+
+    write_summary(output_dir / SUMMARY_FILENAME, results)
+    return results

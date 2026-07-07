@@ -1,0 +1,247 @@
+"""Subsample reads per barcode for assembly.
+
+Creates N independent random subsamples per barcode (default 3, matching
+EPI2ME's approach — the three sets are assembled separately and reconciled
+downstream), each coverage-targeted to ``target_coverage`` fold depth of the
+predicted plasmid size.
+
+Two gates skip a barcode before assembly (so we never hand junk to the
+assembler):
+
+  * **too small** — predicted size below ``min_plasmid_size`` (default 1000bp).
+    Catches non-sample barcodes (empty/unused kit barcodes that only caught
+    short background/adapter-dimer reads) without needing a sample sheet.
+  * **low coverage** — available depth below ``min_coverage`` (EPI2ME's
+    checkIfEnoughReads, 0.8 x target coverage).
+
+No length windowing and no read-count cap — depth is set purely by coverage,
+like EPI2ME's rasusa.
+
+Output per (passing) barcode: ``<barcode>.sub1``, ``<barcode>.sub2``, ...
+"""
+
+from __future__ import annotations
+
+import logging
+import multiprocessing as mp
+import random
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ..fastq import find_barcode_files, iter_records, open_text, write_record
+from .predict import read_predicted_sizes
+
+if TYPE_CHECKING:
+    from ..progress import BarcodeProgress
+
+log = logging.getLogger(__name__)
+
+SUMMARY_FILENAME = "subsample_summary.tsv"
+
+
+@dataclass
+class SubsampleResult:
+    """Result of subsampling one barcode into N subsamples."""
+
+    barcode: str
+    predicted_size: int | None
+    reads_in: int
+    available_coverage: float = 0.0     # total depth available before targeting
+    status: str = "ok"                  # "ok" | "too_small" | "low_coverage"
+    outputs: list = field(default_factory=list)            # per-subsample paths
+    reads_per_subsample: list = field(default_factory=list)
+    achieved_coverage: float = 0.0                          # per subsample (~equal)
+    seconds: float = 0.0
+
+    @property
+    def sufficient(self) -> bool:
+        return self.status == "ok"
+
+    @property
+    def n_subsamples(self) -> int:
+        return len(self.outputs)
+
+
+def subsample_barcode(
+    barcode: str,
+    in_path: Path,
+    out_dir: Path,
+    predicted_size: int | None,
+    *,
+    min_plasmid_size: int = 1000,
+    target_coverage: float = 60.0,
+    min_coverage: float = 48.0,
+    subsamples: int = 3,
+    seed: int = 0,
+    compress: bool = True,
+    progress: "BarcodeProgress | None" = None,
+) -> SubsampleResult:
+    """Draw *subsamples* independent coverage-targeted subsamples of one barcode.
+
+    Skips (no output) if the predicted size is implausibly small or the available
+    depth is below *min_coverage*.
+    """
+    if progress is not None:
+        progress.start(barcode, 0)
+    start = time.perf_counter()
+
+    # Size gate — decided from the prediction alone, so no need to read the file.
+    if predicted_size is not None and 0 < predicted_size < min_plasmid_size:
+        elapsed = time.perf_counter() - start
+        if progress is not None:
+            progress.finish()
+        log.info("%s: predicted %dbp < %dbp, skipped (too small)", barcode, predicted_size, min_plasmid_size)
+        return SubsampleResult(barcode, predicted_size, 0, 0.0, status="too_small", seconds=elapsed)
+
+    reads = list(iter_records(in_path))
+    reads_in = len(reads)
+    total_bases = sum(r.length for r in reads)
+    available = total_bases / predicted_size if (predicted_size and predicted_size > 0) else 0.0
+
+    # Coverage gate — don't attempt assembly on too little depth.
+    if predicted_size and predicted_size > 0 and available < min_coverage:
+        elapsed = time.perf_counter() - start
+        if progress is not None:
+            progress.finish()
+        log.info("%s: %.1fx < %.0fx, skipped (low coverage)", barcode, available, min_coverage)
+        return SubsampleResult(barcode, predicted_size, reads_in, available, status="low_coverage", seconds=elapsed)
+
+    ext = ".fastq.gz" if compress else ".fastq"
+    target_bases = (
+        target_coverage * predicted_size
+        if (predicted_size and predicted_size > 0 and target_coverage > 0)
+        else None
+    )
+
+    outputs: list[Path] = []
+    per_subsample: list[int] = []
+    first_bases = 0
+    for k in range(subsamples):
+        rng = random.Random(seed + k)  # independent draw per subsample
+        order = list(range(reads_in))
+        rng.shuffle(order)
+
+        if target_bases is not None:
+            kept: list[int] = []
+            bases = 0
+            for i in order:
+                if bases >= target_bases:
+                    break
+                kept.append(i)
+                bases += reads[i].length
+        else:
+            kept = order
+            bases = total_bases
+
+        out_path = out_dir / f"{barcode}.sub{k + 1}{ext}"
+        with open_text(out_path, "wt") as out:
+            for i in kept:
+                write_record(out, reads[i])
+        outputs.append(out_path)
+        per_subsample.append(len(kept))
+        if k == 0:
+            first_bases = bases
+
+    achieved = first_bases / predicted_size if (predicted_size and predicted_size > 0) else 0.0
+    elapsed = time.perf_counter() - start
+    if progress is not None:
+        progress.finish()
+    return SubsampleResult(
+        barcode, predicted_size, reads_in, available, "ok",
+        outputs, per_subsample, achieved, elapsed,
+    )
+
+
+def _subsample_worker(task) -> SubsampleResult:
+    (barcode, in_path, out_dir, size, min_plasmid_size, target_coverage,
+     min_coverage, subsamples, seed, compress) = task
+    return subsample_barcode(
+        barcode, in_path, out_dir, size,
+        min_plasmid_size=min_plasmid_size, target_coverage=target_coverage,
+        min_coverage=min_coverage, subsamples=subsamples, seed=seed,
+        compress=compress, progress=None,
+    )
+
+
+def write_summary(path: Path, results: list[SubsampleResult]) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(
+            "barcode\tpredicted_size\treads_in\tavailable_coverage\tstatus\t"
+            "n_subsamples\treads_per_subsample\tachieved_coverage\n"
+        )
+        for r in results:
+            size = "" if r.predicted_size is None else str(r.predicted_size)
+            per_sub = ",".join(str(n) for n in r.reads_per_subsample)
+            fh.write(
+                f"{r.barcode}\t{size}\t{r.reads_in}\t{r.available_coverage:.1f}\t{r.status}\t"
+                f"{r.n_subsamples}\t{per_sub}\t{r.achieved_coverage:.1f}\n"
+            )
+
+
+def run(
+    reads_dir: Path,
+    sizes_path: Path,
+    output_dir: Path,
+    *,
+    processes: int = 1,
+    min_plasmid_size: int = 1000,
+    target_coverage: float = 60.0,
+    min_coverage_frac: float = 0.8,
+    subsamples: int = 3,
+    seed: int = 0,
+    compress: bool = True,
+    progress: "BarcodeProgress | None" = None,
+) -> list[SubsampleResult]:
+    """Run the subsample step over every per-barcode FASTQ in *reads_dir*.
+
+    The enough-reads gate is ``min_coverage_frac * target_coverage`` (EPI2ME uses
+    0.8 x assm_coverage).
+    """
+    reads_dir = Path(reads_dir)
+    output_dir = Path(output_dir)
+    sizes_path = Path(sizes_path)
+    processes = max(1, processes)
+    min_coverage = min_coverage_frac * target_coverage
+
+    if not sizes_path.exists():
+        raise FileNotFoundError(f"{sizes_path} not found (run the 'predict' step first).")
+    sizes = read_predicted_sizes(sizes_path)
+
+    files = find_barcode_files(reads_dir)
+    if not files:
+        raise FileNotFoundError(f"No FASTQ files found in {reads_dir}.")
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    tasks = [
+        (bc, path, output_dir, sizes.get(bc), min_plasmid_size, target_coverage,
+         min_coverage, subsamples, seed, compress)
+        for bc, path in files
+    ]
+    total = len(tasks)
+
+    results: list[SubsampleResult] = []
+    if processes == 1:
+        for (bc, path, out_dir, size, minsz, cov, mincov, subs, sd, comp) in tasks:
+            results.append(
+                subsample_barcode(
+                    bc, path, out_dir, size,
+                    min_plasmid_size=minsz, target_coverage=cov, min_coverage=mincov,
+                    subsamples=subs, seed=sd, compress=comp, progress=progress,
+                )
+            )
+    else:
+        if progress is not None:
+            progress.begin_parallel(total)
+        with mp.Pool(processes=processes) as pool:
+            for done, result in enumerate(
+                pool.imap_unordered(_subsample_worker, tasks), start=1
+            ):
+                results.append(result)
+                if progress is not None:
+                    progress.complete(result.barcode, 0, result.seconds, done, total)
+        results.sort(key=lambda r: r.barcode)
+
+    write_summary(output_dir / SUMMARY_FILENAME, results)
+    return results

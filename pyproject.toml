@@ -8,7 +8,9 @@ version = "0.1.0"
 description = "Pure-Python ONT plasmid validation pipeline with per-client reporting"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "mappy>=2.24",  # minimap2 Python binding, used for host filtering (Step 2)
+]
 
 [project.scripts]
 fastplasmid = "fastplasmid.cli:main"

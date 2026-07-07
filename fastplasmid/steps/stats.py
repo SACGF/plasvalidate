@@ -14,11 +14,11 @@ from __future__ import annotations
 import logging
 import multiprocessing as mp
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..fastq import FASTQ_SUFFIXES, is_fastq, iter_records, open_text, write_record
+from ..fastq import find_barcode_files, iter_records, open_text, write_record
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -39,6 +39,8 @@ class BarcodeStats:
     sum_q_in: float
     sum_q_out: float
     seconds: float = 0.0
+    # Read-length histogram of the KEPT reads: bin_start -> count.
+    length_hist: dict[int, int] = field(default_factory=dict)
 
     @property
     def mean_len_in(self) -> float:
@@ -61,23 +63,6 @@ class BarcodeStats:
         return self.reads_out / self.reads_in if self.reads_in else 0.0
 
 
-def _barcode_name(path: Path) -> str:
-    name = path.name
-    for suffix in FASTQ_SUFFIXES:
-        if name.endswith(suffix):
-            return name[: -len(suffix)]
-    return path.stem
-
-
-def find_barcode_files(input_dir: Path) -> list[tuple[str, Path]]:
-    """List (barcode_name, path) for each per-barcode FASTQ in *input_dir*."""
-    return [
-        (_barcode_name(p), p)
-        for p in sorted(input_dir.iterdir())
-        if p.is_file() and is_fastq(p)
-    ]
-
-
 def stats_barcode(
     barcode: str,
     in_path: Path,
@@ -86,9 +71,14 @@ def stats_barcode(
     min_length: int = 0,
     max_length: int = 0,
     min_quality: float = 9.0,
+    hist_bin: int = 100,
     progress: "BarcodeProgress | None" = None,
 ) -> BarcodeStats:
-    """Compute stats and write length/quality-filtered reads for one barcode."""
+    """Compute stats and write length/quality-filtered reads for one barcode.
+
+    Also builds a read-length histogram (bin width ``hist_bin`` bp) over the
+    KEPT reads, for the downstream plasmid-length predictor and the report.
+    """
     if progress is not None:
         progress.start(barcode, 0)
 
@@ -96,6 +86,7 @@ def stats_barcode(
     reads_in = reads_out = 0
     bases_in = bases_out = 0
     sum_q_in = sum_q_out = 0.0
+    length_hist: dict[int, int] = {}
 
     with open_text(out_path, "wt") as out:
         for record in iter_records(in_path):
@@ -117,23 +108,39 @@ def stats_barcode(
             bases_out += length
             sum_q_out += quality
 
+            bin_start = (length // hist_bin) * hist_bin
+            length_hist[bin_start] = length_hist.get(bin_start, 0) + 1
+
     elapsed = time.perf_counter() - start
     if progress is not None:
         progress.finish()
 
     return BarcodeStats(
         barcode, out_path, reads_in, reads_out, bases_in, bases_out,
-        sum_q_in, sum_q_out, elapsed,
+        sum_q_in, sum_q_out, elapsed, length_hist,
     )
 
 
 def _stats_worker(task) -> BarcodeStats:
-    barcode, in_path, out_path, min_length, max_length, min_quality = task
+    barcode, in_path, out_path, min_length, max_length, min_quality, hist_bin = task
     return stats_barcode(
         barcode, in_path, out_path,
         min_length=min_length, max_length=max_length, min_quality=min_quality,
-        progress=None,
+        hist_bin=hist_bin, progress=None,
     )
+
+
+def write_length_hist(path: Path, results: list[BarcodeStats]) -> None:
+    """Write the per-barcode read-length histogram in long format.
+
+    Columns: barcode, bin_start, count. Consumed by the predict step and the
+    report so neither has to re-read the FASTQ.
+    """
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("barcode\tbin_start\tcount\n")
+        for r in results:
+            for bin_start in sorted(r.length_hist):
+                fh.write(f"{r.barcode}\t{bin_start}\t{r.length_hist[bin_start]}\n")
 
 
 def write_stats_tsv(path: Path, results: list[BarcodeStats]) -> None:
@@ -161,10 +168,11 @@ def run(
     min_length: int = 0,
     max_length: int = 0,
     min_quality: float = 9.0,
+    hist_bin: int = 100,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,
 ) -> list[BarcodeStats]:
-    """Run Step 1.2 over every per-barcode FASTQ in *input_dir*."""
+    """Run the trim step over every per-barcode FASTQ in *input_dir*."""
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
     processes = max(1, processes)
@@ -178,19 +186,19 @@ def run(
     output_dir.mkdir(parents=True, exist_ok=True)
     ext = ".fastq.gz" if compress else ".fastq"
     tasks = [
-        (bc, path, output_dir / f"{bc}{ext}", min_length, max_length, min_quality)
+        (bc, path, output_dir / f"{bc}{ext}", min_length, max_length, min_quality, hist_bin)
         for bc, path in files
     ]
     total = len(tasks)
 
     results: list[BarcodeStats] = []
     if processes == 1:
-        for bc, path, out_path, minl, maxl, minq in tasks:
+        for bc, path, out_path, minl, maxl, minq, hbin in tasks:
             results.append(
                 stats_barcode(
                     bc, path, out_path,
                     min_length=minl, max_length=maxl, min_quality=minq,
-                    progress=progress,
+                    hist_bin=hbin, progress=progress,
                 )
             )
     else:
@@ -206,4 +214,5 @@ def run(
         results.sort(key=lambda r: r.barcode)
 
     write_stats_tsv(output_dir / "stats.tsv", results)
+    write_length_hist(output_dir / "length_hist.tsv", results)
     return results

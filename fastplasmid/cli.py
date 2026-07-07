@@ -14,12 +14,47 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import time
 from pathlib import Path
 
 from . import __version__
+from .fastq import is_fastq
 from .progress import BarcodeProgress
+from .steps import annotate as annotate_step
+from .steps import assemble as assemble_step
 from .steps import concat as concat_step
+from .steps import deconcat as deconcat_step
+from .steps import hostfilter as hostfilter_step
+from .steps import polish as polish_step
+from .steps import predict as predict_step
+from .steps import reconcile as reconcile_step
+from .steps import reorient as reorient_step
 from .steps import stats as stats_step
+from .steps import subsample as subsample_step
+
+# Ordered pipeline stages for `auto` (the stage vocabulary used by --start).
+AUTO_STAGES = [
+    "concat", "filter", "trim", "predict", "subsample", "assemble", "deconcat",
+    "reconcile", "polish", "reorient", "annotate",
+]
+
+
+def _has_fastq(directory: Path) -> bool:
+    """True if *directory* exists and contains at least one FASTQ file."""
+    return directory.is_dir() and any(
+        is_fastq(p) for p in directory.iterdir() if p.is_file()
+    )
+
+
+def _format_duration(seconds: float) -> str:
+    total = int(round(seconds))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}h {m}m {s}s"
+    if m:
+        return f"{m}m {s}s"
+    return f"{s}s"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -63,6 +98,105 @@ def build_parser() -> argparse.ArgumentParser:
         help="drop reads with mean quality below this (default: 9)",
     )
 
+    host_opt = argparse.ArgumentParser(add_help=False)
+    host_opt.add_argument(
+        "--host-min-coverage", type=float, default=0.5, metavar="F",
+        help="drop reads whose best host alignment covers >= this fraction of the "
+             "read (default: 0.5; use 0 for EPI2ME's any-alignment-drops behaviour)",
+    )
+
+    hist_opt = argparse.ArgumentParser(add_help=False)
+    hist_opt.add_argument(
+        "--hist-bin", type=int, default=100, metavar="BP",
+        help="read-length histogram bin width in bp (default: 100)",
+    )
+
+    asm_opt = argparse.ArgumentParser(add_help=False)
+    asm_opt.add_argument(
+        "--threads", type=int, default=1, metavar="N",
+        help="assembler threads per barcode (default: 1; combine with -p for "
+             "barcode-level parallelism)",
+    )
+
+    deconcat_opt = argparse.ArgumentParser(add_help=False)
+    deconcat_opt.add_argument(
+        "--deconcat-tolerance", type=float, default=0.2, metavar="F",
+        help="collapse a concatemer only if its implied unit is within this "
+             "fraction of the predicted size (default: 0.2)",
+    )
+
+    reconcile_opt = argparse.ArgumentParser(add_help=False)
+    reconcile_opt.add_argument(
+        "--reconcile-tolerance", type=float, default=0.1, metavar="F",
+        help="relative length tolerance for clustering subsample assemblies "
+             "(default: 0.1)",
+    )
+
+    polish_opt = argparse.ArgumentParser(add_help=False)
+    polish_opt.add_argument(
+        "--medaka-model", default="r1041_e82_400bps_sup_v5.0.0", metavar="MODEL",
+        help="Medaka model (default: r1041_e82_400bps_sup_v5.0.0, matching "
+             "basecaller dna_r10.4.1_e8.2_400bps_sup@v5.0.0). Change for other "
+             "chemistries, or set to 'auto' to let Medaka choose.",
+    )
+    polish_opt.add_argument(
+        "--medaka-cmd", default="medaka_consensus", metavar="CMD",
+        help="command to invoke Medaka (default: medaka_consensus). Use e.g. "
+             "'conda run -n medaka medaka_consensus' to run it from a separate env.",
+    )
+    polish_opt.add_argument(
+        "--polish-max-overlap", type=int, default=200, metavar="BP",
+        help="trim terminal self-overlap (wrap-around circular redundancy: the "
+             "sequence's end repeating its start) up to this many bp from the "
+             "polished output (default: 200; 0 disables). Overlaps that fill the "
+             "cap are left for de-concatenation to avoid cutting real repeats.",
+    )
+
+    reorient_opt = argparse.ArgumentParser(add_help=False)
+    reorient_opt.add_argument(
+        "--references", type=Path, default=None, metavar="PATH",
+        help="reference FASTA, or directory of <barcode>.fasta references, to "
+             "reorient assemblies to. Skipped if omitted (matches EPI2ME).",
+    )
+    reorient_opt.add_argument(
+        "--reorient-min-coverage", type=float, default=0.5, metavar="F",
+        help="skip reorientation if the reference aligns to less than this "
+             "fraction of its length (default: 0.5, like EPI2ME)",
+    )
+
+    predict_opt = argparse.ArgumentParser(add_help=False)
+    predict_opt.add_argument(
+        "--min-size", type=int, default=500, metavar="BP",
+        help="ignore read lengths below this when predicting plasmid size "
+             "(default: 500)",
+    )
+
+    subsample_opt = argparse.ArgumentParser(add_help=False)
+    subsample_opt.add_argument(
+        "--min-plasmid-size", type=int, default=1000, metavar="BP",
+        help="skip barcodes whose predicted size is below this, before assembly "
+             "(default: 1000; filters empty/non-sample barcodes)",
+    )
+    subsample_opt.add_argument(
+        "--target-coverage", type=float, default=60.0, metavar="X",
+        help="downsample each subsample to this fold coverage of the predicted "
+             "size (default: 60; 0 = keep all)",
+    )
+    subsample_opt.add_argument(
+        "--subsamples", type=int, default=3, metavar="N",
+        help="independent subsamples per barcode (default: 3, like EPI2ME)",
+    )
+    subsample_opt.add_argument(
+        "--min-coverage-frac", type=float, default=0.8, metavar="F",
+        help="skip (flag insufficient) barcodes below this fraction of "
+             "--target-coverage, before assembly (default: 0.8, like EPI2ME's "
+             "0.8 x assm_coverage)",
+    )
+    subsample_opt.add_argument(
+        "--seed", type=int, default=0, metavar="N",
+        help="random seed for subsampling (default: 0)",
+    )
+
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # --- Step 1: concat ---------------------------------------------------
@@ -85,35 +219,209 @@ def build_parser() -> argparse.ArgumentParser:
     )
     concat.set_defaults(func=cmd_concat)
 
-    # --- Step 1.2: stats + filter ----------------------------------------
-    stats = subparsers.add_parser(
-        "stats", parents=[prog_opt, comp_opt, filt_opt],
-        help="Step 1.2: per-read stats + length/quality filtering",
-        description="Compute per-read length/quality and filter reads per barcode.",
+    # --- filter: host filtering (Step 2) ---------------------------------
+    filt = subparsers.add_parser(
+        "filter", parents=[prog_opt, comp_opt, host_opt],
+        help="remove reads matching a host reference",
+        description="Align reads to a host genome and drop host-derived reads.",
     )
-    stats.add_argument(
+    filt.add_argument(
         "-i", "--input", required=True, type=Path,
         help="directory of per-barcode FASTQ files (concat output)",
     )
-    stats.add_argument(
+    filt.add_argument(
         "-o", "--output", required=True, type=Path,
-        help="output directory for filtered FASTQ + stats.tsv",
+        help="output directory for host-depleted FASTQ",
     )
-    stats.set_defaults(func=cmd_stats)
+    filt.add_argument(
+        "-r", "--host-reference", required=True, type=Path,
+        help="host genome FASTA to filter against",
+    )
+    filt.set_defaults(func=cmd_filter)
+
+    # --- trim: per-read stats + length/quality filtering (Step 3) --------
+    trim = subparsers.add_parser(
+        "trim", parents=[prog_opt, comp_opt, filt_opt, hist_opt],
+        help="per-read stats + length/quality filtering",
+        description="Compute per-read length/quality and filter reads per barcode.",
+    )
+    trim.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="directory of per-barcode FASTQ files",
+    )
+    trim.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for filtered FASTQ + stats.tsv + length_hist.tsv",
+    )
+    trim.set_defaults(func=cmd_trim)
+
+    # --- predict: read-length plasmid size estimate ----------------------
+    predict = subparsers.add_parser(
+        "predict", parents=[predict_opt],
+        help="predict plasmid length per barcode from the read-length histogram",
+        description="Estimate each barcode's plasmid size from trim's length_hist.tsv.",
+    )
+    predict.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="trim output directory (containing length_hist.tsv)",
+    )
+    predict.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for predicted_sizes.tsv",
+    )
+    predict.set_defaults(func=cmd_predict)
+
+    # --- subsample: coverage-target reads for assembly -------------------
+    subsample = subparsers.add_parser(
+        "subsample", parents=[prog_opt, comp_opt, subsample_opt],
+        help="coverage-target reads per barcode for assembly",
+        description="Coverage-target reads using predict's plasmid-size estimate.",
+    )
+    subsample.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="directory of per-barcode FASTQ files (trim output)",
+    )
+    subsample.add_argument(
+        "-s", "--sizes", required=True, type=Path,
+        help="predicted_sizes.tsv from the predict step",
+    )
+    subsample.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for subsampled FASTQ + subsample_summary.tsv",
+    )
+    subsample.set_defaults(func=cmd_subsample)
+
+    # --- assemble: refined de novo assembly (Flye) -----------------------
+    assemble = subparsers.add_parser(
+        "assemble", parents=[prog_opt, asm_opt],
+        help="assemble reads per barcode (Flye)",
+        description="Refined de novo assembly; reports contig length + circularity.",
+    )
+    assemble.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="directory of per-barcode FASTQ files (subsample output)",
+    )
+    assemble.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for assemblies + assembly_summary.tsv",
+    )
+    assemble.set_defaults(func=cmd_assemble)
+
+    # --- deconcat: collapse concatemer assemblies to one unit ------------
+    deconcat = subparsers.add_parser(
+        "deconcat", parents=[prog_opt, deconcat_opt],
+        help="collapse tandem-repeat (concatemer) assemblies to one plasmid unit",
+        description="Predicted-size-guided de-concatenation of subsample assemblies.",
+    )
+    deconcat.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="assemble output directory (subassemblies + assembly_summary.tsv)",
+    )
+    deconcat.add_argument(
+        "-s", "--sizes", required=True, type=Path,
+        help="predicted_sizes.tsv from the predict step",
+    )
+    deconcat.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for de-concatenated assemblies + summaries",
+    )
+    deconcat.set_defaults(func=cmd_deconcat)
+
+    # --- reconcile: consensus of the per-barcode subsample assemblies ----
+    reconcile = subparsers.add_parser(
+        "reconcile", parents=[reconcile_opt],
+        help="reconcile per-subsample assemblies into one consensus per barcode",
+        description="Majority-length consensus across a barcode's subsample assemblies.",
+    )
+    reconcile.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="assemble output directory (with assembly_summary.tsv + subsample assemblies)",
+    )
+    reconcile.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for consensus FASTAs + reconcile_summary.tsv",
+    )
+    reconcile.set_defaults(func=cmd_reconcile)
+
+    # --- polish: Medaka polish of the consensus --------------------------
+    polish = subparsers.add_parser(
+        "polish", parents=[prog_opt, asm_opt, polish_opt],
+        help="polish per-barcode consensus with Medaka",
+        description="Medaka-polish each reconcile consensus using the barcode's reads.",
+    )
+    polish.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="reconcile output directory (per-barcode consensus FASTAs)",
+    )
+    polish.add_argument(
+        "-r", "--reads", required=True, type=Path,
+        help="reads directory to polish with (e.g. trim output)",
+    )
+    polish.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for polished FASTAs + polish_summary.tsv",
+    )
+    polish.set_defaults(func=cmd_polish)
+
+    # --- reorient: rotate/strand-normalize to a reference ----------------
+    reorient = subparsers.add_parser(
+        "reorient", parents=[prog_opt, reorient_opt],
+        help="reorient assemblies to a reference (rotate + strand)",
+        description="Rotate each circular assembly to a reference's start, like EPI2ME.",
+    )
+    reorient.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="directory of assembly FASTAs (polish or reconcile output)",
+    )
+    reorient.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for reoriented FASTAs + reorient_summary.tsv",
+    )
+    reorient.set_defaults(func=cmd_reorient)
+
+    # --- annotate: pLannotate feature annotation -------------------------
+    annotate = subparsers.add_parser(
+        "annotate", parents=[prog_opt],
+        help="annotate plasmids with pLannotate",
+        description="Annotate each assembly's features (GenBank + plasmid-map HTML).",
+    )
+    annotate.add_argument(
+        "-i", "--input", required=True, type=Path,
+        help="directory of final assembly FASTAs (reorient or polish output)",
+    )
+    annotate.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="output directory for annotations (.gbk/.html/.csv) + summary",
+    )
+    annotate.set_defaults(func=cmd_annotate)
 
     # --- auto: whole pipeline --------------------------------------------
     auto = subparsers.add_parser(
-        "auto", parents=[prog_opt, comp_opt, filt_opt],
+        "auto",
+        parents=[prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
+                 subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
+                 reorient_opt],
         help="run the whole pipeline on a run folder",
-        description="Run all steps end-to-end: concat -> stats/filter -> ...",
+        description="Run all steps: concat -> filter -> trim -> predict -> "
+                    "subsample -> assemble.",
     )
     auto.add_argument(
-        "run", type=Path,
-        help="MinKNOW run folder (or a fastq_pass directory)",
+        "run", type=Path, nargs="?", default=None,
+        help="MinKNOW run folder (or a fastq_pass directory); "
+             "required for step 1, ignored when resuming with --start >1",
     )
     auto.add_argument(
         "-o", "--output", required=True, type=Path,
         help="output directory for the run",
+    )
+    auto.add_argument(
+        "-r", "--host-reference", type=Path, default=None,
+        help="host genome FASTA; enables host filtering (Step 2). Skipped if omitted.",
+    )
+    auto.add_argument(
+        "-s", "--start", choices=AUTO_STAGES, default="concat", metavar="STAGE",
+        help="start at this stage: concat, filter, trim, subsample. Earlier stages' "
+             "outputs must already exist in -o (default: concat)",
     )
     auto.add_argument(
         "--include-unclassified", action="store_true",
@@ -171,9 +479,9 @@ def _print_stats_summary(results, output: Path) -> None:
     print(f"\nstats.tsv -> {output / 'stats.tsv'}")
 
 
-def cmd_stats(args: argparse.Namespace) -> int:
+def cmd_trim(args: argparse.Namespace) -> int:
     progress = None if args.no_progress else BarcodeProgress(
-        verb_ing="Filtering", verb_ed="Filtered"
+        verb_ing="Trimming", verb_ed="Trimmed"
     )
     results = stats_step.run(
         args.input, args.output,
@@ -181,6 +489,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
         min_length=args.min_length,
         max_length=args.max_length,
         min_quality=args.min_quality,
+        hist_bin=args.hist_bin,
         compress=not args.uncompressed,
         progress=progress,
     )
@@ -188,38 +497,474 @@ def cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_predict_summary(results, output: Path) -> None:
+    print(f"\nPredicted plasmid sizes for {len(results)} barcode(s) -> {output}")
+    print(f"{'barcode':<14}{'pred_size':>12}{'peak_reads':>12}{'multimer':>10}")
+    print("-" * 48)
+    for r in results:
+        size = "n/a" if r.predicted_size is None else f"{r.predicted_size:,}"
+        print(f"{r.barcode:<14}{size:>12}{r.peak_count:>12}{'yes' if r.multimer else '':>10}")
+    print("-" * 48)
+    print(f"\npredicted_sizes.tsv -> {output / 'predicted_sizes.tsv'}")
+
+
+def cmd_predict(args: argparse.Namespace) -> int:
+    results = predict_step.run(
+        args.input, args.output,
+        min_size=args.min_size,
+    )
+    _print_predict_summary(results, args.output)
+    return 0
+
+
+def _print_subsample_summary(results, output: Path) -> None:
+    print(f"\nSubsampled {len(results)} barcode(s) -> {output}")
+    print(f"{'barcode':<14}{'reads_in':>10}{'avail_cov':>11}{'subs':>6}{'reads/sub':>11}{'status':>14}")
+    print("-" * 66)
+    for r in results:
+        per_sub = r.reads_per_subsample[0] if r.reads_per_subsample else 0
+        print(
+            f"{r.barcode:<14}{r.reads_in:>10}{r.available_coverage:>10.0f}x{r.n_subsamples:>6}"
+            f"{per_sub:>11}{r.status:>14}"
+        )
+    print("-" * 66)
+    ok = sum(1 for r in results if r.sufficient)
+    too_small = [r.barcode for r in results if r.status == "too_small"]
+    low_cov = [r.barcode for r in results if r.status == "low_coverage"]
+    print(f"{ok} assembled, {len(too_small)} too small, {len(low_cov)} low coverage")
+    if too_small:
+        print(f"  too small:     {', '.join(too_small)}")
+    if low_cov:
+        print(f"  low coverage:  {', '.join(low_cov)}")
+    print(f"subsample_summary.tsv -> {output / 'subsample_summary.tsv'}")
+
+
+def cmd_subsample(args: argparse.Namespace) -> int:
+    progress = None if args.no_progress else BarcodeProgress(
+        verb_ing="Subsampling", verb_ed="Subsampled"
+    )
+    results = subsample_step.run(
+        args.input, args.sizes, args.output,
+        processes=args.processes,
+        min_plasmid_size=args.min_plasmid_size,
+        target_coverage=args.target_coverage,
+        min_coverage_frac=args.min_coverage_frac,
+        subsamples=args.subsamples,
+        seed=args.seed,
+        compress=not args.uncompressed,
+        progress=progress,
+    )
+    _print_subsample_summary(results, args.output)
+    return 0
+
+
+def _print_assemble_summary(results, output: Path) -> None:
+    print(f"\nAssembled {len(results)} barcode(s) -> {output}")
+    print(f"{'barcode':<14}{'contigs':>9}{'length':>12}{'circular':>10}")
+    print("-" * 45)
+    for r in results:
+        length = "n/a" if r.length is None else f"{r.length:,}"
+        print(f"{r.barcode:<14}{r.n_contigs:>9}{length:>12}{'yes' if r.circular else '':>10}")
+    print("-" * 45)
+    print(f"\nassembly_summary.tsv -> {output / 'assembly_summary.tsv'}")
+
+
+def cmd_assemble(args: argparse.Namespace) -> int:
+    progress = None if args.no_progress else BarcodeProgress(
+        verb_ing="Assembling", verb_ed="Assembled"
+    )
+    results = assemble_step.run(
+        args.input, args.output,
+        processes=args.processes,
+        threads=args.threads,
+        progress=progress,
+    )
+    _print_assemble_summary(results, args.output)
+    return 0
+
+
+def _print_deconcat_summary(results, output: Path) -> None:
+    print(f"\nDe-concatenated {len(results)} subassembly(ies) -> {output}")
+    print(f"{'subassembly':<18}{'before':>10}{'after':>10}{'copies':>8}{'status':>12}")
+    print("-" * 58)
+    for r in results:
+        before = "-" if r.length_before is None else f"{r.length_before:,}"
+        after = "-" if r.length_after is None else f"{r.length_after:,}"
+        print(f"{r.subname:<18}{before:>10}{after:>10}{r.copies:>8}{r.status:>12}")
+    print("-" * 58)
+    collapsed = sum(1 for r in results if r.status == "collapsed")
+    trimmed = sum(1 for r in results if r.status == "trimmed")
+    unchanged = sum(1 for r in results if r.status == "unchanged")
+    print(f"{collapsed} collapsed; {trimmed} trimmed; {unchanged} unchanged")
+    print(f"deconcat_summary.tsv -> {output / 'deconcat_summary.tsv'}")
+
+
+def cmd_deconcat(args: argparse.Namespace) -> int:
+    progress = None if args.no_progress else BarcodeProgress(
+        verb_ing="De-concatenating", verb_ed="De-concatenated"
+    )
+    results = deconcat_step.run(
+        args.input, args.sizes, args.output,
+        processes=args.processes,
+        size_tol=args.deconcat_tolerance,
+        progress=progress,
+    )
+    _print_deconcat_summary(results, args.output)
+    return 0
+
+
+def _print_reconcile_summary(results, output: Path) -> None:
+    print(f"\nReconciled {len(results)} barcode(s) -> {output}")
+    print(f"{'barcode':<14}{'subsample_lengths':>22}{'consensus':>11}{'agree':>8}{'circular':>10}")
+    print("-" * 65)
+    for r in results:
+        lengths = ",".join(str(x) if x else "-" for x in r.subsample_lengths)
+        cons = "n/a" if r.consensus_length is None else f"{r.consensus_length:,}"
+        print(f"{r.barcode:<14}{lengths:>22}{cons:>11}{r.agreement:>8}{'yes' if r.circular else '':>10}")
+    print("-" * 65)
+    failed = [r.barcode for r in results if r.status != "ok"]
+    if failed:
+        print(f"{len(failed)} barcode(s) with no assembly: {', '.join(failed)}")
+    print(f"reconcile_summary.tsv -> {output / 'reconcile_summary.tsv'}")
+
+
+def cmd_reconcile(args: argparse.Namespace) -> int:
+    results = reconcile_step.run(
+        args.input, args.output,
+        tolerance=args.reconcile_tolerance,
+    )
+    _print_reconcile_summary(results, args.output)
+    return 0
+
+
+def _print_polish_summary(results, output: Path) -> None:
+    print(f"\nPolished {len(results)} barcode(s) -> {output}")
+    print(f"{'barcode':<14}{'polished_length':>16}{'trimmed':>10}{'status':>12}")
+    print("-" * 52)
+    for r in results:
+        length = "n/a" if r.polished_length is None else f"{r.polished_length:,}"
+        trimmed = f"{r.trimmed_overlap}" if r.trimmed_overlap else "-"
+        print(f"{r.barcode:<14}{length:>16}{trimmed:>10}{r.status:>12}")
+    print("-" * 52)
+    trimmed_any = [r.barcode for r in results if r.trimmed_overlap]
+    if trimmed_any:
+        print(f"{len(trimmed_any)} barcode(s) had terminal self-overlap trimmed: "
+              f"{', '.join(trimmed_any)}")
+    failed = [r.barcode for r in results if r.status != "ok"]
+    if failed:
+        print(f"{len(failed)} barcode(s) not polished: {', '.join(failed)}")
+    print(f"polish_summary.tsv -> {output / 'polish_summary.tsv'}")
+
+
+def cmd_polish(args: argparse.Namespace) -> int:
+    progress = None if args.no_progress else BarcodeProgress(
+        verb_ing="Polishing", verb_ed="Polished"
+    )
+    results = polish_step.run(
+        args.input, args.reads, args.output,
+        processes=args.processes,
+        model=args.medaka_model,
+        threads=args.threads,
+        medaka_cmd=args.medaka_cmd,
+        max_overlap=args.polish_max_overlap,
+        progress=progress,
+    )
+    _print_polish_summary(results, args.output)
+    return 0
+
+
+def _print_reorient_summary(results, output: Path) -> None:
+    print(f"\nReoriented {len(results)} barcode(s) -> {output}")
+    print(f"{'barcode':<14}{'length':>10}{'ref_cov':>10}{'status':>16}")
+    print("-" * 50)
+    for r in results:
+        length = "n/a" if r.length is None else f"{r.length:,}"
+        print(f"{r.barcode:<14}{length:>10}{r.coverage:>9.0%}{r.status:>16}")
+    print("-" * 50)
+    reoriented = sum(1 for r in results if r.status == "ok")
+    print(f"{reoriented} reoriented to reference; others passed through unchanged")
+    print(f"reorient_summary.tsv -> {output / 'reorient_summary.tsv'}")
+
+
+def cmd_reorient(args: argparse.Namespace) -> int:
+    progress = None if args.no_progress else BarcodeProgress(
+        verb_ing="Reorienting", verb_ed="Reoriented"
+    )
+    results = reorient_step.run(
+        args.input, args.output, args.references,
+        processes=args.processes,
+        min_coverage=args.reorient_min_coverage,
+        progress=progress,
+    )
+    _print_reorient_summary(results, args.output)
+    return 0
+
+
+def _print_annotate_summary(results, output: Path) -> None:
+    print(f"\nAnnotated {len(results)} barcode(s) -> {output}")
+    print(f"{'barcode':<14}{'features':>10}{'status':>10}")
+    print("-" * 34)
+    for r in results:
+        print(f"{r.barcode:<14}{r.n_features:>10}{r.status:>10}")
+    print("-" * 34)
+    failed = [r.barcode for r in results if r.status != "ok"]
+    if failed:
+        print(f"{len(failed)} barcode(s) not annotated: {', '.join(failed)}")
+    print(f"annotation_summary.tsv -> {output / 'annotation_summary.tsv'}")
+
+
+def cmd_annotate(args: argparse.Namespace) -> int:
+    progress = None if args.no_progress else BarcodeProgress(
+        verb_ing="Annotating", verb_ed="Annotated"
+    )
+    results = annotate_step.run(
+        args.input, args.output,
+        processes=args.processes,
+        progress=progress,
+    )
+    _print_annotate_summary(results, args.output)
+    return 0
+
+
+def _print_hostfilter_summary(results, output: Path) -> None:
+    reads_in = sum(r.reads_in for r in results)
+    reads_kept = sum(r.reads_kept for r in results)
+
+    print(f"\nHost-filtered {len(results)} barcode(s) -> {output}")
+    print(f"{'barcode':<14}{'reads_in':>10}{'kept':>10}{'removed':>10}{'%removed':>10}")
+    print("-" * 54)
+    for r in results:
+        print(
+            f"{r.barcode:<14}{r.reads_in:>10}{r.reads_kept:>10}"
+            f"{r.reads_removed:>10}{r.frac_removed * 100:>9.1f}%"
+        )
+    print("-" * 54)
+    removed = reads_in - reads_kept
+    pct = (removed / reads_in * 100) if reads_in else 0.0
+    print(f"{'TOTAL':<14}{reads_in:>10}{reads_kept:>10}{removed:>10}{pct:>9.1f}%")
+
+
+def cmd_filter(args: argparse.Namespace) -> int:
+    progress = None if args.no_progress else BarcodeProgress(
+        verb_ing="Host-filtering", verb_ed="Host-filtered"
+    )
+    results = hostfilter_step.run(
+        args.input, args.output, args.host_reference,
+        processes=args.processes,
+        min_coverage=args.host_min_coverage,
+        compress=not args.uncompressed,
+        progress=progress,
+    )
+    _print_hostfilter_summary(results, args.output)
+    return 0
+
+
 def cmd_auto(args: argparse.Namespace) -> int:
+    start = time.perf_counter()
     out = args.output
     concat_out = out / "01_concat"
-    filtered_out = out / "02_filtered"
+    filter_out = out / "02_filter"
+    trim_out = out / "03_trim"
+    predict_out = out / "04_predict"
+    subsample_out = out / "05_subsample"
+    assemble_out = out / "06_assemble"
+    deconcat_out = out / "07_deconcat"
+    reconcile_out = out / "08_reconcile"
+    polish_out = out / "09_polish"
+    reorient_out = out / "10_reorient"
+    annotate_out = out / "11_annotate"
     compress = not args.uncompressed
 
-    print("== Step 1: concatenate ==")
-    prog1 = None if args.no_progress else BarcodeProgress()
-    concat_step.run(
-        args.run, concat_out,
-        processes=args.processes,
-        include_unclassified=args.include_unclassified,
-        compress=compress,
-        progress=prog1,
-    )
+    start_i = AUTO_STAGES.index(args.start)
 
-    print("\n== Step 1.2: stats + filter ==")
-    prog2 = None if args.no_progress else BarcodeProgress(
-        verb_ing="Filtering", verb_ed="Filtered"
-    )
-    results = stats_step.run(
-        concat_out, filtered_out,
-        processes=args.processes,
-        min_length=args.min_length,
-        max_length=args.max_length,
-        min_quality=args.min_quality,
-        compress=compress,
-        progress=prog2,
-    )
-    _print_stats_summary(results, filtered_out)
+    def active(stage: str) -> bool:
+        """True if *stage* is at or after the chosen start stage."""
+        return AUTO_STAGES.index(stage) >= start_i
 
-    print(f"\nDone. Outputs in {out}/")
+    # When resuming past concat, its output must already be on disk.
+    if not active("concat") and not _has_fastq(concat_out):
+        raise FileNotFoundError(
+            f"cannot start at '{args.start}': {concat_out} not found or empty "
+            "(run from 'concat' first)"
+        )
+
+    # --- concat ----------------------------------------------------------
+    if active("concat"):
+        if args.run is None:
+            raise ValueError("a run folder is required when starting at 'concat'")
+        print("== concat ==")
+        prog = None if args.no_progress else BarcodeProgress()
+        concat_step.run(
+            args.run, concat_out,
+            processes=args.processes,
+            include_unclassified=args.include_unclassified,
+            compress=compress,
+            progress=prog,
+        )
+    else:
+        print(f"-- concat (skipped, using {concat_out}) --")
+
+    # --- filter (host, optional) -----------------------------------------
+    if active("filter"):
+        if args.host_reference:
+            print("\n== filter (host) ==")
+            prog = None if args.no_progress else BarcodeProgress(
+                verb_ing="Host-filtering", verb_ed="Host-filtered"
+            )
+            host_results = hostfilter_step.run(
+                concat_out, filter_out, args.host_reference,
+                processes=args.processes,
+                min_coverage=args.host_min_coverage,
+                compress=compress,
+                progress=prog,
+            )
+            _print_hostfilter_summary(host_results, filter_out)
+        else:
+            print("\n== filter (host) (skipped — no --host-reference) ==")
+    elif args.host_reference:
+        print(f"\n-- filter (host) (skipped, using {filter_out}) --")
+
+    # trim reads whichever host-filtered/concat output is actually present.
+    trim_input = filter_out if _has_fastq(filter_out) else concat_out
+
+    # --- trim (length/quality) -------------------------------------------
+    if active("trim"):
+        print("\n== trim ==")
+        prog = None if args.no_progress else BarcodeProgress(
+            verb_ing="Trimming", verb_ed="Trimmed"
+        )
+        results = stats_step.run(
+            trim_input, trim_out,
+            processes=args.processes,
+            min_length=args.min_length,
+            max_length=args.max_length,
+            min_quality=args.min_quality,
+            hist_bin=args.hist_bin,
+            compress=compress,
+            progress=prog,
+        )
+        _print_stats_summary(results, trim_out)
+
+    # --- predict (read-length length estimate) ---------------------------
+    if active("predict"):
+        print("\n== predict (read-length estimate) ==")
+        predictions = predict_step.run(
+            trim_out, predict_out,
+            min_size=args.min_size,
+        )
+        _print_predict_summary(predictions, predict_out)
+
+    # --- subsample (coverage-target using predicted size) ----------------
+    if active("subsample"):
+        print("\n== subsample ==")
+        prog = None if args.no_progress else BarcodeProgress(
+            verb_ing="Subsampling", verb_ed="Subsampled"
+        )
+        sub_results = subsample_step.run(
+            trim_out, predict_out / predict_step.PREDICTED_SIZES_FILENAME, subsample_out,
+            processes=args.processes,
+            min_plasmid_size=args.min_plasmid_size,
+            target_coverage=args.target_coverage,
+            min_coverage_frac=args.min_coverage_frac,
+            subsamples=args.subsamples,
+            seed=args.seed,
+            compress=compress,
+            progress=prog,
+        )
+        _print_subsample_summary(sub_results, subsample_out)
+
+    # --- assemble (plasmid length source) --------------------------------
+    if active("assemble"):
+        print("\n== assemble ==")
+        prog = None if args.no_progress else BarcodeProgress(
+            verb_ing="Assembling", verb_ed="Assembled"
+        )
+        asm_results = assemble_step.run(
+            subsample_out, assemble_out,
+            processes=args.processes,
+            threads=args.threads,
+            progress=prog,
+        )
+        _print_assemble_summary(asm_results, assemble_out)
+
+    # --- deconcat (collapse concatemers to one unit) ---------------------
+    if active("deconcat"):
+        print("\n== deconcat ==")
+        prog = None if args.no_progress else BarcodeProgress(
+            verb_ing="De-concatenating", verb_ed="De-concatenated"
+        )
+        dec_results = deconcat_step.run(
+            assemble_out, predict_out / predict_step.PREDICTED_SIZES_FILENAME, deconcat_out,
+            processes=args.processes,
+            size_tol=args.deconcat_tolerance,
+            progress=prog,
+        )
+        _print_deconcat_summary(dec_results, deconcat_out)
+
+    # --- reconcile (consensus of the subsample assemblies) ---------------
+    if active("reconcile"):
+        print("\n== reconcile ==")
+        rec_results = reconcile_step.run(
+            deconcat_out, reconcile_out,
+            tolerance=args.reconcile_tolerance,
+        )
+        _print_reconcile_summary(rec_results, reconcile_out)
+
+    # --- polish (Medaka) -------------------------------------------------
+    if active("polish"):
+        print("\n== polish ==")
+        prog = None if args.no_progress else BarcodeProgress(
+            verb_ing="Polishing", verb_ed="Polished"
+        )
+        pol_results = polish_step.run(
+            reconcile_out, trim_out, polish_out,
+            processes=args.processes,
+            model=args.medaka_model,
+            threads=args.threads,
+            medaka_cmd=args.medaka_cmd,
+            max_overlap=args.polish_max_overlap,
+            progress=prog,
+        )
+        _print_polish_summary(pol_results, polish_out)
+
+    # --- reorient (rotate/strand-normalize to reference) -----------------
+    if active("reorient"):
+        if args.references:
+            print("\n== reorient ==")
+            prog = None if args.no_progress else BarcodeProgress(
+                verb_ing="Reorienting", verb_ed="Reoriented"
+            )
+            reo_results = reorient_step.run(
+                polish_out, reorient_out, args.references,
+                processes=args.processes,
+                min_coverage=args.reorient_min_coverage,
+                progress=prog,
+            )
+            _print_reorient_summary(reo_results, reorient_out)
+        else:
+            print("\n== reorient (skipped — no --references) ==")
+
+    # --- annotate (pLannotate) -------------------------------------------
+    if active("annotate"):
+        # Annotate the most-processed sequences available: reorient if it ran,
+        # else the polished consensus.
+        annotate_input = (
+            reorient_out
+            if (reorient_out.is_dir() and any(reorient_out.glob("*.fasta")))
+            else polish_out
+        )
+        print("\n== annotate ==")
+        prog = None if args.no_progress else BarcodeProgress(
+            verb_ing="Annotating", verb_ed="Annotated"
+        )
+        ann_results = annotate_step.run(
+            annotate_input, annotate_out,
+            processes=args.processes,
+            progress=prog,
+        )
+        _print_annotate_summary(ann_results, annotate_out)
+
+    print(f"\nDone. Outputs in {out}/  (total runtime {_format_duration(time.perf_counter() - start)})")
     return 0
 
 

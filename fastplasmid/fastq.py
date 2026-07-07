@@ -68,6 +68,24 @@ def is_fastq(path: Path) -> bool:
     return path.name.endswith(FASTQ_SUFFIXES)
 
 
+def barcode_name(path: Path) -> str:
+    """Barcode name from a per-barcode FASTQ path (strips the FASTQ suffix)."""
+    name = path.name
+    for suffix in FASTQ_SUFFIXES:
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return path.stem
+
+
+def find_barcode_files(input_dir: Path) -> list[tuple[str, Path]]:
+    """List (barcode_name, path) for each per-barcode FASTQ in *input_dir*."""
+    return [
+        (barcode_name(p), p)
+        for p in sorted(input_dir.iterdir())
+        if p.is_file() and is_fastq(p)
+    ]
+
+
 def open_text(path: Path, mode: str = "rt", *, compresslevel: int = 6) -> IO[str]:
     """Open *path* as a text stream, transparently handling gzip by extension."""
     if str(path).endswith(".gz"):
