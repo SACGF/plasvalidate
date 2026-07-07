@@ -79,16 +79,8 @@ class SampleRow:
 
 
 def load_sample_sheet(path: Path) -> list[tuple[str, str, int | None]]:
-    rows: list[tuple[str, str, int | None]] = []
-    with open(path, encoding="utf-8-sig") as fh:
-        for row in csv.DictReader(fh):
-            bc = (row.get("barcode") or "").strip()
-            alias = (row.get("alias") or "").strip()
-            size = (row.get("approx_size") or "").strip()
-            if not bc:
-                continue
-            rows.append((bc, alias, int(size) if size.isdigit() else None))
-    return rows
+    from .samplesheet import load_sample_sheet as _load
+    return [(e.barcode, e.alias, e.approx_size) for e in _load(path)]
 
 
 def _align_best(query: str, ref_doubled: str):

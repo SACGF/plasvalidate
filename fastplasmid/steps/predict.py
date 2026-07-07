@@ -35,6 +35,8 @@ class SizePrediction:
     peak_count: int                 # reads in the dominant peak bin
     total_reads: int                # reads in the histogram (>= min_size)
     multimer: bool                  # a comparable peak near 2x was seen
+    source: str = "reads"           # "reads" | "approx_size" (operator fallback)
+    read_estimate: int | None = None  # the read-length estimate before any fallback
 
 
 def read_length_hist(path: Path) -> dict[str, dict[int, int]]:
@@ -129,14 +131,40 @@ def read_predicted_sizes(path: Path) -> dict[str, int | None]:
     return sizes
 
 
+def apply_approx_fallback(
+    read_estimate: int | None,
+    approx: int | None,
+    *,
+    tol: float = 0.5,
+) -> tuple[int | None, str]:
+    """Fall back to the operator's *approx* size when the read-length estimate fails.
+
+    Large plasmids yield few full-length reads, so the read-length histogram is
+    dominated by short fragments and ``read_estimate`` collapses to a tiny value
+    (e.g. 671 for a 9 kb plasmid). When an operator ``approx_size`` is available and
+    the read estimate is missing or implausible — outside ``[tol, 1/tol] * approx``
+    — we use ``approx`` instead (matching EPI2ME, which drives assembly from the
+    sample sheet). Otherwise the data-driven read estimate is kept (it is more
+    precise than a round operator guess). Returns ``(size, source)``.
+    """
+    if approx is None or approx <= 0:
+        return read_estimate, "reads"
+    if read_estimate is None or read_estimate <= 0:
+        return approx, "approx_size"
+    if read_estimate < tol * approx or read_estimate > approx / tol:
+        return approx, "approx_size"
+    return read_estimate, "reads"
+
+
 def write_predicted_sizes(path: Path, results: list[SizePrediction]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tpredicted_size\tpeak_count\ttotal_reads\tmultimer\n")
+        fh.write("barcode\tpredicted_size\tpeak_count\ttotal_reads\tmultimer\tsource\tread_estimate\n")
         for r in results:
             size = "" if r.predicted_size is None else str(r.predicted_size)
+            read_est = "" if r.read_estimate is None else str(r.read_estimate)
             fh.write(
                 f"{r.barcode}\t{size}\t{r.peak_count}\t{r.total_reads}\t"
-                f"{'yes' if r.multimer else 'no'}\n"
+                f"{'yes' if r.multimer else 'no'}\t{r.source}\t{read_est}\n"
             )
 
 
@@ -146,8 +174,15 @@ def run(
     *,
     min_size: int = 500,
     smooth_window: int = 3,
+    approx_sizes: dict[str, int] | None = None,
+    approx_tol: float = 0.5,
 ) -> list[SizePrediction]:
-    """Predict plasmid sizes from the trim step's ``length_hist.tsv``."""
+    """Predict plasmid sizes from the trim step's ``length_hist.tsv``.
+
+    If *approx_sizes* (barcode -> operator approx_size, from the sample sheet) is
+    given, it is used as a fallback when the read-length estimate fails or is
+    implausible (see :func:`apply_approx_fallback`).
+    """
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
 
@@ -158,15 +193,19 @@ def run(
         )
 
     hists = read_length_hist(hist_path)
+    approx_sizes = approx_sizes or {}
     output_dir.mkdir(parents=True, exist_ok=True)
 
     results: list[SizePrediction] = []
     for barcode in sorted(hists):
-        predicted, peak_count, total_reads, multimer = predict_size(
+        read_est, peak_count, total_reads, multimer = predict_size(
             hists[barcode], min_size=min_size, smooth_window=smooth_window
         )
+        size, source = apply_approx_fallback(
+            read_est, approx_sizes.get(barcode), tol=approx_tol
+        )
         results.append(
-            SizePrediction(barcode, predicted, peak_count, total_reads, multimer)
+            SizePrediction(barcode, size, peak_count, total_reads, multimer, source, read_est)
         )
 
     write_predicted_sizes(output_dir / PREDICTED_SIZES_FILENAME, results)

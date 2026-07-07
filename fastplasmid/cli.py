@@ -28,6 +28,7 @@ from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
 from . import benchmark as benchmark_mod
+from . import samplesheet as samplesheet_mod
 from .steps import readdeconcat as readdeconcat_step
 from .steps import reconcile as reconcile_step
 from .steps import reorient as reorient_step
@@ -183,6 +184,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="ignore read lengths below this when predicting plasmid size "
              "(default: 500)",
     )
+    predict_opt.add_argument(
+        "--sample-sheet", type=Path, default=None, metavar="PATH",
+        help="EPI2ME sample sheet (barcode,alias,approx_size). Its approx_size is "
+             "used as a fallback when read-length prediction fails or is implausible "
+             "(e.g. large plasmids with few full-length reads).",
+    )
 
     subsample_opt = argparse.ArgumentParser(add_help=False)
     subsample_opt.add_argument(
@@ -208,6 +215,17 @@ def build_parser() -> argparse.ArgumentParser:
     subsample_opt.add_argument(
         "--seed", type=int, default=0, metavar="N",
         help="random seed for subsampling (default: 0)",
+    )
+    subsample_opt.add_argument(
+        "--read-window-low", type=float, default=0.5, metavar="F",
+        help="keep only reads at least this fraction of the predicted plasmid size "
+             "before the coverage draw, to drop fragments (default: 0.5; 0 disables). "
+             "Falls back to all reads if the window would starve coverage.",
+    )
+    subsample_opt.add_argument(
+        "--read-window-high", type=float, default=0.0, metavar="F",
+        help="also drop reads longer than this fraction of the predicted size "
+             "(default: 0 = no upper bound; concatemers are monomerised at assembly).",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -587,19 +605,28 @@ def cmd_trim(args: argparse.Namespace) -> int:
 
 def _print_predict_summary(results, output: Path) -> None:
     print(f"\nPredicted plasmid sizes for {len(results)} barcode(s) -> {output}")
-    print(f"{'barcode':<14}{'pred_size':>12}{'peak_reads':>12}{'multimer':>10}")
-    print("-" * 48)
+    print(f"{'barcode':<14}{'pred_size':>12}{'peak_reads':>12}{'multimer':>10}{'source':>14}")
+    print("-" * 62)
     for r in results:
         size = "n/a" if r.predicted_size is None else f"{r.predicted_size:,}"
-        print(f"{r.barcode:<14}{size:>12}{r.peak_count:>12}{'yes' if r.multimer else '':>10}")
-    print("-" * 48)
+        src = getattr(r, "source", "reads")
+        print(f"{r.barcode:<14}{size:>12}{r.peak_count:>12}{'yes' if r.multimer else '':>10}{src:>14}")
+    print("-" * 62)
+    fallback = [r.barcode for r in results if getattr(r, "source", "reads") == "approx_size"]
+    if fallback:
+        print(f"{len(fallback)} barcode(s) used operator approx_size fallback: {', '.join(fallback)}")
     print(f"\npredicted_sizes.tsv -> {output / 'predicted_sizes.tsv'}")
 
 
 def cmd_predict(args: argparse.Namespace) -> int:
+    approx = (
+        samplesheet_mod.read_approx_sizes(args.sample_sheet)
+        if args.sample_sheet else None
+    )
     results = predict_step.run(
         args.input, args.output,
         min_size=args.min_size,
+        approx_sizes=approx,
     )
     _print_predict_summary(results, args.output)
     return 0
@@ -619,7 +646,10 @@ def _print_subsample_summary(results, output: Path) -> None:
     ok = sum(1 for r in results if r.sufficient)
     too_small = [r.barcode for r in results if r.status == "too_small"]
     low_cov = [r.barcode for r in results if r.status == "low_coverage"]
+    windowed = sum(1 for r in results if getattr(r, "windowed", False))
     print(f"{ok} assembled, {len(too_small)} too small, {len(low_cov)} low coverage")
+    if windowed:
+        print(f"  length window applied to {windowed} barcode(s) (rest used all reads)")
     if too_small:
         print(f"  too small:     {', '.join(too_small)}")
     if low_cov:
@@ -639,6 +669,8 @@ def cmd_subsample(args: argparse.Namespace) -> int:
         min_coverage_frac=args.min_coverage_frac,
         subsamples=args.subsamples,
         seed=args.seed,
+        window_low=args.read_window_low,
+        window_high=args.read_window_high,
         compress=not args.uncompressed,
         progress=progress,
     )
@@ -1044,9 +1076,14 @@ def cmd_auto(args: argparse.Namespace) -> int:
     # --- predict (read-length length estimate) ---------------------------
     if active("predict"):
         print("\n== predict (read-length estimate) ==")
+        approx = (
+            samplesheet_mod.read_approx_sizes(args.sample_sheet)
+            if args.sample_sheet else None
+        )
         predictions = predict_step.run(
             trim_out, predict_out,
             min_size=args.min_size,
+            approx_sizes=approx,
         )
         _print_predict_summary(predictions, predict_out)
 
@@ -1064,6 +1101,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
             min_coverage_frac=args.min_coverage_frac,
             subsamples=args.subsamples,
             seed=args.seed,
+            window_low=args.read_window_low,
+            window_high=args.read_window_high,
             compress=compress,
             progress=prog,
         )
