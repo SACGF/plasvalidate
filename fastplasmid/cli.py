@@ -27,6 +27,7 @@ from .steps import deconcat as deconcat_step
 from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
+from . import benchmark as benchmark_mod
 from .steps import readdeconcat as readdeconcat_step
 from .steps import reconcile as reconcile_step
 from .steps import reorient as reorient_step
@@ -157,11 +158,11 @@ def build_parser() -> argparse.ArgumentParser:
              "'conda run -n medaka medaka_consensus' to run it from a separate env.",
     )
     polish_opt.add_argument(
-        "--polish-max-overlap", type=int, default=200, metavar="BP",
+        "--polish-max-overlap", type=int, default=1000, metavar="BP",
         help="trim terminal self-overlap (wrap-around circular redundancy: the "
              "sequence's end repeating its start) up to this many bp from the "
-             "polished output (default: 200; 0 disables). Overlaps that fill the "
-             "cap are left for de-concatenation to avoid cutting real repeats.",
+             "polished output (default: 1000; 0 disables). Exact + tolerant "
+             "(alignment) detection; internal duplications are left for de-concat.",
     )
 
     reorient_opt = argparse.ArgumentParser(add_help=False)
@@ -455,6 +456,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="output directory for per-barcode .vcf + variant_summary.tsv",
     )
     variants.set_defaults(func=cmd_variants)
+
+    # --- benchmark: compare our run to an EPI2ME run ---------------------
+    benchmark = subparsers.add_parser(
+        "benchmark", parents=[prog_opt],
+        help="compare our pipeline output to an EPI2ME run, per sample",
+        description="For every plasmid EPI2ME assembled, compare ours (circular-aware) "
+                    "and report metrics + a cleaner/same/differs verdict.",
+    )
+    benchmark.add_argument(
+        "--run", required=True, type=Path,
+        help="our pipeline output directory (the -o from 'auto')",
+    )
+    benchmark.add_argument(
+        "--epi2me", required=True, type=Path,
+        help="EPI2ME wf-clone-validation output directory (holds <alias>.final.fasta)",
+    )
+    benchmark.add_argument(
+        "--sample-sheet", type=Path, default=None,
+        help="sample sheet mapping barcode->alias->approx_size "
+             "(default: <epi2me>/sample_sheet.csv)",
+    )
+    benchmark.add_argument(
+        "-o", "--output", type=Path, default=None,
+        help="write the per-sample benchmark table here (default: <run>/benchmark.tsv)",
+    )
+    benchmark.set_defaults(func=cmd_benchmark)
 
     # --- auto: whole pipeline --------------------------------------------
     auto = subparsers.add_parser(
@@ -857,6 +884,40 @@ def cmd_variants(args: argparse.Namespace) -> int:
         progress=progress,
     )
     _print_variant_summary(results, args.output)
+    return 0
+
+
+def cmd_benchmark(args: argparse.Namespace) -> int:
+    rows = benchmark_mod.run(args.run, args.epi2me, args.sample_sheet)
+    out_path = args.output or (Path(args.run) / "benchmark.tsv")
+    benchmark_mod.write_tsv(out_path, rows)
+
+    total = len(rows)
+    order = {"IDENTICAL": 0, "CLEANER": 1, "SAME_LESS_CLEAN": 2, "DIFFERS": 3, "MISSING": 4}
+    print(f"\nBenchmark vs EPI2ME — {total} plasmid(s) EPI2ME assembled")
+    print(f"{'barcode':<11}{'alias':<26}{'our_bp':>8}{'epi_bp':>8}{'ident':>8}"
+          f"{'snp':>5}{'indel':>7}{'redund':>8}  verdict")
+    print("-" * 96)
+    for r in sorted(rows, key=lambda r: (order.get(r.verdict, 9), r.barcode)):
+        our_bp = r.our_len if r.our_len is not None else "-"
+        alias = (r.alias[:24] + "..") if len(r.alias) > 25 else r.alias
+        print(f"{r.barcode:<11}{alias:<26}{str(our_bp):>8}{str(r.epi_len):>8}"
+              f"{r.identity * 100:>7.2f}%{r.snps:>5}{r.indel_bp:>7}{r.redundancy_bp:>8}  {r.verdict}")
+    print("-" * 96)
+
+    counts = {v: sum(1 for r in rows if r.verdict == v) for v in order}
+    cleaner_or_same = sum(1 for r in rows if r.claim_ok)
+    produced = sum(1 for r in rows if r.our_produced)
+    print(f"produced {produced}/{total} plasmids EPI2ME assembled")
+    print(f"  IDENTICAL={counts['IDENTICAL']}  CLEANER={counts['CLEANER']}  "
+          f"SAME_LESS_CLEAN={counts['SAME_LESS_CLEAN']}  DIFFERS={counts['DIFFERS']}  "
+          f"MISSING={counts['MISSING']}")
+    if cleaner_or_same == total:
+        print(f"==> ALL {total} plasmids recovered CLEANER OR THE SAME as EPI2ME (0 real differences).")
+    else:
+        flagged = [r.barcode for r in rows if not r.claim_ok]
+        print(f"==> {cleaner_or_same}/{total} cleaner-or-same; review: {', '.join(flagged)}")
+    print(f"\nbenchmark.tsv -> {out_path}")
     return 0
 
 

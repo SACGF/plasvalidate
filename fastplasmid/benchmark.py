@@ -1,0 +1,277 @@
+"""Benchmark fastplasmid output against an EPI2ME wf-clone-validation run.
+
+For every sample EPI2ME produced a final assembly for, this compares our pipeline's
+recovered plasmid to EPI2ME's and reports scientist-facing metrics + a verdict, so
+you can state plainly: *we recovered every plasmid EPI2ME did, cleaner or the same.*
+
+Comparison is circular-aware (a plasmid has no fixed start/strand): the shorter
+sequence is aligned to the DOUBLED longer one, so rotation and terminal-redundancy
+(circular over-read) differences don't masquerade as real variants. What remains —
+base substitutions, internal indels, and any unaligned sequence — are the genuine
+differences; the pure length difference is reported separately as redundancy_bp
+(a cleanliness measure, not a sequence difference).
+
+Verdicts
+  IDENTICAL          same circular sequence, same length
+  CLEANER            same circular sequence, ours shorter (less terminal redundancy)
+  SAME_LESS_CLEAN    same circular sequence, ours carries a few extra redundant bp
+  DIFFERS            real base/indel difference (snps/indels/unaligned > 0)
+  MISSING            EPI2ME produced a plasmid, we did not
+
+"cleaner_or_same" (the headline claim) holds when there are zero real differences
+and our sequence is no longer than EPI2ME's.
+"""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .steps.reorient import _longest_seq, read_fasta_records, revcomp
+
+_FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
+
+
+def sanitize_alias(alias: str) -> str:
+    """EPI2ME filenames replace spaces with underscores (e.g. 'AA 1' -> 'AA_1')."""
+    return alias.strip().replace(" ", "_")
+
+
+@dataclass
+class SampleRow:
+    barcode: str
+    alias: str
+    expected_size: int | None
+    our_produced: bool = False
+    our_len: int | None = None
+    epi_len: int | None = None
+    identity: float = 0.0
+    snps: int = 0
+    indel_bp: int = 0
+    unaligned_bp: int = 0
+    redundancy_bp: int = 0
+    our_circular: str = ""
+    our_features: int | None = None
+    epi_features: int | None = None
+    verdict: str = "MISSING"
+
+    @property
+    def real_diff(self) -> int:
+        return self.snps + self.indel_bp + self.unaligned_bp
+
+    @property
+    def len_delta(self) -> int | None:
+        if self.our_len is None or self.epi_len is None:
+            return None
+        return self.our_len - self.epi_len
+
+    @property
+    def claim_ok(self) -> bool:
+        """True if we recovered the same circular sequence, no longer than EPI2ME."""
+        return (
+            self.our_produced
+            and self.real_diff == 0
+            and self.our_len is not None
+            and self.epi_len is not None
+            and self.our_len <= self.epi_len
+        )
+
+
+def load_sample_sheet(path: Path) -> list[tuple[str, str, int | None]]:
+    rows: list[tuple[str, str, int | None]] = []
+    with open(path, encoding="utf-8-sig") as fh:
+        for row in csv.DictReader(fh):
+            bc = (row.get("barcode") or "").strip()
+            alias = (row.get("alias") or "").strip()
+            size = (row.get("approx_size") or "").strip()
+            if not bc:
+                continue
+            rows.append((bc, alias, int(size) if size.isdigit() else None))
+    return rows
+
+
+def _align_best(query: str, ref_doubled: str):
+    """Best alignment of *query* to the doubled reference over both strands/presets."""
+    import mappy
+
+    for preset in ("asm5", "asm10", "asm20", "map-ont"):
+        aligner = mappy.Aligner(seq=ref_doubled, preset=preset)
+        if not aligner:
+            continue
+        best = None
+        for q in (query, revcomp(query)):
+            for hit in aligner.map(q):
+                # We try both orientations explicitly, so only accept forward-strand
+                # hits — then walking the CIGAR against q compares the right bases.
+                if hit.strand != 1:
+                    continue
+                span = hit.q_en - hit.q_st
+                if best is None or span > (best[0].q_en - best[0].q_st):
+                    best = (hit, q)
+        if best is not None:
+            return best
+    return None
+
+
+def compare_sequences(our: str, epi: str) -> dict:
+    """Circular-aware comparison. Returns identity, snps, indel_bp, unaligned_bp, redundancy_bp."""
+    our_len, epi_len = len(our), len(epi)
+    short, long_ = (our, epi) if our_len <= epi_len else (epi, our)
+    redundancy_bp = abs(our_len - epi_len)
+
+    res = _align_best(short, long_ + long_)
+    if res is None:
+        return {"identity": 0.0, "snps": short and len(short) or 0, "indel_bp": 0,
+                "unaligned_bp": len(short), "redundancy_bp": redundancy_bp, "aligned": False}
+
+    hit, q = res
+    ref2 = long_ + long_
+    snps = ins = dele = 0
+    r, qi = hit.r_st, hit.q_st
+    for length, op in hit.cigar:
+        if op == 0:                      # M: compare bases
+            for i in range(length):
+                if ref2[r + i] != q[qi + i]:
+                    snps += 1
+            r += length
+            qi += length
+        elif op == 1:                    # I: query (shorter) has extra bases
+            ins += length
+            qi += length
+        elif op == 2:                    # D: longer has extra within the block
+            dele += length
+            r += length
+        elif op == 3:
+            r += length
+
+    unaligned_bp = len(short) - (hit.q_en - hit.q_st)
+    identity = hit.mlen / hit.blen if hit.blen else 0.0
+    return {"identity": identity, "snps": snps, "indel_bp": ins + dele,
+            "unaligned_bp": unaligned_bp, "redundancy_bp": redundancy_bp, "aligned": True}
+
+
+def _verdict(row: SampleRow) -> str:
+    if not row.our_produced:
+        return "MISSING"
+    if row.real_diff > 0:
+        return "DIFFERS"
+    if row.len_delta == 0:
+        return "IDENTICAL"
+    if row.len_delta is not None and row.len_delta < 0:
+        return "CLEANER"
+    return "SAME_LESS_CLEAN"
+
+
+def _find_our_final(run_dir: Path, barcode: str) -> Path | None:
+    """Our most-processed sequence: prefer reorient, else polish."""
+    for sub in ("10_reorient", "09_polish"):
+        for suffix in _FASTA_SUFFIXES:
+            cand = run_dir / sub / f"{barcode}{suffix}"
+            if cand.exists():
+                return cand
+    return None
+
+
+def _find_epi_final(epi_dir: Path, alias: str) -> Path | None:
+    cand = epi_dir / f"{sanitize_alias(alias)}.final.fasta"
+    return cand if cand.exists() else None
+
+
+def _count_our_features(run_dir: Path, barcode: str) -> int | None:
+    csv_path = run_dir / "11_annotate" / f"{barcode}_pLann.csv"
+    if not csv_path.exists():
+        return None
+    with open(csv_path, encoding="utf-8") as fh:
+        return max(0, sum(1 for _ in fh) - 1)  # minus header
+
+
+def _count_epi_features(epi_dir: Path, alias: str) -> int | None:
+    bed = epi_dir / f"{sanitize_alias(alias)}.annotations.bed"
+    if not bed.exists():
+        return None
+    with open(bed, encoding="utf-8") as fh:
+        return sum(1 for ln in fh if ln.strip())
+
+
+def _our_circular(run_dir: Path) -> dict[str, str]:
+    """barcode -> 'yes'/'no' from reconcile_summary.tsv, if present."""
+    out: dict[str, str] = {}
+    path = run_dir / "08_reconcile" / "reconcile_summary.tsv"
+    if not path.exists():
+        return out
+    with open(path, encoding="utf-8") as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        for row in reader:
+            bc = (row.get("barcode") or "").strip()
+            if bc:
+                out[bc] = (row.get("circular") or "").strip()
+    return out
+
+
+def run(run_dir: Path, epi_dir: Path, sample_sheet: Path | None = None) -> list[SampleRow]:
+    run_dir = Path(run_dir)
+    epi_dir = Path(epi_dir)
+    if sample_sheet is None:
+        sample_sheet = epi_dir / "sample_sheet.csv"
+
+    samples = load_sample_sheet(sample_sheet)
+    circ = _our_circular(run_dir)
+
+    rows: list[SampleRow] = []
+    for barcode, alias, expected in samples:
+        epi_path = _find_epi_final(epi_dir, alias)
+        if epi_path is None:
+            continue  # EPI2ME produced no plasmid for this sample -> not in scope
+
+        row = SampleRow(barcode=barcode, alias=alias, expected_size=expected)
+        row.our_circular = circ.get(barcode, "")
+        epi = _longest_seq(epi_path) or ""
+        row.epi_len = len(epi)
+        row.epi_features = _count_epi_features(epi_dir, alias)
+
+        our_path = _find_our_final(run_dir, barcode)
+        if our_path is not None:
+            our = _longest_seq(our_path) or ""
+            if our:
+                row.our_produced = True
+                row.our_len = len(our)
+                row.our_features = _count_our_features(run_dir, barcode)
+                m = compare_sequences(our, epi)
+                row.identity = m["identity"]
+                row.snps = m["snps"]
+                row.indel_bp = m["indel_bp"]
+                row.unaligned_bp = m["unaligned_bp"]
+                row.redundancy_bp = m["redundancy_bp"]
+
+        row.verdict = _verdict(row)
+        rows.append(row)
+
+    rows.sort(key=lambda r: r.barcode)
+    return rows
+
+
+_COLUMNS = [
+    "barcode", "alias", "expected_size", "our_produced", "our_len", "epi_len",
+    "len_delta", "identity_pct", "snps", "indel_bp", "unaligned_bp",
+    "real_diff_bp", "redundancy_bp", "our_circular", "our_features", "epi_features",
+    "verdict", "cleaner_or_same",
+]
+
+
+def write_tsv(path: Path, rows: list[SampleRow]) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\t".join(_COLUMNS) + "\n")
+        for r in rows:
+            fh.write("\t".join(str(v) for v in [
+                r.barcode, r.alias, r.expected_size if r.expected_size is not None else "",
+                "yes" if r.our_produced else "no",
+                r.our_len if r.our_len is not None else "",
+                r.epi_len if r.epi_len is not None else "",
+                r.len_delta if r.len_delta is not None else "",
+                f"{r.identity * 100:.3f}", r.snps, r.indel_bp, r.unaligned_bp,
+                r.real_diff, r.redundancy_bp, r.our_circular,
+                r.our_features if r.our_features is not None else "",
+                r.epi_features if r.epi_features is not None else "",
+                r.verdict, "yes" if r.claim_ok else "no",
+            ]) + "\n")

@@ -71,32 +71,64 @@ def _write_fasta(path: Path, records: list[tuple[str, str]]) -> None:
                 fh.write(seq[i : i + 60] + "\n")
 
 
-def _trim_self_overlap(seq: str, max_overlap: int = 200) -> tuple[str, int]:
+def _tolerant_terminal_overlap(seq: str, cap: int, min_identity: float) -> int:
+    """Length of an *imperfect* terminal over-read via alignment, or 0.
+
+    A circular over-read repeats the start at the end, but polishing can leave the
+    two copies slightly different, so an exact ``seq[:k] == seq[-k:]`` test misses
+    it. Here we align the tail (last *cap* bases) back to the head (first ~2*cap):
+    a genuine over-read shows the tail's END mapping to the head's START. This
+    specifically detects end-duplicates-start (a wrap-around), which distinct
+    internal repeats (e.g. lentiviral LTRs) or an internal segmental duplication
+    do not produce — so those are left untouched.
+    """
+    import mappy
+
+    n = len(seq)
+    if cap < 20:
+        return 0
+    aligner = mappy.Aligner(seq=seq[: 2 * cap], preset="map-ont")
+    if not aligner:
+        return 0
+    tail = seq[n - cap:]
+    best = 0
+    for hit in aligner.map(tail):
+        if hit.strand != 1 or not hit.blen:
+            continue
+        # tail's suffix (q_en ~ cap) aligns to the head's start (r_st ~ 0)
+        if hit.r_st <= 5 and hit.q_en >= cap - 5 and hit.mlen / hit.blen >= min_identity:
+            best = max(best, cap - hit.q_st)
+    return best
+
+
+def _trim_self_overlap(seq: str, max_overlap: int = 1000, min_identity: float = 0.9) -> tuple[str, int]:
     """Remove terminal redundancy where the sequence's end repeats its start.
 
-    A circular assembly can linearise with a small wrap-around overlap: the first
-    *k* bases are duplicated as the last *k* bases (``seq[:k] == seq[-k:]``). Left
-    in, that redundant fragment ships to the client and, if the sequence is later
-    rotated, moves internally where it reads as an insertion. We trim the largest
-    exact terminal overlap up to *max_overlap* and return ``(sequence, bp_removed)``.
+    A circular assembly can linearise with a wrap-around overlap: the first *k*
+    bases are duplicated as the last *k* bases. Left in, that redundant fragment
+    ships to the client and, if the sequence is later rotated, moves internally
+    where it reads as an insertion. We trim the largest terminal overlap up to
+    *max_overlap* and return ``(sequence, bp_removed)``.
 
-    This targets *wrap-around* redundancy specifically (prefix equal to suffix),
-    which distinct internal repeats such as lentiviral LTRs do not create. As a
-    further guard, if the match fills the whole cap the true repeat may be longer
-    than *max_overlap* (an ambiguous long repeat, better handled by de-concatenation
-    against a size estimate), so we leave the sequence untouched rather than risk
-    cutting real sequence.
+    Two detectors: an exact ``seq[:k] == seq[-k:]`` scan (precise for small, clean
+    seams down to 1 bp), then an alignment-based tolerant pass for larger/imperfect
+    over-reads whose two copies differ from polishing. Both target *wrap-around*
+    redundancy only (end duplicating start); distinct internal repeats and internal
+    segmental duplications (a mis-assembly, better handled by de-concatenation)
+    are left untouched.
     """
     n = len(seq)
     if max_overlap <= 0 or n < 4:
         return seq, 0
     cap = min(max_overlap, n // 2)
-    # Overlap fills the cap -> the real repeat may extend further; too ambiguous.
-    if seq[:cap] == seq[n - cap:]:
-        return seq, 0
-    for k in range(cap - 1, 0, -1):
+    # Exact terminal overlap (any size up to cap), largest first.
+    for k in range(cap, 0, -1):
         if seq[:k] == seq[n - k:]:
             return seq[: n - k], k
+    # Tolerant terminal over-read (imperfect duplicate copies); ignore tiny hits.
+    k = _tolerant_terminal_overlap(seq, cap, min_identity)
+    if k >= 10:
+        return seq[: n - k], k
     return seq, 0
 
 
