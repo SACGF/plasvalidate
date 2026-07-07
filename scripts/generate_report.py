@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Standalone per-sample HTML validation report generator.
+
+NOT part of the pipeline. Reads the stage summaries a ``fastplasmid auto`` run has
+written to disk (complete or in-progress) and renders a self-contained HTML report
+for one sample. Sections whose stage hasn't produced output yet render as
+"pending", so the same extractor also drives the live host (``live_report.py``).
+
+    python scripts/generate_report.py --run data/test_full --barcode barcode33 \
+        --sample-sheet <sheet.csv> -o report.html
+
+Emit just the data (for the live host) with ``--json``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from fastplasmid import qc as qc_mod                       # noqa: E402
+from fastplasmid.samplesheet import load_sample_sheet, sanitize_alias  # noqa: E402
+
+
+# --------------------------------------------------------------------------- #
+# Data extraction from the run directory
+# --------------------------------------------------------------------------- #
+def _tsv_row(path: Path, key: str) -> dict | None:
+    if not path.exists():
+        return None
+    with open(path, encoding="utf-8") as fh:
+        header = fh.readline().rstrip("\n").split("\t")
+        for line in fh:
+            parts = line.rstrip("\n").split("\t")
+            if parts and parts[0] == key:
+                return dict(zip(header, parts))
+    return None
+
+
+def _to_int(v):
+    try:
+        return int(v) if v not in (None, "") else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _to_float(v):
+    try:
+        return float(v) if v not in (None, "") else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _read_hist(run_dir: Path, barcode: str, bin_size: int = 100, cap: int = 20000):
+    path = run_dir / "03_trim" / "length_hist.tsv"
+    if not path.exists():
+        return []
+    agg: dict[int, int] = defaultdict(int)
+    with open(path, encoding="utf-8") as fh:
+        next(fh, None)
+        for line in fh:
+            p = line.rstrip("\n").split("\t")
+            if len(p) == 3 and p[0] == barcode:
+                b = (int(p[1]) // bin_size) * bin_size
+                if b <= cap:
+                    agg[b] += int(p[2])
+    return [[b, agg[b]] for b in sorted(agg)]
+
+
+def _features(run_dir: Path, barcode: str):
+    path = run_dir / "11_annotate" / f"{barcode}_pLann.csv"
+    if not path.exists():
+        return None
+    feats = []
+    with open(path, encoding="utf-8") as fh:
+        for r in csv.DictReader(fh):
+            feats.append({
+                "n": r.get("Feature", ""),
+                "t": r.get("Type", ""),
+                "s": _to_int(r.get("start location")),
+                "e": _to_int(r.get("end location")),
+                "str": _to_int(r.get("strand")) or 1,
+                "id": r.get("percent identity", ""),
+            })
+    return feats
+
+
+# Ordered pipeline stages -> (dir, friendly label, timing-key) for the stepper.
+_STAGES = [
+    ("01_concat", "Concatenate", "concat"), ("03_trim", "Read QC", "trim"),
+    ("04_predict", "Size", "predict"), ("05_subsample", "Subsample", "subsample"),
+    ("06_assemble", "Assemble", "assemble"), ("08_reconcile", "Reconcile", "reconcile"),
+    ("09_polish", "Polish", "polish"), ("11_annotate", "Annotate", "annotate"),
+    ("12_variants", "Variants", "variants"),
+]
+
+# File whose mtime marks each stage's completion (for per-stage timing).
+_STAGE_MARKERS = [
+    ("concat", "01_concat"), ("trim", "03_trim/stats.tsv"),
+    ("predict", "04_predict/predicted_sizes.tsv"),
+    ("subsample", "05_subsample/subsample_summary.tsv"),
+    ("assemble", "06_assemble/assembly_summary.tsv"),
+    ("reconcile", "08_reconcile/reconcile_summary.tsv"),
+    ("polish", "09_polish/polish_summary.tsv"),
+    ("annotate", "11_annotate/annotation_summary.tsv"),
+    ("variants", "12_variants/variant_summary.tsv"),
+]
+
+
+def _stage_times(run_dir: Path):
+    """Per-stage durations (s) + total elapsed, from a start marker + stage mtimes."""
+    start = None
+    marker = run_dir / "_start.json"
+    if marker.exists():
+        try:
+            start = json.loads(marker.read_text(encoding="utf-8")).get("t")
+        except Exception:
+            start = None
+    times: dict[str, float] = {}
+    prev, first, last = start, None, None
+    for name, rel in _STAGE_MARKERS:
+        p = run_dir / rel
+        if not p.exists():
+            continue
+        mt = p.stat().st_mtime
+        if first is None:
+            first = mt
+        if prev is not None:
+            times[name] = max(0.0, mt - prev)
+        prev, last = mt, mt
+    if start is not None and last is not None:
+        total = last - start
+    elif first is not None and last is not None:
+        total = last - first          # no start marker: concat's own time is unknown
+    else:
+        total = None
+    return times, total
+
+
+def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:
+    run_dir = Path(run_dir)
+    entries = load_sample_sheet(sample_sheet) if sample_sheet else []
+    alias = next((e.alias for e in entries if e.barcode == barcode), "") or barcode
+    approx = next((e.approx_size for e in entries if e.barcode == barcode), None)
+    stem = sanitize_alias(alias)
+
+    trim = _tsv_row(run_dir / "03_trim" / "stats.tsv", barcode)
+    predict = _tsv_row(run_dir / "04_predict" / "predicted_sizes.tsv", barcode)
+    sub = _tsv_row(run_dir / "05_subsample" / "subsample_summary.tsv", barcode)
+    recon = _tsv_row(run_dir / "08_reconcile" / "reconcile_summary.tsv", barcode)
+    polish = _tsv_row(run_dir / "09_polish" / "polish_summary.tsv", barcode)
+    variants = _tsv_row(run_dir / "12_variants" / "variant_summary.tsv", barcode)
+    feats = _features(run_dir, barcode)
+
+    predicted = _to_int(predict["predicted_size"]) if predict else None
+    expected = approx or predicted
+    length = _to_int(polish["polished_length"]) if polish else None
+    assembled = bool(polish and polish.get("status") == "ok" and length)
+    circular = bool(recon and recon.get("circular", "").lower() == "yes")
+
+    # QC verdict + checklist (reuse the pipeline's qc module).
+    rec = next((r for r in qc_mod.run(run_dir, sample_sheet) if r.barcode == barcode), None)
+
+    # progress + per-stage timing
+    times, total_elapsed = _stage_times(run_dir)
+    progress = []
+    for d, label, tkey in _STAGES:
+        p = run_dir / d
+        done = p.is_dir() and any(p.iterdir())
+        progress.append({"label": label, "done": done, "seconds": times.get(tkey)})
+
+    data: dict = {
+        "sample": {
+            "alias": alias, "barcode": barcode,
+            "expected_size": expected,
+            "client": next((getattr(e, "client", "") for e in entries if e.barcode == barcode), ""),
+            "run": run_dir.name,
+        },
+        "progress": progress,
+        "elapsed": total_elapsed,
+    }
+
+    # ---- verdict ----
+    if rec is not None and assembled:
+        data["verdict"] = {"ready": True, "status": rec.verdict,
+                           "reasons": rec.reasons}
+    else:
+        data["verdict"] = {"ready": False}
+
+    # ---- glance / reads / assembly / map / verification / checks ----
+    if trim:
+        data["reads"] = {
+            "ready": True,
+            "reads_in": _to_int(trim["reads_in"]), "reads_out": _to_int(trim["reads_out"]),
+            "frac_kept": _to_float(trim["frac_kept"]),
+            "mean_q": _to_float(trim["mean_q_out"]),
+            "mean_len": _to_float(trim["mean_len_out"]),
+            "yield_mb": round((_to_int(trim["bases_out"]) or 0) / 1e6, 1),
+            "predicted": predicted,
+            "expected": expected,
+            "hist": _read_hist(run_dir, barcode),
+        }
+    else:
+        data["reads"] = {"ready": False}
+
+    # subsampling: the full-length window around the plasmid size, reads within it
+    hist = data["reads"].get("hist") if data["reads"].get("ready") else None
+    if sub and predicted and hist:
+        lo, hi = int(predicted * 0.8), int(predicted * 1.3)
+        reads_in_window = sum(c for b, c in hist if lo <= b <= hi)
+        data["subsampling"] = {
+            "ready": True, "predicted": predicted, "expected": expected,
+            "band": [lo, hi], "reads_in_window": reads_in_window,
+            "reads_out": data["reads"].get("reads_out"),
+            "coverage": _to_float(sub.get("achieved_coverage")),
+            "subsamples": _to_int(sub.get("n_subsamples")),
+            "reads_per_sub": sub.get("reads_per_subsample", ""),
+            "windowed": sub.get("windowed", "") == "yes",
+        }
+    else:
+        data["subsampling"] = {"ready": bool(sub)}
+
+    depth = _to_float(sub["achieved_coverage"]) if sub else None
+    data["coverage"] = {"ready": bool(sub), "depth": depth,
+                        "reads_used": _to_int(sub["reads_windowed"]) if sub else None}
+
+    if assembled:
+        sub_lengths = (recon.get("subsample_lengths", "") if recon else "").split(",")
+        data["assembly"] = {
+            "ready": True, "length": length, "circular": circular,
+            "agreement": recon.get("agreement", "") if recon else "",
+            "sub_lengths": [s for s in sub_lengths if s],
+            "trimmed": _to_int(polish.get("trimmed_overlap")) or 0,
+        }
+        data["glance"] = {
+            "ready": True, "length": length, "circular": circular, "depth": depth,
+            "expected": expected, "mean_q": data["reads"].get("mean_q"),
+            "features_n": len(feats) if feats else None,
+        }
+    else:
+        data["assembly"] = {"ready": False}
+        data["glance"] = {"ready": False}
+
+    data["map"] = {"ready": bool(feats), "length": length,
+                   "features": feats or []}
+
+    if variants:
+        data["verification"] = {
+            "ready": True, "has_reference": True,
+            "identity": _to_float(variants.get("identity_pct")),
+            "snp": _to_int(variants.get("n_snp")), "ins": _to_int(variants.get("n_ins")),
+            "del": _to_int(variants.get("n_del")),
+        }
+    else:
+        data["verification"] = {"ready": True, "has_reference": False}
+
+    if rec is not None and assembled:
+        items = [
+            ["Assembly produced", "single contig recovered", rec.assembled],
+            ["Circular topology", f"3/3 agreement" if circular else "not circularised", circular],
+            ["Size within expected",
+             f"{length:,} bp vs {expected:,} bp" if (length and expected) else "-",
+             not any("size" in r for r in rec.reasons)],
+            ["Depth ≥ target", f"{depth:.0f}×" if depth else "-",
+             not any("depth" in r for r in rec.reasons)],
+        ]
+        if data["verification"]["has_reference"]:
+            ident = data["verification"]["identity"]
+            nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)
+            items.append(["Identity ≥ 99%", f"{ident:.2f}% to reference" if ident else "-", (ident or 0) >= 99])
+            items.append(["No sequence variants", f"{nvar} variant(s)", nvar == 0])
+        data["checks"] = {"ready": True, "items": items}
+    else:
+        data["checks"] = {"ready": False}
+
+    # ---- deliverables ----
+    if assembled:
+        files = [
+            {"ext": "FASTA", "name": f"{stem}.final.fasta", "desc": f"polished sequence · {length:,} bp"},
+            {"ext": "GBK", "name": f"{stem}.annotations.gbk", "desc": f"GenBank · {len(feats) if feats else 0} features"},
+            {"ext": "HTML", "name": f"{stem}.plasmid_map.html", "desc": "interactive circular map"},
+            {"ext": "CSV", "name": f"{stem}.annotations.csv", "desc": "feature table"},
+        ]
+        if data["verification"]["has_reference"]:
+            files.append({"ext": "VCF", "name": f"{stem}.variants.vcf", "desc": "variant calls vs reference"})
+        data["deliverables"] = {"ready": True, "files": files}
+    else:
+        data["deliverables"] = {"ready": False}
+
+    data["_done"] = all(s["done"] for s in progress if s["label"] not in ("Variants",))
+    return data
+
+
+# --------------------------------------------------------------------------- #
+# HTML template (renders entirely from a DATA object; see TEMPLATE + render JS)
+# --------------------------------------------------------------------------- #
+def build_html(data: dict | None, live_url: str | None = None) -> str:
+    if live_url:
+        boot = ("(function p(){fetch(%r,{cache:'no-store'}).then(r=>r.json())"
+                ".then(d=>{render(d);if(!d._done)setTimeout(p,1500);})"
+                ".catch(()=>setTimeout(p,2000));})();" % live_url)
+    else:
+        boot = "render(%s);" % json.dumps(data)
+    return TEMPLATE.replace("/*__BOOT__*/", boot)
+
+
+def _load_template() -> str:
+    return (Path(__file__).resolve().parent / "report_template.html").read_text(encoding="utf-8")
+
+
+TEMPLATE = ""  # populated at import from report_template.html
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Generate a per-sample HTML validation report.")
+    ap.add_argument("--run", required=True, type=Path, help="pipeline output dir (auto -o)")
+    ap.add_argument("--barcode", required=True, help="barcode to report on, e.g. barcode33")
+    ap.add_argument("--sample-sheet", type=Path, default=None)
+    ap.add_argument("-o", "--output", type=Path, default=None, help="HTML output (default: <run>/<barcode>_report.html)")
+    ap.add_argument("--json", action="store_true", help="emit the extracted data as JSON instead of HTML")
+    args = ap.parse_args()
+
+    data = extract(args.run, args.barcode, args.sample_sheet)
+    if args.json:
+        out = args.output or (args.run / f"{args.barcode}_report_data.json")
+        Path(out).write_text(json.dumps(data, indent=2), encoding="utf-8")
+        print(out)
+        return 0
+
+    global TEMPLATE
+    TEMPLATE = _load_template()
+    html = build_html(data)
+    out = args.output or (args.run / f"{args.barcode}_report.html")
+    Path(out).write_text(html, encoding="utf-8")
+    print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
