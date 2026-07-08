@@ -1,0 +1,100 @@
+"""Pipeline configuration — a plain, serialisable bundle of every stage tunable.
+
+``PipelineConfig`` is the single object threaded through :func:`fastplasmid.pipeline.run_barcode`.
+It deliberately holds *only* stage parameters (not orchestration concerns like the
+run folder, output dir, process count, or start stage) so that one barcode's run is
+fully described by ``(barcode, input, workdir, config)`` — the exact shape a Celery
+task will take. Being a plain dataclass of primitives, it pickles cleanly across a
+process pool today and a Celery broker tomorrow.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass
+class PipelineConfig:
+    """Every knob a single-barcode pipeline run needs, and nothing else."""
+
+    # -- output encoding --------------------------------------------------
+    compress: bool = True
+
+    # -- trim (length/quality filtering) ----------------------------------
+    min_length: int = 0
+    max_length: int = 0
+    min_quality: float = 9.0
+    hist_bin: int = 100
+
+    # -- host filter ------------------------------------------------------
+    host_min_coverage: float = 0.5
+
+    # -- predict ----------------------------------------------------------
+    min_size: int = 500
+
+    # -- subsample --------------------------------------------------------
+    min_plasmid_size: int = 1000
+    target_coverage: float = 60.0
+    min_coverage_frac: float = 0.8
+    subsamples: int = 3
+    seed: int = 0
+    read_window_low: float = 0.0
+    read_window_high: float = 0.0
+
+    # -- assemble (Flye) --------------------------------------------------
+    # threads is the ONLY per-stage parallelism: handed to the external
+    # multi-threaded tools (Flye, Medaka). Everything else stays single-threaded
+    # Python, so one barcode = one CPU-bound thread + optional tool threads.
+    threads: int = 1
+    deconcat_reads: bool = True
+    deconcat_read_copy_tol: float = 0.15
+
+    # -- deconcat (assembly-level) ----------------------------------------
+    deconcat_tolerance: float = 0.2
+
+    # -- reconcile --------------------------------------------------------
+    reconcile_tolerance: float = 0.1
+
+    # -- polish (Medaka) --------------------------------------------------
+    medaka_model: str | None = "r1041_e82_400bps_sup_v5.0.0"
+    medaka_cmd: str = "medaka_consensus"
+    polish_max_overlap: int = 1000
+
+    # -- reorient / variants (reference-based, optional) ------------------
+    reorient_min_coverage: float = 0.5
+
+    @classmethod
+    def from_args(cls, args: Any) -> "PipelineConfig":
+        """Build a config from an ``auto`` argparse namespace.
+
+        Orchestration-level options (run, output, processes, start,
+        host_reference, references, sample_sheet, include_unclassified) are read
+        by the orchestrator, not carried in the config.
+        """
+        return cls(
+            compress=not getattr(args, "uncompressed", False),
+            min_length=args.min_length,
+            max_length=args.max_length,
+            min_quality=args.min_quality,
+            hist_bin=args.hist_bin,
+            host_min_coverage=args.host_min_coverage,
+            min_size=args.min_size,
+            min_plasmid_size=args.min_plasmid_size,
+            target_coverage=args.target_coverage,
+            min_coverage_frac=args.min_coverage_frac,
+            subsamples=args.subsamples,
+            seed=args.seed,
+            read_window_low=args.read_window_low,
+            read_window_high=args.read_window_high,
+            threads=args.threads,
+            deconcat_reads=not args.no_deconcat_reads,
+            deconcat_read_copy_tol=args.deconcat_read_copy_tol,
+            deconcat_tolerance=args.deconcat_tolerance,
+            reconcile_tolerance=args.reconcile_tolerance,
+            medaka_model=args.medaka_model,
+            medaka_cmd=args.medaka_cmd,
+            polish_max_overlap=args.polish_max_overlap,
+            reorient_min_coverage=args.reorient_min_coverage,
+        )

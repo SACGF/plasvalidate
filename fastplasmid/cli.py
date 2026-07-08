@@ -17,7 +17,11 @@ import sys
 import time
 from pathlib import Path
 
+import multiprocessing as mp
+
 from . import __version__
+from . import pipeline as pipeline_mod
+from .config import PipelineConfig
 from .fastq import is_fastq
 from .progress import BarcodeProgress
 from .steps import annotate as annotate_step
@@ -1072,252 +1076,99 @@ def cmd_filter(args: argparse.Namespace) -> int:
     return 0
 
 
+def _auto_barcodes(args: argparse.Namespace, out: Path):
+    """Resolve the (barcode, raw_dir) list for this auto run.
+
+    Starting at concat, barcodes come from the raw run folder; when resuming past
+    concat, they come from the per-barcode subtrees already on disk.
+    """
+    if args.start == "concat":
+        if args.run is None:
+            raise ValueError("a run folder is required when starting at 'concat'")
+        resolved = concat_step.resolve_input_dir(args.run)
+        barcode_dirs = concat_step.find_barcode_dirs(
+            resolved, include_unclassified=args.include_unclassified
+        )
+        if not barcode_dirs:
+            raise FileNotFoundError(
+                f"No barcode directories found under {resolved} "
+                "(expected 'barcode*' subfolders, e.g. a fastq_pass directory)."
+            )
+        return [(d.name, d) for d in barcode_dirs]
+
+    # Resume: discover from existing subtrees.
+    barcodes_root = out / "barcodes"
+    if not barcodes_root.is_dir():
+        raise FileNotFoundError(
+            f"cannot start at '{args.start}': {barcodes_root} not found "
+            "(run from 'concat' first)"
+        )
+    subs = sorted(p for p in barcodes_root.iterdir() if p.is_dir())
+    return [(p.name, p) for p in subs]  # raw_dir unused when concat is skipped
+
+
 def cmd_auto(args: argparse.Namespace) -> int:
     start = time.perf_counter()
     out = args.output
-    concat_out = out / "01_concat"
-    filter_out = out / "02_filter"
-    trim_out = out / "03_trim"
-    predict_out = out / "04_predict"
-    subsample_out = out / "05_subsample"
-    assemble_out = out / "06_assemble"
-    deconcat_out = out / "07_deconcat"
-    reconcile_out = out / "08_reconcile"
-    polish_out = out / "09_polish"
-    reorient_out = out / "10_reorient"
-    annotate_out = out / "11_annotate"
-    variants_out = out / "12_variants"
-    compress = not args.uncompressed
+    out.mkdir(parents=True, exist_ok=True)
 
-    start_i = AUTO_STAGES.index(args.start)
+    config = PipelineConfig.from_args(args)
+    approx = (
+        samplesheet_mod.read_approx_sizes(args.sample_sheet)
+        if args.sample_sheet else {}
+    )
+    barcodes = _auto_barcodes(args, out)
+    n = len(barcodes)
+    workers = max(1, args.processes)
 
-    def active(stage: str) -> bool:
-        """True if *stage* is at or after the chosen start stage."""
-        return AUTO_STAGES.index(stage) >= start_i
+    print(f"== auto: {n} barcode(s), {workers} concurrent, "
+          f"{config.threads} tool-thread(s) each, start='{args.start}' ==")
 
-    # When resuming past concat, its output must already be on disk.
-    if not active("concat") and not _has_fastq(concat_out):
-        raise FileNotFoundError(
-            f"cannot start at '{args.start}': {concat_out} not found or empty "
-            "(run from 'concat' first)"
+    # One task per barcode: (barcode, raw_dir, subtree, config, host, refs, approx, start)
+    tasks = [
+        (
+            bc, raw, out / "barcodes" / bc, config,
+            args.host_reference, args.references, approx.get(bc), args.start,
         )
+        for bc, raw in barcodes
+    ]
 
-    # --- concat ----------------------------------------------------------
-    if active("concat"):
-        if args.run is None:
-            raise ValueError("a run folder is required when starting at 'concat'")
-        print("== concat ==")
-        prog = None if args.no_progress else BarcodeProgress()
-        concat_step.run(
-            args.run, concat_out,
-            processes=args.processes,
-            include_unclassified=args.include_unclassified,
-            compress=compress,
-            progress=prog,
-        )
+    results: list = []
+
+    def _report(res) -> None:
+        done = len(results) + 1
+        if res.status == "error":
+            line = f"error ({res.error})"
+        elif res.produced:
+            circ = "circular" if res.circular else "non-circular"
+            line = f"{res.length:,} bp {circ}"
+        else:
+            line = "no assembly"
+        print(f"  [{done:>3}/{n}] {res.barcode:<14} {line:<28} "
+              f"{_format_duration(res.seconds)}")
+
+    if workers == 1:
+        for task in tasks:
+            res = pipeline_mod._run_barcode_task(task)
+            _report(res)
+            results.append(res)
     else:
-        print(f"-- concat (skipped, using {concat_out}) --")
+        with mp.Pool(processes=workers) as pool:
+            for res in pool.imap_unordered(pipeline_mod._run_barcode_task, tasks):
+                _report(res)
+                results.append(res)
+        results.sort(key=lambda r: r.barcode)
 
-    # --- filter (host, optional) -----------------------------------------
-    if active("filter"):
-        if args.host_reference:
-            print("\n== filter (host) ==")
-            prog = None if args.no_progress else BarcodeProgress(
-                verb_ing="Host-filtering", verb_ed="Host-filtered"
-            )
-            host_results = hostfilter_step.run(
-                concat_out, filter_out, args.host_reference,
-                processes=args.processes,
-                min_coverage=args.host_min_coverage,
-                compress=compress,
-                progress=prog,
-            )
-            _print_hostfilter_summary(host_results, filter_out)
-        else:
-            print("\n== filter (host) (skipped — no --host-reference) ==")
-    elif args.host_reference:
-        print(f"\n-- filter (host) (skipped, using {filter_out}) --")
+    # Collect the isolated subtrees into the canonical top-level layout.
+    print("\n== publish ==")
+    pipeline_mod.publish(out)
 
-    # trim reads whichever host-filtered/concat output is actually present.
-    trim_input = filter_out if _has_fastq(filter_out) else concat_out
+    errored = [r.barcode for r in results if r.status == "error"]
+    produced = sum(1 for r in results if r.produced)
+    print(f"assembled {produced}/{n};"
+          + (f" {len(errored)} errored: {', '.join(errored)}" if errored else " 0 errored"))
 
-    # --- trim (length/quality) -------------------------------------------
-    if active("trim"):
-        print("\n== trim ==")
-        prog = None if args.no_progress else BarcodeProgress(
-            verb_ing="Trimming", verb_ed="Trimmed"
-        )
-        results = stats_step.run(
-            trim_input, trim_out,
-            processes=args.processes,
-            min_length=args.min_length,
-            max_length=args.max_length,
-            min_quality=args.min_quality,
-            hist_bin=args.hist_bin,
-            compress=compress,
-            progress=prog,
-        )
-        _print_stats_summary(results, trim_out)
-
-    # --- predict (read-length length estimate) ---------------------------
-    if active("predict"):
-        print("\n== predict (read-length estimate) ==")
-        approx = (
-            samplesheet_mod.read_approx_sizes(args.sample_sheet)
-            if args.sample_sheet else None
-        )
-        predictions = predict_step.run(
-            trim_out, predict_out,
-            min_size=args.min_size,
-            approx_sizes=approx,
-        )
-        _print_predict_summary(predictions, predict_out)
-
-    # --- subsample (coverage-target using predicted size) ----------------
-    if active("subsample"):
-        print("\n== subsample ==")
-        prog = None if args.no_progress else BarcodeProgress(
-            verb_ing="Subsampling", verb_ed="Subsampled"
-        )
-        sub_results = subsample_step.run(
-            trim_out, predict_out / predict_step.PREDICTED_SIZES_FILENAME, subsample_out,
-            processes=args.processes,
-            min_plasmid_size=args.min_plasmid_size,
-            target_coverage=args.target_coverage,
-            min_coverage_frac=args.min_coverage_frac,
-            subsamples=args.subsamples,
-            seed=args.seed,
-            window_low=args.read_window_low,
-            window_high=args.read_window_high,
-            compress=compress,
-            progress=prog,
-        )
-        _print_subsample_summary(sub_results, subsample_out)
-
-    # --- assemble (plasmid length source) --------------------------------
-    if active("assemble"):
-        print("\n== assemble ==")
-        prog = None if args.no_progress else BarcodeProgress(
-            verb_ing="Assembling", verb_ed="Assembled"
-        )
-        asm_sizes_path = predict_out / predict_step.PREDICTED_SIZES_FILENAME
-        asm_sizes = (
-            predict_step.read_predicted_sizes(asm_sizes_path)
-            if asm_sizes_path.exists() else None
-        )
-        asm_results = assemble_step.run(
-            subsample_out, assemble_out,
-            processes=args.processes,
-            threads=args.threads,
-            sizes=asm_sizes,
-            deconcat_reads=not args.no_deconcat_reads,
-            deconcat_copy_tol=args.deconcat_read_copy_tol,
-            progress=prog,
-        )
-        _print_assemble_summary(asm_results, assemble_out)
-
-    # --- deconcat (collapse concatemers to one unit) ---------------------
-    if active("deconcat"):
-        print("\n== deconcat ==")
-        prog = None if args.no_progress else BarcodeProgress(
-            verb_ing="De-concatenating", verb_ed="De-concatenated"
-        )
-        dec_results = deconcat_step.run(
-            assemble_out, predict_out / predict_step.PREDICTED_SIZES_FILENAME, deconcat_out,
-            processes=args.processes,
-            size_tol=args.deconcat_tolerance,
-            progress=prog,
-        )
-        _print_deconcat_summary(dec_results, deconcat_out)
-
-    # --- reconcile (consensus of the subsample assemblies) ---------------
-    if active("reconcile"):
-        print("\n== reconcile ==")
-        rec_results = reconcile_step.run(
-            deconcat_out, reconcile_out,
-            tolerance=args.reconcile_tolerance,
-        )
-        _print_reconcile_summary(rec_results, reconcile_out)
-
-    # --- polish (Medaka) -------------------------------------------------
-    if active("polish"):
-        print("\n== polish ==")
-        prog = None if args.no_progress else BarcodeProgress(
-            verb_ing="Polishing", verb_ed="Polished"
-        )
-        pol_results = polish_step.run(
-            reconcile_out, trim_out, polish_out,
-            processes=args.processes,
-            model=args.medaka_model,
-            threads=args.threads,
-            medaka_cmd=args.medaka_cmd,
-            max_overlap=args.polish_max_overlap,
-            progress=prog,
-        )
-        _print_polish_summary(pol_results, polish_out)
-
-    # --- reorient (rotate/strand-normalize to reference) -----------------
-    if active("reorient"):
-        if args.references:
-            print("\n== reorient ==")
-            prog = None if args.no_progress else BarcodeProgress(
-                verb_ing="Reorienting", verb_ed="Reoriented"
-            )
-            reo_results = reorient_step.run(
-                polish_out, reorient_out, args.references,
-                processes=args.processes,
-                min_coverage=args.reorient_min_coverage,
-                progress=prog,
-            )
-            _print_reorient_summary(reo_results, reorient_out)
-        else:
-            print("\n== reorient (skipped — no --references) ==")
-
-    # --- annotate (pLannotate) -------------------------------------------
-    if active("annotate"):
-        # Annotate the most-processed sequences available: reorient if it ran,
-        # else the polished consensus.
-        annotate_input = (
-            reorient_out
-            if (reorient_out.is_dir() and any(reorient_out.glob("*.fasta")))
-            else polish_out
-        )
-        print("\n== annotate ==")
-        prog = None if args.no_progress else BarcodeProgress(
-            verb_ing="Annotating", verb_ed="Annotated"
-        )
-        ann_results = annotate_step.run(
-            annotate_input, annotate_out,
-            processes=args.processes,
-            progress=prog,
-        )
-        _print_annotate_summary(ann_results, annotate_out)
-
-    # --- variants (SNPs/indels vs expected reference) --------------------
-    if active("variants"):
-        if args.references:
-            # Call variants on the most-processed sequences: reorient if it ran,
-            # else the polished consensus (same choice as annotate).
-            variants_input = (
-                reorient_out
-                if (reorient_out.is_dir() and any(reorient_out.glob("*.fasta")))
-                else polish_out
-            )
-            print("\n== variants ==")
-            prog = None if args.no_progress else BarcodeProgress(
-                verb_ing="Calling variants", verb_ed="Called variants"
-            )
-            var_results = variants_step.run(
-                variants_input, variants_out, args.references,
-                processes=args.processes,
-                min_coverage=args.reorient_min_coverage,
-                progress=prog,
-            )
-            _print_variant_summary(var_results, variants_out)
-        else:
-            print("\n== variants (skipped — no --references) ==")
-
-    # --- QC verdict (aggregates the stage summaries; always runs) ---------
+    # --- QC verdict (aggregates the published summaries; always runs) -----
     print("\n== qc ==")
     qc_records = qc_mod.run(out, args.sample_sheet)
     if qc_records:
