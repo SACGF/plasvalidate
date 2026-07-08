@@ -6,13 +6,17 @@ consensus is a coin-flip. That is exactly how the pegRNA HDV plasmid failed its
 expected-size check: 3 subsamples returned 3 different sizes, only one correct,
 drawn from just 300 of ~2000 available reads.
 
-This controller keeps drawing. It assembles in rounds of ``config.subsamples`` and,
-after **de-concatenating** each new assembly (so a 2x dimer collapses to its
-monomer *before* it's compared), checks whether one length cluster now holds a
-strict majority of the assembled subsamples. It stops as soon as a majority is
-reached, or when ``config.max_subsamples`` have been assembled — then it falls back
-to the best-supported cluster (plain reconcile behaviour) and the agreement column
-(e.g. ``4/9``) records that no clean majority was found.
+This controller draws the whole candidate pool up front (up to
+``config.max_subsamples``) — cheap, since drawing is just read selection — then
+assembles **lazily, best batch first**: it ranks the pool by read count and assembles
+``config.subsamples`` at a time, de-concatenating each (so a 2x dimer collapses to its
+monomer *before* it's compared) and checking whether one length cluster now holds a
+strict majority. It stops as soon as a majority is reached, only reaching into the
+rest of the pool when the first batch disagrees; if the whole pool is exhausted
+without a majority it falls back to the best-supported cluster (plain reconcile
+behaviour) and the agreement column (e.g. ``4/9``) records that no clean majority
+was found. Assembly — the expensive part — is thus kept to the minimum needed, while
+the subsample stage's timing reflects only the (fast) drawing.
 
 Runs inside one barcode's isolated subtree and writes the same stage outputs
 (``05_subsample`` … ``08_reconcile``) as the non-adaptive path, so ``publish`` /
@@ -74,92 +78,76 @@ def run_adaptive(
     predicted = read_predicted_sizes(sizes_file).get(barcode) if sizes_file.exists() else None
 
     min_coverage = config.min_coverage_frac * config.target_coverage
-    max_n = max(config.subsamples, config.max_subsamples)
+    pool_size = max(config.subsamples, config.max_subsamples)
 
-    round_results: list = []          # SubsampleResult per round (for the aggregate row)
-    asm_results: list = []            # AssembleResult per subsample
-    dec_results: list = []            # DeconcatResult per subsample
+    # 1. Draw the FULL candidate pool up front in one call (cheap — it's just read
+    #    selection). Writing the subsample summary once, here, keeps this stage's
+    #    timing honest: it no longer absorbs the slow Flye assembly that used to be
+    #    interleaved between draws (which made "Subsample" wrongly show ~2m).
+    pool = subsample_step.subsample_barcode(
+        barcode, in_path, subsample_dir, predicted,
+        min_plasmid_size=config.min_plasmid_size,
+        target_coverage=config.target_coverage,
+        min_coverage=min_coverage,
+        subsamples=pool_size, seed=config.seed, index_offset=0,
+        window_low=config.read_window_low, window_high=config.read_window_high,
+        compress=config.compress, progress=None,
+    )
+    subsample_step.write_summary(subsample_dir / subsample_step.SUMMARY_FILENAME, [pool])
+
+    asm_results: list = []            # AssembleResult per assembled subsample
+    dec_results: list = []            # DeconcatResult per assembled subsample
     subassemblies: list[SubAssembly] = []
 
-    drawn = 0
-    majority = False
-    while drawn < max_n:
-        want = min(config.subsamples, max_n - drawn)
-        sres = subsample_step.subsample_barcode(
-            barcode, in_path, subsample_dir, predicted,
-            min_plasmid_size=config.min_plasmid_size,
-            target_coverage=config.target_coverage,
-            min_coverage=min_coverage,
-            subsamples=want, seed=config.seed, index_offset=drawn,
-            window_low=config.read_window_low, window_high=config.read_window_high,
-            compress=config.compress, progress=None,
-        )
-        round_results.append(sres)
-        # Gated (too small / low coverage) or nothing drawn: nothing to assemble.
-        if sres.status != "ok" or not sres.outputs:
-            break
+    if pool.status == "ok" and pool.outputs:
+        # 2. Rank the pool best-first (most reads -> most reliable assembly) so the
+        #    first batch we assemble is the strongest ``config.subsamples``.
+        reads = (pool.reads_per_subsample
+                 if len(pool.reads_per_subsample) == len(pool.outputs)
+                 else [0] * len(pool.outputs))
+        ranked = [p for _, p in sorted(zip(reads, pool.outputs),
+                                       key=lambda x: x[0], reverse=True)]
 
-        for out_path in sres.outputs:
-            subname = _subname(out_path)
-            ares = assemble_step.assemble_barcode(
-                subname, out_path, assemble_dir,
-                threads=config.threads, predicted=predicted,
-                deconcat_reads=config.deconcat_reads,
-                deconcat_copy_tol=config.deconcat_read_copy_tol,
-                progress=None,
+        # 3. Assemble lazily, best batch first, stopping as soon as a length majority
+        #    emerges — assembly is the expensive part, so we do the minimum needed and
+        #    only reach into the rest of the pool when the first 4 don't agree.
+        batch = max(1, config.subsamples)
+        assembled = 0
+        majority = False
+        for start in range(0, len(ranked), batch):
+            for out_path in ranked[start:start + batch]:
+                subname = _subname(out_path)
+                ares = assemble_step.assemble_barcode(
+                    subname, out_path, assemble_dir,
+                    threads=config.threads, predicted=predicted,
+                    deconcat_reads=config.deconcat_reads,
+                    deconcat_copy_tol=config.deconcat_read_copy_tol,
+                    progress=None,
+                )
+                asm_results.append(ares)
+                fasta = ares.output or (assemble_dir / subname / "assembly.fasta")
+                dres = deconcat_step.deconcat_subassembly(
+                    subname, fasta, predicted, ares.circular, deconcat_dir,
+                    size_tol=config.deconcat_tolerance, progress=None,
+                )
+                dec_results.append(dres)
+                subassemblies.append(SubAssembly(subname, dres.length_after, dres.circular))
+            assembled += len(ranked[start:start + batch])
+            if reconcile_step.has_majority(subassemblies, config.reconcile_tolerance):
+                majority = True
+                break
+
+        if assembled > config.subsamples:
+            log.info(
+                "%s: adaptive assembly used %d of %d pooled subsamples (%s majority)",
+                barcode, assembled, len(ranked), "reached" if majority else "no",
             )
-            asm_results.append(ares)
-            fasta = ares.output or (assemble_dir / subname / "assembly.fasta")
-            dres = deconcat_step.deconcat_subassembly(
-                subname, fasta, predicted, ares.circular, deconcat_dir,
-                size_tol=config.deconcat_tolerance, progress=None,
-            )
-            dec_results.append(dres)
-            subassemblies.append(SubAssembly(subname, dres.length_after, dres.circular))
 
-        drawn += len(sres.outputs)
-
-        if reconcile_step.has_majority(subassemblies, config.reconcile_tolerance):
-            majority = True
-            break
-
-    if drawn > config.subsamples:
-        log.info(
-            "%s: adaptive subsampling used %d subsamples (%s majority)",
-            barcode, drawn, "reached" if majority else "no",
-        )
-
-    _write_stage_summaries(
-        barcode, predicted, round_results, asm_results, dec_results,
-        subsample_dir, assemble_dir, deconcat_dir,
-    )
-    return _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir)
-
-
-def _write_stage_summaries(
-    barcode, predicted, round_results, asm_results, dec_results,
-    subsample_dir, assemble_dir, deconcat_dir,
-):
-    """Write the 05/06/07 summary TSVs, aggregating the adaptive rounds."""
-    # Subsample: one aggregate row spanning all rounds.
-    if round_results:
-        first = round_results[0]
-        agg = subsample_step.SubsampleResult(
-            barcode=barcode,
-            predicted_size=predicted,
-            reads_in=first.reads_in,
-            available_coverage=first.available_coverage,
-            status=("ok" if any(r.status == "ok" for r in round_results) else first.status),
-            outputs=[o for r in round_results for o in r.outputs],
-            reads_per_subsample=[n for r in round_results for n in r.reads_per_subsample],
-            achieved_coverage=first.achieved_coverage,
-            reads_windowed=first.reads_windowed,
-            windowed=first.windowed,
-        )
-        subsample_step.write_summary(subsample_dir / subsample_step.SUMMARY_FILENAME, [agg])
-
+    # 4. Assembly-stage summaries written once, at the end, so their mtime marks when
+    #    assembly actually finished — giving the Assemble stage its true duration.
     assemble_step.write_summary(assemble_dir / assemble_step.SUMMARY_FILENAME, asm_results)
     deconcat_step.write_summaries(deconcat_dir, dec_results)
+    return _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir)
 
 
 def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir) -> ReconcileResult:

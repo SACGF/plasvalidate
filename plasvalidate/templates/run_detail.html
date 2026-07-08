@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "_run_section.html" import run_section %}
+{% block title %}{{ run.name }} · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>{{ run.name }}</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>
+</div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+<div class="sumbar"><span class="mono">{{ run.raw_path }}</span></div>
+
+<datalist id="clients">
+  {% for c in clients %}<option value="{{ c.name }}">{% endfor %}
+</datalist>
+
+{{ run_section(run, clients, request) }}
+
+<div class="hint">Tick samples, then <b>assign a client</b>, <b>set an expected size</b> (blank = the engine predicts it), or <b>run</b> them. “Run all” ignores the selection.</div>
+{% endblock %}
+
+{% block script %}<script src="/static/console.js"></script>{% endblock %}

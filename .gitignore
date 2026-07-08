@@ -16,6 +16,7 @@ outputs/
 runs/
 *.nextflow.log*
 .nextflow/
+ont_plasmid_validation/
 
 # ---- Python ----
 __pycache__/

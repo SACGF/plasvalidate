@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% block title %}PlasValidate{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <nav class="topnav">
+    <a class="brand" href="/"><span class="dot"></span> PlasValidate</a>
+    <span class="sp"></span>
+    {% if user %}
+      {% if user.is_operator %}
+        <a class="nav-link" href="/dashboard">Console</a>
+        <a class="nav-link" href="/logs">Workers</a>
+      {% endif %}
+      <span class="who">{{ user.email }}{% if user.is_operator %} · operator{% else %}{% if user.client %} · {{ user.client.name }}{% endif %}{% endif %}</span>
+      <a class="nav-link" href="/logout">Sign out</a>
+    {% endif %}
+  </nav>
+  <main class="wrap">
+    {% block content %}{% endblock %}
+  </main>
+  {% block script %}{% endblock %}
+</body>
+</html>

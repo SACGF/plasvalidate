@@ -70,7 +70,7 @@ def _format_duration(seconds: float) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="plasvalidate",
+        prog="validation-engine",
         description="Pure-Python ONT plasmid validation pipeline.",
     )
     parser.add_argument("--version", action="version", version=f"PlasValidate {__version__}")

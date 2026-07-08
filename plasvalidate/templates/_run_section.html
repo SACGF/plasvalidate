@@ -1,0 +1,75 @@
+{# One run: header + bulk toolbar + sample table. Shared by the dashboard (one
+   section per run) and the single-run page. Status/deliverable cells carry stable
+   ids so console.js can live-update them by poll without wiping checkboxes/inputs. #}
+
+{% macro status_pill(job, st) %}
+{%- if st == 'pending' -%}<span class="pl pend">Pending</span>
+{%- elif st == 'queued' -%}<span class="pl pend">Queued</span>
+{%- elif st == 'running' -%}<span class="pl run"><span class="sp-ring"></span>Running</span>
+{%- elif st == 'error' -%}<span class="pl fail">Error</span>
+{%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}">{{ job.verdict or 'Done' }}</span>
+{%- endif -%}
+{% endmacro %}
+
+{% macro deliv_cell(s) %}
+{%- if s.job and s.job.is_viewable -%}
+<span class="dl"><a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a>{% endif %}</span>
+{%- else -%}<span class="bc">—</span>{%- endif -%}
+{% endmacro %}
+
+{% macro run_section(run, clients, request) %}
+<section class="runsec">
+  <div class="runhead">
+    <h2>{{ run.name }}</h2>
+    <span class="runmeta">Run #{{ run.id }} · {{ run.samples|length }} sample(s)</span>
+    <span class="sp"></span>
+    <a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>
+    <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
+          onsubmit="return confirm('Delete run “{{ run.name }}” and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
+      <button class="linkbtn danger" type="submit">Delete run</button>
+    </form>
+  </div>
+  <form method="post" class="runform">
+    <input type="hidden" name="return_to" value="{{ request.url.path }}">
+    <div class="toolbar">
+      <label class="sel"><input type="checkbox" class="selall"> <span class="selcount">Select all</span></label>
+      <span class="tdiv"></span>
+      <input name="client" list="clients" class="tin" placeholder="client name">
+      <button class="ghost" formaction="/runs/{{ run.id }}/bulk-assign">Assign → selected</button>
+      <span class="tdiv"></span>
+      <input name="approx_size" class="tin sm" inputmode="numeric" placeholder="predict">
+      <button class="ghost" formaction="/runs/{{ run.id }}/bulk-size">Set size → selected</button>
+      <span class="sp"></span>
+      <button class="ghost" formaction="/runs/{{ run.id }}/requeue" title="Reset & re-run the selected samples (retry errors, or re-run after a config change)">Requeue</button>
+      <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear (un-run) the selected samples? Running jobs are left alone.')" title="Cancel & reset the selected samples to pending">Clear</button>
+      <button class="ghost danger" formaction="/runs/{{ run.id }}/delete-samples" onclick="return confirm('Delete the selected samples and their data? This cannot be undone.')" title="Delete the selected samples">Delete</button>
+      <span class="tdiv"></span>
+      <button formaction="/runs/{{ run.id }}/run">Run selected</button>
+      <button formaction="/runs/{{ run.id }}/run" name="run_all" value="1">Run all →</button>
+    </div>
+    <table class="tbl">
+      <thead><tr>
+        <th style="width:30px"></th><th>Sample</th><th>Barcode</th><th>Client</th>
+        <th style="text-align:right">Approx size</th><th style="text-align:right">Size</th>
+        <th>Status</th><th>Time</th><th>Deliverables</th>
+      </tr></thead>
+      <tbody>
+      {% for s in run.samples %}
+        {% set job = s.job %}{% set st = job.status if job else 'pending' %}
+        <tr>
+          <td><input type="checkbox" class="rowcb" name="sample_ids" value="{{ s.id }}"></td>
+          <td class="al">{{ s.alias }}</td>
+          <td class="bc">{{ s.barcode }}</td>
+          <td>{{ s.client.name if s.client else '—' }}</td>
+          <td class="ln mono">{% if s.approx_size %}{{ '{:,}'.format(s.approx_size) }}{% else %}<span class="predict">predict</span>{% endif %}</td>
+          <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% else %}—{% endif %}</td>
+          <td id="status-{{ s.id }}">{{ status_pill(job, st) }}</td>
+          <td class="mono time" id="time-{{ s.id }}">—</td>
+          <td id="deliv-{{ s.id }}">{{ deliv_cell(s) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </form>
+</section>
+{% endmacro %}

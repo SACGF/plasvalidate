@@ -1,0 +1,53 @@
+"""Report rendering — reuse the engine's data-driven report generator.
+
+The standalone ``scripts/generate_report.py`` already turns a pipeline output dir
+into the report DATA and renders the self-contained HTML (``report_template.html``).
+The portal reuses it directly rather than duplicating that logic:
+
+  * ``extract(dir, barcode, sheet)`` -> the DATA dict (fills as the job runs).
+  * ``build_live_shell(url)``        -> HTML that polls ``url`` for live DATA.
+  * ``build_static(data)``           -> HTML with the DATA baked in (final report).
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+# scripts/ isn't a package; add it to the path once, like the prototype hosts do.
+_SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+
+import generate_report as _gr  # noqa: E402
+
+
+def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:
+    return _gr.extract(run_dir, barcode, sample_sheet)
+
+
+def build_live_shell(live_url: str) -> str:
+    _gr.TEMPLATE = _gr._load_template()
+    return _gr.build_html(None, live_url=live_url)
+
+
+def build_static(data: dict) -> str:
+    _gr.TEMPLATE = _gr._load_template()
+    return _gr.build_html(data)
+
+
+# deliverable ext -> the portal download-artifact key (see app.py _ARTIFACTS)
+_ARTIFACT_KEY = {"FASTA": "fasta", "GBK": "gbk", "CSV": "csv", "HTML": "map", "VCF": "vcf"}
+
+
+def add_download_urls(data: dict, sample_id: int) -> dict:
+    """Point each deliverable at its portal download endpoint so the report's
+    Deliverables section renders clickable links. Mutates + returns *data*.
+    """
+    d = data.get("deliverables")
+    if d and d.get("ready"):
+        for f in d.get("files", []):
+            key = _ARTIFACT_KEY.get(f.get("ext"))
+            if key:
+                f["url"] = f"/samples/{sample_id}/download/{key}"
+    return data

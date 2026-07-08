@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Workers · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Workers &amp; queue</h1>
+  <span class="sp"></span>
+  <form method="post" action="/purge-queue" style="margin:0"
+        onsubmit="return confirm('Empty the queue and clear failed/finished history? Running jobs are left alone.')">
+    <button class="ghost danger" type="submit">Purge queue</button>
+  </form>
+</div>
+
+<div class="card" style="margin-bottom:22px">
+  <div class="rescfg">
+    <div><span class="k">Cores</span><span class="v">{{ resources.cores }}</span></div>
+    <div><span class="k">Web workers</span><span class="v">{{ resources.web_workers }}</span></div>
+    <div><span class="k">Pipeline workers</span><span class="v">{{ resources.pipeline_workers }}</span></div>
+    <div><span class="k">Threads / worker</span><span class="v">{{ resources.pipeline_threads }}</span></div>
+  </div>
+  <div class="hint" style="margin-top:12px">
+    Configure with <code>--cores</code> / <code>--web-workers</code> / <code>--pipeline-workers</code> /
+    <code>--pipeline-threads</code> on <code>plasvalidate serve</code>, or the matching
+    <code>PLASVALIDATE_*</code> env vars. Pipeline workers × threads ≤ the non-web cores.
+  </div>
+</div>
+
+<div id="err" class="err" style="display:none"></div>
+<div class="counts" id="counts"></div>
+
+<h2 class="lh">Workers</h2>
+<table class="tbl">
+  <thead><tr><th>Worker</th><th>State</th><th>Current job</th><th style="text-align:right">Done</th><th style="text-align:right">Failed</th></tr></thead>
+  <tbody id="workers"><tr><td colspan="5" class="hint">Loading…</td></tr></tbody>
+</table>
+
+<h2 class="lh">Queued <span class="lh-c" id="qc"></span></h2>
+<table class="tbl"><tbody id="queued"></tbody></table>
+
+<h2 class="lh">Recently failed <span class="lh-c" id="fc"></span></h2>
+<table class="tbl"><tbody id="failed"></tbody></table>
+{% endblock %}
+
+{% block script %}<script src="/static/logs.js"></script>{% endblock %}

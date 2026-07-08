@@ -18,6 +18,7 @@ import argparse
 import csv
 import json
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -98,7 +99,9 @@ _STAGES = [
     ("12_variants", "Variants", "variants"),
 ]
 
-# File whose mtime marks each stage's completion (for per-stage timing).
+# File whose mtime marks each stage's completion (for per-stage timing AND for the
+# stepper's done/active state — so the stepper never runs ahead of the section data,
+# which both key off these same summary files).
 _STAGE_MARKERS = [
     ("concat", "01_concat"), ("trim", "03_trim/stats.tsv"),
     ("predict", "04_predict/predicted_sizes.tsv"),
@@ -109,6 +112,22 @@ _STAGE_MARKERS = [
     ("annotate", "11_annotate/annotation_summary.tsv"),
     ("variants", "12_variants/variant_summary.tsv"),
 ]
+
+# Rough relative cost of each stage — used only to estimate a completion ETA from
+# the fraction of (weighted) stages finished. Assembly/polish/annotate dominate.
+_STAGE_WEIGHTS = {
+    "concat": 0.03, "trim": 0.05, "predict": 0.02, "subsample": 0.06,
+    "assemble": 0.45, "reconcile": 0.03, "polish": 0.20, "annotate": 0.13,
+    "variants": 0.03,
+}
+
+
+def _marker_done(run_dir: Path, rel: str) -> bool:
+    """A stage is done once its completion marker exists (non-empty dir / any file)."""
+    p = run_dir / rel
+    if not p.exists():
+        return False
+    return any(p.iterdir()) if p.is_dir() else True
 
 
 def _stage_times(run_dir: Path):
@@ -138,7 +157,7 @@ def _stage_times(run_dir: Path):
         total = last - first          # no start marker: concat's own time is unknown
     else:
         total = None
-    return times, total
+    return times, total, start
 
 
 def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:
@@ -165,13 +184,19 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # QC verdict + checklist (reuse the pipeline's qc module).
     rec = next((r for r in qc_mod.run(run_dir, sample_sheet) if r.barcode == barcode), None)
 
-    # progress + per-stage timing
-    times, total_elapsed = _stage_times(run_dir)
-    progress = []
+    # progress + per-stage timing. Done/active keys off the same summary-file markers
+    # the sections read, so the stepper can't say "Annotate" while assembly is blank.
+    times, total_elapsed, start_epoch = _stage_times(run_dir)
+    marker_by_key = dict(_STAGE_MARKERS)
+    progress, done_keys = [], set()
     for d, label, tkey in _STAGES:
-        p = run_dir / d
-        done = p.is_dir() and any(p.iterdir())
+        done = _marker_done(run_dir, marker_by_key[tkey])
+        if done:
+            done_keys.add(tkey)
         progress.append({"label": label, "done": done, "seconds": times.get(tkey)})
+    # "done done" = every required stage finished (Variants is optional — only runs
+    # with a reference). Gates deliverables so they don't appear before annotation.
+    all_done = all(s["done"] for s in progress if s["label"] != "Variants")
 
     data: dict = {
         "sample": {
@@ -277,8 +302,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     else:
         data["checks"] = {"ready": False}
 
-    # ---- deliverables ----
-    if assembled:
+    # ---- deliverables ---- only once the whole pipeline is done (files are the
+    # published, alias-named artifacts — they don't exist until annotation finishes).
+    if assembled and all_done:
         files = [
             {"ext": "FASTA", "name": f"{stem}.final.fasta", "desc": f"polished sequence · {length:,} bp"},
             {"ext": "GBK", "name": f"{stem}.annotations.gbk", "desc": f"GenBank · {len(feats) if feats else 0} features"},
@@ -291,7 +317,22 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     else:
         data["deliverables"] = {"ready": False}
 
-    data["_done"] = all(s["done"] for s in progress if s["label"] not in ("Variants",))
+    data["_done"] = all_done
+    # While the pipeline is still running, report the REAL elapsed (now - start) so
+    # the live report can tick a clock; once done, keep the final total duration.
+    if not all_done and start_epoch is not None:
+        data["elapsed"] = round(time.time() - start_epoch, 1)
+
+    # Rough completion ETA: extrapolate from the weighted fraction of stages done.
+    # Variants weight only counts when a reference is in play (else it won't run).
+    data["eta"] = None
+    has_ref = data["verification"].get("has_reference")
+    if not all_done and data.get("elapsed"):
+        w_total = sum(w for k, w in _STAGE_WEIGHTS.items() if k != "variants" or has_ref)
+        w_done = sum(_STAGE_WEIGHTS.get(k, 0.0) for k in done_keys)
+        if w_done > 0 and w_total > 0:
+            frac = min(0.98, w_done / w_total)
+            data["eta"] = max(0.0, round(data["elapsed"] * (1 - frac) / frac, 1))
     return data
 
 

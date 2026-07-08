@@ -13,7 +13,25 @@ dependencies = [
 ]
 
 [project.scripts]
-plasvalidate = "validation_engine.cli:main"
+validation-engine = "validation_engine.cli:main"   # the engine CLI (pipeline)
+plasvalidate = "plasvalidate.cli:main"              # the portal CLI (web server)
+
+# Web portal dependencies — install with:  pip install -e ".[web]"
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "gunicorn>=21",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",   # form/upload parsing
+    "itsdangerous>=2.1",          # signed session cookies
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg2-binary>=2.9",       # Postgres driver (deploy)
+    "redis>=5.0",
+    "rq>=1.16",
+    "bcrypt>=4.0",
+]
 
 [tool.setuptools.packages.find]
-include = ["validation_engine*"]
+include = ["validation_engine*", "plasvalidate*"]

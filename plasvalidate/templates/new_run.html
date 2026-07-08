@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}New run · PlasValidate{% endblock %}
+{% block content %}
+<div class="head"><h1>Register a run</h1><span class="sp"></span><a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a></div>
+<div class="card" style="max-width:620px">
+  <p class="hint" style="margin:0 0 20px">Point PlasValidate at a <code>fastq_pass</code> directory on this machine. Each barcode listed in the sample sheet becomes a job; a <code>client</code> column auto-assigns samples to clients.</p>
+  {% if error %}<div class="err">{{ error }}</div>{% endif %}
+  <form method="post" action="/runs">
+    <label>Run name <span class="hint">(optional)</span>
+      <input name="name" placeholder="e.g. 2026-04-14 clone batch">
+    </label>
+    <label>fastq_pass path
+      <input name="raw_path" class="mono" placeholder="/data/uploads/&lt;run&gt;/fastq_pass" required autofocus>
+    </label>
+    <label>Sample sheet path <span class="hint">(optional — barcode, alias, approx_size, client)</span>
+      <input name="sample_sheet" class="mono" placeholder="/data/uploads/&lt;run&gt;/sample_sheet.csv">
+    </label>
+    <button type="submit">Register &amp; queue →</button>
+  </form>
+</div>
+{% endblock %}

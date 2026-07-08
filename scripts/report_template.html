@@ -17,7 +17,7 @@
   *{box-sizing:border-box}
   html,body{margin:0;padding:0;background:var(--ground)}
   .rp{color:var(--ink);font-family:var(--sans);line-height:1.5;-webkit-font-smoothing:antialiased;padding:32px 20px 64px}
-  .sheet{max-width:940px;margin:0 auto;background:var(--panel);border:1px solid var(--line);
+  .sheet{max-width:1280px;margin:0 auto;background:var(--panel);border:1px solid var(--line);
     border-radius:14px;overflow:hidden;box-shadow:0 1px 2px #0b201c0a,0 18px 44px -28px #0b201c26}
   .eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--accent-ink);font-weight:600}
   .tag{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--muted);
@@ -50,19 +50,28 @@
   /* vertical pipeline stepper (dots + connecting line) */
   .steps{padding:20px 34px 22px;border-bottom:1px solid var(--line);background:#fbfdfc}
   .steps h3{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 12px;font-weight:600}
-  .stepgrid{display:flex;flex-direction:column}
-  .step{display:flex;align-items:center;gap:13px;position:relative;padding:4px 0;min-height:24px}
-  .step .node{width:11px;height:11px;border-radius:50%;background:var(--line-strong);flex-shrink:0;margin-left:2px;z-index:1}
+  .stepgrid{display:flex;flex-direction:column;position:relative}
+  .step{display:flex;align-items:center;gap:14px;position:relative;padding:5px 0;min-height:26px}
+  /* node is an IN-FLOW fixed-width flex item (flex:0 0 12px) so the label can never
+     occupy its space — no overlap — and every dot shares the same centre (x=6px).
+     The active ring is box-shadow (no layout), so it can't shift the column. The
+     connecting line is the only absolute element, centred on the node axis. */
+  .step .node{position:relative;z-index:1;flex:0 0 12px;height:12px;border-radius:50%;background:var(--line-strong)}
   .step.done .node{background:var(--pass)}
   .step.active .node{background:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
   .step .lbl{font-size:13px;color:var(--muted)}
   .step.done .lbl,.step.active .lbl{color:var(--ink);font-weight:500}
-  .step:not(:first-child)::before{content:"";position:absolute;left:6.5px;top:-50%;height:100%;width:2px;background:var(--line-strong)}
+  .step:not(:first-child)::before{content:"";position:absolute;left:5px;top:-50%;height:100%;width:2px;background:var(--line-strong);z-index:0}
   .step.done::before,.step.active::before{background:var(--pass)}
   .step .stime{margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
   .step.pending .stime{display:none}
+  .step.active .stime{color:var(--accent);font-weight:600}
   .steptotal{margin-top:13px;padding-top:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted)}
   .steptotal b{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}
+  .steptotal .etaline{color:var(--accent);font-weight:400}
+  .steptotal .etaline b{color:var(--accent);font-weight:600}
+  .sublegend{font-size:11px;color:var(--muted);margin-top:9px}
+  .sublegend .ck{color:var(--pass);font-weight:700}
 
   .meta{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border-bottom:1px solid var(--line)}
   .meta .cell{background:var(--panel);padding:13px 16px}
@@ -266,13 +275,22 @@
       '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report</div><h1>'+esc(s.alias||s.barcode||'—')+'</h1>'+
       '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads — results will populate below as each step completes.')+'</p></div>'+
       '<div class="verdict">'+chip+'<span class="sub">'+(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress')+'</span></div></div></header>';
-    // pipeline progress — vertical stepper (green done · teal active · grey pending)
-    if(D.progress&&D.progress.length){var st='',act=true;
+    // pipeline progress — vertical stepper (green done · teal active · grey pending).
+    // The active step shows a live-ticking timer in its own time slot: it counts up
+    // from 0 (elapsed minus the summed durations of the finished steps), so when it
+    // completes its time freezes there and the next step starts ticking from 0.
+    var doneSum=0,hasActive=false;
+    if(D.progress&&D.progress.length){var st='',act=true,past=false;
       D.progress.forEach(function(s){
-        var c=(s.done||D._done)?'done':(act&&!s.done?(act=false,'active'):'pending');
-        var tm=(s.seconds!=null)?'<span class="stime">'+dur(s.seconds)+'</span>':'';
+        var isDone=s.done||D._done;
+        var c=isDone?'done':(act&&!s.done?(act=false,'active'):'pending');
+        var tm='';
+        if(c==='active'){tm='<span class="stime" id="pv-steptime"></span>';hasActive=true;past=true;}
+        else if(s.seconds!=null){tm='<span class="stime">'+dur(s.seconds)+'</span>';}
+        if(!past&&isDone&&s.seconds!=null)doneSum+=s.seconds;
         st+='<div class="step '+c+'"><i class="node"></i><span class="lbl">'+esc(s.label)+'</span>'+tm+'</div>';});
-      var tot=(D.elapsed!=null)?'<div class="steptotal"><span>Total elapsed</span><b>'+dur(D.elapsed)+'</b></div>':'';
+      var eta=(D.eta!=null)?' <span class="etaline">· ETA <b id="pv-eta">'+dur(D.eta)+'</b> left</span>':'';
+      var tot=(D.elapsed!=null)?'<div class="steptotal"><span>Total elapsed'+eta+'</span><b id="pv-elapsed">'+dur(D.elapsed)+'</b></div>':'';
       html+='<div class="steps"><h3>Pipeline progress</h3><div class="stepgrid">'+st+'</div>'+tot+'</div>';}
     // meta
     html+='<div class="meta">'+
@@ -324,7 +342,7 @@
         row('Final topology',a.circular?'<span class="pill g">circular</span>':'<span class="pill">linear</span>')+
       '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+
         (a.sub_lengths||[]).map(function(x){var win=parseInt(x,10)===a.length;return '<span class="sub'+(win?' win':'')+'">'+esc(x)+' bp'+(win?' ✓':'')+'</span>';}).join('')+
-      '</div></div></div></div>'):spin('waiting for assembly')]);
+      '</div><div class="sublegend"><span class="ck">✓</span> length matches the reconciled consensus ('+n(a.length)+'&nbsp;bp)</div></div></div></div>'):spin('waiting for assembly')]);
     // sequence verification — ONLY when a reference was supplied (variants ran); omitted otherwise.
     var vf=D.verification||{};
     if(vf.ready && vf.has_reference){var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);
@@ -345,7 +363,7 @@
     // deliverables
     var dl=D.deliverables||{};
     secs.push(['Deliverables','alias-named, ready for SnapGene / Benchling',
-      dl.ready?('<div class="dls">'+dl.files.map(function(f){return '<a class="dl"><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'):spin('files generated on completion')]);
+      dl.ready?('<div class="dls">'+dl.files.map(function(f){var a=f.url?(' href="'+esc(f.url)+'" target="_blank"'):'';return '<a class="dl"'+a+'><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'):spin('files generated on completion')]);
 
     secs.forEach(function(sc,i){ html+=sec(('0'+(i+1)).slice(-2), sc[0], sc[1], sc[2]); });
     // footer
@@ -353,6 +371,24 @@
       '<div class="grid"><span><b>Pipeline</b> · <span class="prov">PlasValidate</span></span><span><b>Basecaller</b> · <span class="prov">dna_r10.4.1_e8.2_400bps_sup@v5.0.0</span></span><span><b>Assembler</b> · <span class="prov">Flye · nano-hq</span></span><span><b>Polisher</b> · <span class="prov">Medaka · r1041_e82_400bps_sup_v5.0.0</span></span><span><b>Annotation</b> · <span class="prov">pLannotate v2.0.0</span></span><span><b>Verification</b> · <span class="prov">on request (reference required)</span></span></div></div>';
 
     document.getElementById('sheet').innerHTML=html;
+
+    // Live clocks: re-base from the server's real elapsed on every render, then
+    // advance locally each second (drift-corrected — no clock-sync needed). Drives
+    // the total, the active step's ticking timer, and the ETA countdown; all freeze
+    // once the pipeline is done.
+    window.__pv={e:D.elapsed,t:(window.performance&&performance.now)?performance.now():Date.now(),
+      done:!!D._done,doneSum:doneSum,hasActive:hasActive,eta:D.eta};
+    function pvTick(){
+      var s=window.__pv; if(!s||s.e==null) return;
+      var mono=(window.performance&&performance.now)?performance.now():Date.now();
+      var live=s.done?s.e:(s.e+(mono-s.t)/1000);
+      var el=document.getElementById('pv-elapsed'); if(el)el.textContent=dur(live);
+      var stp=document.getElementById('pv-steptime'); if(stp&&s.hasActive)stp.textContent=dur(Math.max(0,live-(s.doneSum||0)));
+      var et=document.getElementById('pv-eta');
+      if(et){var e2=(s.done||s.eta==null)?null:Math.max(0,s.eta-(live-s.e));et.textContent=e2==null?'—':dur(e2);}
+    }
+    pvTick();
+    if(!window.__pvTick)window.__pvTick=setInterval(pvTick,1000);
   };
 
   function stat(lab,big,foot,ok){return '<div class="stat"><div class="lab">'+esc(lab)+'</div><div class="big num'+(ok?' ok':'')+'">'+big+'</div>'+(foot?'<div class="foot'+(ok?' ok':'')+'">'+esc(foot)+'</div>':'<div class="foot"></div>')+'</div>';}
