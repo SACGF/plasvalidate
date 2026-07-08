@@ -64,13 +64,8 @@ def base_barcode(subname: str) -> str:
     return subname.rsplit(".sub", 1)[0] if ".sub" in subname else subname
 
 
-def choose_consensus(subs: list[SubAssembly], tolerance: float):
-    """Return (consensus_length, representative, agreement) or None if all failed."""
-    valid = [s for s in subs if s.length]
-    if not valid:
-        return None
-
-    # Greedy length clustering: group assemblies within *tolerance* of a cluster.
+def cluster_lengths(valid: list[SubAssembly], tolerance: float) -> list[list[SubAssembly]]:
+    """Greedy length clustering: group assemblies within *tolerance* of a cluster."""
     clusters: list[list[SubAssembly]] = []
     for item in sorted(valid, key=lambda s: s.length):
         for cluster in clusters:
@@ -80,7 +75,32 @@ def choose_consensus(subs: list[SubAssembly], tolerance: float):
                 break
         else:
             clusters.append([item])
+    return clusters
 
+
+def has_majority(subs: list[SubAssembly], tolerance: float, *, min_cluster: int = 2) -> bool:
+    """True when one length cluster holds a strict majority of assembled subsamples.
+
+    "Majority" = the largest cluster contains more than half of the subsamples that
+    actually produced an assembly, and at least *min_cluster* of them (so a lone
+    assembly is never treated as a consensus). This is the stop condition for
+    adaptive subsampling: the normal 2-of-3 agreement already qualifies (2 > 1.5),
+    while a three-way split (1/1/1) does not — keep drawing.
+    """
+    valid = [s for s in subs if s.length]
+    if not valid:
+        return False
+    best = max(cluster_lengths(valid, tolerance), key=len)
+    return len(best) >= min_cluster and len(best) > len(valid) / 2
+
+
+def choose_consensus(subs: list[SubAssembly], tolerance: float):
+    """Return (consensus_length, representative, agreement) or None if all failed."""
+    valid = [s for s in subs if s.length]
+    if not valid:
+        return None
+
+    clusters = cluster_lengths(valid, tolerance)
     # Majority cluster (ties broken toward the longer construct).
     best = max(clusters, key=lambda cl: (len(cl), statistics.median([m.length for m in cl])))
     consensus_len = round(statistics.median([m.length for m in best]))

@@ -1,10 +1,10 @@
-"""Command-line interface for fastplasmid.
+"""Command-line interface for validation_engine.
 
 Usage::
 
-    python -m fastplasmid [-p N] concat -i <fastq_pass> -o <outdir>
-    python -m fastplasmid [-p N] stats  -i <concat_dir> -o <outdir>
-    python -m fastplasmid [-p N] auto   <run_dir>       -o <outdir>
+    python -m validation_engine [-p N] concat -i <fastq_pass> -o <outdir>
+    python -m validation_engine [-p N] stats  -i <concat_dir> -o <outdir>
+    python -m validation_engine [-p N] auto   <run_dir>       -o <outdir>
 
 ``-p/--processes`` is a pipeline-wide option and precedes the subcommand.
 """
@@ -12,6 +12,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
@@ -69,13 +70,13 @@ def _format_duration(seconds: float) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="fastplasmid",
+        prog="plasvalidate",
         description="Pure-Python ONT plasmid validation pipeline.",
     )
-    parser.add_argument("--version", action="version", version=f"fastplasmid {__version__}")
+    parser.add_argument("--version", action="version", version=f"PlasValidate {__version__}")
     parser.add_argument("-v", "--verbose", action="store_true", help="show info-level logs")
     # Pipeline-wide option, placed before the subcommand:
-    #   python -m fastplasmid -p 6 concat -i ... -o ...
+    #   python -m validation_engine -p 6 concat -i ... -o ...
     parser.add_argument(
         "-p", "--processes", type=int, default=1, metavar="N",
         help="number of barcodes to process in parallel (default: 1)",
@@ -147,9 +148,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     reconcile_opt = argparse.ArgumentParser(add_help=False)
     reconcile_opt.add_argument(
-        "--reconcile-tolerance", type=float, default=0.1, metavar="F",
-        help="relative length tolerance for clustering subsample assemblies "
-             "(default: 0.1)",
+        "--reconcile-tolerance", type=float, default=0.02, metavar="F",
+        help="relative length tolerance for treating two subsample assembly "
+             "lengths as the same size (default: 0.02 = 2%%). A strict >50%% "
+             "cluster within this tolerance is required for a size consensus; "
+             "loosen it if genuine same-plasmid subsamples vary more.",
     )
 
     polish_opt = argparse.ArgumentParser(add_help=False)
@@ -209,8 +212,16 @@ def build_parser() -> argparse.ArgumentParser:
              "size (default: 60; 0 = keep all)",
     )
     subsample_opt.add_argument(
-        "--subsamples", type=int, default=3, metavar="N",
-        help="independent subsamples per barcode (default: 3, like EPI2ME)",
+        "--subsamples", type=int, default=4, metavar="N",
+        help="independent subsamples per barcode (default: 4; EPI2ME uses 3). In "
+             "'auto' this is also the batch size added per adaptive round.",
+    )
+    subsample_opt.add_argument(
+        "--max-subsamples", type=int, default=12, metavar="N",
+        help="'auto' only: cap on adaptive subsampling. If the first --subsamples "
+             "assemblies don't reach a majority size consensus, keep drawing more "
+             "(in batches of --subsamples) until a majority is reached or this many "
+             "have been assembled (default: 12).",
     )
     subsample_opt.add_argument(
         "--min-coverage-frac", type=float, default=0.8, metavar="F",
@@ -551,6 +562,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="output directory (default: <run>/export)",
     )
     export.set_defaults(func=cmd_export)
+
+    # --- run-barcode: the per-barcode pipeline (one sample, flat output) --
+    run_bc = subparsers.add_parser(
+        "run-barcode",
+        parents=[comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
+                 subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
+                 reorient_opt],
+        help="run the whole pipeline for ONE named barcode into a flat output dir",
+        description="Run every stage for a single barcode, isolated and "
+                    "single-threaded (external-tool threads via --threads). This is "
+                    "the per-barcode unit a Celery task (or the live console) wraps; "
+                    "outputs land flat in -o (01_concat … 12_variants), no 'barcodes/' "
+                    "nesting, so a report can read it directly as it fills.",
+    )
+    run_bc.add_argument("barcode", help="barcode to run, e.g. barcode33")
+    run_bc.add_argument(
+        "-i", "--input", type=Path, default=None,
+        help="fastq_pass (or run folder) containing a <barcode>/ subdirectory; "
+             "required unless resuming with --start past concat",
+    )
+    run_bc.add_argument(
+        "-o", "--output", required=True, type=Path,
+        help="flat output directory for this barcode's stages",
+    )
+    run_bc.add_argument(
+        "-r", "--host-reference", type=Path, default=None,
+        help="host genome FASTA; enables host filtering. Skipped if omitted.",
+    )
+    run_bc.add_argument(
+        "-s", "--start", choices=AUTO_STAGES, default="concat", metavar="STAGE",
+        help="start at this stage (earlier outputs must exist in -o; default: concat)",
+    )
+    run_bc.set_defaults(func=cmd_run_barcode)
 
     # --- auto: whole pipeline --------------------------------------------
     auto = subparsers.add_parser(
@@ -1076,6 +1120,59 @@ def cmd_filter(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_run_barcode(args: argparse.Namespace) -> int:
+    """Run the whole pipeline for one barcode into a flat -o (the per-barcode API).
+
+    The output tree is written directly under -o (not -o/barcodes/<bc>), so a live
+    report or QC can read it as it fills — this is what the console launches per
+    sample, isolated in its own -o.
+    """
+    out = args.output
+    out.mkdir(parents=True, exist_ok=True)
+    # Start marker so a live report can time the stages.
+    (out / "_start.json").write_text(json.dumps({"t": time.time()}), encoding="utf-8")
+
+    config = PipelineConfig.from_args(args)
+    approx = (
+        samplesheet_mod.read_approx_sizes(args.sample_sheet)
+        if args.sample_sheet else {}
+    )
+
+    # Resolve the barcode's raw directory from the input (concat only).
+    raw_dir = out  # unused when concat is skipped (--start past concat)
+    if args.start == "concat":
+        if args.input is None:
+            raise ValueError("a --input is required when starting at 'concat'")
+        resolved = concat_step.resolve_input_dir(args.input)
+        cand = resolved / args.barcode
+        if not cand.is_dir():
+            raise FileNotFoundError(
+                f"barcode directory '{args.barcode}' not found under {resolved}"
+            )
+        raw_dir = cand
+
+    res = pipeline_mod.run_barcode(
+        args.barcode, raw_dir, out, config,
+        host_reference=args.host_reference, references=args.references,
+        approx_size=approx.get(args.barcode), start=args.start,
+    )
+    if res.status == "error":
+        print(f"error: {res.error}", file=sys.stderr)
+        return 1
+
+    length = f"{res.length:,} bp" if res.length else "no assembly"
+    circ = "circular" if res.circular else "non-circular"
+    agree = f" [{res.agreement}]" if res.agreement else ""
+    print(f"{args.barcode}: {length} {circ}{agree}  "
+          f"({_format_duration(res.seconds)}) -> {out}")
+
+    qc_records = qc_mod.run(out, args.sample_sheet)
+    if qc_records:
+        qc_mod.write_tsv(out / "qc_summary.tsv", qc_records)
+        print(f"QC: {qc_records[0].verdict}  -> {out / 'qc_summary.tsv'}")
+    return 0
+
+
 def _auto_barcodes(args: argparse.Namespace, out: Path):
     """Resolve the (barcode, raw_dir) list for this auto run.
 
@@ -1141,10 +1238,11 @@ def cmd_auto(args: argparse.Namespace) -> int:
             line = f"error ({res.error})"
         elif res.produced:
             circ = "circular" if res.circular else "non-circular"
-            line = f"{res.length:,} bp {circ}"
+            agree = f" [{res.agreement}]" if res.agreement else ""
+            line = f"{res.length:,} bp {circ}{agree}"
         else:
             line = "no assembly"
-        print(f"  [{done:>3}/{n}] {res.barcode:<14} {line:<28} "
+        print(f"  [{done:>3}/{n}] {res.barcode:<14} {line:<32} "
               f"{_format_duration(res.seconds)}")
 
     if workers == 1:

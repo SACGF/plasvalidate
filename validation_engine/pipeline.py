@@ -28,19 +28,16 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import adaptive
 from .config import PipelineConfig
 from .fastq import is_fastq
 from .steps import annotate as annotate_step
-from .steps import assemble as assemble_step
 from .steps import concat as concat_step
-from .steps import deconcat as deconcat_step
 from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
-from .steps import reconcile as reconcile_step
 from .steps import reorient as reorient_step
 from .steps import stats as stats_step
-from .steps import subsample as subsample_step
 from .steps import variants as variants_step
 
 # Ordered stages (mirrors cli.AUTO_STAGES; kept here so pipeline has no CLI import).
@@ -75,6 +72,7 @@ class BarcodeResult:
     produced: bool = False
     length: int | None = None
     circular: bool = False
+    agreement: str = ""         # majority-cluster / assembled subsamples, e.g. "4/9"
     status: str = "ok"          # ok | error
     error: str | None = None
     seconds: float = 0.0
@@ -158,51 +156,18 @@ def run_barcode(
                 approx_sizes=approx,
             )
 
-        sizes_path = d("predict") / predict_step.PREDICTED_SIZES_FILENAME
-
-        # -- subsample (coverage-target using predicted size) -----------------
-        if active("subsample"):
-            subsample_step.run(
-                d("trim"), sizes_path, d("subsample"),
-                processes=1,
-                min_plasmid_size=config.min_plasmid_size,
-                target_coverage=config.target_coverage,
-                min_coverage_frac=config.min_coverage_frac,
-                subsamples=config.subsamples,
-                seed=config.seed,
-                window_low=config.read_window_low,
-                window_high=config.read_window_high,
-                compress=config.compress, progress=None,
-            )
-
-        # -- assemble (Flye per subsample; read-deconcat pre-pass) ------------
-        if active("assemble"):
-            asm_sizes = (
-                predict_step.read_predicted_sizes(sizes_path)
-                if sizes_path.exists() else None
-            )
-            assemble_step.run(
-                d("subsample"), d("assemble"),
-                processes=1, threads=config.threads,
-                sizes=asm_sizes,
-                deconcat_reads=config.deconcat_reads,
-                deconcat_copy_tol=config.deconcat_read_copy_tol,
-                progress=None,
-            )
-
-        # -- deconcat (collapse concatemer assemblies) ------------------------
-        if active("deconcat"):
-            deconcat_step.run(
-                d("assemble"), sizes_path, d("deconcat"),
-                processes=1, size_tol=config.deconcat_tolerance,
-                progress=None,
-            )
-
-        # -- reconcile (majority-length consensus of the subsamples) ----------
-        if active("reconcile"):
-            reconcile_step.run(
-                d("deconcat"), d("reconcile"),
-                tolerance=config.reconcile_tolerance,
+        # -- subsample → assemble → deconcat → reconcile (ADAPTIVE unit) -------
+        # These four stages are coupled: keep drawing subsamples (in batches of
+        # config.subsamples) and assembling+de-concatenating them until one size
+        # cluster holds a majority of the assembled subsamples, or the cap
+        # (config.max_subsamples) is hit. Resuming at any of the four re-runs the
+        # whole adaptive block. See validation_engine/adaptive.py.
+        if STAGES.index(start) <= STAGES.index("reconcile"):
+            adaptive.run_adaptive(
+                barcode, subtree, config,
+                trim_dir=d("trim"), predict_dir=d("predict"),
+                subsample_dir=d("subsample"), assemble_dir=d("assemble"),
+                deconcat_dir=d("deconcat"), reconcile_dir=d("reconcile"),
             )
 
         # -- polish (Medaka) --------------------------------------------------
@@ -245,10 +210,10 @@ def run_barcode(
                 progress=None,
             )
 
-        produced, length, circular = _final_stats(subtree, barcode)
+        produced, length, circular, agreement = _final_stats(subtree, barcode)
         return BarcodeResult(
             barcode=barcode, subtree=subtree, produced=produced,
-            length=length, circular=circular, status="ok",
+            length=length, circular=circular, agreement=agreement, status="ok",
             seconds=time.perf_counter() - t0,
         )
     except Exception as exc:  # a failed barcode must not sink the whole batch
@@ -296,8 +261,8 @@ _KNOWN_SUMMARIES = {name for _, name in _SUMMARY_FILES} | {"readdeconcat_summary
 _ARTIFACT_DIRS = ["08_reconcile", "09_polish", "10_reorient", "11_annotate", "12_variants"]
 
 
-def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool]:
-    """Read the barcode's final length + circularity from its subtree."""
+def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool, str]:
+    """Read the barcode's final length, circularity, and consensus agreement."""
     from .steps.reorient import _longest_seq
 
     final = None
@@ -309,23 +274,29 @@ def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool]:
                 break
         if final:
             break
-    if final is None:
-        return False, None, False
-    seq = _longest_seq(final) or ""
-    length = len(seq) or None
 
     circular = False
+    agreement = ""
     rec = subtree / "08_reconcile" / "reconcile_summary.tsv"
     if rec.exists():
         with open(rec, encoding="utf-8") as fh:
             header = fh.readline().rstrip("\n").split("\t")
             ci = header.index("circular") if "circular" in header else None
+            ai = header.index("agreement") if "agreement" in header else None
             for line in fh:
                 parts = line.rstrip("\n").split("\t")
-                if parts and parts[0] == barcode and ci is not None and ci < len(parts):
-                    circular = parts[ci].strip().lower() == "yes"
+                if parts and parts[0] == barcode:
+                    if ci is not None and ci < len(parts):
+                        circular = parts[ci].strip().lower() == "yes"
+                    if ai is not None and ai < len(parts):
+                        agreement = parts[ai].strip()
                     break
-    return length is not None, length, circular
+
+    if final is None:
+        return False, None, circular, agreement
+    seq = _longest_seq(final) or ""
+    length = len(seq) or None
+    return length is not None, length, circular, agreement
 
 
 def _merge_tsv(sources: list[Path], dest: Path) -> None:

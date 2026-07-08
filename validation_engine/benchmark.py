@@ -1,4 +1,4 @@
-"""Benchmark fastplasmid output against an EPI2ME wf-clone-validation run.
+"""Benchmark PlasValidate output against an EPI2ME wf-clone-validation run.
 
 For every sample EPI2ME produced a final assembly for, this compares our pipeline's
 recovered plasmid to EPI2ME's and reports scientist-facing metrics + a verdict, so

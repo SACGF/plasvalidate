@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Standalone per-sample HTML validation report generator.
 
-NOT part of the pipeline. Reads the stage summaries a ``fastplasmid auto`` run has
+NOT part of the pipeline. Reads the stage summaries a ``validation_engine auto`` run has
 written to disk (complete or in-progress) and renders a self-contained HTML report
 for one sample. Sections whose stage hasn't produced output yet render as
 "pending", so the same extractor also drives the live host (``live_report.py``).
@@ -22,8 +22,8 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from fastplasmid import qc as qc_mod                       # noqa: E402
-from fastplasmid.samplesheet import load_sample_sheet, sanitize_alias  # noqa: E402
+from validation_engine import qc as qc_mod                       # noqa: E402
+from validation_engine.samplesheet import load_sample_sheet, sanitize_alias  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #

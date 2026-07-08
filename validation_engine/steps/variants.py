@@ -168,7 +168,7 @@ def call_variants(
 def _write_vcf(path: Path, chrom: str, reference: str, variants: list[Variant]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("##fileformat=VCFv4.2\n")
-        fh.write("##source=fastplasmid variants (assembly-vs-reference)\n")
+        fh.write("##source=PlasValidate variants (assembly-vs-reference)\n")
         fh.write(f"##contig=<ID={chrom},length={len(reference)}>\n")
         fh.write('##INFO=<ID=TYPE,Number=1,Type=String,Description="Variant type">\n')
         fh.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")

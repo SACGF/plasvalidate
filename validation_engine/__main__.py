@@ -1,4 +1,4 @@
-"""Entry point for ``python -m fastplasmid``."""
+"""Entry point for ``python -m validation_engine``."""
 
 import sys
 

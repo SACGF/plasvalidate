@@ -81,6 +81,7 @@ def subsample_barcode(
     min_coverage: float = 48.0,
     subsamples: int = 3,
     seed: int = 0,
+    index_offset: int = 0,
     window_low: float = 0.0,
     window_high: float = 0.0,
     compress: bool = True,
@@ -92,6 +93,11 @@ def subsample_barcode(
     depth is below *min_coverage*. If *window_low* > 0, reads are first restricted
     to a length window around the predicted plasmid size (drops fragments), unless
     that would starve coverage — then it falls back to all reads.
+
+    *index_offset* shifts the subsample numbering and seeds: draw k produces
+    ``<barcode>.sub{index_offset + k + 1}`` with seed ``seed + index_offset + k``.
+    The adaptive controller uses this to append fresh, independent subsamples
+    (sub4, sub5, …) across rounds without redrawing or overwriting earlier ones.
     """
     if progress is not None:
         progress.start(barcode, 0)
@@ -146,7 +152,8 @@ def subsample_barcode(
     per_subsample: list[int] = []
     first_bases = 0
     for k in range(subsamples):
-        rng = random.Random(seed + k)  # independent draw per subsample
+        idx = index_offset + k
+        rng = random.Random(seed + idx)  # independent draw per subsample
         order = list(range(reads_used))
         rng.shuffle(order)
 
@@ -162,7 +169,7 @@ def subsample_barcode(
             kept = order
             bases = total_bases
 
-        out_path = out_dir / f"{barcode}.sub{k + 1}{ext}"
+        out_path = out_dir / f"{barcode}.sub{idx + 1}{ext}"
         with open_text(out_path, "wt") as out:
             for i in kept:
                 write_record(out, reads[i])

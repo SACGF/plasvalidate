@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Trigger the pipeline on one barcode and host its report live.
 
-Runs ``fastplasmid auto`` on the given input, serves a self-updating HTML report
+Runs ``validation_engine auto`` on the given input, serves a self-updating HTML report
 over HTTP, and re-extracts the report data every couple of seconds — so each
 section fills in as its pipeline stage produces output. Not part of the pipeline.
 
@@ -69,9 +69,10 @@ def main() -> int:
     print(f"\n  Live report:  {url}")
     print(f"  Pipeline out: {workdir}\n")
 
-    # 3. launch the pipeline.
-    cmd = [sys.executable, "-m", "fastplasmid", "-p", str(args.processes),
-           "auto", str(args.input), "-o", str(workdir)]
+    # 3. launch the pipeline for this one barcode (per-barcode API, flat output
+    #    so the report reads it live; run-barcode writes stage dirs into -o).
+    cmd = [sys.executable, "-m", "validation_engine", "run-barcode", args.barcode,
+           "-i", str(args.input), "-o", str(workdir)]
     if args.sample_sheet:
         cmd += ["--sample-sheet", str(args.sample_sheet)]
     print("  $ " + " ".join(cmd) + "\n")

@@ -1,6 +1,6 @@
 """Pipeline configuration — a plain, serialisable bundle of every stage tunable.
 
-``PipelineConfig`` is the single object threaded through :func:`fastplasmid.pipeline.run_barcode`.
+``PipelineConfig`` is the single object threaded through :func:`validation_engine.pipeline.run_barcode`.
 It deliberately holds *only* stage parameters (not orchestration concerns like the
 run folder, output dir, process count, or start stage) so that one barcode's run is
 fully described by ``(barcode, input, workdir, config)`` — the exact shape a Celery
@@ -38,7 +38,8 @@ class PipelineConfig:
     min_plasmid_size: int = 1000
     target_coverage: float = 60.0
     min_coverage_frac: float = 0.8
-    subsamples: int = 3
+    subsamples: int = 4            # initial batch, and the increment per adaptive round
+    max_subsamples: int = 12       # adaptive cap: stop drawing once this many are assembled
     seed: int = 0
     read_window_low: float = 0.0
     read_window_high: float = 0.0
@@ -55,7 +56,10 @@ class PipelineConfig:
     deconcat_tolerance: float = 0.2
 
     # -- reconcile --------------------------------------------------------
-    reconcile_tolerance: float = 0.1
+    # How close two subsample assembly lengths must be to count as "the same
+    # size" (a strict >50% cluster of these = consensus). Tight on purpose: same
+    # plasmid subsamples differ by a handful of bp; 2% rejects real outliers.
+    reconcile_tolerance: float = 0.02
 
     # -- polish (Medaka) --------------------------------------------------
     medaka_model: str | None = "r1041_e82_400bps_sup_v5.0.0"
@@ -85,6 +89,7 @@ class PipelineConfig:
             target_coverage=args.target_coverage,
             min_coverage_frac=args.min_coverage_frac,
             subsamples=args.subsamples,
+            max_subsamples=args.max_subsamples,
             seed=args.seed,
             read_window_low=args.read_window_low,
             read_window_high=args.read_window_high,

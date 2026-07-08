@@ -3,9 +3,9 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "fastplasmid"
+name = "plasvalidate"
 version = "0.1.0"
-description = "Pure-Python ONT plasmid validation pipeline with per-client reporting"
+description = "PlasValidate — pure-Python ONT plasmid validation pipeline with per-client reporting"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-fastplasmid = "fastplasmid.cli:main"
+plasvalidate = "validation_engine.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["fastplasmid*"]
+include = ["validation_engine*"]
