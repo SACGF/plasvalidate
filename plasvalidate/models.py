@@ -76,6 +76,30 @@ class Run(Base):
     )
 
 
+class Configuration(Base):
+    """A named, reusable bundle of pipeline settings assignable to samples.
+
+    ``settings_json`` holds only the knobs this config overrides (a subset of
+    ``validation_engine.PipelineConfig`` fields); everything else falls back to the
+    engine defaults at run time. ``default_approx_size`` supplies an expected plasmid
+    size for samples that don't carry their own (e.g. a '7 kb plasmids' config), which
+    then anchors reconcile instead of relying on the read-length prediction. Exactly
+    one row has ``is_default = True`` and is applied to any unassigned sample.
+    """
+
+    __tablename__ = "configuration"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    is_default: Mapped[bool] = mapped_column(default=False)
+    settings_json: Mapped[str] = mapped_column(Text, default="{}")
+    default_approx_size: Mapped[Optional[int]] = mapped_column(default=None)
+    notes: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    samples: Mapped[list["Sample"]] = relationship(back_populates="configuration")
+
+
 class Sample(Base):
     __tablename__ = "sample"
 
@@ -85,9 +109,13 @@ class Sample(Base):
     alias: Mapped[str] = mapped_column(String(300))
     client_id: Mapped[Optional[int]] = mapped_column(ForeignKey("client.id"), default=None)
     approx_size: Mapped[Optional[int]] = mapped_column(default=None)
+    configuration_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("configuration.id"), default=None
+    )
 
     run: Mapped["Run"] = relationship(back_populates="samples")
     client: Mapped[Optional["Client"]] = relationship(back_populates="samples")
+    configuration: Mapped[Optional["Configuration"]] = relationship(back_populates="samples")
     job: Mapped[Optional["Job"]] = relationship(
         back_populates="sample", uselist=False, cascade="all, delete-orphan"
     )
@@ -118,3 +146,74 @@ class Job(Base):
     def is_viewable(self) -> bool:
         """A report can be shown once the job is running or finished."""
         return self.status in (JOB_RUNNING, JOB_DONE)
+
+
+# --- reference library + on-demand reference validation (#4) ---------------
+class ReferenceSet(Base):
+    """A named upload of expected references — the reusable global library.
+
+    Sequences live on disk under ``settings.references_dir/<set id>/`` (files, not the
+    DB); each ``Reference`` row holds the paths + cached lengths.
+    """
+
+    __tablename__ = "reference_set"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    references: Mapped[list["Reference"]] = relationship(
+        back_populates="ref_set", cascade="all, delete-orphan"
+    )
+
+
+class Reference(Base):
+    """One named expected sequence: the full construct (required) + optional insert
+    reference and primers (EPI2ME keeps all three)."""
+
+    __tablename__ = "reference"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    set_id: Mapped[int] = mapped_column(ForeignKey("reference_set.id"))
+    name: Mapped[str] = mapped_column(String(300))
+    full_path: Mapped[str] = mapped_column(Text)                                  # full-construct FASTA
+    full_length: Mapped[Optional[int]] = mapped_column(default=None)
+    insert_path: Mapped[Optional[str]] = mapped_column(Text, default=None)        # optional insert FASTA
+    insert_length: Mapped[Optional[int]] = mapped_column(default=None)
+    primers_path: Mapped[Optional[str]] = mapped_column(Text, default=None)       # optional primers TSV
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    ref_set: Mapped["ReferenceSet"] = relationship(back_populates="references")
+    validations: Mapped[list["RefValidation"]] = relationship(
+        back_populates="reference", cascade="all, delete-orphan"
+    )
+
+
+class RefValidation(Base):
+    """An on-demand validation of one finished sample against one reference.
+
+    Foundation stub: records the pairwise metrics (identity / variants) the worker
+    computes; the rich EPI2ME-style MSA + QC HTML report comes in a later pass
+    (``report_path`` is reserved for it).
+    """
+
+    __tablename__ = "ref_validation"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("sample.id"))
+    reference_id: Mapped[int] = mapped_column(ForeignKey("reference.id"))
+    status: Mapped[str] = mapped_column(String(20), default=JOB_PENDING)
+    verdict: Mapped[Optional[str]] = mapped_column(String(10), default=None)      # PASS|WARN|FAIL
+    identity: Mapped[Optional[float]] = mapped_column(default=None)
+    n_snp: Mapped[Optional[int]] = mapped_column(default=None)
+    indel_bp: Mapped[Optional[int]] = mapped_column(default=None)
+    redundancy_bp: Mapped[Optional[int]] = mapped_column(default=None)
+    report_path: Mapped[Optional[str]] = mapped_column(Text, default=None)        # reserved (future HTML)
+    rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)
+    error: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    finished_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
+
+    sample: Mapped["Sample"] = relationship()
+    reference: Mapped["Reference"] = relationship(back_populates="validations")

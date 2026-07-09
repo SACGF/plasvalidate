@@ -27,6 +27,7 @@ Output per (passing) barcode: ``<barcode>.sub1``, ``<barcode>.sub2``, ...
 from __future__ import annotations
 
 import logging
+import math
 import multiprocessing as mp
 import random
 import time
@@ -70,6 +71,31 @@ class SubsampleResult:
         return len(self.outputs)
 
 
+def _draw_order(reads, rng: random.Random, length_bias: float) -> list[int]:
+    """Read indices in draw-priority order.
+
+    ``length_bias <= 0`` → a plain uniform shuffle (the default; unchanged behaviour).
+    Otherwise a **length-weighted** random order (Efraimidis–Spirakis weighted sampling
+    without replacement, weight = ``length ** length_bias``): longer reads tend to come
+    first, so a coverage-limited draw front-loads the long, repeat-spanning reads that
+    let Flye resolve large internal repeats — while staying stochastic (diverse across
+    subsamples) and still admitting short reads. This is a *soft* preference, unlike the
+    hard length window, so it doesn't starve the short reads that anchor circularisation.
+    """
+    n = len(reads)
+    if length_bias <= 0:
+        order = list(range(n))
+        rng.shuffle(order)
+        return order
+    keyed = []
+    for i in range(n):
+        w = reads[i].length ** length_bias if reads[i].length > 0 else 1e-9
+        u = rng.random() or 1e-12
+        keyed.append((math.log(u) / w, i))     # larger key = higher u**(1/w) = drawn first
+    keyed.sort(reverse=True)
+    return [i for _, i in keyed]
+
+
 def subsample_barcode(
     barcode: str,
     in_path: Path,
@@ -84,6 +110,7 @@ def subsample_barcode(
     index_offset: int = 0,
     window_low: float = 0.0,
     window_high: float = 0.0,
+    length_bias: float = 0.0,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,
 ) -> SubsampleResult:
@@ -154,8 +181,7 @@ def subsample_barcode(
     for k in range(subsamples):
         idx = index_offset + k
         rng = random.Random(seed + idx)  # independent draw per subsample
-        order = list(range(reads_used))
-        rng.shuffle(order)
+        order = _draw_order(reads, rng, length_bias)
 
         if target_bases is not None:
             kept: list[int] = []
@@ -190,12 +216,12 @@ def subsample_barcode(
 
 def _subsample_worker(task) -> SubsampleResult:
     (barcode, in_path, out_dir, size, min_plasmid_size, target_coverage,
-     min_coverage, subsamples, seed, window_low, window_high, compress) = task
+     min_coverage, subsamples, seed, window_low, window_high, length_bias, compress) = task
     return subsample_barcode(
         barcode, in_path, out_dir, size,
         min_plasmid_size=min_plasmid_size, target_coverage=target_coverage,
         min_coverage=min_coverage, subsamples=subsamples, seed=seed,
-        window_low=window_low, window_high=window_high,
+        window_low=window_low, window_high=window_high, length_bias=length_bias,
         compress=compress, progress=None,
     )
 
@@ -230,6 +256,7 @@ def run(
     seed: int = 0,
     window_low: float = 0.0,
     window_high: float = 0.0,
+    length_bias: float = 0.0,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,
 ) -> list[SubsampleResult]:
@@ -255,20 +282,20 @@ def run(
     output_dir.mkdir(parents=True, exist_ok=True)
     tasks = [
         (bc, path, output_dir, sizes.get(bc), min_plasmid_size, target_coverage,
-         min_coverage, subsamples, seed, window_low, window_high, compress)
+         min_coverage, subsamples, seed, window_low, window_high, length_bias, compress)
         for bc, path in files
     ]
     total = len(tasks)
 
     results: list[SubsampleResult] = []
     if processes == 1:
-        for (bc, path, out_dir, size, minsz, cov, mincov, subs, sd, wlo, whi, comp) in tasks:
+        for (bc, path, out_dir, size, minsz, cov, mincov, subs, sd, wlo, whi, lbias, comp) in tasks:
             results.append(
                 subsample_barcode(
                     bc, path, out_dir, size,
                     min_plasmid_size=minsz, target_coverage=cov, min_coverage=mincov,
                     subsamples=subs, seed=sd, window_low=wlo, window_high=whi,
-                    compress=comp, progress=progress,
+                    length_bias=lbias, compress=comp, progress=progress,
                 )
             )
     else:

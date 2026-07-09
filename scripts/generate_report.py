@@ -130,6 +130,28 @@ def _marker_done(run_dir: Path, rel: str) -> bool:
     return any(p.iterdir()) if p.is_dir() else True
 
 
+def _read_timeline(run_dir: Path):
+    """Fine-grained step timings for the profiling waterfall (``_timings.json`` written
+    by the engine), or None. Returns spans as {name, off (s from t0), dur (s), depth}."""
+    path = run_dir / "_timings.json"
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    spans = [s for s in raw.get("spans", [])
+             if s.get("start") is not None and s.get("end") is not None]
+    if not spans:
+        return None
+    t0 = min(s["start"] for s in spans)
+    end = max(s["end"] for s in spans)
+    out = [{"name": s["name"], "off": round(s["start"] - t0, 3),
+            "dur": round(s["end"] - s["start"], 3), "depth": s.get("depth", 0)}
+           for s in spans]
+    return {"spans": out, "total": round(end - t0, 3)}
+
+
 def _stage_times(run_dir: Path):
     """Per-stage durations (s) + total elapsed, from a start marker + stage mtimes."""
     start = None
@@ -207,6 +229,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         },
         "progress": progress,
         "elapsed": total_elapsed,
+        "timeline": _read_timeline(run_dir),   # fine-grained step waterfall (if captured)
     }
 
     # ---- verdict ----

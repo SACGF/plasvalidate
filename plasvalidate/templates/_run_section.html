@@ -13,11 +13,11 @@
 
 {% macro deliv_cell(s) %}
 {%- if s.job and s.job.is_viewable -%}
-<span class="dl"><a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a>{% endif %}</span>
+<span class="dl"><a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a><a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}</span>
 {%- else -%}<span class="bc">—</span>{%- endif -%}
 {% endmacro %}
 
-{% macro run_section(run, clients, request) %}
+{% macro run_section(run, clients, request, configs=[]) %}
 <section class="runsec">
   <div class="runhead">
     <h2>{{ run.name }}</h2>
@@ -39,6 +39,12 @@
       <span class="tdiv"></span>
       <input name="approx_size" class="tin sm" inputmode="numeric" placeholder="predict">
       <button class="ghost" formaction="/runs/{{ run.id }}/bulk-size">Set size → selected</button>
+      <span class="tdiv"></span>
+      <select name="configuration_id" class="tin">
+        <option value="">— default config —</option>
+        {% for c in configs if not c.is_default %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+      </select>
+      <button class="ghost" formaction="/runs/{{ run.id }}/bulk-config">Set config → selected</button>
       <span class="sp"></span>
       <button class="ghost" formaction="/runs/{{ run.id }}/requeue" title="Reset & re-run the selected samples (retry errors, or re-run after a config change)">Requeue</button>
       <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear (un-run) the selected samples? Running jobs are left alone.')" title="Cancel & reset the selected samples to pending">Clear</button>
@@ -49,8 +55,8 @@
     </div>
     <table class="tbl">
       <thead><tr>
-        <th style="width:30px"></th><th>Sample</th><th>Barcode</th><th>Client</th>
-        <th style="text-align:right">Approx size</th><th style="text-align:right">Size</th>
+        <th style="width:30px"></th><th>Sample</th><th>Config</th>
+        <th style="text-align:right">Approx size</th><th style="text-align:right">Recovered size</th>
         <th>Status</th><th>Time</th><th>Deliverables</th>
       </tr></thead>
       <tbody>
@@ -58,9 +64,13 @@
         {% set job = s.job %}{% set st = job.status if job else 'pending' %}
         <tr>
           <td><input type="checkbox" class="rowcb" name="sample_ids" value="{{ s.id }}"></td>
-          <td class="al">{{ s.alias }}</td>
-          <td class="bc">{{ s.barcode }}</td>
-          <td>{{ s.client.name if s.client else '—' }}</td>
+          <td class="al">{{ s.alias }}<div class="bc sub">{{ s.barcode }}</div></td>
+          <td>
+            <select class="rowcfg {{ 'assigned' if s.configuration_id else '' }}" data-sample="{{ s.id }}" data-prev="{{ s.configuration_id or '' }}" title="pipeline configuration for this sample">
+              <option value="">Default</option>
+              {% for c in configs if not c.is_default %}<option value="{{ c.id }}" {{ 'selected' if s.configuration_id == c.id else '' }}>{{ c.name }}</option>{% endfor %}
+            </select>
+          </td>
           <td class="ln mono">{% if s.approx_size %}{{ '{:,}'.format(s.approx_size) }}{% else %}<span class="predict">predict</span>{% endif %}</td>
           <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% else %}—{% endif %}</td>
           <td id="status-{{ s.id }}">{{ status_pill(job, st) }}</td>

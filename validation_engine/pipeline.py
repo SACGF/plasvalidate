@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import adaptive
+from . import timing
 from .config import PipelineConfig
 from .fastq import is_fastq
 from .steps import annotate as annotate_step
@@ -114,114 +115,126 @@ def run_barcode(
 
     ext = ".fastq.gz" if config.compress else ".fastq"
     t0 = time.perf_counter()
+    rec = timing.Recorder()   # fine-grained step timings -> <subtree>/_timings.json
 
     try:
-        # -- concat (per-barcode worker; the one stage whose input is raw) -----
-        if active("concat"):
-            d("concat").mkdir(parents=True, exist_ok=True)
-            concat_step.concat_barcode(
-                raw_dir, d("concat") / f"{barcode}{ext}",
-                compress=config.compress, progress=None,
+        with timing.use(rec):
+            # -- concat (per-barcode worker; the one stage whose input is raw) -----
+            if active("concat"):
+                with timing.span("concat"):
+                    d("concat").mkdir(parents=True, exist_ok=True)
+                    concat_step.concat_barcode(
+                        raw_dir, d("concat") / f"{barcode}{ext}",
+                        compress=config.compress, progress=None,
+                    )
+
+            # -- filter (host, optional) ------------------------------------------
+            if active("filter") and host_reference is not None:
+                with timing.span("filter"):
+                    hostfilter_step.run(
+                        d("concat"), d("filter"), host_reference,
+                        processes=1, min_coverage=config.host_min_coverage,
+                        compress=config.compress, progress=None,
+                    )
+
+            # reads for trim = host-filtered if present, else concat output.
+            trim_input = d("filter") if _has_fastq(d("filter")) else d("concat")
+
+            # -- trim (length/quality + read-length histogram) --------------------
+            if active("trim"):
+                with timing.span("trim"):
+                    stats_step.run(
+                        trim_input, d("trim"),
+                        processes=1,
+                        min_length=config.min_length,
+                        max_length=config.max_length,
+                        min_quality=config.min_quality,
+                        hist_bin=config.hist_bin,
+                        compress=config.compress, progress=None,
+                    )
+
+            # -- predict (read-length size estimate) ------------------------------
+            if active("predict"):
+                with timing.span("predict"):
+                    approx = {barcode: approx_size} if approx_size else None
+                    predict_step.run(
+                        d("trim"), d("predict"),
+                        min_size=config.min_size,
+                        approx_sizes=approx,
+                    )
+
+            # -- subsample → assemble → deconcat → reconcile (ADAPTIVE unit) -------
+            # Coupled stages; adaptive.py emits its own per-subsample child spans
+            # (draw, each Flye, each de-concat, reconcile) under this "assemble" span.
+            if STAGES.index(start) <= STAGES.index("reconcile"):
+                with timing.span("assemble"):
+                    adaptive.run_adaptive(
+                        barcode, subtree, config,
+                        trim_dir=d("trim"), predict_dir=d("predict"),
+                        subsample_dir=d("subsample"), assemble_dir=d("assemble"),
+                        deconcat_dir=d("deconcat"), reconcile_dir=d("reconcile"),
+                        approx_size=approx_size,
+                    )
+
+            # -- polish (Medaka) --------------------------------------------------
+            if active("polish"):
+                with timing.span("polish"):
+                    polish_step.run(
+                        d("reconcile"), d("trim"), d("polish"),
+                        processes=1, model=config.medaka_model,
+                        threads=config.threads, medaka_cmd=config.medaka_cmd,
+                        max_overlap=config.polish_max_overlap,
+                        progress=None,
+                    )
+
+            # -- reorient (rotate/strand to reference, optional) ------------------
+            if active("reorient") and references is not None:
+                with timing.span("reorient"):
+                    reorient_step.run(
+                        d("polish"), d("reorient"), references,
+                        processes=1, min_coverage=config.reorient_min_coverage,
+                        progress=None,
+                    )
+
+            # most-processed sequence: reorient if it ran, else polish.
+            final_dir = (
+                d("reorient")
+                if (d("reorient").is_dir() and any(d("reorient").glob("*.fasta")))
+                else d("polish")
             )
 
-        # -- filter (host, optional) ------------------------------------------
-        if active("filter") and host_reference is not None:
-            hostfilter_step.run(
-                d("concat"), d("filter"), host_reference,
-                processes=1, min_coverage=config.host_min_coverage,
-                compress=config.compress, progress=None,
-            )
+            # -- annotate (pLannotate) --------------------------------------------
+            if active("annotate"):
+                with timing.span("annotate"):
+                    annotate_step.run(
+                        final_dir, d("annotate"),
+                        processes=1, progress=None,
+                    )
 
-        # reads for trim = host-filtered if present, else concat output.
-        trim_input = d("filter") if _has_fastq(d("filter")) else d("concat")
-
-        # -- trim (length/quality + read-length histogram) --------------------
-        if active("trim"):
-            stats_step.run(
-                trim_input, d("trim"),
-                processes=1,
-                min_length=config.min_length,
-                max_length=config.max_length,
-                min_quality=config.min_quality,
-                hist_bin=config.hist_bin,
-                compress=config.compress, progress=None,
-            )
-
-        # -- predict (read-length size estimate) ------------------------------
-        if active("predict"):
-            approx = {barcode: approx_size} if approx_size else None
-            predict_step.run(
-                d("trim"), d("predict"),
-                min_size=config.min_size,
-                approx_sizes=approx,
-            )
-
-        # -- subsample → assemble → deconcat → reconcile (ADAPTIVE unit) -------
-        # These four stages are coupled: keep drawing subsamples (in batches of
-        # config.subsamples) and assembling+de-concatenating them until one size
-        # cluster holds a majority of the assembled subsamples, or the cap
-        # (config.max_subsamples) is hit. Resuming at any of the four re-runs the
-        # whole adaptive block. See validation_engine/adaptive.py.
-        if STAGES.index(start) <= STAGES.index("reconcile"):
-            adaptive.run_adaptive(
-                barcode, subtree, config,
-                trim_dir=d("trim"), predict_dir=d("predict"),
-                subsample_dir=d("subsample"), assemble_dir=d("assemble"),
-                deconcat_dir=d("deconcat"), reconcile_dir=d("reconcile"),
-            )
-
-        # -- polish (Medaka) --------------------------------------------------
-        if active("polish"):
-            polish_step.run(
-                d("reconcile"), d("trim"), d("polish"),
-                processes=1, model=config.medaka_model,
-                threads=config.threads, medaka_cmd=config.medaka_cmd,
-                max_overlap=config.polish_max_overlap,
-                progress=None,
-            )
-
-        # -- reorient (rotate/strand to reference, optional) ------------------
-        if active("reorient") and references is not None:
-            reorient_step.run(
-                d("polish"), d("reorient"), references,
-                processes=1, min_coverage=config.reorient_min_coverage,
-                progress=None,
-            )
-
-        # most-processed sequence: reorient if it ran, else polish.
-        final_dir = (
-            d("reorient")
-            if (d("reorient").is_dir() and any(d("reorient").glob("*.fasta")))
-            else d("polish")
-        )
-
-        # -- annotate (pLannotate) --------------------------------------------
-        if active("annotate"):
-            annotate_step.run(
-                final_dir, d("annotate"),
-                processes=1, progress=None,
-            )
-
-        # -- variants (vs reference, optional) --------------------------------
-        if active("variants") and references is not None:
-            variants_step.run(
-                final_dir, d("variants"), references,
-                processes=1, min_coverage=config.reorient_min_coverage,
-                progress=None,
-            )
+            # -- variants (vs reference, optional) --------------------------------
+            if active("variants") and references is not None:
+                with timing.span("variants"):
+                    variants_step.run(
+                        final_dir, d("variants"), references,
+                        processes=1, min_coverage=config.reorient_min_coverage,
+                        progress=None,
+                    )
 
         produced, length, circular, agreement = _final_stats(subtree, barcode)
-        return BarcodeResult(
+        result = BarcodeResult(
             barcode=barcode, subtree=subtree, produced=produced,
             length=length, circular=circular, agreement=agreement, status="ok",
             seconds=time.perf_counter() - t0,
         )
     except Exception as exc:  # a failed barcode must not sink the whole batch
-        return BarcodeResult(
+        result = BarcodeResult(
             barcode=barcode, subtree=subtree, status="error",
             error=f"{type(exc).__name__}: {exc}",
             seconds=time.perf_counter() - t0,
         )
+    finally:
+        timing.write(rec, subtree / timing.TIMINGS_FILENAME)   # best-effort
+    return result
 
 
 # --------------------------------------------------------------------------
