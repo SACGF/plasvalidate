@@ -50,6 +50,13 @@ class PipelineConfig:
     # has already been detected.
     length_bias: float = 0.0
     hard_retry_length_bias: float = 2.0
+    # Proactive length-bias: when the main pool draw sees abundant near-full-length
+    # reads that are nonetheless a MINORITY of the pool (uniform sampling would dilute
+    # them among short fragments), auto front-load them at this bias so Flye gets the
+    # repeat-spanning reads it needs on pass 1 — instead of collapsing a tandem array and
+    # only recovering it on the hard-retry. Gated by detection (see subsample.py), so it
+    # leaves well-behaved plasmids uniform. 0 disables.
+    auto_length_bias: float = 2.0
 
     # -- assemble (Flye) --------------------------------------------------
     # threads is the ONLY per-stage parallelism: handed to the external
@@ -119,6 +126,7 @@ class PipelineConfig:
             read_window_high=args.read_window_high,
             length_bias=getattr(args, "length_bias", 0.0),
             hard_retry_length_bias=getattr(args, "hard_retry_length_bias", 2.0),
+            auto_length_bias=getattr(args, "auto_length_bias", 2.0),
             threads=args.threads,
             deconcat_reads=not args.no_deconcat_reads,
             deconcat_read_copy_tol=args.deconcat_read_copy_tol,
