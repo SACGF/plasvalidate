@@ -140,6 +140,29 @@ def _job_duration(job) -> float | None:
     return None
 
 
+def _fmt_dur(seconds: float | None) -> str:
+    if not seconds:
+        return "0s"
+    s = int(round(seconds))
+    if s >= 3600:
+        return f"{s // 3600}h {(s % 3600) // 60}m"
+    if s >= 60:
+        return f"{s // 60}m {s % 60:02d}s"
+    return f"{s}s"
+
+
+def _run_processing_seconds(run: models.Run) -> float:
+    """Total time spent processing this run's samples = sum of per-sample durations
+    (finished jobs' full duration + any running job's time so far). With parallel
+    workers this exceeds wall-clock — it's cumulative compute, as asked."""
+    total = 0.0
+    for s in run.samples:
+        j = s.job
+        if j and j.started_at:
+            total += _elapsed(j.started_at, j.finished_at) or 0.0
+    return total
+
+
 def _augment_eta(rows: list[dict], workers: int) -> dict:
     """Fill per-running-job ETAs and compute a batch ETA from finished-job timings.
 
@@ -232,6 +255,7 @@ def dashboard(request: Request, op=Depends(auth.require_operator), db: Session =
     return templates.TemplateResponse(
         request, "dashboard.html",
         {"user": op, "runs": runs, "clients": clients, "configs": configs_mod.list_configs(db),
+         "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs},
          "resources": settings.resources},
     )
 
@@ -273,7 +297,8 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.require_operator),
     return templates.TemplateResponse(
         request, "run_detail.html",
         {"user": op, "run": run, "clients": clients,
-         "configs": configs_mod.list_configs(db), "error": None},
+         "configs": configs_mod.list_configs(db),
+         "proc": {run.id: _fmt_dur(_run_processing_seconds(run))}, "error": None},
     )
 
 

@@ -86,8 +86,13 @@ def find_barcode_files(input_dir: Path) -> list[tuple[str, Path]]:
     ]
 
 
-def open_text(path: Path, mode: str = "rt", *, compresslevel: int = 6) -> IO[str]:
-    """Open *path* as a text stream, transparently handling gzip by extension."""
+def open_text(path: Path, mode: str = "rt", *, compresslevel: int = 1) -> IO[str]:
+    """Open *path* as a text stream, transparently handling gzip by extension.
+
+    Default gzip level is 1: these are transient tmpfs intermediates (trim/subsample
+    output) re-read once, so fast-and-slightly-bigger beats slow-and-small. Pass a
+    higher ``compresslevel`` for anything durable.
+    """
     if str(path).endswith(".gz"):
         return gzip.open(path, mode, compresslevel=compresslevel, encoding="utf-8")
     return open(path, mode, encoding="utf-8")

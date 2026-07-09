@@ -147,7 +147,8 @@ def run_adaptive(
                 subassemblies.append(SubAssembly(
                     subname, dres.length_after, dres.circular, getattr(dres, "copies", 1)))
             assembled += len(ranked[start:start + batch])
-            if _size_concordant_majority(subassemblies, config, predicted, expected):
+            if (_size_concordant_majority(subassemblies, config, predicted, expected)
+                    or _anchor_confirmed(subassemblies, config, predicted, expected)):
                 stopped = True
                 break
 
@@ -183,6 +184,22 @@ def run_adaptive(
             log.info("%s: hard-retry produced a %s bp assembly", barcode, sub.length)
             rec = _flush_and_reconcile()
     return rec
+
+
+def _anchor_confirmed(subassemblies, config, predicted, expected) -> bool:
+    """Enough independent subsamples landed right on the expected/predicted size to be
+    conclusive, even before a >50% majority — so a handful of scattered short
+    mis-assemblies can't force draining the whole pool once several subsamples already
+    nailed the design size. Counts subsamples within the tight ``reconcile_tolerance``
+    of an anchor; ``config.anchor_confirm`` of them stops the loop.
+    """
+    anchors = [a for a in (expected, predicted) if a]
+    if not anchors or config.anchor_confirm <= 0:
+        return False
+    tol = config.reconcile_tolerance
+    hits = sum(1 for s in subassemblies
+               if s.length and any(abs(s.length - a) / a <= tol for a in anchors))
+    return hits >= config.anchor_confirm
 
 
 def _size_concordant_majority(subassemblies, config, predicted, expected) -> bool:

@@ -14,7 +14,7 @@
   {% for c in clients %}<option value="{{ c.name }}">{% endfor %}
 </datalist>
 
-{{ run_section(run, clients, request, configs) }}
+{{ run_section(run, clients, request, configs, proc[run.id]) }}
 
 <div class="hint">Tick samples, then <b>assign a client</b>, <b>set an expected size</b> (blank = the engine predicts it), <b>set a config</b> (<a href="/configurations">manage →</a>), or <b>run</b> them. “Run all” ignores the selection.</div>
 {% endblock %}

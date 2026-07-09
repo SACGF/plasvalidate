@@ -35,6 +35,12 @@ _NON_SAMPLE_DIRS = {"unclassified"}
 # Copy buffer for byte-level concatenation.
 _BUFSIZE = 1024 * 1024  # 1 MiB
 
+# gzip level for the compress-on-the-fly path (plain input -> .gz output). This is a
+# transient tmpfs intermediate re-read once by the next stage, so level 9 (GzipFile's
+# default) is pure waste — level 1 compresses ~5x faster for ~25% larger output, which
+# on tmpfs is free. Decompression speed is level-independent, so nothing downstream pays.
+_GZIP_LEVEL = 1
+
 
 @dataclass
 class BarcodeConcat:
@@ -105,7 +111,7 @@ def _append_chunk(chunk: Path, out: IO[bytes], out_compressed: bool) -> None:
             shutil.copyfileobj(fin, out, _BUFSIZE)
     else:
         # plain input, gz output: write this chunk as its own gzip member.
-        gz = gzip.GzipFile(fileobj=out, mode="wb")
+        gz = gzip.GzipFile(fileobj=out, mode="wb", compresslevel=_GZIP_LEVEL)
         try:
             with open(chunk, "rb") as fin:
                 shutil.copyfileobj(fin, gz, _BUFSIZE)
