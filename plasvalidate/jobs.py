@@ -118,6 +118,23 @@ def _worker_name() -> str:
     return f"{socket.gethostname()}:{os.getpid()}"
 
 
+def _gzip_input_reads(raw_dir: Path) -> None:
+    """Compress a barcode's persistent raw FASTQ in place to reclaim disk. Called only
+    after the report is ready, so it never delays readiness; the pipeline reads ``.gz``
+    transparently if the barcode is ever re-run."""
+    import gzip
+    if not raw_dir.is_dir():
+        return
+    for f in sorted(raw_dir.glob("*")):
+        name = f.name
+        if not f.is_file() or name.endswith(".gz") or not (name.endswith(".fastq") or name.endswith(".fq")):
+            continue
+        gz = f.with_name(name + ".gz")
+        with open(f, "rb") as fin, gzip.open(gz, "wb", compresslevel=4) as fout:
+            shutil.copyfileobj(fin, fout, 1024 * 1024)
+        f.unlink()
+
+
 def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | None) -> Path:
     """Copy the durable deliverables out of the tmpfs subtree to persistent disk.
 
@@ -306,6 +323,10 @@ def run_sample_job(sample_id: int) -> str:
         config = configs.merge_pipeline_config(
             cfg_row, threads=settings.resources.pipeline_threads
         )
+        # Plain (uncompressed) tmpfs intermediates: the scratch subtree is RAM and
+        # thrown away, so gzipping it only delays report readiness. The persistent raw
+        # reads are compressed AFTER the report is ready (see below).
+        config.compress = False
         approx_size = configs.resolve_approx_size(sample, cfg_row)
 
         # Resolve this barcode's raw reads under the run's fastq_pass.
@@ -336,6 +357,14 @@ def run_sample_job(sample_id: int) -> str:
         job.deliverables_path = str(deliv)
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()
+
+        # Report is ready (job marked done + committed above). ONLY NOW compress the
+        # persistent raw reads to reclaim disk — post-hoc, so gzipping never held up the
+        # report. Best-effort: a failure here must not fail the (already-done) job.
+        try:
+            _gzip_input_reads(raw_dir)
+        except Exception:
+            log.warning("post-run input compression failed for %s (non-fatal)", sample.barcode)
         return "done"
     except Exception as exc:
         db.rollback()

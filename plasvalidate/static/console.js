@@ -46,6 +46,7 @@ function timeCell(r) {
 }
 
 function applyRows(rows) {
+  var runTotal = {};
   rows.forEach(function (r) {
     var s = document.getElementById('status-' + r.sample_id);
     if (s) s.innerHTML = pill(r);
@@ -55,6 +56,12 @@ function applyRows(rows) {
     if (sz) sz.textContent = sizeCell(r);
     var tm = document.getElementById('time-' + r.sample_id);
     if (tm) tm.innerHTML = timeCell(r);
+    if (r.elapsed) runTotal[r.run_id] = (runTotal[r.run_id] || 0) + r.elapsed;
+  });
+  // per-run total processing time (sum of sample durations)
+  Object.keys(runTotal).forEach(function (rid) {
+    var el = document.getElementById('runtime-' + rid);
+    if (el) el.textContent = fmtDur(runTotal[rid]);
   });
 }
 

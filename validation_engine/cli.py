@@ -163,6 +163,12 @@ def build_parser() -> argparse.ArgumentParser:
              "consensus is flagged size_conflict.",
     )
     reconcile_opt.add_argument(
+        "--anchor-confirm", type=int, default=3, metavar="N",
+        help="stop the adaptive assembly loop early once N subsamples land within the "
+             "reconcile tolerance of the expected/predicted size (default: 3) — "
+             "conclusive without waiting for a >50%% majority. 0 disables the early stop.",
+    )
+    reconcile_opt.add_argument(
         "--no-hard-retry", action="store_true",
         help="disable the extra high-coverage assembly attempt made when no subsample "
              "cluster matches the expected size (a hard/failed plasmid).",

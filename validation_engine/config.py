@@ -74,6 +74,11 @@ class PipelineConfig:
     # shorter, noisier (e.g. dimer-halved) assemblies. If the best cluster is beyond
     # this from every anchor, the consensus is flagged ``size_conflict``.
     size_anchor_tol: float = 0.03
+    # Early-stop the adaptive assembly loop once this many subsamples land right on the
+    # expected/predicted size (within reconcile_tolerance) — conclusive even before a
+    # >50% majority, so scattered short mis-assemblies can't force draining the whole
+    # pool when several subsamples already nailed the design size.
+    anchor_confirm: int = 3
     # On a size_conflict after the subsample pool is exhausted, make ONE extra
     # high-coverage assembly attempt (Flye sometimes needs more reads to resolve a hard
     # plasmid) before giving up. hard_retry_coverage is a multiple of target_coverage.
@@ -120,6 +125,7 @@ class PipelineConfig:
             deconcat_tolerance=args.deconcat_tolerance,
             reconcile_tolerance=args.reconcile_tolerance,
             size_anchor_tol=getattr(args, "size_anchor_tol", 0.03),
+            anchor_confirm=getattr(args, "anchor_confirm", 3),
             hard_retry=not getattr(args, "no_hard_retry", False),
             hard_retry_coverage=getattr(args, "hard_retry_coverage", 3.0),
             medaka_model=args.medaka_model,

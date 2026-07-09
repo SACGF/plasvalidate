@@ -17,11 +17,12 @@
 {%- else -%}<span class="bc">—</span>{%- endif -%}
 {% endmacro %}
 
-{% macro run_section(run, clients, request, configs=[]) %}
+{% macro run_section(run, clients, request, configs=[], proc_label="") %}
 <section class="runsec">
   <div class="runhead">
     <h2>{{ run.name }}</h2>
-    <span class="runmeta">Run #{{ run.id }} · {{ run.samples|length }} sample(s)</span>
+    <span class="runmeta">Run #{{ run.id }} · {{ run.samples|length }} sample(s) ·
+      <span title="total time spent processing this run's samples">Σ <span id="runtime-{{ run.id }}">{{ proc_label }}</span></span></span>
     <span class="sp"></span>
     <a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"

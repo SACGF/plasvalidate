@@ -18,7 +18,7 @@
 {% endif %}
 
 {% for run in runs %}
-  {{ run_section(run, clients, request, configs) }}
+  {{ run_section(run, clients, request, configs, proc[run.id]) }}
 {% endfor %}
 {% endblock %}
 
