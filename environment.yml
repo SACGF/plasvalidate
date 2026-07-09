@@ -26,8 +26,13 @@ dependencies:
   - medaka>=1.11         # consensus polishing (09_polish); pulls tensorflow/pytorch
   - plannotate>=1.2      # annotation (11_annotate)
   - minimap2>=2.24       # alignment (mappy is its Python binding)
-  - samtools>=1.17       # BAM handling (medaka / assembly stats)
-  - bcftools>=1.17       # variant calls (medaka / 12_variants)
+  # Pinned to the known-good working combo — bcftools/htslib/samtools must move in
+  # lockstep, and bcftools links libgsl.so.25 (GSL 2.7); a newer gsl 2.8 ships
+  # libgsl.so.27 and breaks it ("bcftools: libgsl.so.25: cannot open shared object").
+  - samtools=1.23.1      # BAM handling (medaka / assembly stats)
+  - bcftools=1.23.1      # variant calls (medaka / 12_variants)
+  - htslib=1.23.1        # keep in lockstep with samtools/bcftools
+  - gsl=2.7              # provides libgsl.so.25
 
   # --- job queue broker (portal) — provides the `redis-server` binary ---
   - redis                # conda-forge 'redis' = the SERVER (serve auto-starts it); any 5+ is fine
