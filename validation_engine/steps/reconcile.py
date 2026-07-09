@@ -31,6 +31,7 @@ class SubAssembly:
     subname: str            # e.g. "barcode33.sub1"
     length: int | None
     circular: bool
+    copies: int = 1         # de-concat copy number: 1 = direct monomer, 2+ = collapsed dimer
 
 
 @dataclass
@@ -65,12 +66,20 @@ def base_barcode(subname: str) -> str:
 
 
 def cluster_lengths(valid: list[SubAssembly], tolerance: float) -> list[list[SubAssembly]]:
-    """Greedy length clustering: group assemblies within *tolerance* of a cluster."""
+    """Length clustering with a **bounded** spread.
+
+    An assembly joins a cluster only if it is within *tolerance* of the cluster's
+    SMALLEST member (input is sorted ascending, so that's ``cluster[0]``). This caps a
+    cluster's total span at ~*tolerance* and prevents transitive median-chaining, where
+    a run of steadily-shrinking assemblies (e.g. 6875→7098, a 3.2% spread at 2 %
+    tolerance) merges into one "agreeing" group that then out-votes a tight, correct
+    cluster (e.g. three exact 7221s). Bounded clusters keep those separate.
+    """
     clusters: list[list[SubAssembly]] = []
     for item in sorted(valid, key=lambda s: s.length):
         for cluster in clusters:
-            median = statistics.median([m.length for m in cluster])
-            if abs(item.length - median) / median <= tolerance:
+            base = cluster[0].length            # smallest member (sorted input)
+            if (item.length - base) / base <= tolerance:
                 cluster.append(item)
                 break
         else:
@@ -94,20 +103,110 @@ def has_majority(subs: list[SubAssembly], tolerance: float, *, min_cluster: int 
     return len(best) >= min_cluster and len(best) > len(valid) / 2
 
 
-def choose_consensus(subs: list[SubAssembly], tolerance: float):
-    """Return (consensus_length, representative, agreement) or None if all failed."""
+def choose_consensus(
+    subs: list[SubAssembly],
+    tolerance: float,
+    *,
+    predicted: int | None = None,
+    expected: int | None = None,
+    anchor_tol: float = 0.03,
+):
+    """Return ``(consensus_length, representative, agreement, size_ok)`` or None.
+
+    Selection, in order of preference:
+
+      * **Size-anchored** (when ``predicted`` and/or ``expected`` are given): score each
+        cluster by how many size anchors it is concordant with — ``expected`` (the
+        operator's design size) counts double, ``predicted`` (read-length estimate,
+        less reliable) counts single — then break ties by support, then closeness, then
+        length. This lets a small cluster that matches the expected size beat a larger
+        cluster of shorter, noisier assemblies (the dominant benchmark failure), while a
+        spurious read-length prediction can't override the design. ``size_ok`` is False
+        when the chosen cluster matches *no* anchor (→ caller flags ``size_conflict``).
+      * **Unanchored** fallback: the largest cluster, ties toward the longer construct.
+
+    The representative prefers a **direct monomer** (``copies == 1``) over a
+    de-concatenated dimer (whose halved length carries ±100 bp noise), then a circular
+    contig, then the one nearest the consensus length.
+    """
     valid = [s for s in subs if s.length]
     if not valid:
         return None
 
     clusters = cluster_lengths(valid, tolerance)
-    # Majority cluster (ties broken toward the longer construct).
-    best = max(clusters, key=lambda cl: (len(cl), statistics.median([m.length for m in cl])))
-    consensus_len = round(statistics.median([m.length for m in best]))
-    # Representative: prefer circular, then closest to the consensus length.
-    rep = min(best, key=lambda m: (0 if m.circular else 1, abs(m.length - consensus_len)))
+
+    def med(cl: list[SubAssembly]) -> float:
+        return statistics.median([m.length for m in cl])
+
+    anchors = [a for a in (expected, predicted) if a]
+
+    def dist(cl: list[SubAssembly]) -> float:
+        m = med(cl)
+        return min(abs(m - a) / a for a in anchors) if anchors else 0.0
+
+    def anchor_score(cl: list[SubAssembly]) -> int:
+        m = med(cl)
+        s = 0
+        if expected and abs(m - expected) / expected <= anchor_tol:
+            s += 2                                   # design size is authoritative
+        if predicted and abs(m - predicted) / predicted <= anchor_tol:
+            s += 1                                   # read-length corroboration
+        return s
+
+    if anchors:
+        best = max(clusters, key=lambda cl: (anchor_score(cl), len(cl), -dist(cl), med(cl)))
+        size_ok = anchor_score(best) > 0
+    else:
+        best = max(clusters, key=lambda cl: (len(cl), med(cl)))
+        size_ok = True
+
+    consensus_len = round(med(best))
+    rep = min(best, key=lambda m: (0 if m.copies == 1 else 1,
+                                   0 if m.circular else 1,
+                                   abs(m.length - consensus_len)))
     agreement = f"{len(best)}/{len(valid)}"
-    return consensus_len, rep, agreement
+    return consensus_len, rep, agreement, size_ok
+
+
+_OVERLAP_CAP = 300      # bp; a wrap-around seam on a linear-reported circular contig
+
+
+def _read_single_fasta(path: Path) -> tuple[str, str]:
+    header, seq = ">seq", []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            if line.startswith(">"):
+                header = line.rstrip("\n")
+            else:
+                seq.append(line.strip())
+    return header, "".join(seq)
+
+
+def _exact_terminal_overlap(seq: str, cap: int) -> int:
+    """Largest k (>=20) where the sequence's start is repeated at its end, else 0."""
+    n = len(seq)
+    cap = min(cap, n // 2)
+    for k in range(cap, 19, -1):
+        if seq[:k] == seq[n - k:]:
+            return k
+    return 0
+
+
+def recover_circularity(fasta_path: Path | None, circular: bool) -> tuple[bool, int]:
+    """Circularity recovery: if a **linear**-reported assembly actually carries a clean
+    wrap-around seam (its start duplicated at its end), the molecule is circular. Trim
+    the seam in place and report it circular. Returns ``(circular, trimmed_bp)``; a
+    no-op for already-circular assemblies. (Polish re-trims idempotently later.)
+    """
+    if circular or fasta_path is None or not Path(fasta_path).exists():
+        return circular, 0
+    header, seq = _read_single_fasta(fasta_path)
+    k = _exact_terminal_overlap(seq, _OVERLAP_CAP)
+    if not k:
+        return circular, 0
+    with open(fasta_path, "w", encoding="utf-8") as fh:
+        fh.write(f"{header}\n{seq[: len(seq) - k]}\n")
+    return True, k
 
 
 def write_summary(path: Path, results: list[ReconcileResult]) -> None:
@@ -148,16 +247,20 @@ def run(assemble_dir: Path, output_dir: Path, *, tolerance: float = 0.1) -> list
             results.append(ReconcileResult(barcode, lengths, None, False, "0/0", "failed"))
             continue
 
-        consensus_len, rep, agreement = chosen
+        consensus_len, rep, agreement, size_ok = chosen
         out_path = output_dir / f"{barcode}.fasta"
         src = assemble_dir / rep.subname / "assembly.fasta"
+        circular = rep.circular
         if src.exists():
             shutil.copyfile(src, out_path)
+            circular, trimmed = recover_circularity(out_path, rep.circular)
+            consensus_len -= trimmed
         else:
             out_path = None
         results.append(
             ReconcileResult(
-                barcode, lengths, consensus_len, rep.circular, agreement, "ok", out_path
+                barcode, lengths, consensus_len, circular, agreement,
+                "ok" if size_ok else "size_conflict", out_path,
             )
         )
 

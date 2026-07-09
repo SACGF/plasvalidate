@@ -43,6 +43,13 @@ class PipelineConfig:
     seed: int = 0
     read_window_low: float = 0.0
     read_window_high: float = 0.0
+    # Length-biased draw: weight = length**length_bias. 0 = uniform (default, unchanged).
+    # A soft preference for longer reads that helps span large internal repeats; the
+    # main draw stays uniform by default (no regression to well-behaved plasmids), and
+    # the hard-retry deploys a strong bias where a size_conflict (likely repeat collapse)
+    # has already been detected.
+    length_bias: float = 0.0
+    hard_retry_length_bias: float = 2.0
 
     # -- assemble (Flye) --------------------------------------------------
     # threads is the ONLY per-stage parallelism: handed to the external
@@ -60,6 +67,18 @@ class PipelineConfig:
     # size" (a strict >50% cluster of these = consensus). Tight on purpose: same
     # plasmid subsamples differ by a handful of bp; 2% rejects real outliers.
     reconcile_tolerance: float = 0.02
+    # Size anchoring: a subsample-length cluster within this fraction of a size anchor
+    # (operator ``approx_size`` — weighted highest — and/or the read-length prediction)
+    # is "size-concordant". Reconcile prefers a concordant cluster over a mere count-
+    # majority, so a small cluster matching the expected size beats a larger cluster of
+    # shorter, noisier (e.g. dimer-halved) assemblies. If the best cluster is beyond
+    # this from every anchor, the consensus is flagged ``size_conflict``.
+    size_anchor_tol: float = 0.03
+    # On a size_conflict after the subsample pool is exhausted, make ONE extra
+    # high-coverage assembly attempt (Flye sometimes needs more reads to resolve a hard
+    # plasmid) before giving up. hard_retry_coverage is a multiple of target_coverage.
+    hard_retry: bool = True
+    hard_retry_coverage: float = 3.0
 
     # -- polish (Medaka) --------------------------------------------------
     medaka_model: str | None = "r1041_e82_400bps_sup_v5.0.0"
@@ -93,11 +112,16 @@ class PipelineConfig:
             seed=args.seed,
             read_window_low=args.read_window_low,
             read_window_high=args.read_window_high,
+            length_bias=getattr(args, "length_bias", 0.0),
+            hard_retry_length_bias=getattr(args, "hard_retry_length_bias", 2.0),
             threads=args.threads,
             deconcat_reads=not args.no_deconcat_reads,
             deconcat_read_copy_tol=args.deconcat_read_copy_tol,
             deconcat_tolerance=args.deconcat_tolerance,
             reconcile_tolerance=args.reconcile_tolerance,
+            size_anchor_tol=getattr(args, "size_anchor_tol", 0.03),
+            hard_retry=not getattr(args, "no_hard_retry", False),
+            hard_retry_coverage=getattr(args, "hard_retry_coverage", 3.0),
             medaka_model=args.medaka_model,
             medaka_cmd=args.medaka_cmd,
             polish_max_overlap=args.polish_max_overlap,

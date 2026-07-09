@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Reference library · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Reference library</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>
+</div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+<p class="hint" style="margin-top:0">A reusable, global library of expected sequences. Upload a set, then validate a finished sample against any reference from its report. Sequence names come from each FASTA header.</p>
+
+<div class="card cfgcard">
+  <div class="cfghead"><b>New reference set</b></div>
+  <form method="post" action="/references" enctype="multipart/form-data">
+    <div class="cfggrid">
+      <label class="cfgf"><span>Set name</span><input name="name" placeholder="e.g. FBC24981 designs" required></label>
+      <label class="cfgf"><span>Full-construct FASTA (required)</span><input type="file" name="full_fasta" accept=".fa,.fasta,.fna,.txt" required></label>
+      <label class="cfgf"><span>Insert FASTA (optional)</span><input type="file" name="insert_fasta" accept=".fa,.fasta,.fna,.txt"></label>
+      <label class="cfgf"><span>Primers TSV (optional)</span><input type="file" name="primers_tsv" accept=".tsv,.txt"></label>
+    </div>
+    <label class="cfgf wide" style="margin-top:12px"><span>Notes</span><input name="notes" placeholder="optional"></label>
+    <div style="margin-top:14px"><button type="submit">Upload set</button></div>
+  </form>
+</div>
+
+<h2 class="lh">Sets <span class="lh-c">{{ sets|length }}</span></h2>
+{% if not sets %}
+  <p class="hint">No reference sets yet — upload one above.</p>
+{% endif %}
+{% for s in sets %}
+  <div class="card cfgcard">
+    <div class="cfghead">
+      <b>{{ s.name }}</b>
+      <span class="hint" style="margin:0">{{ s.references|length }} reference(s){% if s.notes %} · {{ s.notes }}{% endif %}</span>
+      <span class="sp"></span>
+      <form method="post" action="/references/{{ s.id }}/delete" style="margin:0"
+            onsubmit="return confirm('Delete reference set “{{ s.name }}” and its files?')">
+        <button class="linkbtn danger" type="submit">Delete</button>
+      </form>
+    </div>
+    <table class="tbl">
+      <thead><tr><th>Reference</th><th style="text-align:right">Full (bp)</th><th style="text-align:right">Insert (bp)</th><th>Primers</th></tr></thead>
+      <tbody>
+      {% for r in s.references %}
+        <tr>
+          <td class="al">{{ r.name }}</td>
+          <td class="ln mono">{{ '{:,}'.format(r.full_length) if r.full_length else '—' }}</td>
+          <td class="ln mono">{{ '{:,}'.format(r.insert_length) if r.insert_length else '—' }}</td>
+          <td class="bc">{{ 'yes' if r.primers_path else '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endfor %}
+{% endblock %}

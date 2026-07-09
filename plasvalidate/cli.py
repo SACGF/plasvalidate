@@ -82,6 +82,14 @@ def cmd_serve(args) -> int:
     for w in res.warnings:
         print("  warning:", w)
 
+    # Start Redis if it isn't already running (local broker only) — the pipeline
+    # workers can't queue anything without it.
+    from . import jobs
+    if jobs.ensure_redis():
+        print("  redis: reachable")
+    else:
+        print("  warning: Redis unavailable — jobs can't be queued until it's started.")
+
     # Prepare the schema ONCE before spawning workers, so N web workers don't race
     # on create_all / migrations at startup.
     from .db import init_db
@@ -123,6 +131,8 @@ def cmd_dev(args) -> int:
     res = _resources_from_args(args)
     _apply_env(res)
     print("PlasValidate (dev) —", res.summary())
+    from . import jobs
+    jobs.ensure_redis()
     import uvicorn
     uvicorn.run("plasvalidate.app:app", host=args.host, port=args.port, reload=args.reload)
     return 0

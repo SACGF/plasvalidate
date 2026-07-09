@@ -155,11 +155,26 @@ def _verdict(row: SampleRow) -> str:
     return "SAME_LESS_CLEAN"
 
 
+def _stage_root(run_dir: Path, barcode: str) -> Path:
+    """Where this barcode's stage outputs live — supports both layouts:
+
+      * **merged** (CLI ``auto``):  ``run_dir/09_polish/<barcode>.fasta``
+      * **per-barcode** (web/portal): ``run_dir/<barcode>/09_polish/<barcode>.fasta``
+
+    Auto-detected per barcode, so a run dir mixing the two still resolves.
+    """
+    sub = run_dir / barcode
+    if (sub / "09_polish").is_dir() or (sub / "08_reconcile").is_dir():
+        return sub
+    return run_dir
+
+
 def _find_our_final(run_dir: Path, barcode: str) -> Path | None:
     """Our most-processed sequence: prefer reorient, else polish."""
+    root = _stage_root(run_dir, barcode)
     for sub in ("10_reorient", "09_polish"):
         for suffix in _FASTA_SUFFIXES:
-            cand = run_dir / sub / f"{barcode}{suffix}"
+            cand = root / sub / f"{barcode}{suffix}"
             if cand.exists():
                 return cand
     return None
@@ -171,7 +186,7 @@ def _find_epi_final(epi_dir: Path, alias: str) -> Path | None:
 
 
 def _count_our_features(run_dir: Path, barcode: str) -> int | None:
-    csv_path = run_dir / "11_annotate" / f"{barcode}_pLann.csv"
+    csv_path = _stage_root(run_dir, barcode) / "11_annotate" / f"{barcode}_pLann.csv"
     if not csv_path.exists():
         return None
     with open(csv_path, encoding="utf-8") as fh:
@@ -186,19 +201,17 @@ def _count_epi_features(epi_dir: Path, alias: str) -> int | None:
         return sum(1 for ln in fh if ln.strip())
 
 
-def _our_circular(run_dir: Path) -> dict[str, str]:
-    """barcode -> 'yes'/'no' from reconcile_summary.tsv, if present."""
-    out: dict[str, str] = {}
-    path = run_dir / "08_reconcile" / "reconcile_summary.tsv"
+def _our_circular(run_dir: Path, barcode: str) -> str:
+    """'yes'/'no' for one barcode from its reconcile_summary.tsv, if present. Reads
+    per-barcode so it works for both the merged and per-barcode-subtree layouts."""
+    path = _stage_root(run_dir, barcode) / "08_reconcile" / "reconcile_summary.tsv"
     if not path.exists():
-        return out
+        return ""
     with open(path, encoding="utf-8") as fh:
-        reader = csv.DictReader(fh, delimiter="\t")
-        for row in reader:
-            bc = (row.get("barcode") or "").strip()
-            if bc:
-                out[bc] = (row.get("circular") or "").strip()
-    return out
+        for row in csv.DictReader(fh, delimiter="\t"):
+            if (row.get("barcode") or "").strip() == barcode:
+                return (row.get("circular") or "").strip()
+    return ""
 
 
 def run(run_dir: Path, epi_dir: Path, sample_sheet: Path | None = None) -> list[SampleRow]:
@@ -208,7 +221,6 @@ def run(run_dir: Path, epi_dir: Path, sample_sheet: Path | None = None) -> list[
         sample_sheet = epi_dir / "sample_sheet.csv"
 
     samples = load_sample_sheet(sample_sheet)
-    circ = _our_circular(run_dir)
 
     rows: list[SampleRow] = []
     for barcode, alias, expected in samples:
@@ -217,7 +229,7 @@ def run(run_dir: Path, epi_dir: Path, sample_sheet: Path | None = None) -> list[
             continue  # EPI2ME produced no plasmid for this sample -> not in scope
 
         row = SampleRow(barcode=barcode, alias=alias, expected_size=expected)
-        row.our_circular = circ.get(barcode, "")
+        row.our_circular = _our_circular(run_dir, barcode)
         epi = _longest_seq(epi_path) or ""
         row.epi_len = len(epi)
         row.epi_features = _count_epi_features(epi_dir, alias)

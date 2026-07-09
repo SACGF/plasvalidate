@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth, jobs, models, reporting, services
+from . import auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
 from .config import settings
 from .db import get_session, init_db
 
@@ -41,7 +41,12 @@ log = logging.getLogger("plasvalidate")
 _HERE = Path(__file__).resolve().parent
 
 app = FastAPI(title="PlasValidate", version="0.1.0")
-app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
+# 30-day session cookie; combined with a persisted secret_key (see config.py) a login
+# survives both browser restarts and server restarts.
+app.add_middleware(
+    SessionMiddleware, secret_key=settings.secret_key,
+    max_age=30 * 24 * 3600, same_site="lax",
+)
 app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static")
 templates = Jinja2Templates(directory=str(_HERE / "templates"))
 
@@ -54,7 +59,8 @@ def _startup() -> None:
     for w in settings.resources.warnings:
         log.warning("resources: %s", w)
     if settings.secret_is_ephemeral:
-        log.warning("PLASVALIDATE_SECRET_KEY not set — sessions won't survive a restart")
+        log.warning("session secret is ephemeral (couldn't persist a key) — logins won't "
+                    "survive a restart; set PLASVALIDATE_SECRET_KEY or fix data-dir perms")
 
 
 def _wants_html(request: Request) -> bool:
@@ -225,7 +231,8 @@ def dashboard(request: Request, op=Depends(auth.require_operator), db: Session =
     clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
     return templates.TemplateResponse(
         request, "dashboard.html",
-        {"user": op, "runs": runs, "clients": clients, "resources": settings.resources},
+        {"user": op, "runs": runs, "clients": clients, "configs": configs_mod.list_configs(db),
+         "resources": settings.resources},
     )
 
 
@@ -264,7 +271,9 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.require_operator),
         raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
     clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
     return templates.TemplateResponse(
-        request, "run_detail.html", {"user": op, "run": run, "clients": clients, "error": None},
+        request, "run_detail.html",
+        {"user": op, "run": run, "clients": clients,
+         "configs": configs_mod.list_configs(db), "error": None},
     )
 
 
@@ -428,6 +437,226 @@ def bulk_size_route(
         size = None  # empty clears it -> the engine predicts the size
     services.bulk_set_size(db, sample_ids, size)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
+
+
+@app.post("/runs/{run_id}/bulk-config")
+def bulk_config_route(
+    run_id: int,
+    op=Depends(auth.require_operator),
+    sample_ids: list[int] = Form(default=[]),
+    configuration_id: str = Form(""),
+    return_to: str = Form(""),
+    db: Session = Depends(get_session),
+):
+    cid = int(configuration_id) if configuration_id.strip() else None
+    configs_mod.bulk_set_config(db, sample_ids, cid)
+    return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
+
+
+@app.post("/samples/{sample_id}/set-config")
+def set_sample_config(
+    sample_id: int,
+    op=Depends(auth.require_operator),
+    configuration_id: str = Form(""),
+    rerun: str = Form(""),
+    db: Session = Depends(get_session),
+):
+    """Inline per-sample config assignment (from the row dropdown; AJAX, no redirect).
+
+    ``rerun`` (set when the sample already produced/started a report and the operator
+    confirmed) re-queues it under the new config. The queue is checked BEFORE saving so
+    a failed rerun doesn't silently leave the sample on a config it hasn't run with.
+    """
+    cid = int(configuration_id) if configuration_id.strip() else None
+    if rerun.strip():
+        sample = db.get(models.Sample, sample_id)
+        if sample is None:
+            return JSONResponse({"ok": False, "error": "sample not found"}, status_code=404)
+        if not jobs.queue_available():
+            return JSONResponse(
+                {"ok": False, "error": "job queue (Redis) not reachable"}, status_code=400)
+        configs_mod.bulk_set_config(db, [sample_id], cid)
+        try:
+            services.requeue_samples(db, sample.run_id, [sample_id])
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return JSONResponse({"ok": True, "rerun": True})
+    configs_mod.bulk_set_config(db, [sample_id], cid)
+    return JSONResponse({"ok": True})
+
+
+# --------------------------------------------------------------------------- #
+# configurations (operator) — named pipeline settings assignable to samples
+# --------------------------------------------------------------------------- #
+def _config_form_values(form) -> tuple[dict, int | None]:
+    """Parse the config form: {field_key: value} overrides + default_approx_size."""
+    overrides: dict = {}
+    for f in configs_mod.FIELDS:
+        if f.kind == "bool":
+            overrides[f.key] = f.key in form            # checkbox present = enabled
+        else:
+            raw = (form.get(f.key) or "").strip()
+            if raw != "":
+                overrides[f.key] = configs_mod.coerce(f, raw)
+    approx_raw = (form.get("default_approx_size") or "").strip()
+    approx = int(float(approx_raw)) if approx_raw else None
+    return overrides, approx
+
+
+def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: bool = False,
+                  prefill: dict | None = None, prefill_approx: int | None = None,
+                  error: str | None = None, status_code: int = 200):
+    return templates.TemplateResponse(
+        request, "configurations.html",
+        {"user": op, "configs": configs_mod.list_configs(db),
+         "fields": configs_mod.FIELDS, "overrides_of": configs_mod.overrides_of,
+         "selected": selected, "is_new": is_new,
+         "prefill": prefill or {}, "prefill_approx": prefill_approx, "error": error},
+        status_code=status_code,
+    )
+
+
+@app.get("/configurations", response_class=HTMLResponse)
+def configurations_page(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    return _configs_view(request, op, db, selected=configs_mod.get_default(db))
+
+
+@app.get("/configurations/new", response_class=HTMLResponse)
+def configurations_new(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    prefill, approx = configs_mod.default_prefill(db)     # new config clones the Default
+    return _configs_view(request, op, db, is_new=True, prefill=prefill, prefill_approx=approx)
+
+
+@app.get("/configurations/{config_id:int}", response_class=HTMLResponse)
+def configurations_view(config_id: int, request: Request,
+                        op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    sel = db.get(models.Configuration, config_id)
+    if sel is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
+    return _configs_view(request, op, db, selected=sel)
+
+
+@app.post("/configurations")
+async def create_configuration(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    form = await request.form()
+    overrides, approx = _config_form_values(form)
+    try:
+        cfg = configs_mod.create_config(db, form.get("name", ""), overrides, approx, form.get("notes"))
+    except ValueError as exc:
+        return _configs_view(request, op, db, is_new=True, prefill=overrides,
+                             prefill_approx=approx, error=str(exc), status_code=400)
+    return RedirectResponse(f"/configurations/{cfg.id}", status_code=302)
+
+
+@app.post("/configurations/{config_id}")
+async def update_configuration(config_id: int, request: Request,
+                               op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    form = await request.form()
+    overrides, approx = _config_form_values(form)
+    try:
+        configs_mod.update_config(db, config_id, name=form.get("name"), overrides=overrides,
+                                  default_approx_size=approx, notes=form.get("notes"))
+    except ValueError as exc:
+        return _configs_view(request, op, db, selected=db.get(models.Configuration, config_id),
+                             error=str(exc), status_code=400)
+    return RedirectResponse(f"/configurations/{config_id}", status_code=302)
+
+
+@app.post("/configurations/{config_id}/delete")
+def delete_configuration(config_id: int, request: Request,
+                         op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    try:
+        configs_mod.delete_config(db, config_id)
+    except ValueError as exc:
+        return _configs_view(request, op, db, selected=db.get(models.Configuration, config_id),
+                             error=str(exc), status_code=400)
+    return RedirectResponse("/configurations", status_code=302)
+
+
+# --------------------------------------------------------------------------- #
+# reference library + on-demand reference validation (#4, operator)
+# --------------------------------------------------------------------------- #
+def _refs_page(request: Request, op, db: Session, error: str | None = None, status_code: int = 200):
+    return templates.TemplateResponse(
+        request, "references.html",
+        {"user": op, "sets": references_mod.list_sets(db), "error": error},
+        status_code=status_code,
+    )
+
+
+@app.get("/references", response_class=HTMLResponse)
+def references_page(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    return _refs_page(request, op, db)
+
+
+@app.post("/references")
+async def upload_reference_set(request: Request, op=Depends(auth.require_operator),
+                               db: Session = Depends(get_session)):
+    form = await request.form()
+
+    async def _txt(field):
+        f = form.get(field)
+        if f is None or isinstance(f, str) or not getattr(f, "filename", ""):
+            return None
+        data = await f.read()
+        return data.decode("utf-8", "replace") if data else None
+
+    full_text = await _txt("full_fasta")
+    if not full_text:
+        return _refs_page(request, op, db, "A full-reference FASTA file is required.", status_code=400)
+    try:
+        references_mod.create_set(db, form.get("name", ""), form.get("notes"),
+                                  full_text, await _txt("insert_fasta"), await _txt("primers_tsv"))
+    except ValueError as exc:
+        return _refs_page(request, op, db, str(exc), status_code=400)
+    return RedirectResponse("/references", status_code=302)
+
+
+@app.post("/references/{set_id}/delete")
+def delete_reference_set(set_id: int, op=Depends(auth.require_operator),
+                         db: Session = Depends(get_session)):
+    references_mod.delete_set(db, set_id)
+    return RedirectResponse("/references", status_code=302)
+
+
+@app.get("/samples/{sample_id}/validate", response_class=HTMLResponse)
+def validate_pick(sample_id: int, request: Request, op=Depends(auth.require_operator),
+                  db: Session = Depends(get_session)):
+    sample = _sample_or_404(db, sample_id)
+    return templates.TemplateResponse(
+        request, "validate_pick.html",
+        {"user": op, "sample": sample, "sets": references_mod.list_sets(db), "error": None},
+    )
+
+
+@app.post("/samples/{sample_id}/validate")
+def validate_run(sample_id: int, request: Request, op=Depends(auth.require_operator),
+                 reference_id: str = Form(""), db: Session = Depends(get_session)):
+    sample = _sample_or_404(db, sample_id)
+    if not reference_id.strip():
+        return templates.TemplateResponse(
+            request, "validate_pick.html",
+            {"user": op, "sample": sample, "sets": references_mod.list_sets(db),
+             "error": "Pick a reference to validate against."}, status_code=400)
+    try:
+        references_mod.start_validation(db, sample_id, int(reference_id))
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            request, "validate_pick.html",
+            {"user": op, "sample": sample, "sets": references_mod.list_sets(db),
+             "error": str(exc)}, status_code=400)
+    return RedirectResponse(f"/samples/{sample_id}/reference-validation", status_code=302)
+
+
+@app.get("/samples/{sample_id}/reference-validation", response_class=HTMLResponse)
+def ref_validation_list(sample_id: int, request: Request, op=Depends(auth.require_operator),
+                        db: Session = Depends(get_session)):
+    sample = _sample_or_404(db, sample_id)
+    vals = (db.query(models.RefValidation).filter_by(sample_id=sample_id)
+            .order_by(models.RefValidation.created_at.desc()).all())
+    return templates.TemplateResponse(
+        request, "ref_validation.html", {"user": op, "sample": sample, "validations": vals},
+    )
 
 
 @app.post("/samples/{sample_id}/assign")
