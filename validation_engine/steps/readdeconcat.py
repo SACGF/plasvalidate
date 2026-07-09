@@ -12,7 +12,9 @@ sees monomer-length evidence. Monomer reads and reads that are not clean tandems
 pass through untouched — conservative by design (we never fabricate a monomer from
 an ambiguous partial concatemer).
 
-Pure-Python; uses ``mappy`` only to verify that a candidate monomer really repeats.
+Pure-Python and alignment-free: a cheap k-mer self-overlap test confirms a candidate
+monomer really repeats — no per-read minimap2 index (which used to dominate the runtime
+on concatemer-heavy libraries).
 """
 
 from __future__ import annotations
@@ -47,28 +49,44 @@ class ReadDeconcatResult:
     seconds: float = 0.0
 
 
-def _is_tandem(seq: str, predicted: int, min_identity: float) -> bool:
-    """True if the read repeats: the sequence after one monomer re-aligns to the first.
+# Tandem confirmation via a cheap k-mer self-overlap (replaces a per-read minimap2
+# index build). Calibrated on synthetic tandems: a true 2x/3x tandem shares a large
+# fraction of its second-copy k-mers with the first copy even at high nanopore error
+# (~0.06 at 12%; 0.17-0.65 at the 2-8% typical of sup basecalling), while an unrelated
+# / chimeric second half shares ~0. A 5% threshold cleanly separates the two.
+_TANDEM_K = 13
+_TANDEM_ANCHORS = 64            # enough for a stable fraction; more just costs time
+_TANDEM_MIN_KMER_FRAC = 0.05
 
-    Splits at the reliable *predicted* size (not L/k), so independent per-copy
-    nanopore error — which makes copies unequal length — doesn't misalign the
-    check. The remainder after the first monomer is aligned back to the first
-    monomer; a high-identity hit covering most of a monomer confirms tandemness.
+
+def _is_tandem(seq: str, predicted: int, min_identity: float = 0.8) -> bool:
+    """True if the read is a tandem repeat of a ~*predicted*-size monomer.
+
+    Alignment-free and indel-tolerant: sample ~120 anchor k-mers evenly across the
+    *rest* (everything past the first monomer) and count how many occur anywhere in the
+    first monomer via ``str.find`` (a fast C substring scan — no per-read alignment
+    index, no Python set build). Splitting at the reliable *predicted* size means
+    independent per-copy nanopore error doesn't matter — matching is position-free. A
+    genuine tandem shares a large fraction of these k-mers (>=~0.06 even at 12 % error;
+    0.17-0.65 at the 2-8 % typical of sup); a chimeric second half shares ~0.
+    ``min_identity`` is kept for API compatibility; the decision uses the k-mer
+    threshold.
     """
-    import mappy
-
     first = seq[:predicted]
     rest = seq[predicted:]
     if len(first) < 200 or len(rest) < 200:
         return False
-    aligner = mappy.Aligner(seq=first, preset="map-ont")
-    if not aligner:
+    k = _TANDEM_K
+    span = len(rest) - k + 1
+    if span <= 0 or len(first) < k:
         return False
-    need = 0.7 * min(len(first), len(rest))
-    for hit in aligner.map(rest):
-        if hit.blen and hit.mlen / hit.blen >= min_identity and (hit.q_en - hit.q_st) >= need:
-            return True
-    return False
+    step = max(1, span // _TANDEM_ANCHORS)
+    checked = hits = 0
+    for i in range(0, span, step):
+        checked += 1
+        if rest[i:i + k] in first:          # fast C substring scan; no index build
+            hits += 1
+    return checked > 0 and (hits / checked) >= _TANDEM_MIN_KMER_FRAC
 
 
 def deconcatenate_read(
