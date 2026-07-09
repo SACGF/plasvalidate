@@ -92,9 +92,14 @@ class Settings:
         """Persistent store for the uploaded reference library (FASTAs + primers)."""
         return self.data_dir / "references"
 
+    @property
+    def refval_dir(self) -> Path:
+        """Persistent store for baked reference-validation report HTML."""
+        return self.data_dir / "refvalidations"
+
     def ensure_dirs(self) -> None:
         for d in (self.data_dir, self.scratch_dir, self.uploads_dir,
-                  self.deliverables_dir, self.references_dir):
+                  self.deliverables_dir, self.references_dir, self.refval_dir):
             d.mkdir(parents=True, exist_ok=True)
 
 

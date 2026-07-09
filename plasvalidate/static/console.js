@@ -45,8 +45,38 @@ function timeCell(r) {
   return '—';
 }
 
+// segmented progress donut (done/running/queued/pending/error) for a run's summary cell
+function drawDonut(svg, c) {
+  var total = c.total || 0, r = 16, cx = 22, cy = 22, C = 2 * Math.PI * r, sw = 5;
+  var segs = [['#1E8A5A', c.done], ['#0B6E64', c.running], ['#B7791F', c.queued],
+              ['#C7D6D2', c.pending], ['#C0392B', c.error]];
+  var s = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="#EEF3F2" stroke-width="' + sw + '"/>';
+  var off = 0;
+  if (total > 0) {
+    segs.forEach(function (g) {
+      var v = g[1] || 0; if (v <= 0) return;
+      var len = v / total * C;
+      s += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + g[0] +
+        '" stroke-width="' + sw + '" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) +
+        '" stroke-dashoffset="' + (-off).toFixed(2) + '" transform="rotate(-90 ' + cx + ' ' + cy + ')"/>';
+      off += len;
+    });
+  }
+  s += '<text x="' + cx + '" y="' + (cy + 0.5) + '" text-anchor="middle" dominant-baseline="middle" ' +
+    'font-size="9" font-weight="700" fill="#12201E" font-family="system-ui">' + (c.done || 0) + '/' + total + '</text>';
+  svg.innerHTML = s;
+}
+
+function initDonuts() {
+  document.querySelectorAll('.rdonut').forEach(function (svg) {
+    function g(k) { return parseInt(svg.getAttribute('data-' + k) || '0', 10); }
+    drawDonut(svg, { done: g('done'), running: g('running'), queued: g('queued'),
+                     pending: g('pending'), error: g('error'), total: g('total') });
+  });
+}
+
 function applyRows(rows) {
-  var runTotal = {};
+  var runTotal = {}, stats = {};
   rows.forEach(function (r) {
     var s = document.getElementById('status-' + r.sample_id);
     if (s) s.innerHTML = pill(r);
@@ -57,13 +87,47 @@ function applyRows(rows) {
     var tm = document.getElementById('time-' + r.sample_id);
     if (tm) tm.innerHTML = timeCell(r);
     if (r.elapsed) runTotal[r.run_id] = (runTotal[r.run_id] || 0) + r.elapsed;
+
+    var rs = stats[r.run_id] || (stats[r.run_id] =
+      { total: 0, done: 0, running: 0, queued: 0, pending: 0, error: 0, pass: 0, warn: 0, fail: 0, lensum: 0, lencount: 0 });
+    rs.total++;
+    if (r.status === 'running') rs.running++;
+    else if (r.status === 'queued') rs.queued++;
+    else if (r.status === 'error') rs.error++;
+    else if (r.status === 'done') {
+      rs.done++;
+      if (r.verdict === 'PASS') rs.pass++; else if (r.verdict === 'WARN') rs.warn++; else if (r.verdict === 'FAIL') rs.fail++;
+      if (r.length) { rs.lensum += r.length; rs.lencount++; }
+    } else rs.pending++;
   });
-  // per-run total processing time (sum of sample durations)
+
   Object.keys(runTotal).forEach(function (rid) {
     var el = document.getElementById('runtime-' + rid);
     if (el) el.textContent = fmtDur(runTotal[rid]);
   });
+
+  // keep each run's minimised summary (cells + donut + legend) live from the poll
+  Object.keys(stats).forEach(function (rid) {
+    var rs = stats[rid];
+    var set = function (id, v) { var e = document.getElementById(id); if (e) e.textContent = v; };
+    set('rsum-total-' + rid, rs.total);
+    set('rsum-avg-' + rid, rs.lencount ? Math.round(rs.lensum / rs.lencount).toLocaleString() + ' bp' : '—');
+    set('leg-run-' + rid, rs.running); set('leg-q-' + rid, rs.queued); set('leg-p-' + rid, rs.pending);
+    var qc = document.getElementById('rsum-qc-' + rid);
+    if (qc) qc.innerHTML = '<span class="qp">' + rs.pass + ' ✓</span> <span class="qw">' + rs.warn +
+      ' ⚠</span> <span class="qf">' + rs.fail + ' ✗</span>';
+    var donut = document.getElementById('donut-' + rid);
+    if (donut) drawDonut(donut, rs);
+  });
 }
+
+// expand / collapse a run section (chevron in the header)
+document.addEventListener('click', function (e) {
+  var t = e.target.closest('.rtoggle');
+  if (!t) return;
+  var sec = document.getElementById('runsec-' + t.getAttribute('data-run'));
+  if (sec) sec.classList.toggle('collapsed');
+});
 
 function applySummary(s) {
   var el = document.getElementById('sum');
@@ -135,6 +199,91 @@ document.addEventListener('change', function (e) {
   }
 });
 
+// Inline alias / approx-size editing (hover pencil). Alias is a label → saved always;
+// if the sample has already run, we offer a rerun so the alias-named files regenerate.
+// Approx size after a run needs a rerun to take effect, so a declined prompt reverts and
+// does NOT save (as asked). A not-yet-run sample just saves silently.
+function _started(id) {
+  // "Already run" = running or done. A queued/pending/errored sample hasn't produced a
+  // result yet (the worker reads config + size at job start), so an edit saves silently.
+  var c = document.getElementById('status-' + id);
+  var t = c ? c.textContent.trim().toLowerCase() : '';
+  return t && t !== 'pending' && t !== 'queued' && t !== 'error';
+}
+
+function renderApprox(ev, raw) {
+  if (raw && /^\d+$/.test(raw)) ev.textContent = Number(raw).toLocaleString();
+  else ev.innerHTML = '<span class="predict">predict</span>';
+}
+
+function editPost(url, body, editable, onOk) {
+  editable.classList.add('saving'); editable.classList.remove('err', 'saved');
+  fetch(url, { method: 'POST', body: body })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+    .then(function (res) {
+      editable.classList.remove('saving');
+      if (!res.ok || !res.d.ok) { editable.classList.add('err'); alert((res.d && res.d.error) || 'save failed'); return; }
+      onOk(res.d);
+      editable.classList.add('saved');
+      setTimeout(function () { editable.classList.remove('saved'); }, 900);
+    })
+    .catch(function () { editable.classList.remove('saving'); editable.classList.add('err'); });
+}
+
+function commitAlias(id, val, ev, orig) {
+  val = val.trim();
+  if (!val) { ev.innerHTML = orig; return; }             // empty = cancel
+  var body = new URLSearchParams(); body.set('alias', val);
+  if (_started(id) && confirm('Rerun this sample so its files regenerate with the new alias “' + val + '”?'))
+    body.set('rerun', '1');
+  editPost('/samples/' + id + '/set-alias', body, ev.parentNode, function (d) { ev.textContent = d.alias || val; });
+}
+
+function commitApprox(id, raw, ev, orig) {
+  raw = (raw || '').replace(/[,\s]/g, '');
+  if (raw && !/^\d+$/.test(raw)) { alert('Size must be a whole number (bp).'); ev.innerHTML = orig; return; }
+  var body = new URLSearchParams(); body.set('approx_size', raw);
+  if (_started(id)) {
+    if (!confirm('This sample has already run. Rerun it with the new expected size? '
+        + 'The size is only saved if you rerun.')) { ev.innerHTML = orig; return; }   // decline → don't save
+    body.set('rerun', '1');
+  }
+  editPost('/samples/' + id + '/set-approx', body, ev.parentNode, function () { renderApprox(ev, raw); });
+}
+
+function startEdit(editable) {
+  var field = editable.getAttribute('data-field'), id = editable.getAttribute('data-sample');
+  var ev = editable.querySelector('.ev');
+  if (!ev || editable.querySelector('.editin')) return;
+  var orig = ev.innerHTML;
+  var cur = field === 'approx' ? ev.textContent.replace(/[^\d]/g, '') : ev.textContent.trim();
+  var inp = document.createElement('input');
+  inp.className = 'editin' + (field === 'alias' ? ' al' : '');
+  inp.value = cur;
+  if (field === 'approx') { inp.setAttribute('inputmode', 'numeric'); inp.placeholder = 'predict'; }
+  ev.style.display = 'none';
+  editable.insertBefore(inp, ev.nextSibling);
+  inp.focus(); inp.select();
+  var done = false;
+  function finish(commit) {
+    if (done) return; done = true;
+    var v = inp.value; inp.remove(); ev.style.display = '';
+    if (commit) { if (field === 'alias') commitAlias(id, v, ev, orig); else commitApprox(id, v, ev, orig); }
+  }
+  inp.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  inp.addEventListener('blur', function () { finish(true); });
+}
+
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('.editbtn');
+  if (!b) return;
+  e.preventDefault();
+  startEdit(b.closest('.editable'));
+});
+
 // "Run selected": if some picked samples are already run/queued (a plain run would
 // silently skip them), ask whether to requeue them. OK → requeue the whole selection;
 // Cancel → run only the not-yet-run ones (submit to the plain run route).
@@ -161,4 +310,5 @@ document.addEventListener('click', function (e) {
   }
 });
 
+initDonuts();   // initial paint (also the only draw on the archive page, which doesn't poll)
 poll();

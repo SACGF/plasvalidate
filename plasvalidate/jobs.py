@@ -422,6 +422,26 @@ def run_reference_validation(validation_id: int) -> str:
         v.redundancy_bp = cmp.get("redundancy_bp")
         clean = (v.n_snp or 0) == 0 and (v.indel_bp or 0) == 0 and cmp.get("unaligned_bp", 0) == 0
         v.verdict = "PASS" if (ident >= 99.0 and clean) else ("WARN" if ident >= 95.0 else "FAIL")
+
+        # Bake the self-contained validation report (best-effort; metrics already saved
+        # above, so a report failure must not fail the validation).
+        try:
+            from . import refreport
+            html = refreport.build_ref_report({
+                "sample_alias": v.sample.alias, "sample_barcode": v.sample.barcode,
+                "reference_name": v.reference.name, "verdict": v.verdict, "identity": ident,
+                "assembly_len": len(our), "reference_len": len(exp),
+                "snps": v.n_snp, "indel_bp": v.indel_bp, "unaligned_bp": cmp.get("unaligned_bp"),
+                "redundancy_bp": v.redundancy_bp, "aligned": cmp.get("aligned", True),
+                "created_at": _now().strftime("%Y-%m-%d %H:%M UTC"),
+            })
+            settings.refval_dir.mkdir(parents=True, exist_ok=True)
+            out = settings.refval_dir / f"{v.id}.html"
+            out.write_text(html, encoding="utf-8")
+            v.report_path = str(out)
+        except Exception as exc:
+            log.warning("ref-validation report bake failed for %s: %s", v.id, exc)
+
         v.status = models.JOB_DONE
         v.error = None
         v.finished_at = _now()

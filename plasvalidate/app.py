@@ -17,12 +17,14 @@ import datetime as dt
 import io
 import logging
 import os
+import re
+import uuid
 import zipfile
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response,
 )
@@ -249,14 +251,36 @@ def logout(request: Request):
 # operator
 # --------------------------------------------------------------------------- #
 @app.get("/dashboard", response_class=HTMLResponse)
-def dashboard(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
-    runs = db.scalars(select(models.Run).order_by(models.Run.created_at.desc())).all()
+def dashboard(request: Request, owner: str = "", op=Depends(auth.require_operator),
+              db: Session = Depends(get_session)):
+    q = (select(models.Run).where(models.Run.is_archived.is_(False))
+         .order_by(models.Run.created_at.desc()))
+    owner_id = int(owner) if owner.strip().isdigit() else None
+    if owner_id is not None:
+        q = q.where(models.Run.operator_id == owner_id)
+    runs = db.scalars(q).all()
     clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
+    owners = db.scalars(
+        select(models.User).where(models.User.role == models.ROLE_OPERATOR)
+        .order_by(models.User.email)).all()
     return templates.TemplateResponse(
         request, "dashboard.html",
         {"user": op, "runs": runs, "clients": clients, "configs": configs_mod.list_configs(db),
          "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs},
-         "resources": settings.resources},
+         "owners": owners, "owner_id": owner_id, "resources": settings.resources},
+    )
+
+
+@app.get("/archive", response_class=HTMLResponse)
+def archive_page(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    runs = db.scalars(
+        select(models.Run).where(models.Run.is_archived.is_(True))
+        .order_by(models.Run.archived_at.desc())).all()
+    clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
+    return templates.TemplateResponse(
+        request, "archive.html",
+        {"user": op, "runs": runs, "clients": clients, "configs": configs_mod.list_configs(db),
+         "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs}},
     )
 
 
@@ -288,6 +312,92 @@ def create_run(
     return RedirectResponse(f"/runs/{run.id}", status_code=302)
 
 
+# --- browser upload of a fastq_pass folder (multi-file, streamed) ----------- #
+# Operators pick the fastq_pass folder in the browser; the client uploads each file
+# individually (so multi-GB runs stream to disk one part at a time, never buffered
+# whole), then finalises. Files land under uploads/session-<token>/fastq_pass/<barcode>/.
+_TOKEN_RE = re.compile(r"^[0-9a-f]{16,64}$")
+_BARCODE_RE = re.compile(r"(barcode\d+|unclassified)", re.IGNORECASE)
+_FASTQ_RE = re.compile(r"\.(fastq|fq)(\.gz)?$", re.IGNORECASE)
+_UPLOAD_CHUNK = 1 << 20      # 1 MiB
+
+
+def _upload_session_dir(token: str) -> Path:
+    if not _TOKEN_RE.match(token or ""):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad upload token")
+    return settings.uploads_dir / f"session-{token}"
+
+
+async def _stream_to(upload: UploadFile, dest: Path) -> int:
+    """Stream an UploadFile to *dest* in chunks; returns bytes written."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    total = 0
+    with dest.open("wb") as out:
+        while True:
+            chunk = await upload.read(_UPLOAD_CHUNK)
+            if not chunk:
+                break
+            out.write(chunk)
+            total += len(chunk)
+    await upload.close()
+    return total
+
+
+@app.post("/runs/upload")
+def create_upload_session(op=Depends(auth.require_operator)):
+    """Start an upload session; returns the token the client uploads files into."""
+    token = uuid.uuid4().hex
+    (settings.uploads_dir / f"session-{token}" / "fastq_pass").mkdir(parents=True, exist_ok=True)
+    return JSONResponse({"token": token})
+
+
+@app.post("/runs/upload/{token}/file")
+async def upload_run_file(
+    token: str, op=Depends(auth.require_operator),
+    relpath: str = Form(...), file: UploadFile = File(...),
+):
+    """Receive one file of the picked folder, placed by its barcode. Non-FASTQ files and
+    paths without a barcodeNN/unclassified component are skipped (not an error)."""
+    base = _upload_session_dir(token)
+    if not (base / "fastq_pass").is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    m = _BARCODE_RE.search(relpath or "")
+    if not m or not _FASTQ_RE.search(file.filename or relpath or ""):
+        return JSONResponse({"skipped": True})
+    dest = base / "fastq_pass" / m.group(1).lower() / Path(file.filename or "reads").name
+    n = await _stream_to(file, dest)
+    return JSONResponse({"ok": True, "barcode": m.group(1).lower(), "bytes": n})
+
+
+@app.post("/runs/upload/{token}/sheet")
+async def upload_run_sheet(token: str, op=Depends(auth.require_operator), file: UploadFile = File(...)):
+    """Optional: attach a sample sheet to the upload session."""
+    base = _upload_session_dir(token)
+    if not base.is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    await _stream_to(file, base / "sample_sheet.csv")
+    return JSONResponse({"ok": True})
+
+
+@app.post("/runs/upload/{token}/finalize")
+def finalize_upload(token: str, op=Depends(auth.require_operator),
+                    name: str = Form(""), db: Session = Depends(get_session)):
+    """Register the uploaded folder as a run (same path as a server-path registration)."""
+    base = _upload_session_dir(token)
+    if not base.is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    sheet = base / "sample_sheet.csv"
+    try:
+        run, n = services.register_run(
+            db, name=name, raw_path=str(base),
+            sample_sheet=str(sheet) if sheet.exists() else None, operator=op,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    log.info("registered uploaded run %s (%s) with %d sample(s)", run.id, run.name, n)
+    return JSONResponse({"ok": True, "run_id": run.id})
+
+
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
 def run_detail(run_id: int, request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
     run = db.get(models.Run, run_id)
@@ -304,7 +414,9 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.require_operator),
 
 @app.get("/api/jobs")
 def api_jobs(op=Depends(auth.require_operator), db: Session = Depends(get_session)):
-    samples = db.scalars(select(models.Sample)).all()
+    samples = db.scalars(
+        select(models.Sample).join(models.Run).where(models.Run.is_archived.is_(False))
+    ).all()
     rows = [_job_row(s) for s in samples]
     eta = _augment_eta(rows, settings.resources.pipeline_workers)
     summary = {
@@ -372,6 +484,9 @@ def run_batch(
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
+    run = db.get(models.Run, run_id)
+    if run is not None and run.is_archived:
+        return _run_detail_error(request, op, db, run_id, "This run is archived (read-only).")
     try:
         n = services.run_samples(db, run_id, None if run_all else (sample_ids or None))
     except ValueError as exc:
@@ -508,6 +623,92 @@ def set_sample_config(
         return JSONResponse({"ok": True, "rerun": True})
     configs_mod.bulk_set_config(db, [sample_id], cid)
     return JSONResponse({"ok": True})
+
+
+def _rerun_after_edit(db: Session, sample: models.Sample) -> JSONResponse | None:
+    """Shared rerun handling for an inline edit: queue-check then requeue this sample.
+    Returns an error JSONResponse, or None on success."""
+    if not jobs.queue_available():
+        return JSONResponse({"ok": False, "error": "job queue (Redis) not reachable"}, status_code=400)
+    try:
+        services.requeue_samples(db, sample.run_id, [sample.id])
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return None
+
+
+@app.post("/samples/{sample_id}/set-alias")
+def set_sample_alias_route(
+    sample_id: int, op=Depends(auth.require_operator),
+    alias: str = Form(""), rerun: str = Form(""), db: Session = Depends(get_session),
+):
+    """Inline alias (label) edit. Always saved; if the sample has already run and the
+    operator confirmed, it's also re-queued so the alias-named deliverables regenerate."""
+    sample = db.get(models.Sample, sample_id)
+    if sample is None:
+        return JSONResponse({"ok": False, "error": "sample not found"}, status_code=404)
+    if sample.run.is_archived:
+        return JSONResponse({"ok": False, "error": "run is archived (read-only)"}, status_code=400)
+    services.set_sample_alias(db, sample_id, alias)
+    if rerun.strip():
+        err = _rerun_after_edit(db, sample)
+        if err is not None:
+            return err
+        return JSONResponse({"ok": True, "rerun": True, "alias": sample.alias})
+    return JSONResponse({"ok": True, "alias": sample.alias})
+
+
+@app.post("/samples/{sample_id}/set-approx")
+def set_sample_approx_route(
+    sample_id: int, op=Depends(auth.require_operator),
+    approx_size: str = Form(""), rerun: str = Form(""), db: Session = Depends(get_session),
+):
+    """Inline expected-size edit. The client only sends this for a not-yet-run sample, or
+    for an already-run one when the operator confirmed a rerun (so a declined prompt never
+    reaches here — the size is left unchanged, as asked)."""
+    sample = db.get(models.Sample, sample_id)
+    if sample is None:
+        return JSONResponse({"ok": False, "error": "sample not found"}, status_code=404)
+    if sample.run.is_archived:
+        return JSONResponse({"ok": False, "error": "run is archived (read-only)"}, status_code=400)
+    raw = approx_size.strip()
+    if raw:
+        try:
+            size = int(float(raw))
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "size must be a number (bp)"}, status_code=400)
+    else:
+        size = None
+    services.set_sample_approx(db, sample_id, size)
+    if rerun.strip():
+        err = _rerun_after_edit(db, sample)
+        if err is not None:
+            return err
+        return JSONResponse({"ok": True, "rerun": True, "approx_size": size})
+    return JSONResponse({"ok": True, "approx_size": size})
+
+
+@app.get("/runs/{run_id}/samplesheet")
+def download_run_samplesheet(run_id: int, op=Depends(auth.require_operator),
+                             db: Session = Depends(get_session)):
+    """Download this run's sample sheet, reflecting current aliases/sizes/clients/configs."""
+    run = db.get(models.Run, run_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
+    fn = f"{_safe_filename(run.name)}_samplesheet.csv"
+    return Response(
+        services.samplesheet_csv(run), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+    )
+
+
+@app.get("/samplesheet/example")
+def download_example_samplesheet(op=Depends(auth.require_operator)):
+    """Download a documented example sample sheet."""
+    return Response(
+        services.example_samplesheet_csv(), media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="example_samplesheet.csv"'},
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -684,6 +885,52 @@ def ref_validation_list(sample_id: int, request: Request, op=Depends(auth.requir
     )
 
 
+@app.get("/samples/{sample_id}/reference-validation/{validation_id}/report", response_class=HTMLResponse)
+def ref_validation_report(sample_id: int, validation_id: int, op=Depends(auth.require_operator),
+                          db: Session = Depends(get_session)):
+    """The self-contained reference-validation report (baked by the worker; rebuilt from
+    stored metrics for older validations that predate the report)."""
+    sample = _sample_or_404(db, sample_id)
+    v = db.get(models.RefValidation, validation_id)
+    if v is None or v.sample_id != sample_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
+    if v.status != models.JOB_DONE:
+        raise HTTPException(status.HTTP_409_CONFLICT, "validation not finished")
+
+    if v.report_path and Path(v.report_path).exists():
+        html = Path(v.report_path).read_text(encoding="utf-8")
+    else:
+        from . import refreport
+        ref = v.reference
+        html = refreport.build_ref_report({
+            "sample_alias": sample.alias, "sample_barcode": sample.barcode,
+            "reference_name": ref.name if ref else "—", "verdict": v.verdict,
+            "identity": v.identity, "assembly_len": None,
+            "reference_len": ref.full_length if ref else None,
+            "snps": v.n_snp, "indel_bp": v.indel_bp, "redundancy_bp": v.redundancy_bp,
+            "unaligned_bp": None, "aligned": v.identity is not None,
+            "created_at": v.created_at.strftime("%Y-%m-%d %H:%M UTC") if v.created_at else "",
+        })
+
+    back = f"/samples/{sample_id}/reference-validation"
+    nav = (
+        '<div class="pv-rnav">'
+        f'<a class="pv-back" href="{back}">&larr; Validations</a>'
+        f'<span class="pv-name">{escape(sample.alias or sample.barcode)}</span>'
+        '<span class="pv-sp"></span>'
+        '<button type="button" onclick="window.print()">Print / PDF</button></div>'
+        '<style>.pv-rnav{position:sticky;top:0;z-index:9999;display:flex;align-items:center;gap:12px;'
+        'padding:9px 18px;background:#0B6E64;color:#fff;font:600 13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}'
+        '.pv-rnav .pv-sp{flex:1}.pv-rnav .pv-name{opacity:.9;font-weight:500}'
+        '.pv-rnav a,.pv-rnav button{color:#fff;text-decoration:none;background:#ffffff26;border:1px solid #ffffff40;'
+        'padding:5px 12px;border-radius:7px;font:inherit;font-size:12px;cursor:pointer}'
+        '.pv-rnav .pv-back{background:none;border:none;padding:5px 0}'
+        '@media print{.pv-rnav{display:none!important}}</style>'
+    )
+    html = html.replace("<body>", "<body>" + nav, 1) if "<body>" in html else nav + html
+    return HTMLResponse(html)
+
+
 @app.post("/samples/{sample_id}/assign")
 def assign(
     sample_id: int,
@@ -732,6 +979,23 @@ def _safe_filename(name: str) -> str:
     return "".join(c if (c.isalnum() or c in "._-") else "_" for c in (name or "sample"))
 
 
+def _deliverables_dir(sample: models.Sample) -> Path | None:
+    """Resolve a sample's persistent deliverables dir defensively.
+
+    Prefer the job's recorded ``deliverables_path``, but fall back to the deterministic
+    ``deliverables/run<id>/<barcode>`` location. The DB column can be empty (a job that
+    wasn't re-committed after a requeue, or an older row) while the FASTA/GBK are sitting
+    on disk — without this fallback the export silently ships a report-only zip.
+    """
+    job = sample.job
+    if job and job.deliverables_path:
+        p = Path(job.deliverables_path)
+        if p.is_dir():
+            return p
+    p = settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode
+    return p if p.is_dir() else None
+
+
 def _inject_report_nav(html: str, sample: models.Sample, user: models.User) -> str:
     """Prepend a portal nav bar (with export actions) to a self-contained report.
 
@@ -767,8 +1031,9 @@ def _inject_report_nav(html: str, sample: models.Sample, user: models.User) -> s
 def _static_report_html(sample: models.Sample) -> str:
     """A self-contained, data-baked report (finished bake if present, else a live snapshot)."""
     job = sample.job
-    if job and job.status == models.JOB_DONE and job.deliverables_path:
-        baked = Path(job.deliverables_path) / "report.html"
+    ddir = _deliverables_dir(sample)
+    if job and job.status == models.JOB_DONE and ddir:
+        baked = ddir / "report.html"
         if baked.exists():
             return baked.read_text(encoding="utf-8")
     sheet = Path(sample.run.sample_sheet_path) if sample.run.sample_sheet_path else None
@@ -792,9 +1057,9 @@ def report(sample_id: int, user=Depends(auth.current_user), db: Session = Depend
     if job is None or not job.is_viewable:
         raise HTTPException(status.HTTP_409_CONFLICT, "report not ready")
 
-    if job.status == models.JOB_DONE and job.deliverables_path and \
-            (Path(job.deliverables_path) / "report.html").exists():
-        html = (Path(job.deliverables_path) / "report.html").read_text(encoding="utf-8")
+    ddir = _deliverables_dir(sample)
+    if job.status == models.JOB_DONE and ddir and (ddir / "report.html").exists():
+        html = (ddir / "report.html").read_text(encoding="utf-8")
     else:
         html = reporting.build_live_shell(f"/api/samples/{sample_id}/report-data")
     return HTMLResponse(_inject_report_nav(html, sample, user))
@@ -822,13 +1087,11 @@ def export_bundle(sample_id: int, user=Depends(auth.current_user), db: Session =
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(f"{stem}/report.html", _static_report_html(sample))
-        job = sample.job
-        if job and job.deliverables_path:
-            ddir = Path(job.deliverables_path)
-            if ddir.is_dir():
-                for f in sorted(ddir.iterdir()):
-                    if f.is_file() and f.name != "report.html":
-                        z.write(f, f"{stem}/{f.name}")
+        ddir = _deliverables_dir(sample)
+        if ddir:
+            for f in sorted(ddir.iterdir()):
+                if f.is_file() and f.name != "report.html":
+                    z.write(f, f"{stem}/{f.name}")
     buf.seek(0)
     return Response(
         buf.getvalue(), media_type="application/zip",
@@ -866,14 +1129,20 @@ def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = D
                          "progress": [], "_done": job.status == models.JOB_DONE if job else False})
 
 
+def _alias_stem(s: models.Sample) -> str:
+    """Deliverable filename stem — MUST match the engine's ``sanitize_alias`` (spaces →
+    underscores), which is how the files were written; otherwise edited aliases 404."""
+    return (s.alias or s.barcode or "sample").strip().replace(" ", "_")
+
+
 # Downloadable deliverables: key -> filename builder.
 _ARTIFACTS = {
     "report": lambda s: "report.html",
-    "fasta": lambda s: f"{s.alias or s.barcode}.final.fasta",
-    "gbk": lambda s: f"{s.alias or s.barcode}.annotations.gbk",
-    "csv": lambda s: f"{s.alias or s.barcode}.annotations.csv",
-    "map": lambda s: f"{s.alias or s.barcode}.plasmid_map.html",
-    "vcf": lambda s: f"{s.alias or s.barcode}.variants.vcf",
+    "fasta": lambda s: f"{_alias_stem(s)}.final.fasta",
+    "gbk": lambda s: f"{_alias_stem(s)}.annotations.gbk",
+    "csv": lambda s: f"{_alias_stem(s)}.annotations.csv",
+    "map": lambda s: f"{_alias_stem(s)}.plasmid_map.html",
+    "vcf": lambda s: f"{_alias_stem(s)}.variants.vcf",
     "qc": lambda s: "qc_summary.tsv",
 }
 
@@ -884,11 +1153,11 @@ def download(sample_id: int, artifact: str, user=Depends(auth.current_user), db:
     auth.authorize_sample(sample, user)
     if artifact not in _ARTIFACTS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown artifact")
-    job = sample.job
-    if job is None or not job.deliverables_path:
+    ddir = _deliverables_dir(sample)
+    if ddir is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "deliverables not ready")
     filename = _ARTIFACTS[artifact](sample)
-    path = Path(job.deliverables_path) / filename
+    path = ddir / filename
     if not path.exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "artifact not found")
 

@@ -2,20 +2,165 @@
 {% block title %}New run · PlasValidate{% endblock %}
 {% block content %}
 <div class="head"><h1>Register a run</h1><span class="sp"></span><a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a></div>
-<div class="card" style="max-width:620px">
-  <p class="hint" style="margin:0 0 20px">Point PlasValidate at a <code>fastq_pass</code> directory on this machine. Each barcode listed in the sample sheet becomes a job; a <code>client</code> column auto-assigns samples to clients.</p>
+
+<div class="card" style="max-width:640px">
+  <p class="hint" style="margin:0 0 18px">Pick the <code>fastq_pass</code> folder from this device — its files upload straight to
+    the server (multi-GB is fine; each file streams one at a time). Every <code>barcodeNN</code> in the folder becomes a job.
+    Add a sample sheet to name/route them (<a href="/samplesheet/example">example ↓</a>); without one, aliases default to the barcode.</p>
+
+  <div id="up-err" class="err" style="display:none"></div>
+
+  <label>Run name <span class="hint">(optional)</span>
+    <input id="run-name" placeholder="e.g. 2026-04-14 clone batch">
+  </label>
+
+  <div class="up-drop">
+    <div><b>fastq_pass folder</b></div>
+    <input id="fastq-folder" type="file" webkitdirectory directory multiple>
+    <div id="up-summary" class="up-stat" style="margin-top:8px">No folder selected.</div>
+    <div class="up-list" id="up-list" style="display:none"></div>
+  </div>
+
+  <label style="margin-top:14px">Sample sheet <span class="hint">(optional — barcode, alias, approx_size, client, config)</span>
+    <input id="sheet-file" type="file" accept=".csv,text/csv">
+  </label>
+
+  <div id="up-progress" style="display:none">
+    <div class="up-bar"><span id="up-fill"></span></div>
+    <div class="up-stat" id="up-status">Preparing…</div>
+  </div>
+
+  <button id="up-go" type="button" style="margin-top:8px">Upload &amp; register →</button>
+</div>
+
+<details class="card" style="max-width:640px;margin-top:16px">
+  <summary style="cursor:pointer;font-weight:600">Advanced: register from a server path</summary>
+  <p class="hint" style="margin:8px 0 16px">When the <code>fastq_pass</code> already lives on this machine (no upload needed).</p>
   {% if error %}<div class="err">{{ error }}</div>{% endif %}
   <form method="post" action="/runs">
-    <label>Run name <span class="hint">(optional)</span>
-      <input name="name" placeholder="e.g. 2026-04-14 clone batch">
-    </label>
-    <label>fastq_pass path
-      <input name="raw_path" class="mono" placeholder="/data/uploads/&lt;run&gt;/fastq_pass" required autofocus>
-    </label>
-    <label>Sample sheet path <span class="hint">(optional — barcode, alias, approx_size, client)</span>
-      <input name="sample_sheet" class="mono" placeholder="/data/uploads/&lt;run&gt;/sample_sheet.csv">
-    </label>
+    <label>Run name <input name="name" placeholder="optional"></label>
+    <label>fastq_pass path <input name="raw_path" class="mono" placeholder="/data/uploads/&lt;run&gt;/fastq_pass" required></label>
+    <label>Sample sheet path <span class="hint">(optional)</span><input name="sample_sheet" class="mono" placeholder="/data/uploads/&lt;run&gt;/sample_sheet.csv"></label>
     <button type="submit">Register &amp; queue →</button>
   </form>
-</div>
+</details>
+{% endblock %}
+
+{% block script %}
+<script>
+(function () {
+  var FASTQ = /\.(fastq|fq)(\.gz)?$/i, BARCODE = /(barcode\d+|unclassified)/i;
+  var folder = document.getElementById('fastq-folder');
+  var sheetInput = document.getElementById('sheet-file');
+  var summary = document.getElementById('up-summary');
+  var listEl = document.getElementById('up-list');
+  var go = document.getElementById('up-go');
+  var errEl = document.getElementById('up-err');
+  var progress = document.getElementById('up-progress');
+  var fill = document.getElementById('up-fill');
+  var statusEl = document.getElementById('up-status');
+  var picked = [];
+
+  function fmtBytes(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + ' GB';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + ' MB';
+    if (n >= 1e3) return (n / 1e3).toFixed(0) + ' KB';
+    return n + ' B';
+  }
+  function showErr(msg) { errEl.textContent = msg; errEl.style.display = 'block'; }
+  function clearErr() { errEl.style.display = 'none'; }
+
+  folder.addEventListener('change', function () {
+    picked = Array.prototype.slice.call(folder.files).filter(function (f) {
+      var rp = f.webkitRelativePath || f.name;
+      return FASTQ.test(f.name) && BARCODE.test(rp);
+    });
+    var bcs = {}, bytes = 0;
+    picked.forEach(function (f) {
+      bytes += f.size;
+      var m = (f.webkitRelativePath || f.name).match(BARCODE);
+      if (m) bcs[m[1].toLowerCase()] = 1;
+    });
+    var nbc = Object.keys(bcs).length;
+    if (!picked.length) {
+      summary.textContent = 'No FASTQ files with a barcodeNN folder were found in that selection.';
+      listEl.style.display = 'none';
+      return;
+    }
+    summary.innerHTML = '<b>' + picked.length + '</b> FASTQ file(s) · <b>' + nbc +
+      '</b> barcode(s) · ' + fmtBytes(bytes) + ' total';
+    listEl.style.display = 'block';
+    listEl.textContent = Object.keys(bcs).sort().join('  ');
+  });
+
+  function uploadOne(token, file) {
+    var fd = new FormData();
+    fd.append('relpath', file.webkitRelativePath || file.name);
+    fd.append('file', file, file.name);
+    return fetch('/runs/upload/' + token + '/file', { method: 'POST', body: fd })
+      .then(function (r) { if (!r.ok) throw new Error('upload failed (' + r.status + ')'); return r.json(); });
+  }
+
+  // small concurrency pool so a big run uploads a few parts at once without a stampede
+  function pool(token, files, onProgress) {
+    var i = 0, active = 0, done = 0;
+    return new Promise(function (resolve, reject) {
+      var failed = false;
+      function next() {
+        if (failed) return;
+        if (done === files.length) return resolve();
+        while (active < 3 && i < files.length) {
+          var f = files[i++]; active++;
+          uploadOne(token, f).then(function () {
+            active--; done++; onProgress(done); next();
+          }).catch(function (e) { failed = true; reject(e); });
+        }
+      }
+      next();
+    });
+  }
+
+  go.addEventListener('click', function () {
+    clearErr();
+    if (!picked.length) { showErr('Pick a fastq_pass folder that contains barcodeNN sub-folders.'); return; }
+    go.disabled = true; progress.style.display = 'block';
+    var total = picked.length, token = null;
+    statusEl.textContent = 'Starting upload…'; fill.style.width = '2%';
+
+    fetch('/runs/upload', { method: 'POST' })
+      .then(function (r) { if (!r.ok) throw new Error('could not start upload'); return r.json(); })
+      .then(function (d) {
+        token = d.token;
+        // optional sample sheet first
+        if (sheetInput.files && sheetInput.files[0]) {
+          var fd = new FormData(); fd.append('file', sheetInput.files[0], 'sample_sheet.csv');
+          return fetch('/runs/upload/' + token + '/sheet', { method: 'POST', body: fd });
+        }
+      })
+      .then(function () {
+        return pool(token, picked, function (done) {
+          var pct = Math.round(done / total * 90) + 5;
+          fill.style.width = pct + '%';
+          statusEl.textContent = 'Uploaded ' + done + ' / ' + total + ' file(s)…';
+        });
+      })
+      .then(function () {
+        statusEl.textContent = 'Registering run…'; fill.style.width = '97%';
+        var fd = new FormData();
+        fd.append('name', document.getElementById('run-name').value || '');
+        return fetch('/runs/upload/' + token + '/finalize', { method: 'POST', body: fd });
+      })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.d.ok) throw new Error(res.d.error || 'registration failed');
+        fill.style.width = '100%'; statusEl.textContent = 'Done — opening run…';
+        window.location = '/runs/' + res.d.run_id;
+      })
+      .catch(function (e) {
+        showErr(e.message || 'upload failed'); go.disabled = false;
+        progress.style.display = 'none';
+      });
+  });
+})();
+</script>
 {% endblock %}

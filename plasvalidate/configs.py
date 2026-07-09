@@ -136,6 +136,25 @@ def list_configs(db: Session) -> list["models.Configuration"]:
             .all())
 
 
+def get_by_name(db: Session, name: str) -> "models.Configuration | None":
+    """Look up a configuration by name (case-insensitive), for sample-sheet imports.
+
+    'default'/'' resolves to the editable Default so a sheet can say ``config=Default``.
+    """
+    name = (name or "").strip()
+    if not name or name.lower() == DEFAULT_NAME.lower():
+        return get_default(db)
+    from sqlalchemy import func
+    return (db.query(models.Configuration)
+            .filter(func.lower(models.Configuration.name) == name.lower()).first())
+
+
+def config_name_for_sample(sample: "models.Sample") -> str:
+    """The config name to write into a downloaded sample sheet (blank → Default)."""
+    cfg = sample.configuration
+    return "" if (cfg is None or cfg.is_default) else cfg.name
+
+
 def engine_defaults() -> dict:
     """The engine's default value for every editable field, so the Default config can
     carry the full concrete settings (not an empty override set) and new configs can

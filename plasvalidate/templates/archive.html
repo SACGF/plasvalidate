@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_run_section.html" import run_section %}
+{% block title %}Archive · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Archived runs</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>
+</div>
+<div class="sumbar">Read-only snapshots taken automatically whenever a run's samples are requeued — the prior
+  results and deliverables are preserved here. <b>{{ runs|length }}</b> archived run(s).</div>
+
+<datalist id="clients">
+  {% for c in clients %}<option value="{{ c.name }}">{% endfor %}
+</datalist>
+
+{% if not runs %}
+  <div class="card"><p class="hint" style="margin:0">No archived runs yet. A snapshot is created the first time you requeue a run that already has results.</p></div>
+{% endif %}
+
+{% for run in runs %}
+  {{ run_section(run, clients, request, configs, proc[run.id], readonly=True, expanded=False) }}
+{% endfor %}
+{% endblock %}
+
+{% block script %}<script src="/static/console.js"></script>{% endblock %}

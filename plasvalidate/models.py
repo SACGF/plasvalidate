@@ -9,6 +9,7 @@ Relationships mirror the real workflow:
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from typing import Optional
 
 from sqlalchemy import DateTime, ForeignKey, String, Text, func
@@ -29,6 +30,11 @@ JOB_ERROR = "error"
 
 def _utcnow() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
+
+
+def _short_token() -> str:
+    """A short, human-quotable public id for a run (e.g. 'a1b2c3d4')."""
+    return uuid.uuid4().hex[:8]
 
 
 class Client(Base):
@@ -64,13 +70,23 @@ class Run(Base):
     __tablename__ = "run"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Short public identifier, shown in the UI and used to name archive copies, so a run
+    # is quotable ("run a1b2c3d4") without leaning on the autoincrement id.
+    token: Mapped[str] = mapped_column(String(32), default=_short_token, index=True)
     name: Mapped[str] = mapped_column(String(300))
     operator_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None)
     raw_path: Mapped[str] = mapped_column(Text)                         # fastq_pass on persistent disk
     sample_sheet_path: Mapped[Optional[str]] = mapped_column(Text, default=None)
     status: Mapped[str] = mapped_column(String(20), default="registered")
+    # Archive bookkeeping: a requeue snapshots the run into a read-only copy first.
+    # ``is_archived`` marks the frozen copy; ``archived_of`` points back at the live run
+    # it was snapshotted from; ``archived_at`` stamps when.
+    is_archived: Mapped[bool] = mapped_column(default=False)
+    archived_of: Mapped[Optional[int]] = mapped_column(ForeignKey("run.id"), default=None)
+    archived_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
+    operator: Mapped[Optional["User"]] = relationship()
     samples: Mapped[list["Sample"]] = relationship(
         back_populates="run", cascade="all, delete-orphan"
     )

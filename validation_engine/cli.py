@@ -278,6 +278,14 @@ def build_parser() -> argparse.ArgumentParser:
              "hard-retry already applies a strong bias where a repeat collapse is "
              "detected, so the global default stays 0.",
     )
+    subsample_opt.add_argument(
+        "--auto-length-bias", type=float, default=2.0, metavar="P",
+        help="auto-apply this length bias to the main draw ONLY when the reads show the "
+             "concatemer/tandem signature — abundant near-full-length reads that are a "
+             "minority of the pool, which a uniform draw would dilute and let Flye "
+             "collapse (default: 2). 0 disables; well-behaved plasmids stay uniform "
+             "regardless.",
+    )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -800,6 +808,7 @@ def cmd_subsample(args: argparse.Namespace) -> int:
         window_low=args.read_window_low,
         window_high=args.read_window_high,
         length_bias=args.length_bias,
+        auto_length_bias=args.auto_length_bias,
         compress=not args.uncompressed,
         progress=progress,
     )

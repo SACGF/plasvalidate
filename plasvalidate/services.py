@@ -9,14 +9,19 @@ sample enqueued as a pipeline job.
 from __future__ import annotations
 
 import csv
+import datetime as dt
+import io
 import shutil
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import jobs, models
+from . import configs as configs_mod, jobs, models
 from .config import settings
+
+# Canonical sample-sheet columns (order preserved in generated/example sheets).
+SHEET_COLUMNS = ["barcode", "alias", "approx_size", "client", "config"]
 
 # Stage dir -> friendly label, for the "currently doing" hint on running jobs.
 STAGE_LABELS = [
@@ -69,9 +74,10 @@ def _present_barcodes(fastq_pass: Path) -> set[str]:
 
 
 def _read_sheet(path: Path) -> dict[str, dict]:
-    """Read barcode -> {alias, approx_size, client} from a sample sheet CSV.
+    """Read barcode -> {alias, approx_size, client, config} from a sample sheet CSV.
 
-    Tolerant of column naming/casing; ``client`` is optional (per-client routing).
+    Tolerant of column naming/casing; ``client`` and ``config`` are optional (per-client
+    routing / per-sample pipeline configuration by name).
     """
     rows: dict[str, dict] = {}
     if not path or not Path(path).exists():
@@ -83,6 +89,7 @@ def _read_sheet(path: Path) -> dict[str, dict]:
         al_col = lower.get("alias")
         sz_col = lower.get("approx_size") or lower.get("approx size")
         cl_col = lower.get("client")
+        cfg_col = lower.get("config") or lower.get("configuration")
         if not bc_col:
             return rows
         for r in reader:
@@ -99,8 +106,48 @@ def _read_sheet(path: Path) -> dict[str, dict]:
                 "alias": (r.get(al_col) or bc).strip() if al_col else bc,
                 "approx_size": size,
                 "client": (r.get(cl_col) or "").strip() if cl_col else "",
+                "config": (r.get(cfg_col) or "").strip() if cfg_col else "",
             }
     return rows
+
+
+def _generate_sheet(fastq_pass: Path, barcodes: list[str], dest: Path) -> Path:
+    """Write a minimal sample sheet (one row per barcode, alias = barcode) so a run
+    registered without one still has a downloadable/editable sheet. Returns *dest*."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(SHEET_COLUMNS)
+        for bc in barcodes:
+            w.writerow([bc, bc, "", "", ""])
+    return dest
+
+
+def samplesheet_csv(run: models.Run) -> str:
+    """Serialise a run's current samples (barcode, alias, approx_size, client, config)
+    to CSV text — reflects any inline edits, ready to re-upload."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(SHEET_COLUMNS)
+    for s in sorted(run.samples, key=lambda x: x.barcode):
+        w.writerow([
+            s.barcode, s.alias or s.barcode,
+            s.approx_size if s.approx_size else "",
+            s.client.name if s.client else "",
+            configs_mod.config_name_for_sample(s),
+        ])
+    return buf.getvalue()
+
+
+def example_samplesheet_csv() -> str:
+    """A documented example sample sheet operators can download and fill in."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(SHEET_COLUMNS)
+    w.writerow(["barcode01", "pUC19-insertA", "2686", "Acme Bio", ""])
+    w.writerow(["barcode02", "pET28-GFP", "5369", "Acme Bio", "High coverage"])
+    w.writerow(["barcode03", "unknown-clone", "", "", ""])
+    return buf.getvalue()
 
 
 def register_run(
@@ -147,17 +194,26 @@ def register_run(
     for bc in barcodes:
         meta = sheet.get(bc, {})
         client = get_or_create_client(db, meta["client"]) if meta.get("client") else None
+        cfg = configs_mod.get_by_name(db, meta["config"]) if meta.get("config") else None
         sample = models.Sample(
             run_id=run.id,
             barcode=bc,
             alias=meta.get("alias") or bc,
             approx_size=meta.get("approx_size"),
             client_id=client.id if client else None,
+            configuration_id=cfg.id if (cfg and not cfg.is_default) else None,
         )
         db.add(sample)
         db.flush()
         db.add(models.Job(sample_id=sample.id, status=models.JOB_PENDING))
         n += 1
+
+    # No sheet supplied → synthesise one (alias = barcode) so the run still has a
+    # downloadable, editable sheet. Stored under a stable per-run path.
+    if not sample_sheet:
+        gen = _generate_sheet(
+            fastq_pass, barcodes, settings.data_dir / "samplesheets" / f"{run.token}.csv")
+        run.sample_sheet_path = str(gen)
 
     db.commit()
     return run, n
@@ -228,10 +284,100 @@ def run_samples(db: Session, run_id: int, sample_ids: list[int] | None = None) -
 
 def requeue_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     """Force re-run the SELECTED samples — retry errors, or re-run after changing
-    config. Running jobs are left alone; everything else is reset and re-queued."""
+    config. Running jobs are left alone; everything else is reset and re-queued.
+
+    Before the reset overwrites results, the whole run is snapshotted into a read-only
+    archive (so the prior outcome + deliverables are preserved and browsable)."""
     if not sample_ids:
         return 0
+    run = db.get(models.Run, run_id)
+    if run is None:
+        raise ValueError("run not found")
+    if run.is_archived:
+        raise ValueError("this run is archived (read-only) — it can't be re-run")
+    if _has_results(run):
+        archive_run(db, run)
     return _launch(db, run_id, _select_samples(db, run_id, sample_ids), force=True)
+
+
+def _has_results(run: models.Run) -> bool:
+    """True if any sample has a finished job worth preserving before a requeue."""
+    return any(s.job and s.job.status == models.JOB_DONE for s in run.samples)
+
+
+def _deliverables_src(run_id: int, barcode: str) -> Path:
+    return settings.deliverables_dir / f"run{run_id}" / barcode
+
+
+def archive_run(db: Session, run: models.Run) -> models.Run:
+    """Snapshot a live run into a frozen, read-only copy: its samples, their job
+    outcomes, and a COPY of each sample's deliverables (to the archive run's own dir, so
+    the live run is free to overwrite its originals on re-run). Returns the archive run.
+    """
+    archive = models.Run(
+        token=models._short_token(),
+        name=run.name,
+        operator_id=run.operator_id,
+        raw_path=run.raw_path,
+        sample_sheet_path=run.sample_sheet_path,
+        status="archived",
+        is_archived=True,
+        archived_of=run.id,
+        archived_at=dt.datetime.now(dt.timezone.utc),
+    )
+    db.add(archive)
+    db.flush()
+
+    for s in run.samples:
+        a_s = models.Sample(
+            run_id=archive.id, barcode=s.barcode, alias=s.alias,
+            client_id=s.client_id, approx_size=s.approx_size,
+            configuration_id=s.configuration_id,
+        )
+        db.add(a_s)
+        db.flush()
+        j = s.job
+        if j is None:
+            continue
+        a_j = models.Job(
+            sample_id=a_s.id, status=j.status, verdict=j.verdict, length=j.length,
+            circular=j.circular, agreement=j.agreement, stage=j.stage, worker=j.worker,
+            error=j.error, started_at=j.started_at, finished_at=j.finished_at,
+        )
+        src = _deliverables_src(run.id, s.barcode)
+        if src.is_dir():
+            dst = _deliverables_src(archive.id, s.barcode)
+            try:
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+                a_j.deliverables_path = str(dst)
+            except OSError:
+                a_j.deliverables_path = str(src)   # fall back to sharing the originals
+        db.add(a_j)
+
+    db.commit()
+    return archive
+
+
+def set_sample_alias(db: Session, sample_id: int, alias: str) -> models.Sample:
+    """Rename a sample (label only). Blank is ignored — a sample always keeps a name."""
+    s = db.get(models.Sample, sample_id)
+    if s is None:
+        raise ValueError("sample not found")
+    alias = (alias or "").strip()
+    if alias:
+        s.alias = alias
+    db.commit()
+    return s
+
+
+def set_sample_approx(db: Session, sample_id: int, approx_size: int | None) -> models.Sample:
+    """Set/clear a single sample's expected size (blank → engine predicts it)."""
+    s = db.get(models.Sample, sample_id)
+    if s is None:
+        raise ValueError("sample not found")
+    s.approx_size = approx_size
+    db.commit()
+    return s
 
 
 def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
