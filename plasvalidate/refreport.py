@@ -1,13 +1,12 @@
 """Self-contained HTML report for one reference validation.
 
-Renders the pairwise comparison of a sample's final assembly against an expected
-reference (identity, substitutions, indels, redundancy, coverage) as a standalone,
-offline-friendly page in the portal's petrol-teal style — no external assets, no JS.
-
-Built by the worker (``jobs.run_reference_validation``) right after the comparison,
-where the sequences + full metric dict are in hand, and persisted to
-``settings.refval_dir/<validation id>.html``. A lighter fallback can be rebuilt from
-the stored ``RefValidation`` row alone (older validations without a baked file).
+Renders the assembly-vs-reference comparison as a standalone, offline-friendly page in
+the portal's petrol-teal style (no external assets, no JS): best-match summary, a
+candidate ranking (every reference in the set scored), full-construct + insert QC,
+variant tables, the insert-sequences table, and a base-for-base multiple-sequence
+alignment. Baked by the worker (``jobs.run_reference_validation``) after the comparison
+and persisted to ``settings.refval_dir/<id>.html``; a lighter version can be rebuilt
+from a stored ``RefValidation`` row alone (legacy flat context).
 """
 
 from __future__ import annotations
@@ -23,87 +22,187 @@ def _pct(v) -> str:
     return "—" if v is None else f"{float(v):.2f}%"
 
 
+def _norm(detail, flat) -> dict:
+    """Normalise a rich compare_detail dict OR a legacy flat ctx into one shape (identity
+    in PERCENT). ``variants``/``msa`` are only present for rich detail."""
+    if detail:
+        return {"ident": detail["identity"] * 100, "asm": detail.get("our_len"),
+                "ref": detail.get("ref_len"), "snp": detail["snps"], "indel": detail["indel_bp"],
+                "unal": detail["unaligned_bp"], "redun": detail["redundancy_bp"],
+                "variants": detail.get("variants") or [], "msa": detail.get("msa")}
+    return {"ident": flat.get("identity"), "asm": flat.get("assembly_len"),
+            "ref": flat.get("reference_len"), "snp": flat.get("snps"), "indel": flat.get("indel_bp"),
+            "unal": flat.get("unaligned_bp"), "redun": flat.get("redundancy_bp"),
+            "variants": [], "msa": None}
+
+
 def _verdict_chip(verdict: str) -> str:
     v = (verdict or "").upper()
     cls = "pass" if v == "PASS" else ("warn" if v == "WARN" else "fail")
     glyph = {"PASS": "✓", "WARN": "!", "FAIL": "✕"}.get(v, "…")
-    label = v or "PENDING"
-    return f'<span class="chip {cls}"><span class="g">{glyph}</span>{escape(label)}</span>'
+    return f'<span class="chip {cls}"><span class="g">{glyph}</span>{escape(v or "PENDING")}</span>'
 
 
-def _check_row(label: str, detail: str, ok: bool) -> str:
-    ic = ("✓", "ok") if ok else ("✕", "no")
-    return (f'<div class="chk {ic[1]}"><span class="ci">{ic[0]}</span>'
-            f'<div><div class="ct">{escape(label)}</div>'
-            f'<div class="cd">{escape(detail)}</div></div></div>')
-
-
-def _stat(label: str, big: str, foot: str = "", ok: bool | None = None) -> str:
+def _stat(label, big, foot="", ok=None) -> str:
     cls = "" if ok is None else (" ok" if ok else " bad")
     return (f'<div class="stat"><div class="lab">{escape(label)}</div>'
-            f'<div class="big{cls}">{big}</div>'
-            f'<div class="foot">{escape(foot)}</div></div>')
+            f'<div class="big{cls}">{big}</div><div class="foot">{escape(foot)}</div></div>')
+
+
+def _checklist(F, ref_len, len_tol_bp) -> tuple[str, int]:
+    ident_ok = F["ident"] is not None and F["ident"] >= 99.0
+    snp_ok = (F["snp"] or 0) == 0
+    indel_ok = (F["indel"] or 0) == 0
+    len_ok = F["redun"] is not None and F["redun"] <= len_tol_bp
+    cov_ok = (F["unal"] or 0) == 0
+    rows = [
+        ("Identity ≥ 99%", _pct(F["ident"]) + " over the aligned span", ident_ok),
+        ("No substitutions", f"{_n(F['snp'])} mismatched base(s)", snp_ok),
+        ("No insertions / deletions", f"{_n(F['indel'])} bp of indels", indel_ok),
+        ("Length concordant", f"{_n(F['redun'])} bp difference (tol {len_tol_bp:,} bp)", len_ok),
+        ("Full-length coverage", f"{_n(F['unal'])} bp unaligned", cov_ok),
+    ]
+    n_pass = sum(1 for _, _, ok in rows if ok)
+    html = '<div class="checks">' + "".join(
+        f'<div class="chk {"ok" if ok else "no"}"><span class="ci">{"✓" if ok else "✕"}</span>'
+        f'<div><div class="ct">{escape(t)}</div><div class="cd">{escape(d)}</div></div></div>'
+        for t, d, ok in rows) + '</div>'
+    return html, n_pass
+
+
+def _variants_table(variants) -> str:
+    if not variants:
+        return '<div class="note ok">No variants — the assembly matches the reference base for base.</div>'
+    rows = ""
+    for v in variants[:400]:
+        kind = v.get("kind", "")
+        ref = v.get("ref", ""); alt = v.get("alt", "")
+        ref = (ref[:14] + "…") if len(ref) > 15 else ref
+        alt = (alt[:14] + "…") if len(alt) > 15 else alt
+        rows += (f'<tr><td class="mono">{_n(v.get("pos"))}</td><td><span class="vk vk-{kind.lower()}">{escape(kind)}</span></td>'
+                 f'<td class="mono">{escape(ref or "—")}</td><td class="mono">{escape(alt or "—")}</td>'
+                 f'<td class="mono">{_n(v.get("len", 1))}</td></tr>')
+    more = "" if len(variants) <= 400 else f'<div class="note">…and {len(variants) - 400:,} more.</div>'
+    return ('<table class="vt"><thead><tr><th>Position</th><th>Type</th><th>Reference</th>'
+            '<th>Assembly</th><th>Length</th></tr></thead><tbody>' + rows + '</tbody></table>' + more)
+
+
+def _msa_block(msa, ref_label="Reference", qry_label="Assembly", max_cols=6000) -> str:
+    """Base-for-base alignment in wrapped 80-column blocks (ref / match / assembly)."""
+    if not msa or not msa.get("ref"):
+        return '<div class="note">No alignment to display.</div>'
+    ref, mid, qry = msa["ref"], msa.get("mid", ""), msa["qry"]
+    truncated = len(ref) > max_cols
+    if truncated:
+        ref, mid, qry = ref[:max_cols], mid[:max_cols], qry[:max_cols]
+    start = msa.get("ref_start", 1)
+    W = 80
+    out = []
+    rpos = start
+    for i in range(0, len(ref), W):
+        rseg, mseg, qseg = ref[i:i + W], mid[i:i + W], qry[i:i + W]
+        rbases = sum(1 for c in rseg if c != "-")
+        out.append(
+            f'<div class="msa-row"><span class="msa-lab">{escape(ref_label)[:4]:>4} {rpos:>6}</span>'
+            f'<span class="msa-seq">{escape(rseg)}</span></div>'
+            f'<div class="msa-row"><span class="msa-lab"></span><span class="msa-seq msa-mid">{escape(mseg)}</span></div>'
+            f'<div class="msa-row"><span class="msa-lab">{escape(qry_label)[:4]:>4}</span>'
+            f'<span class="msa-seq">{escape(qseg)}</span></div><div class="msa-gap"></div>')
+        rpos += rbases
+    note = ('<div class="note">Alignment truncated to the first '
+            f'{max_cols:,} columns.</div>' if truncated else "")
+    return '<div class="msa">' + "".join(out) + '</div>' + note
+
+
+def _candidates_table(cands) -> str:
+    if not cands:
+        return ""
+    rows = ""
+    for c in cands:
+        cls = ' class="best"' if c.get("is_best") else ""
+        star = ' ★' if c.get("is_best") else ""
+        rows += (f'<tr{cls}><td class="fname">{escape(c.get("name", "—"))}{star}</td>'
+                 f'<td class="mono r">{_pct(c.get("identity"))}</td>'
+                 f'<td class="mono r">{_n(c.get("snps"))}</td><td class="mono r">{_n(c.get("indel_bp"))}</td>'
+                 f'<td class="mono r">{_n(c.get("unaligned_bp"))}</td><td class="mono r">{_n(c.get("redundancy_bp"))}</td></tr>')
+    return ('<table class="vt"><thead><tr><th>Reference</th><th class="r">Identity</th><th class="r">SNP</th>'
+            '<th class="r">Indel</th><th class="r">Unaligned</th><th class="r">Δlen</th></tr></thead><tbody>'
+            + rows + '</tbody></table>')
+
+
+def _inserts_table(inserts) -> str:
+    if not inserts:
+        return '<div class="note">No insert sequences in this reference set.</div>'
+    rows = "".join(f'<tr><td class="fname">{escape(i.get("name", "—"))}</td>'
+                   f'<td class="mono r">{_n(i.get("length"))} bp</td></tr>' for i in inserts)
+    return ('<table class="vt"><thead><tr><th>Insert</th><th class="r">Length</th></tr></thead><tbody>'
+            + rows + '</tbody></table>')
+
+
+def _sec(num, title, body, hint="") -> str:
+    h = f'<span class="hint">{escape(hint)}</span>' if hint else ""
+    return (f'<section><div class="sec-h"><span class="n">{num}</span><h2>{escape(title)}</h2>{h}</div>{body}</section>')
 
 
 def build_ref_report(ctx: dict) -> str:
-    """Render the validation report HTML from a context dict.
-
-    Required keys: sample_alias, sample_barcode, reference_name, verdict, identity,
-    assembly_len, reference_len, snps, indel_bp, redundancy_bp. Optional: unaligned_bp,
-    aligned (bool), created_at.
-    """
     alias = ctx.get("sample_alias") or ctx.get("sample_barcode") or "—"
     ref_name = ctx.get("reference_name") or "—"
+    set_name = ctx.get("set_name")
     verdict = ctx.get("verdict") or ""
-    ident = ctx.get("identity")
-    asm_len = ctx.get("assembly_len")
-    ref_len = ctx.get("reference_len")
-    snps = ctx.get("snps")
-    indel = ctx.get("indel_bp")
-    unaligned = ctx.get("unaligned_bp")
-    redun = ctx.get("redundancy_bp")
-    aligned = ctx.get("aligned", True)
     created = ctx.get("created_at") or ""
-
-    delta = (asm_len - ref_len) if (asm_len is not None and ref_len is not None) else None
-    delta_txt = ("" if delta is None
-                 else f"{'+' if delta >= 0 else ''}{delta:,} bp vs reference")
-    # length concordance tolerance: 0.5% of the reference, min 20 bp
+    F = _norm(ctx.get("full"), ctx)
+    ref_len = F["ref"] or ctx.get("reference_len")
     len_tol = max(20, int((ref_len or 0) * 0.005))
-    len_ok = redun is not None and redun <= len_tol
-    ident_ok = ident is not None and ident >= 99.0
-    clean_snp = (snps or 0) == 0
-    clean_indel = (indel or 0) == 0
-    covered = (unaligned or 0) == 0
+    checks, n_pass = _checklist(F, ref_len, len_tol)
+    delta = (F["asm"] - F["ref"]) if (F["asm"] is not None and F["ref"] is not None) else None
+    delta_txt = "" if delta is None else f"{'+' if delta >= 0 else ''}{delta:,} bp vs reference"
 
-    stats = "".join([
-        _stat("Reference identity", _pct(ident),
-              "≥ 99% target", ident_ok),
-        _stat("Assembly length", _n(asm_len) + " <small>bp</small>", delta_txt,
-              (delta is not None and abs(delta) <= len_tol)),
-        _stat("Reference length", _n(ref_len) + " <small>bp</small>", ""),
-        _stat("Substitutions", _n(snps), "SNPs", clean_snp),
-        _stat("Insertions / deletions", _n(indel) + " <small>bp</small>", "", clean_indel),
-        _stat("Length redundancy", _n(redun) + " <small>bp</small>",
-              "extra length vs reference", len_ok),
-    ])
+    stats = (
+        _stat("Best-match identity", _pct(F["ident"]), "≥ 99% target", F["ident"] is not None and F["ident"] >= 99.0)
+        + _stat("Assembly length", _n(F["asm"]) + " <small>bp</small>", delta_txt,
+                (delta is not None and abs(delta) <= len_tol))
+        + _stat("Reference length", _n(F["ref"]) + " <small>bp</small>", "")
+        + _stat("Substitutions", _n(F["snp"]), "SNPs", (F["snp"] or 0) == 0)
+        + _stat("Insertions / deletions", _n(F["indel"]) + " <small>bp</small>", "", (F["indel"] or 0) == 0)
+        + _stat("Length redundancy", _n(F["redun"]) + " <small>bp</small>", "extra vs reference",
+                F["redun"] is not None and F["redun"] <= len_tol))
 
-    checks = "".join([
-        _check_row("Aligned to reference",
-                   "the assembly aligned to the expected construct" if aligned
-                   else "no alignment to the reference was found", bool(aligned)),
-        _check_row("Identity ≥ 99%", _pct(ident) + " base identity over the aligned span", ident_ok),
-        _check_row("No substitutions", f"{_n(snps)} mismatched base(s)", clean_snp),
-        _check_row("No insertions / deletions", f"{_n(indel)} bp of indels", clean_indel),
-        _check_row("Length concordant with design",
-                   f"{_n(redun)} bp difference (tolerance {len_tol:,} bp)", len_ok),
-        _check_row("Full-length coverage",
-                   f"{_n(unaligned)} bp of the assembly did not align" if unaligned is not None
-                   else "coverage of the reference", covered),
-    ])
+    cands = ctx.get("candidates") or []
+    I = _norm(ctx.get("insert"), {}) if ctx.get("insert") else None
+    inserts = ctx.get("inserts") or []
+    insert_name = ctx.get("insert_name")
 
-    n_pass = sum([bool(aligned), ident_ok, clean_snp, clean_indel, len_ok, covered])
+    secs = []
+    n = 1
+    def sec(title, body, hint=""):
+        nonlocal n
+        secs.append(_sec(f"{n:02d}", title, body, hint)); n += 1
 
+    ident_sub = (f"identified as <b>{escape(ref_name)}</b>" if len(cands) > 1
+                 else f"against <b>{escape(ref_name)}</b>")
+    sec("Comparison metrics", '<div class="grid">' + stats + '</div>', "circular-aware alignment")
+    if len(cands) > 1:
+        sec("Reference set — candidate ranking", _candidates_table(cands),
+            f"best of {len(cands)} references, by identity")
+    sec("Full construct QC",
+        f'<div class="qcline">{n_pass} / 5 checks passed</div>' + checks)
+    sec("Full construct variants", _variants_table(F["variants"]))
+    sec("Insert sequences", _inserts_table(inserts), "expected inserts in this set")
+    if I is not None:
+        i_tol = max(20, int((I["ref"] or 0) * 0.005))
+        i_checks, i_pass = _checklist(I, I["ref"], i_tol)
+        i_stats = (_stat("Insert identity", _pct(I["ident"]), "", I["ident"] is not None and I["ident"] >= 99.0)
+                   + _stat("Insert length", _n(I["ref"]) + " <small>bp</small>", "")
+                   + _stat("Insert substitutions", _n(I["snp"]), "", (I["snp"] or 0) == 0)
+                   + _stat("Insert indels", _n(I["indel"]) + " <small>bp</small>", "", (I["indel"] or 0) == 0))
+        sec(f"Insert QC{(' — ' + escape(insert_name)) if insert_name else ''}",
+            '<div class="grid">' + i_stats + f'</div><div class="qcline" style="margin-top:14px">{i_pass} / 5 checks passed</div>' + i_checks)
+        sec("Insert variants", _variants_table(I["variants"]))
+        sec("Insert alignment (MSA)", _msa_block(I["msa"], "Ref", "Asm"), "insert reference vs assembly, base for base")
+    if F["msa"]:
+        sec("Full construct alignment (MSA)", _msa_block(F["msa"], "Ref", "Asm"), "reference vs assembly, base for base")
+
+    body = "".join(secs)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Reference validation · {escape(alias)}</title>
@@ -115,8 +214,9 @@ def build_ref_report(ctx: dict) -> str:
 --mono:ui-monospace,"Cascadia Code",Consolas,monospace}}
 *{{box-sizing:border-box}}html,body{{margin:0;background:var(--ground)}}
 .rp{{color:var(--ink);font-family:var(--sans);line-height:1.5;padding:32px 20px 64px}}
-.sheet{{max-width:1000px;margin:0 auto;background:var(--panel);border:1px solid var(--line);
+.sheet{{max-width:1040px;margin:0 auto;background:var(--panel);border:1px solid var(--line);
 border-radius:14px;overflow:hidden;box-shadow:0 1px 2px #0b201c0a,0 18px 44px -28px #0b201c26}}
+.mono{{font-family:var(--mono)}}.r{{text-align:right}}
 .head{{padding:26px 34px 22px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fbfdfc,#fff)}}
 .brand{{display:flex;align-items:center;gap:10px;font-weight:600;font-size:13.5px;margin-bottom:18px}}
 .brand .dot{{width:9px;height:9px;border-radius:3px;background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}}
@@ -124,16 +224,14 @@ border-radius:14px;overflow:hidden;box-shadow:0 1px 2px #0b201c0a,0 18px 44px -2
 .hmain{{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap}}
 .eyebrow{{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--accent-ink);font-weight:600}}
 h1{{font-size:26px;margin:8px 0 4px;font-weight:650;letter-spacing:-.01em}}
-.sub{{margin:0;color:var(--muted);font-size:14px}}
-.sub .mono{{font-family:var(--mono);font-size:12.5px}}
-.chip{{display:inline-flex;align-items:center;gap:9px;font-weight:650;font-size:16px;
-padding:10px 18px;border-radius:11px;background:var(--pass-soft);color:var(--pass);border:1px solid #1e8a5a33}}
+.sub{{margin:0;color:var(--muted);font-size:14px}}.sub .mono{{font-size:12.5px}}
+.chip{{display:inline-flex;align-items:center;gap:9px;font-weight:650;font-size:16px;padding:10px 18px;
+border-radius:11px;background:var(--pass-soft);color:var(--pass);border:1px solid #1e8a5a33}}
 .chip.warn{{background:var(--warn-soft);color:var(--warn);border-color:#b7791f33}}
-.chip.fail{{background:var(--fail-soft);color:var(--fail);border-color:#c0392b33}}
-.chip .g{{font-size:15px}}
-section{{padding:24px 34px;border-top:1px solid var(--line)}}
+.chip.fail{{background:var(--fail-soft);color:var(--fail);border-color:#c0392b33}}.chip .g{{font-size:15px}}
+section{{padding:22px 34px;border-top:1px solid var(--line)}}
 .sec-h{{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}}
-.sec-h h2{{font-size:15px;font-weight:640;margin:0}}
+.sec-h h2{{font-size:15px;font-weight:640;margin:0}}.sec-h .hint{{margin-left:auto;font-size:11.5px;color:var(--muted)}}
 .sec-h .n{{font-family:var(--mono);font-size:11px;color:var(--accent);background:var(--accent-soft);
 border:1px solid var(--accent-soft);border-radius:6px;padding:2px 7px;font-weight:600}}
 .grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}}
@@ -143,47 +241,40 @@ border:1px solid var(--accent-soft);border-radius:6px;padding:2px 7px;font-weigh
 .stat .big{{font-size:22px;font-weight:640;font-variant-numeric:tabular-nums;line-height:1}}
 .stat .big small{{font-size:12px;font-weight:500;color:var(--muted)}}
 .stat .big.ok{{color:var(--pass)}}.stat .big.bad{{color:var(--fail)}}
-.stat .foot{{font-size:11.5px;color:var(--muted);margin-top:6px;font-variant-numeric:tabular-nums;min-height:14px}}
-.checks{{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);
-border:1px solid var(--line);border-radius:10px;overflow:hidden}}
+.stat .foot{{font-size:11.5px;color:var(--muted);margin-top:6px;min-height:14px}}
+.qcline{{font-size:12px;color:var(--muted);margin-bottom:12px}}
+.checks{{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}}
 @media(max-width:720px){{.checks{{grid-template-columns:1fr}}}}
-.chk{{background:var(--panel);padding:12px 15px;display:flex;gap:11px;align-items:flex-start}}
-.chk .ci{{flex-shrink:0;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;
-justify-content:center;font-size:12px;font-weight:700;margin-top:1px}}
-.chk.ok .ci{{background:var(--pass-soft);color:var(--pass)}}
-.chk.no .ci{{background:var(--fail-soft);color:var(--fail)}}
-.chk .ct{{font-size:13px;font-weight:550}}.chk .cd{{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}}
-.note{{font-size:12.5px;color:var(--muted);line-height:1.6;background:#fbfcfc;border:1px dashed var(--line);
-border-radius:11px;padding:14px 16px}}
-.foot-note{{padding:20px 34px 28px;border-top:1px solid var(--line);background:#fafcfb;
-font-size:11.5px;color:var(--muted);line-height:1.6}}
+.chk{{background:var(--panel);padding:11px 15px;display:flex;gap:11px;align-items:flex-start}}
+.chk .ci{{flex-shrink:0;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;margin-top:1px}}
+.chk.ok .ci{{background:var(--pass-soft);color:var(--pass)}}.chk.no .ci{{background:var(--fail-soft);color:var(--fail)}}
+.chk .ct{{font-size:13px;font-weight:550}}.chk .cd{{font-size:11.5px;color:var(--muted)}}
+.vt{{width:100%;border-collapse:collapse;font-size:12.5px}}
+.vt th{{text-align:left;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:7px 9px;border-bottom:1px solid #C7D6D2}}
+.vt th.r{{text-align:right}}.vt td{{padding:7px 9px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}}
+.vt tr:last-child td{{border-bottom:none}}.vt .fname{{font-weight:550}}.vt tr.best{{background:var(--pass-soft)}}
+.vk{{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px}}
+.vk-snp{{background:var(--warn-soft);color:var(--warn)}}.vk-ins{{background:var(--accent-soft);color:var(--accent-ink)}}
+.vk-del{{background:var(--fail-soft);color:var(--fail)}}
+.note{{font-size:12.5px;color:var(--muted);background:#fbfcfc;border:1px dashed var(--line);border-radius:11px;padding:12px 14px}}
+.note.ok{{color:var(--pass);border-color:#1e8a5a44;background:var(--pass-soft)}}
+.msa{{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fbfdfc;overflow-x:auto;font-family:var(--mono);font-size:11.5px;line-height:1.35}}
+.msa-row{{display:flex;gap:12px;white-space:pre}}
+.msa-lab{{color:var(--muted);flex-shrink:0;white-space:pre}}.msa-seq{{letter-spacing:.5px}}
+.msa-mid{{color:var(--accent)}}.msa-gap{{height:8px}}
+.foot-note{{padding:20px 34px 28px;border-top:1px solid var(--line);background:#fafcfb;font-size:11.5px;color:var(--muted);line-height:1.6}}
 .foot-note b{{color:var(--ink)}}
 </style></head><body><div class="rp"><div class="sheet">
 <header class="head">
 <div class="brand"><span class="dot"></span> PlasValidate <small>· Reference validation</small></div>
 <div class="hmain"><div>
-<div class="eyebrow">Assembly vs expected construct</div>
-<h1>{escape(alias)}</h1>
-<p class="sub">against reference <b>{escape(ref_name)}</b> · <span class="mono">{escape(ctx.get('sample_barcode') or '')}</span>{(' · ' + escape(created)) if created else ''}</p>
+<div class="eyebrow">Assembly vs expected construct</div><h1>{escape(alias)}</h1>
+<p class="sub">{ident_sub}{(' · set ' + escape(set_name)) if set_name else ''} · <span class="mono">{escape(ctx.get('sample_barcode') or '')}</span>{(' · ' + escape(created)) if created else ''}</p>
 </div>{_verdict_chip(verdict)}</div>
 </header>
-
-<section><div class="sec-h"><span class="n">01</span><h2>Comparison metrics</h2></div>
-<div class="grid">{stats}</div></section>
-
-<section><div class="sec-h"><span class="n">02</span><h2>QC checklist</h2>
-<span style="margin-left:auto;font-size:11.5px;color:var(--muted)">{n_pass} / 6 passed</span></div>
-<div class="checks">{checks}</div></section>
-
-<section><div class="sec-h"><span class="n">03</span><h2>Interpretation</h2></div>
-<div class="note"><b>Identity</b> is base agreement over the aligned span (circular-aware, so a
-different assembly start doesn't count against it). <b>Redundancy</b> is extra assembly length beyond
-the reference — usually a leftover circular-overlap seam, not a real insertion. <b>Coverage</b> flags
-any assembly bases that did not align to the reference at all (a genuine mismatch or contamination).
-A clean pass is ≥ 99% identity with no substitutions, indels, or unaligned bases.</div></section>
-
-<div class="foot-note"><b>Methods.</b> The polished assembly was compared to the expected reference by
-circular-aware pairwise alignment (minimap2 / mappy), doubling the longer sequence to absorb the
-rotation, then counting substitutions and indels over the best alignment. This report is
-self-contained.</div>
+{body}
+<div class="foot-note"><b>Methods.</b> The polished assembly was compared to each reference by
+circular-aware pairwise alignment (minimap2 / mappy), doubling the reference to absorb rotation, then
+counting substitutions and indels over the best alignment. The best-scoring reference is reported; when a
+set has an insert reference, the assembly is additionally checked against it. This report is self-contained.</div>
 </div></div></body></html>"""

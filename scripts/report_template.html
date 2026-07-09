@@ -136,6 +136,7 @@
   .ftbl th{text-align:left;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--line-strong)}
   .ftbl td{padding:7px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
   .ftbl tr:last-child td{border-bottom:none}.ftbl .fname{font-weight:550}
+  .ftbl .fdesc{font-weight:400;font-size:11px;color:var(--muted);margin:2px 0 0 17px;line-height:1.35;max-width:32ch}
   .swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:8px;vertical-align:middle}
   .strand{font-family:var(--mono);color:var(--muted)}
 
@@ -280,11 +281,16 @@
   function ftable(m){
     var F=(m.features||[]).slice().filter(function(f){return f.s!=null;}).sort(function(a,b){return a.s-b.s;});
     if(!F.length)return spin('waiting for annotation');
-    var r='<table class="ftbl"><thead><tr><th>Feature</th><th>Type</th><th style="text-align:right">Position</th><th style="text-align:right">Identity</th></tr></thead><tbody>';
+    var r='<table class="ftbl"><thead><tr><th>Feature</th><th>Type</th><th style="text-align:right">Position</th><th style="text-align:right">Length</th><th style="text-align:right">Match</th><th style="text-align:right">Identity</th></tr></thead><tbody>';
     F.forEach(function(f){var c=C[tkey(f.t)];
-      r+='<tr id="frow-'+f._i+'" onmouseover="hl('+f._i+',1)" onmouseout="hl('+f._i+',0)"><td class="fname"><span class="swatch" style="background:'+c+'"></span>'+esc(f.n)+'</td>'+
+      var bp=(f.bp!=null?n(f.bp)+'&nbsp;bp':(f.s!=null&&f.e!=null?n(Math.abs(f.e-f.s)+1)+'&nbsp;bp':'—'));
+      var ml=(f.ml!=null&&f.ml!==''?esc(f.ml)+'%':'—');
+      var desc=f.desc?'<div class="fdesc">'+esc(f.desc)+'</div>':'';
+      r+='<tr id="frow-'+f._i+'" onmouseover="hl('+f._i+',1)" onmouseout="hl('+f._i+',0)"><td class="fname"><span class="swatch" style="background:'+c+'"></span>'+esc(f.n)+desc+'</td>'+
         '<td style="color:var(--muted)">'+esc(f.t)+'</td>'+
         '<td style="text-align:right"><span class="strand">'+(f.str>0?'▸':'◂')+'</span> '+n(f.s)+'–'+n(f.e)+'</td>'+
+        '<td style="text-align:right">'+bp+'</td>'+
+        '<td style="text-align:right">'+ml+'</td>'+
         '<td style="text-align:right">'+esc(f.id)+'%</td></tr>';});
     return r+'</tbody></table>';
   }
@@ -374,8 +380,8 @@
         row('Terminal overlap trimmed',(a.trimmed||0)+' bp')+
         row('Final topology',a.circular?'<span class="pill g">circular</span>':'<span class="pill">linear</span>')+
       '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+
-        (a.sub_lengths||[]).map(function(x){var win=parseInt(x,10)===a.length;return '<span class="sub'+(win?' win':'')+'">'+esc(x)+' bp'+(win?' ✓':'')+'</span>';}).join('')+
-      '</div><div class="sublegend"><span class="ck">✓</span> length matches the reconciled consensus ('+n(a.length)+'&nbsp;bp)</div></div></div></div>'):spin('waiting for assembly')]);
+        (a.sub_lengths||[]).map(function(x,i){var win=parseInt(x,10)===a.length;var nm=(a.sub_names||[])[i]||('#'+(i+1));return '<span class="sub'+(win?' win':'')+'" title="'+esc(nm)+'">'+esc(nm)+' · '+esc(x)+' bp'+(win?' ✓':'')+'</span>';}).join('')+
+      '</div><div class="sublegend"><span class="ck">✓</span> length matches the reconciled consensus ('+n(a.length)+'&nbsp;bp) · each chip is one subsample (hover for its id)</div></div></div></div>'):spin('waiting for assembly')]);
     // sequence verification — ONLY when a reference was supplied (variants ran); omitted otherwise.
     var vf=D.verification||{};
     if(vf.ready && vf.has_reference){var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);

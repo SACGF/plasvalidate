@@ -21,7 +21,8 @@
     <tbody>
     {% for v in validations %}
       <tr>
-        <td class="al">{{ v.reference.name if v.reference else '—' }}</td>
+        <td class="al">{{ v.reference.name if v.reference else (v.ref_set.name if v.ref_set else '—') }}
+          {%- if v.ref_set %}<div class="bc sub">{{ v.ref_set.name }}{% if v.n_candidates and v.n_candidates > 1 %} · best of {{ v.n_candidates }}{% endif %}</div>{% endif %}</td>
         <td>
           {%- if v.status == 'done' -%}<span class="pl pass">done</span>
           {%- elif v.status == 'error' -%}<span class="pl fail" title="{{ v.error }}">error</span>

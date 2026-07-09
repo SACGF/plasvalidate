@@ -201,35 +201,70 @@ class Reference(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     ref_set: Mapped["ReferenceSet"] = relationship(back_populates="references")
+    # NOT delete-orphan: a set validation can exist with reference_id NULL (queued, before
+    # the best match is chosen), which delete-orphan would wrongly reap. Parent-delete
+    # still cascades via "all".
     validations: Mapped[list["RefValidation"]] = relationship(
-        back_populates="reference", cascade="all, delete-orphan"
+        back_populates="reference", cascade="all"
     )
 
 
 class RefValidation(Base):
-    """An on-demand validation of one finished sample against one reference.
+    """An on-demand validation of one finished sample against a reference SET.
 
-    Foundation stub: records the pairwise metrics (identity / variants) the worker
-    computes; the rich EPI2ME-style MSA + QC HTML report comes in a later pass
-    (``report_path`` is reserved for it).
+    Scores the assembly against every reference in the set (``candidates``), picks the
+    best match (``reference_id``), and records full-construct + insert metrics. The rich
+    HTML report (candidates, QC, variants, base-for-base MSA) is baked to ``report_path``.
+    A ``reference_id`` with no ``set_id`` is the legacy single-reference form.
     """
 
     __tablename__ = "ref_validation"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     sample_id: Mapped[int] = mapped_column(ForeignKey("sample.id"))
-    reference_id: Mapped[int] = mapped_column(ForeignKey("reference.id"))
+    set_id: Mapped[Optional[int]] = mapped_column(ForeignKey("reference_set.id"), default=None)
+    reference_id: Mapped[Optional[int]] = mapped_column(ForeignKey("reference.id"), default=None)  # best match
+    n_candidates: Mapped[Optional[int]] = mapped_column(default=None)
     status: Mapped[str] = mapped_column(String(20), default=JOB_PENDING)
     verdict: Mapped[Optional[str]] = mapped_column(String(10), default=None)      # PASS|WARN|FAIL
     identity: Mapped[Optional[float]] = mapped_column(default=None)
     n_snp: Mapped[Optional[int]] = mapped_column(default=None)
     indel_bp: Mapped[Optional[int]] = mapped_column(default=None)
     redundancy_bp: Mapped[Optional[int]] = mapped_column(default=None)
-    report_path: Mapped[Optional[str]] = mapped_column(Text, default=None)        # reserved (future HTML)
+    insert_identity: Mapped[Optional[float]] = mapped_column(default=None)
+    insert_n_snp: Mapped[Optional[int]] = mapped_column(default=None)
+    insert_indel_bp: Mapped[Optional[int]] = mapped_column(default=None)
+    report_path: Mapped[Optional[str]] = mapped_column(Text, default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)
     error: Mapped[Optional[str]] = mapped_column(Text, default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     finished_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
 
     sample: Mapped["Sample"] = relationship()
-    reference: Mapped["Reference"] = relationship(back_populates="validations")
+    reference: Mapped[Optional["Reference"]] = relationship(back_populates="validations")
+    ref_set: Mapped[Optional["ReferenceSet"]] = relationship()
+    candidates: Mapped[list["RefCandidate"]] = relationship(
+        back_populates="validation", cascade="all, delete-orphan",
+        order_by="RefCandidate.rank",
+    )
+
+
+class RefCandidate(Base):
+    """One reference's score within a set validation — so a 5-plasmid set logs the
+    identity/variants of every candidate, not just the winner."""
+
+    __tablename__ = "ref_candidate"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    validation_id: Mapped[int] = mapped_column(ForeignKey("ref_validation.id"))
+    reference_id: Mapped[int] = mapped_column(ForeignKey("reference.id"))
+    identity: Mapped[Optional[float]] = mapped_column(default=None)
+    n_snp: Mapped[Optional[int]] = mapped_column(default=None)
+    indel_bp: Mapped[Optional[int]] = mapped_column(default=None)
+    unaligned_bp: Mapped[Optional[int]] = mapped_column(default=None)
+    redundancy_bp: Mapped[Optional[int]] = mapped_column(default=None)
+    rank: Mapped[Optional[int]] = mapped_column(default=None)
+    is_best: Mapped[bool] = mapped_column(default=False)
+
+    validation: Mapped["RefValidation"] = relationship(back_populates="candidates")
+    reference: Mapped["Reference"] = relationship()

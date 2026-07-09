@@ -261,11 +261,13 @@ def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
                *, predicted=None, expected=None) -> ReconcileResult:
     """Choose the consensus over all assembled subsamples and copy it out."""
     lengths = [s.length for s in subassemblies]
+    names = [s.subname for s in subassemblies]
     chosen = reconcile_step.choose_consensus(
         subassemblies, config.reconcile_tolerance,
         predicted=predicted, expected=expected, anchor_tol=config.size_anchor_tol)
     if chosen is None:
-        rec = ReconcileResult(barcode, lengths, None, False, "0/0", "failed")
+        rec = ReconcileResult(barcode, lengths, None, False, "0/0", "failed",
+                              subsample_names=names)
     else:
         consensus_len, rep, agreement, size_ok = chosen
         out_path = reconcile_dir / f"{barcode}.fasta"
@@ -279,7 +281,7 @@ def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
             out_path = None
         rec = ReconcileResult(
             barcode, lengths, consensus_len, circular, agreement,
-            "ok" if size_ok else "size_conflict", out_path,
+            "ok" if size_ok else "size_conflict", out_path, subsample_names=names,
         )
     reconcile_step.write_summary(reconcile_dir / reconcile_step.SUMMARY_FILENAME, [rec])
     return rec

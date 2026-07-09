@@ -33,6 +33,12 @@ queue = Queue("plasvalidate", connection=_redis)
 # Pipelines take minutes (Flye + Medaka); give jobs plenty of headroom.
 JOB_TIMEOUT = int(os.environ.get("PLASVALIDATE_JOB_TIMEOUT", "7200"))
 
+# Watchdog: a RUNNING job with no scratch-subtree file activity for this long is
+# considered hung — it's force-stopped and marked errored. A RUNNING job whose RQ job
+# has vanished (worker crashed/lost) is errored after a short grace instead.
+STALL_TIMEOUT = int(os.environ.get("PLASVALIDATE_STALL_TIMEOUT", str(15 * 60)))
+LOST_GRACE = int(os.environ.get("PLASVALIDATE_LOST_GRACE", "90"))
+
 
 def queue_available() -> bool:
     """True if the Redis broker is reachable (so we can fail fast with a message)."""
@@ -270,6 +276,104 @@ def system_status(resolve=None) -> dict:
     }
 
 
+def _stop_rq_job(rq_id: str | None) -> None:
+    """Force-stop a RUNNING RQ job (kills its work-horse, i.e. the Flye/Medaka process
+    tree), then delete it. Best-effort — no-op if already gone or the broker is down."""
+    if not rq_id:
+        return
+    try:
+        from rq.command import send_stop_job_command
+        send_stop_job_command(_redis, rq_id)
+    except Exception:
+        pass
+    cancel_job(rq_id)
+
+
+def _subtree_last_activity(subtree_path: str | None) -> float | None:
+    """Newest file mtime (epoch) anywhere in the scratch subtree — the pipeline writes
+    stage/tool files as it works, so a frozen mtime means no progress."""
+    if not subtree_path:
+        return None
+    root = Path(subtree_path)
+    if not root.exists():
+        return None
+    newest = None
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            try:
+                mt = os.stat(os.path.join(dirpath, name)).st_mtime
+            except OSError:
+                continue
+            if newest is None or mt > newest:
+                newest = mt
+    return newest
+
+
+def _active_rq_ids() -> set:
+    """RQ job ids currently started or queued — used to spot a RUNNING db job whose RQ
+    job has vanished (its worker crashed). Empty set if the broker is unreachable."""
+    try:
+        from rq.registry import StartedJobRegistry
+        started = set(StartedJobRegistry(queue=queue).get_job_ids())
+        return started | set(queue.job_ids)
+    except Exception:
+        return set()
+
+
+def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
+    """Fail RUNNING jobs that are hung (no subtree activity for *stall_seconds*) or whose
+    worker was lost (RQ job vanished past a short grace). Returns how many were reaped."""
+    from sqlalchemy import select
+
+    from .db import SessionLocal
+
+    db = SessionLocal()
+    reaped = 0
+    try:
+        running = db.scalars(
+            select(models.Job).where(models.Job.status == models.JOB_RUNNING)).all()
+        if not running:
+            return 0
+        now = time.time()
+        active = _active_rq_ids()
+        broker_up = queue_available()
+        for job in running:
+            started = job.started_at.timestamp() if job.started_at else None
+            last = _subtree_last_activity(job.subtree_path) or started
+            reason = None
+            if last is not None and now - last > stall_seconds:
+                mins = int((now - last) / 60)
+                reason = f"stalled — no pipeline activity for {mins} min (auto-reaped)"
+            elif (broker_up and job.rq_id and job.rq_id not in active
+                  and started is not None and now - started > LOST_GRACE):
+                reason = "worker lost communication — job vanished from the queue (auto-reaped)"
+            if reason:
+                _stop_rq_job(job.rq_id)
+                job.status = models.JOB_ERROR
+                job.error = reason
+                job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
+                job.rq_id = None
+                reaped += 1
+        if reaped:
+            db.commit()
+            log.warning("watchdog reaped %d stalled/lost job(s)", reaped)
+        return reaped
+    except Exception:
+        db.rollback()
+        log.exception("watchdog reap failed")
+        return 0
+    finally:
+        db.close()
+
+
+def try_monitor_lock(ttl: int) -> bool:
+    """Redis lock so exactly ONE web worker runs the watchdog per interval (SET NX EX)."""
+    try:
+        return bool(_redis.set("pv:monitor:lock", str(os.getpid()), nx=True, ex=ttl))
+    except Exception:
+        return False
+
+
 def run_sample_job(sample_id: int) -> str:
     """RQ task: run the whole pipeline for one barcode and record the result.
 
@@ -409,32 +513,81 @@ def run_reference_validation(validation_id: int) -> str:
         if asm is None:
             raise FileNotFoundError("final assembly not found for this sample")
         our = references.load_seq(asm)
-        exp = references.load_seq(_Path(v.reference.full_path))
-        if not our or not exp:
-            raise ValueError("empty assembly or reference sequence")
+        if not our:
+            raise ValueError("empty assembly sequence")
 
-        from validation_engine.benchmark import compare_sequences   # lazy (mappy)
-        cmp = compare_sequences(our, exp)
-        ident = round(cmp["identity"] * 100, 3)
+        # References to score: the whole set (best-match auto-detect) or one reference.
+        if v.set_id and v.ref_set:
+            refs = list(v.ref_set.references)
+        elif v.reference_id and v.reference:
+            refs = [v.reference]
+        else:
+            raise ValueError("no reference or reference set to validate against")
+        if not refs:
+            raise ValueError("the reference set has no sequences")
+
+        from validation_engine.benchmark import compare_detail   # lazy (mappy)
+
+        # Score against every reference (full construct), then pick the best match.
+        scored = []
+        for ref in refs:
+            full = references.load_seq(_Path(ref.full_path))
+            if full:
+                scored.append((ref, compare_detail(our, full, want_msa=False)))
+        if not scored:
+            raise ValueError("no readable reference sequences in the set")
+        scored.sort(key=lambda rd: (-rd[1]["identity"],
+                                    rd[1]["snps"] + rd[1]["indel_bp"] + rd[1]["unaligned_bp"],
+                                    rd[1]["redundancy_bp"]))
+
+        for c in list(v.candidates):          # replace any prior candidates on re-run
+            db.delete(c)
+        for rank, (ref, d) in enumerate(scored, 1):
+            db.add(models.RefCandidate(
+                validation_id=v.id, reference_id=ref.id, identity=round(d["identity"] * 100, 3),
+                n_snp=d["snps"], indel_bp=d["indel_bp"], unaligned_bp=d["unaligned_bp"],
+                redundancy_bp=d["redundancy_bp"], rank=rank, is_best=(rank == 1)))
+
+        best_ref, _ = scored[0]
+        best_full = references.load_seq(_Path(best_ref.full_path))
+        full_detail = compare_detail(our, best_full, want_msa=True)      # with MSA + variants
+        ident = round(full_detail["identity"] * 100, 3)
+        v.reference_id = best_ref.id
+        v.n_candidates = len(scored)
         v.identity = ident
-        v.n_snp = cmp.get("snps")
-        v.indel_bp = cmp.get("indel_bp")
-        v.redundancy_bp = cmp.get("redundancy_bp")
-        clean = (v.n_snp or 0) == 0 and (v.indel_bp or 0) == 0 and cmp.get("unaligned_bp", 0) == 0
+        v.n_snp = full_detail["snps"]
+        v.indel_bp = full_detail["indel_bp"]
+        v.redundancy_bp = full_detail["redundancy_bp"]
+
+        insert_seq = references.load_seq(_Path(best_ref.insert_path)) if best_ref.insert_path else ""
+        insert_detail = compare_detail(our, insert_seq, want_msa=True) if insert_seq else None
+        if insert_detail:
+            v.insert_identity = round(insert_detail["identity"] * 100, 3)
+            v.insert_n_snp = insert_detail["snps"]
+            v.insert_indel_bp = insert_detail["indel_bp"]
+
+        clean = (v.n_snp or 0) == 0 and (v.indel_bp or 0) == 0 and full_detail["unaligned_bp"] == 0
         v.verdict = "PASS" if (ident >= 99.0 and clean) else ("WARN" if ident >= 95.0 else "FAIL")
 
-        # Bake the self-contained validation report (best-effort; metrics already saved
-        # above, so a report failure must not fail the validation).
+        # Bake the rich, self-contained report (best-effort; metrics already saved above).
         try:
             from . import refreport
-            html = refreport.build_ref_report({
+            ctx = {
                 "sample_alias": v.sample.alias, "sample_barcode": v.sample.barcode,
-                "reference_name": v.reference.name, "verdict": v.verdict, "identity": ident,
-                "assembly_len": len(our), "reference_len": len(exp),
-                "snps": v.n_snp, "indel_bp": v.indel_bp, "unaligned_bp": cmp.get("unaligned_bp"),
-                "redundancy_bp": v.redundancy_bp, "aligned": cmp.get("aligned", True),
-                "created_at": _now().strftime("%Y-%m-%d %H:%M UTC"),
-            })
+                "set_name": v.ref_set.name if v.ref_set else None,
+                "reference_name": best_ref.name, "verdict": v.verdict,
+                "assembly_len": len(our), "created_at": _now().strftime("%Y-%m-%d %H:%M UTC"),
+                "full": full_detail, "insert": insert_detail,
+                "insert_name": best_ref.name if insert_seq else None,
+                "candidates": [{
+                    "name": ref.name, "identity": round(d["identity"] * 100, 3),
+                    "snps": d["snps"], "indel_bp": d["indel_bp"], "unaligned_bp": d["unaligned_bp"],
+                    "redundancy_bp": d["redundancy_bp"], "is_best": (i == 0),
+                } for i, (ref, d) in enumerate(scored)],
+                "inserts": [{"name": ref.name, "length": ref.insert_length}
+                            for ref in refs if ref.insert_length],
+            }
+            html = refreport.build_ref_report(ctx)
             settings.refval_dir.mkdir(parents=True, exist_ok=True)
             out = settings.refval_dir / f"{v.id}.html"
             out.write_text(html, encoding="utf-8")
