@@ -146,6 +146,25 @@ def start_validation(db: Session, sample_id: int, reference_id: int) -> "models.
     return v
 
 
+def start_set_validation(db: Session, sample_id: int, set_id: int) -> "models.RefValidation":
+    """Queue a validation of a sample against a whole reference SET — the worker scores
+    the assembly against every reference in the set and reports the best match."""
+    from . import jobs
+    rs = db.get(models.ReferenceSet, set_id)
+    if rs is None:
+        raise ValueError("reference set not found")
+    if not rs.references:
+        raise ValueError("this reference set has no sequences")
+    if not jobs.queue_available():
+        raise ValueError("job queue (Redis) not reachable")
+    v = models.RefValidation(sample_id=sample_id, set_id=set_id, status=models.JOB_QUEUED)
+    db.add(v)
+    db.commit()
+    v.rq_id = jobs.enqueue_reference_validation(v.id)
+    db.commit()
+    return v
+
+
 def assembly_path(sample: "models.Sample") -> Path | None:
     """The sample's final assembly FASTA — persistent deliverable first, scratch fallback."""
     job = sample.job

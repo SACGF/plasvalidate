@@ -8,7 +8,7 @@
 {%- if st == 'pending' -%}<span class="pl pend">Pending</span>
 {%- elif st == 'queued' -%}<span class="pl pend">Queued</span>
 {%- elif st == 'running' -%}<span class="pl run"><span class="sp-ring"></span>Running</span>
-{%- elif st == 'error' -%}<span class="pl fail">Error</span>
+{%- elif st == 'error' -%}<span class="pl fail err-pill" title="click for the error" data-err="{{ job.error or '' }}">Error ⓘ</span>
 {%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}">{{ job.verdict or 'Done' }}</span>
 {%- endif -%}
 {% endmacro %}
@@ -45,7 +45,12 @@
       <span title="total time spent processing this run's samples">Σ <span id="runtime-{{ run.id }}">{{ proc_label }}</span></span></span>
     <span class="sp"></span>
     <a class="linkbtn" href="/runs/{{ run.id }}/samplesheet" title="Download this run's sample sheet (CSV)">Sample sheet ↓</a>
-    {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
+    {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>
+    <form method="post" action="/runs/{{ run.id }}/force-kill" style="display:inline;margin:0"
+          onsubmit="return confirm('Force-kill run “{{ run.name }}”? This stops every running job (terminating its assembler/polisher process) and un-queues the rest.')">
+      <input type="hidden" name="return_to" value="{{ request.url.path }}">
+      <button class="linkbtn danger" type="submit" title="Stop all running jobs and un-queue the rest">Force kill</button>
+    </form>{% endif %}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
           onsubmit="return confirm('Delete run “{{ run.name }}” and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
       <button class="linkbtn danger" type="submit">Delete{% if run.is_archived %} archive{% else %} run{% endif %}</button>
@@ -66,9 +71,11 @@
            data-done="{{ ns.done }}" data-running="{{ ns.running }}" data-queued="{{ ns.queued }}"
            data-pending="{{ ns.pending }}" data-error="{{ ns.err }}" data-total="{{ run.samples|length }}"></svg>
       <div class="rleg">
+        <span><i class="dq ddone"></i><b id="leg-done-{{ run.id }}">{{ ns.done }}</b> finished</span>
         <span><i class="dq drun"></i><b id="leg-run-{{ run.id }}">{{ ns.running }}</b> running</span>
         <span><i class="dq dqueued"></i><b id="leg-q-{{ run.id }}">{{ ns.queued }}</b> queued</span>
         <span><i class="dq dpending"></i><b id="leg-p-{{ run.id }}">{{ ns.pending }}</b> pending</span>
+        <span><i class="dq derror"></i><b id="leg-err-{{ run.id }}">{{ ns.err }}</b> errored</span>
       </div>
     </div>
   </div>
@@ -92,7 +99,7 @@
       <button class="ghost" formaction="/runs/{{ run.id }}/bulk-config">Set config → selected</button>
       <span class="sp"></span>
       <button class="ghost" formaction="/runs/{{ run.id }}/requeue" title="Reset & re-run the selected samples (retry errors, or re-run after a config change). The current results are archived first.">Requeue</button>
-      <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear (un-run) the selected samples? Running jobs are left alone.')" title="Cancel & reset the selected samples to pending">Clear</button>
+      <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear (un-queue) the selected samples? Finished reports and running jobs are left untouched.')" title="Cancel & reset the selected pending/queued samples. Finished reports (use Requeue/Delete) and running jobs are left alone.">Clear</button>
       <button class="ghost danger" formaction="/runs/{{ run.id }}/delete-samples" onclick="return confirm('Delete the selected samples and their data? This cannot be undone.')" title="Delete the selected samples">Delete</button>
       <span class="tdiv"></span>
       <button formaction="/runs/{{ run.id }}/run">Run selected</button>
@@ -101,9 +108,10 @@
     {% endif %}
     <table class="tbl">
       <thead><tr>
-        {% if not readonly %}<th style="width:30px"></th>{% endif %}<th>Sample</th><th>Config</th>
-        <th style="text-align:right">Approx size</th><th style="text-align:right">Recovered size</th>
-        <th>Status</th><th>Time</th><th>Deliverables</th>
+        {% if not readonly %}<th style="width:30px"></th>{% endif %}<th class="sortable" data-sort="text">Sample</th><th>Config</th>
+        <th class="sortable" data-sort="num" style="text-align:right">Approx size</th>
+        <th class="sortable" data-sort="num" style="text-align:right">Recovered size</th>
+        <th class="sortable" data-sort="status">Status</th><th class="sortable" data-sort="time">Time</th><th>Deliverables</th>
       </tr></thead>
       <tbody>
       {% for s in run.samples %}

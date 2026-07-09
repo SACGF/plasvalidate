@@ -70,6 +70,13 @@ def _ensure_columns() -> None:
             ("archived_of", "INTEGER"),
             ("archived_at", "DATETIME"),
         ],
+        "ref_validation": [
+            ("set_id", "INTEGER"),
+            ("n_candidates", "INTEGER"),
+            ("insert_identity", "FLOAT"),
+            ("insert_n_snp", "INTEGER"),
+            ("insert_indel_bp", "INTEGER"),
+        ],
     }
     for table, spec in additive.items():
         if table not in tables:

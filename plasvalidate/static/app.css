@@ -53,6 +53,10 @@ button.ghost.danger:hover{background:var(--fail-soft);color:var(--fail)}
   color:var(--muted);font-weight:600;padding:9px 10px;border-bottom:1px solid #C7D6D2}
 .tbl td{padding:11px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
 .tbl tr:last-child td{border-bottom:none}
+.tbl th.sortable{cursor:pointer;user-select:none}.tbl th.sortable:hover{color:var(--accent)}
+.tbl th.sortable::after{content:"⇅";opacity:.35;margin-left:5px;font-size:10px}
+.tbl th.sortasc::after{content:"↑";opacity:1;color:var(--accent)}
+.tbl th.sortdesc::after{content:"↓";opacity:1;color:var(--accent)}
 .tbl tr.on{cursor:pointer}.tbl tr.on:hover td{background:var(--soft)}
 .al{font-weight:550}.bc{color:var(--muted);font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
 .bc.sub{font-size:11.5px;margin-top:2px}
@@ -84,6 +88,16 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .pl.pass{background:var(--pass-soft);color:var(--pass)}
 .pl.warn{background:var(--warn-soft);color:var(--warn)}
 .pl.fail{background:var(--fail-soft);color:var(--fail)}
+.err-pill{cursor:pointer}.err-pill:hover{box-shadow:0 0 0 2px var(--fail-soft)}
+/* error popup */
+.pv-modal{display:none;position:fixed;inset:0;z-index:1000;background:#0b201c66;align-items:center;justify-content:center;padding:24px}
+.pv-modal-box{background:#fff;border-radius:14px;max-width:720px;width:100%;max-height:80vh;display:flex;flex-direction:column;
+  box-shadow:0 24px 60px -20px #0b201c99;overflow:hidden}
+.pv-modal-h{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.pv-modal-t{font-size:15px}.pv-modal-h .pv-modal-x{margin-left:auto;background:none;border:none;color:var(--muted);font-size:22px;line-height:1;cursor:pointer;padding:0 4px}
+.pv-modal-x:hover{color:var(--fail);background:none}
+.pv-modal-b{margin:0;padding:16px 18px;overflow:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px;
+  color:var(--ink);white-space:pre-wrap;word-break:break-word;background:#fbfcfc}
 .sp-ring{width:11px;height:11px;border:2px solid #0b6e6440;border-top-color:var(--accent);
   border-radius:50%;animation:spin .8s linear infinite;display:inline-block}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -140,7 +154,8 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .rleg{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--muted)}
 .rleg b{color:var(--ink);font-variant-numeric:tabular-nums}
 .rleg .dq{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:middle}
-.rleg .drun{background:var(--accent)}.rleg .dqueued{background:var(--warn)}.rleg .dpending{background:#C7D6D2}
+.rleg .ddone{background:var(--pass)}.rleg .drun{background:var(--accent)}.rleg .dqueued{background:var(--warn)}
+.rleg .dpending{background:#C7D6D2}.rleg .derror{background:var(--fail)}
 @media(max-width:760px){.rsum{grid-template-columns:1fr 1fr}}
 
 /* run token + owner chips in the section header */

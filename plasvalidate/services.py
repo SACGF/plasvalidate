@@ -380,15 +380,49 @@ def set_sample_approx(db: Session, sample_id: int, approx_size: int | None) -> m
     return s
 
 
+def force_kill_run(db: Session, run_id: int) -> tuple[int, int]:
+    """Force-stop a whole run: kill every RUNNING job (terminating its Flye/Medaka process
+    tree via the RQ work-horse) and cancel every QUEUED job. Running jobs become ``error``
+    (they were interrupted, keeping their start time); queued jobs reset to ``pending``.
+    Returns ``(killed_running, cancelled_queued)``. Use this when a run hangs."""
+    run = db.get(models.Run, run_id)
+    if run is None:
+        raise ValueError("run not found")
+    if run.is_archived:
+        raise ValueError("this run is archived (read-only)")
+    killed = cancelled = 0
+    for s in run.samples:
+        job = s.job
+        if job is None:
+            continue
+        if job.status == models.JOB_RUNNING:
+            jobs._stop_rq_job(job.rq_id)
+            job.status = models.JOB_ERROR
+            job.error = "force-killed by operator"
+            job.finished_at = dt.datetime.now(dt.timezone.utc)
+            job.rq_id = None
+            killed += 1
+        elif job.status == models.JOB_QUEUED:
+            jobs.cancel_job(job.rq_id)
+            _reset_results(job)
+            job.status = models.JOB_PENDING
+            job.rq_id = None
+            cancelled += 1
+    db.commit()
+    return killed, cancelled
+
+
 def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
-    """Un-run the SELECTED samples: cancel any queued job and reset to pending.
-    Running jobs are left alone (a worker can't be safely interrupted mid-run)."""
+    """Un-queue the SELECTED samples that haven't produced a report: cancel any queued
+    job and reset it to pending. Left untouched: RUNNING jobs (a worker can't be safely
+    interrupted) and DONE jobs — clearing a finished report back to pending would throw
+    the result away; use Requeue to re-run it or Delete to remove it."""
     if not sample_ids:
         return 0
     n = 0
     for s in _select_samples(db, run_id, sample_ids):
         job = s.job
-        if job is None or job.status == models.JOB_RUNNING:
+        if job is None or job.status in (models.JOB_RUNNING, models.JOB_DONE):
             continue
         if job.rq_id:
             jobs.cancel_job(job.rq_id)

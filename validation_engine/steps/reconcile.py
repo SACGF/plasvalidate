@@ -43,6 +43,7 @@ class ReconcileResult:
     agreement: str = "0/0"          # majority cluster size / assembled subsamples
     status: str = "ok"              # "ok" | "failed"
     output: Path | None = None
+    subsample_names: list = field(default_factory=list)   # parallel to subsample_lengths
 
 
 def read_assembly_summary(path: Path) -> list[SubAssembly]:
@@ -230,13 +231,14 @@ def recover_circularity(fasta_path: Path | None, circular: bool) -> tuple[bool, 
 
 def write_summary(path: Path, results: list[ReconcileResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tsubsample_lengths\tconsensus_length\tcircular\tagreement\tstatus\n")
+        fh.write("barcode\tsubsample_lengths\tconsensus_length\tcircular\tagreement\tstatus\tsubsample_names\n")
         for r in results:
             lengths = ",".join(str(x) if x else "-" for x in r.subsample_lengths)
+            names = ",".join(str(x) for x in r.subsample_names)
             cons = "" if r.consensus_length is None else str(r.consensus_length)
             fh.write(
                 f"{r.barcode}\t{lengths}\t{cons}\t{'yes' if r.circular else 'no'}\t"
-                f"{r.agreement}\t{r.status}\n"
+                f"{r.agreement}\t{r.status}\t{names}\n"
             )
 
 
@@ -261,9 +263,11 @@ def run(assemble_dir: Path, output_dir: Path, *, tolerance: float = 0.1) -> list
     for barcode in sorted(groups):
         subs = groups[barcode]
         lengths = [s.length for s in subs]
+        names = [s.subname for s in subs]
         chosen = choose_consensus(subs, tolerance)
         if chosen is None:
-            results.append(ReconcileResult(barcode, lengths, None, False, "0/0", "failed"))
+            results.append(ReconcileResult(barcode, lengths, None, False, "0/0", "failed",
+                                           subsample_names=names))
             continue
 
         consensus_len, rep, agreement, size_ok = chosen
@@ -279,7 +283,7 @@ def run(assemble_dir: Path, output_dir: Path, *, tolerance: float = 0.1) -> list
         results.append(
             ReconcileResult(
                 barcode, lengths, consensus_len, circular, agreement,
-                "ok" if size_ok else "size_conflict", out_path,
+                "ok" if size_ok else "size_conflict", out_path, subsample_names=names,
             )
         )
 

@@ -86,6 +86,9 @@ def _features(run_dir: Path, barcode: str):
                 "e": _to_int(r.get("end location")),
                 "str": _to_int(r.get("strand")) or 1,
                 "id": r.get("percent identity", ""),
+                "desc": (r.get("Description") or "").strip(),
+                "bp": _to_int(r.get("length of found feature")),      # matched feature length
+                "ml": r.get("percent match length", ""),              # % of the db feature matched
             })
     return feats
 
@@ -96,8 +99,9 @@ _STAGES = [
     ("04_predict", "Size", "predict"), ("05_subsample", "Subsample", "subsample"),
     ("06_assemble", "Assemble", "assemble"), ("08_reconcile", "Reconcile", "reconcile"),
     ("09_polish", "Polish", "polish"), ("11_annotate", "Annotate", "annotate"),
-    ("12_variants", "Variants", "variants"),
 ]
+# Variants is no longer a pipeline stage in the stepper — base-level comparison to a
+# reference is now the on-demand Reference-validation report, not part of the main run.
 
 # File whose mtime marks each stage's completion (for per-stage timing AND for the
 # stepper's done/active state — so the stepper never runs ahead of the section data,
@@ -278,10 +282,19 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
 
     if assembled:
         sub_lengths = (recon.get("subsample_lengths", "") if recon else "").split(",")
+        sub_names_raw = (recon.get("subsample_names", "") if recon else "").split(",")
+        # short sub name for hover, e.g. "barcode28.sub7" -> "sub7" (helps diagnose which
+        # subsample a slow/odd assembly came from against the timing waterfall).
+        def _short_sub(nm):
+            nm = (nm or "").strip()
+            return ("sub" + nm.rsplit(".sub", 1)[1]) if ".sub" in nm else nm
+        pairs = [(l, sub_names_raw[i] if i < len(sub_names_raw) else "")
+                 for i, l in enumerate(sub_lengths) if l]
         data["assembly"] = {
             "ready": True, "length": length, "circular": circular,
             "agreement": recon.get("agreement", "") if recon else "",
-            "sub_lengths": [s for s in sub_lengths if s],
+            "sub_lengths": [l for l, _ in pairs],
+            "sub_names": [_short_sub(n) for _, n in pairs],
             "trimmed": _to_int(polish.get("trimmed_overlap")) or 0,
         }
         data["glance"] = {

@@ -2,11 +2,16 @@
    The run sections are server-rendered (checkboxes + inputs are real form state);
    polling only rewrites each row's status + deliverables cells by id. */
 
+function escAttr(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 function pill(r) {
   if (r.status === 'pending') return '<span class="pl pend">Pending</span>';
   if (r.status === 'queued')  return '<span class="pl pend">Queued</span>';
   if (r.status === 'running') return '<span class="pl run"><span class="sp-ring"></span>' + (r.stage || 'Running') + '</span>';
-  if (r.status === 'error')   return '<span class="pl fail">Error</span>';
+  if (r.status === 'error')   return '<span class="pl fail err-pill" title="click for the error" data-err="' + escAttr(r.error) + '">Error ⓘ</span>';
   var v = r.verdict || 'Done';
   var c = v === 'PASS' ? 'pass' : (v === 'WARN' ? 'warn' : (v === 'FAIL' ? 'fail' : 'pend'));
   return '<span class="pl ' + c + '">' + v + '</span>';
@@ -112,13 +117,15 @@ function applyRows(rows) {
     var set = function (id, v) { var e = document.getElementById(id); if (e) e.textContent = v; };
     set('rsum-total-' + rid, rs.total);
     set('rsum-avg-' + rid, rs.lencount ? Math.round(rs.lensum / rs.lencount).toLocaleString() + ' bp' : '—');
-    set('leg-run-' + rid, rs.running); set('leg-q-' + rid, rs.queued); set('leg-p-' + rid, rs.pending);
+    set('leg-done-' + rid, rs.done); set('leg-run-' + rid, rs.running); set('leg-q-' + rid, rs.queued);
+    set('leg-p-' + rid, rs.pending); set('leg-err-' + rid, rs.error);
     var qc = document.getElementById('rsum-qc-' + rid);
     if (qc) qc.innerHTML = '<span class="qp">' + rs.pass + ' ✓</span> <span class="qw">' + rs.warn +
       ' ⚠</span> <span class="qf">' + rs.fail + ' ✗</span>';
     var donut = document.getElementById('donut-' + rid);
     if (donut) drawDonut(donut, rs);
   });
+  reapplySorts();   // keep an active column sort correct as statuses/sizes/times change
 }
 
 // expand / collapse a run section (chevron in the header)
@@ -127,6 +134,81 @@ document.addEventListener('click', function (e) {
   if (!t) return;
   var sec = document.getElementById('runsec-' + t.getAttribute('data-run'));
   if (sec) sec.classList.toggle('collapsed');
+});
+
+// error popup — click an "Error" pill to read the failure message
+function showErrModal(title, text) {
+  var ov = document.getElementById('pv-modal');
+  if (!ov) {
+    ov = document.createElement('div'); ov.id = 'pv-modal'; ov.className = 'pv-modal';
+    ov.innerHTML = '<div class="pv-modal-box"><div class="pv-modal-h"><b class="pv-modal-t"></b>' +
+      '<button type="button" class="pv-modal-x" aria-label="Close">×</button></div><pre class="pv-modal-b"></pre></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', function (e) { if (e.target === ov || e.target.classList.contains('pv-modal-x')) ov.style.display = 'none'; });
+  }
+  ov.querySelector('.pv-modal-t').textContent = title || 'Error';
+  ov.querySelector('.pv-modal-b').textContent = text || '(no error message recorded)';
+  ov.style.display = 'flex';
+}
+document.addEventListener('click', function (e) {
+  var p = e.target.closest('.err-pill');
+  if (!p) return;
+  showErrModal('Pipeline error', p.getAttribute('data-err') || '');
+});
+
+// ---- sortable columns (per run table) ------------------------------------
+function _parseDur(s) {
+  if (!s || s.indexOf('—') >= 0) return null;
+  var h = /(\d+)\s*h/.exec(s), m = /(\d+)\s*m/.exec(s), sec = /(\d+)\s*s/.exec(s);
+  if (!h && !m && !sec) return null;
+  return (h ? +h[1] * 3600 : 0) + (m ? +m[1] * 60 : 0) + (sec ? +sec[1] : 0);
+}
+function _statusRank(td) {
+  if (!td) return 99;
+  if (td.querySelector('.sp-ring')) return 0;                 // running
+  var t = td.textContent.trim().toLowerCase();
+  var order = ['running', 'queued', 'pending', 'error', 'pass', 'warn', 'fail', 'done'];
+  for (var i = 0; i < order.length; i++) if (t.indexOf(order[i]) >= 0) return i;
+  return 98;
+}
+function _cellVal(tr, idx, type) {
+  var td = tr.cells[idx]; if (!td) return null;
+  var s = td.textContent.trim();
+  if (type === 'num') { var m = s.replace(/[,\s]/g, '').match(/\d+/); return m ? parseInt(m[0], 10) : null; }
+  if (type === 'time') return _parseDur(s);
+  if (type === 'status') return _statusRank(td);
+  return s.toLowerCase();
+}
+function sortRows(table, idx, type, dir) {
+  var tb = table.tBodies[0]; if (!tb) return;
+  var rows = Array.prototype.slice.call(tb.rows);
+  rows.sort(function (a, b) {
+    var va = _cellVal(a, idx, type), vb = _cellVal(b, idx, type);
+    var na = (va == null || va !== va), nb = (vb == null || vb !== vb);   // unknowns last
+    if (na && nb) return 0; if (na) return 1; if (nb) return -1;
+    if (va < vb) return dir === 'asc' ? -1 : 1;
+    if (va > vb) return dir === 'asc' ? 1 : -1;
+    return 0;
+  });
+  rows.forEach(function (r) { tb.appendChild(r); });
+}
+function reapplySorts() {
+  document.querySelectorAll('table.tbl').forEach(function (t) {
+    var th = t.querySelector('th.sortable[data-dir]');
+    if (th) sortRows(t, th.cellIndex, th.getAttribute('data-sort'), th.getAttribute('data-dir'));
+  });
+}
+document.addEventListener('click', function (e) {
+  var th = e.target.closest('th.sortable');
+  if (!th) return;
+  var table = th.closest('table');
+  var dir = th.getAttribute('data-dir') === 'asc' ? 'desc' : 'asc';
+  table.querySelectorAll('th.sortable').forEach(function (x) {
+    x.removeAttribute('data-dir'); x.classList.remove('sortasc', 'sortdesc');
+  });
+  th.setAttribute('data-dir', dir);
+  th.classList.add(dir === 'asc' ? 'sortasc' : 'sortdesc');
+  sortRows(table, th.cellIndex, th.getAttribute('data-sort'), dir);
 });
 
 function applySummary(s) {

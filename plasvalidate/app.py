@@ -13,6 +13,7 @@ self-contained file once it's done.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import io
 import logging
@@ -63,6 +64,25 @@ def _startup() -> None:
     if settings.secret_is_ephemeral:
         log.warning("session secret is ephemeral (couldn't persist a key) — logins won't "
                     "survive a restart; set PLASVALIDATE_SECRET_KEY or fix data-dir perms")
+
+
+_MONITOR_INTERVAL = int(os.environ.get("PLASVALIDATE_MONITOR_INTERVAL", "60"))
+
+
+@app.on_event("startup")
+async def _start_watchdog() -> None:
+    """Periodically reap hung / lost RUNNING jobs. A Redis lock ensures only ONE web
+    worker actually runs the scan each tick, so multi-worker deployments don't duplicate."""
+    async def loop():
+        while True:
+            await asyncio.sleep(_MONITOR_INTERVAL)
+            try:
+                if jobs.try_monitor_lock(_MONITOR_INTERVAL - 5):
+                    await asyncio.to_thread(jobs.reap_stalled_jobs)
+            except Exception:
+                log.exception("watchdog tick failed")
+
+    asyncio.create_task(loop())
 
 
 def _wants_html(request: Request) -> bool:
@@ -132,6 +152,7 @@ def _job_row(sample: models.Sample) -> dict:
         "elapsed": elapsed,
         "eta": None,
         "viewable": bool(job and job.is_viewable),
+        "error": job.error if job else None,
     }
 
 
@@ -361,12 +382,15 @@ async def upload_run_file(
     base = _upload_session_dir(token)
     if not (base / "fastq_pass").is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
-    m = _BARCODE_RE.search(relpath or "")
-    if not m or not _FASTQ_RE.search(file.filename or relpath or ""):
+    if not _FASTQ_RE.search(file.filename or relpath or ""):
         return JSONResponse({"skipped": True})
-    dest = base / "fastq_pass" / m.group(1).lower() / Path(file.filename or "reads").name
+    # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
+    # flat folder of FASTQs is treated as a SINGLE barcode ("barcode01").
+    m = _BARCODE_RE.search(relpath or "")
+    barcode = m.group(1).lower() if m else "barcode01"
+    dest = base / "fastq_pass" / barcode / Path(file.filename or "reads").name
     n = await _stream_to(file, dest)
-    return JSONResponse({"ok": True, "barcode": m.group(1).lower(), "bytes": n})
+    return JSONResponse({"ok": True, "barcode": barcode, "bytes": n})
 
 
 @app.post("/runs/upload/{token}/sheet")
@@ -542,6 +566,19 @@ def delete_run(run_id: int, op=Depends(auth.require_operator), db: Session = Dep
     services.delete_run(db, run_id)
     log.info("deleted run %s", run_id)
     return RedirectResponse("/dashboard", status_code=302)
+
+
+@app.post("/runs/{run_id}/force-kill")
+def force_kill_run_route(
+    run_id: int, request: Request, op=Depends(auth.require_operator),
+    return_to: str = Form(""), db: Session = Depends(get_session),
+):
+    try:
+        killed, cancelled = services.force_kill_run(db, run_id)
+    except ValueError as exc:
+        return _run_detail_error(request, op, db, run_id, str(exc))
+    log.info("run %s: force-killed %d running, cancelled %d queued", run_id, killed, cancelled)
+    return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
 
 @app.post("/runs/{run_id}/bulk-assign")
@@ -857,15 +894,15 @@ def validate_pick(sample_id: int, request: Request, op=Depends(auth.require_oper
 
 @app.post("/samples/{sample_id}/validate")
 def validate_run(sample_id: int, request: Request, op=Depends(auth.require_operator),
-                 reference_id: str = Form(""), db: Session = Depends(get_session)):
+                 set_id: str = Form(""), db: Session = Depends(get_session)):
     sample = _sample_or_404(db, sample_id)
-    if not reference_id.strip():
+    if not set_id.strip():
         return templates.TemplateResponse(
             request, "validate_pick.html",
             {"user": op, "sample": sample, "sets": references_mod.list_sets(db),
-             "error": "Pick a reference to validate against."}, status_code=400)
+             "error": "Pick a reference set to validate against."}, status_code=400)
     try:
-        references_mod.start_validation(db, sample_id, int(reference_id))
+        references_mod.start_set_validation(db, sample_id, int(set_id))
     except ValueError as exc:
         return templates.TemplateResponse(
             request, "validate_pick.html",
@@ -885,38 +922,12 @@ def ref_validation_list(sample_id: int, request: Request, op=Depends(auth.requir
     )
 
 
-@app.get("/samples/{sample_id}/reference-validation/{validation_id}/report", response_class=HTMLResponse)
-def ref_validation_report(sample_id: int, validation_id: int, op=Depends(auth.require_operator),
-                          db: Session = Depends(get_session)):
-    """The self-contained reference-validation report (baked by the worker; rebuilt from
-    stored metrics for older validations that predate the report)."""
-    sample = _sample_or_404(db, sample_id)
-    v = db.get(models.RefValidation, validation_id)
-    if v is None or v.sample_id != sample_id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
-    if v.status != models.JOB_DONE:
-        raise HTTPException(status.HTTP_409_CONFLICT, "validation not finished")
-
-    if v.report_path and Path(v.report_path).exists():
-        html = Path(v.report_path).read_text(encoding="utf-8")
-    else:
-        from . import refreport
-        ref = v.reference
-        html = refreport.build_ref_report({
-            "sample_alias": sample.alias, "sample_barcode": sample.barcode,
-            "reference_name": ref.name if ref else "—", "verdict": v.verdict,
-            "identity": v.identity, "assembly_len": None,
-            "reference_len": ref.full_length if ref else None,
-            "snps": v.n_snp, "indel_bp": v.indel_bp, "redundancy_bp": v.redundancy_bp,
-            "unaligned_bp": None, "aligned": v.identity is not None,
-            "created_at": v.created_at.strftime("%Y-%m-%d %H:%M UTC") if v.created_at else "",
-        })
-
+def _ref_report_nav(sample_id: int, alias: str) -> str:
     back = f"/samples/{sample_id}/reference-validation"
-    nav = (
+    return (
         '<div class="pv-rnav">'
         f'<a class="pv-back" href="{back}">&larr; Validations</a>'
-        f'<span class="pv-name">{escape(sample.alias or sample.barcode)}</span>'
+        f'<span class="pv-name">{escape(alias)}</span>'
         '<span class="pv-sp"></span>'
         '<button type="button" onclick="window.print()">Print / PDF</button></div>'
         '<style>.pv-rnav{position:sticky;top:0;z-index:9999;display:flex;align-items:center;gap:12px;'
@@ -927,8 +938,112 @@ def ref_validation_report(sample_id: int, validation_id: int, op=Depends(auth.re
         '.pv-rnav .pv-back{background:none;border:none;padding:5px 0}'
         '@media print{.pv-rnav{display:none!important}}</style>'
     )
+
+
+_REF_STEPS = ["Locate assembly", "Align to references", "Score & pick best match",
+              "Insert QC & variants", "Build report"]
+
+
+def _ref_live_shell(sample_id: int, validation_id: int, alias: str, barcode: str,
+                    status_: str, error: str | None) -> str:
+    """A live-updating shell shown while a validation runs — a stepper (like the main
+    report) that polls status and loads the finished report when it's done."""
+    data_url = f"/samples/{sample_id}/reference-validation/{validation_id}/report-data"
+    steps = "".join(f'<div class="rs-step" data-i="{i}"><i class="rs-node"></i>'
+                    f'<span class="rs-lbl">{escape(s)}</span></div>'
+                    for i, s in enumerate(_REF_STEPS))
+    errbox = (f'<div class="rs-err">Validation failed: {escape(error or "unknown error")}</div>'
+              if status_ == models.JOB_ERROR else "")
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Validating · {escape(alias)}</title>
+<style>body{{margin:0;background:#F5F8F7;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#12201E}}
+.wrap{{max-width:640px;margin:0 auto;padding:40px 24px}}
+.card{{background:#fff;border:1px solid #DBE6E3;border-radius:14px;padding:28px 30px;box-shadow:0 18px 44px -28px #0b201c26}}
+.eyebrow{{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#0A544C;font-weight:600}}
+h1{{font-size:22px;margin:8px 0 4px}}.sub{{color:#5C6E6B;font-size:13.5px;margin:0 0 20px}}
+.rs-step{{display:flex;align-items:center;gap:12px;padding:7px 0}}
+.rs-node{{width:12px;height:12px;border-radius:50%;background:#C7D6D2;flex-shrink:0}}
+.rs-step.active .rs-node{{background:#0B6E64;box-shadow:0 0 0 4px #E4EEEC;animation:pulse 1.1s infinite}}
+.rs-step.done .rs-node{{background:#1E8A5A}}
+.rs-lbl{{font-size:13.5px;color:#5C6E6B}}.rs-step.active .rs-lbl,.rs-step.done .rs-lbl{{color:#12201E;font-weight:500}}
+@keyframes pulse{{0%,100%{{box-shadow:0 0 0 4px #E4EEEC}}50%{{box-shadow:0 0 0 7px #e4eeec80}}}}
+.rs-err{{margin-top:16px;background:#F7E7E4;color:#C0392B;border-radius:9px;padding:11px 14px;font-size:13px}}
+.rs-spin{{display:inline-block;width:14px;height:14px;border:2px solid #C7D6D2;border-top-color:#0B6E64;border-radius:50%;animation:spin .8s linear infinite;vertical-align:middle;margin-right:8px}}
+@keyframes spin{{to{{transform:rotate(360deg)}}}}</style></head><body>
+{_ref_report_nav(sample_id, alias)}
+<div class="wrap"><div class="card">
+<div class="eyebrow">Reference validation</div><h1>{escape(alias)}</h1>
+<p class="sub"><span class="rs-spin" id="rs-spin"></span><span id="rs-status">{escape(status_)}</span> · {escape(barcode)}</p>
+<div id="rs-steps">{steps}</div>{errbox}
+</div></div>
+<script>
+var STATUS_STEP={{queued:0,running:2,done:5,error:0}};
+function paint(st){{
+  var done=STATUS_STEP[st]!=null?STATUS_STEP[st]:1;
+  document.querySelectorAll('.rs-step').forEach(function(el){{
+    var i=+el.getAttribute('data-i');el.className='rs-step'+(i<done?' done':(i===done&&st==='running'?' active':''));
+  }});
+  document.getElementById('rs-status').textContent=st;
+  if(st==='done'||st==='error')document.getElementById('rs-spin').style.display='none';
+}}
+paint('{escape(status_)}');
+function poll(){{fetch('{data_url}',{{cache:'no-store'}}).then(function(r){{return r.json();}}).then(function(d){{
+  paint(d.status);
+  if(d.status==='done'){{window.location.reload();return;}}
+  if(d.status==='error'){{return;}}
+  setTimeout(poll,1500);
+}}).catch(function(){{setTimeout(poll,2500);}});}}
+if('{escape(status_)}'!=='done'&&'{escape(status_)}'!=='error')poll();
+</script></body></html>"""
+
+
+@app.get("/samples/{sample_id}/reference-validation/{validation_id}/report", response_class=HTMLResponse)
+def ref_validation_report(sample_id: int, validation_id: int, op=Depends(auth.require_operator),
+                          db: Session = Depends(get_session)):
+    """The reference-validation report — a live stepper while it runs, the baked
+    self-contained report once done (rebuilt from stored metrics if the file is missing)."""
+    sample = _sample_or_404(db, sample_id)
+    v = db.get(models.RefValidation, validation_id)
+    if v is None or v.sample_id != sample_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
+
+    if v.status != models.JOB_DONE:
+        return HTMLResponse(_ref_live_shell(
+            sample_id, validation_id, sample.alias or sample.barcode, sample.barcode,
+            v.status, v.error))
+
+    if v.report_path and Path(v.report_path).exists():
+        html = Path(v.report_path).read_text(encoding="utf-8")
+    else:
+        from . import refreport
+        ref = v.reference
+        html = refreport.build_ref_report({
+            "sample_alias": sample.alias, "sample_barcode": sample.barcode,
+            "reference_name": ref.name if ref else "—", "verdict": v.verdict,
+            "set_name": v.ref_set.name if v.ref_set else None,
+            "identity": v.identity, "assembly_len": None,
+            "reference_len": ref.full_length if ref else None,
+            "snps": v.n_snp, "indel_bp": v.indel_bp, "redundancy_bp": v.redundancy_bp,
+            "unaligned_bp": None,
+            "created_at": v.created_at.strftime("%Y-%m-%d %H:%M UTC") if v.created_at else "",
+        })
+    nav = _ref_report_nav(sample_id, sample.alias or sample.barcode)
     html = html.replace("<body>", "<body>" + nav, 1) if "<body>" in html else nav + html
     return HTMLResponse(html)
+
+
+@app.get("/samples/{sample_id}/reference-validation/{validation_id}/report-data")
+def ref_validation_report_data(sample_id: int, validation_id: int,
+                               op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    """Live status for the validation report shell."""
+    v = db.get(models.RefValidation, validation_id)
+    if v is None or v.sample_id != sample_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
+    return JSONResponse({
+        "status": v.status, "done": v.status == models.JOB_DONE, "error": v.error,
+        "verdict": v.verdict, "identity": v.identity,
+        "reference": v.reference.name if v.reference else None,
+    })
 
 
 @app.post("/samples/{sample_id}/assign")

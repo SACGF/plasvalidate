@@ -5,7 +5,8 @@
 
 <div class="card" style="max-width:640px">
   <p class="hint" style="margin:0 0 18px">Pick the <code>fastq_pass</code> folder from this device — its files upload straight to
-    the server (multi-GB is fine; each file streams one at a time). Every <code>barcodeNN</code> in the folder becomes a job.
+    the server (multi-GB is fine; each file streams one at a time). Every <code>barcodeNN</code> in the folder becomes a job;
+    a flat folder of FASTQs with no barcode sub-folders is treated as a <b>single barcode</b>.
     Add a sample sheet to name/route them (<a href="/samplesheet/example">example ↓</a>); without one, aliases default to the barcode.</p>
 
   <div id="up-err" class="err" style="display:none"></div>
@@ -71,19 +72,16 @@
   function clearErr() { errEl.style.display = 'none'; }
 
   folder.addEventListener('change', function () {
-    picked = Array.prototype.slice.call(folder.files).filter(function (f) {
-      var rp = f.webkitRelativePath || f.name;
-      return FASTQ.test(f.name) && BARCODE.test(rp);
-    });
+    picked = Array.prototype.slice.call(folder.files).filter(function (f) { return FASTQ.test(f.name); });
     var bcs = {}, bytes = 0;
     picked.forEach(function (f) {
       bytes += f.size;
       var m = (f.webkitRelativePath || f.name).match(BARCODE);
-      if (m) bcs[m[1].toLowerCase()] = 1;
+      bcs[m ? m[1].toLowerCase() : 'barcode01'] = 1;   // flat folder → single barcode
     });
     var nbc = Object.keys(bcs).length;
     if (!picked.length) {
-      summary.textContent = 'No FASTQ files with a barcodeNN folder were found in that selection.';
+      summary.textContent = 'No FASTQ (.fastq/.fq[.gz]) files were found in that selection.';
       listEl.style.display = 'none';
       return;
     }

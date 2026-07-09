@@ -143,6 +143,65 @@ def compare_sequences(our: str, epi: str) -> dict:
             "unaligned_bp": unaligned_bp, "redundancy_bp": redundancy_bp, "aligned": True}
 
 
+def compare_detail(our: str, ref: str, *, want_msa: bool = True) -> dict:
+    """Circular-aware, base-level comparison of an assembly (*our*) to a *ref* sequence.
+
+    Aligns *our* (both strands) to the doubled reference so rotation/terminal redundancy
+    don't masquerade as variants, then walks the CIGAR to produce a full variant list
+    (ref-coordinate) and a base-for-base MSA (aligned reference / match / assembly rows).
+    Returns identity, snps, indel_bp, unaligned_bp, redundancy_bp, aligned, variants, msa.
+    """
+    our_len, ref_len = len(our), len(ref)
+    redundancy_bp = abs(our_len - ref_len)
+    base = {"identity": 0.0, "snps": 0, "indel_bp": 0, "unaligned_bp": our_len,
+            "redundancy_bp": redundancy_bp, "aligned": False, "variants": [], "msa": None,
+            "our_len": our_len, "ref_len": ref_len}
+    if not our or not ref:
+        return base
+    res = _align_best(our, ref + ref)
+    if res is None:
+        return base
+    hit, q = res
+    dbl = ref + ref
+    snps = ins = dele = 0
+    variants: list[dict] = []
+    ra: list[str] = []; qa: list[str] = []; ma: list[str] = []
+    r, qi = hit.r_st, hit.q_st
+    for length, op in hit.cigar:
+        if op == 0:                                  # M
+            for i in range(length):
+                rc, qc = dbl[r + i], q[qi + i]
+                ra.append(rc); qa.append(qc)
+                if rc != qc:
+                    snps += 1; ma.append(" ")
+                    variants.append({"pos": (r + i) % ref_len + 1, "ref": rc, "alt": qc, "kind": "SNP"})
+                else:
+                    ma.append("|")
+            r += length; qi += length
+        elif op == 1:                                # I: assembly has extra bases
+            seg = q[qi:qi + length]
+            ra.append("-" * length); qa.append(seg); ma.append(" " * length)
+            variants.append({"pos": r % ref_len + 1, "ref": "-", "alt": seg, "kind": "INS", "len": length})
+            ins += length; qi += length
+        elif op == 2:                                # D: reference has extra bases (missing in assembly)
+            seg = dbl[r:r + length]
+            ra.append(seg); qa.append("-" * length); ma.append(" " * length)
+            variants.append({"pos": r % ref_len + 1, "ref": seg, "alt": "-", "kind": "DEL", "len": length})
+            dele += length; r += length
+        elif op == 3:
+            r += length
+    unaligned_bp = our_len - (hit.q_en - hit.q_st)
+    identity = hit.mlen / hit.blen if hit.blen else 0.0
+    msa = None
+    if want_msa:
+        msa = {"ref": "".join(ra), "mid": "".join(ma), "qry": "".join(qa),
+               "ref_start": hit.r_st % ref_len + 1}
+    return {"identity": identity, "snps": snps, "indel_bp": ins + dele,
+            "unaligned_bp": max(0, unaligned_bp), "redundancy_bp": redundancy_bp,
+            "aligned": True, "variants": variants, "msa": msa,
+            "our_len": our_len, "ref_len": ref_len}
+
+
 def _verdict(row: SampleRow) -> str:
     if not row.our_produced:
         return "MISSING"
