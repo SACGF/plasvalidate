@@ -154,6 +154,24 @@ def build_parser() -> argparse.ArgumentParser:
              "cluster within this tolerance is required for a size consensus; "
              "loosen it if genuine same-plasmid subsamples vary more.",
     )
+    reconcile_opt.add_argument(
+        "--size-anchor-tol", type=float, default=0.03, metavar="F",
+        help="how close a subsample-length cluster must be to a size anchor "
+             "(operator approx_size, or the read-length prediction) to count as "
+             "size-concordant (default: 0.03 = 3%%). Reconcile prefers a concordant "
+             "cluster over a mere count-majority; beyond this from every anchor the "
+             "consensus is flagged size_conflict.",
+    )
+    reconcile_opt.add_argument(
+        "--no-hard-retry", action="store_true",
+        help="disable the extra high-coverage assembly attempt made when no subsample "
+             "cluster matches the expected size (a hard/failed plasmid).",
+    )
+    reconcile_opt.add_argument(
+        "--hard-retry-coverage", type=float, default=3.0, metavar="X",
+        help="coverage multiple (of --target-coverage) for the hard-retry draw "
+             "(default: 3.0).",
+    )
 
     polish_opt = argparse.ArgumentParser(add_help=False)
     polish_opt.add_argument(
@@ -244,6 +262,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--read-window-high", type=float, default=0.0, metavar="F",
         help="also drop reads longer than this fraction of the predicted size "
              "(default: 0 = no upper bound; concatemers are monomerised at assembly).",
+    )
+    subsample_opt.add_argument(
+        "--length-bias", type=float, default=0.0, metavar="P",
+        help="soft preference for longer reads in the coverage draw (weight = "
+             "length**P; 0 = uniform, the default). Unlike --read-window it doesn't "
+             "drop short reads, so it's safe for small circular plasmids; raise it "
+             "(e.g. 1-2) to pull more repeat-spanning reads into every subsample. The "
+             "hard-retry already applies a strong bias where a repeat collapse is "
+             "detected, so the global default stays 0.",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -766,6 +793,7 @@ def cmd_subsample(args: argparse.Namespace) -> int:
         seed=args.seed,
         window_low=args.read_window_low,
         window_high=args.read_window_high,
+        length_bias=args.length_bias,
         compress=not args.uncompressed,
         progress=progress,
     )
@@ -1022,15 +1050,18 @@ def cmd_benchmark(args: argparse.Namespace) -> int:
     total = len(rows)
     order = {"IDENTICAL": 0, "CLEANER": 1, "SAME_LESS_CLEAN": 2, "DIFFERS": 3, "MISSING": 4}
     print(f"\nBenchmark vs EPI2ME — {total} plasmid(s) EPI2ME assembled")
+    # 'ident'/'snp'/'indel' are over the ALIGNED block only; 'unaln' = query bases that
+    # didn't align at all (a large value = a real structural difference the aligned-only
+    # identity hides — e.g. a same-length but mostly-different mis-assembly).
     print(f"{'barcode':<11}{'alias':<26}{'our_bp':>8}{'epi_bp':>8}{'ident':>8}"
-          f"{'snp':>5}{'indel':>7}{'redund':>8}  verdict")
-    print("-" * 96)
+          f"{'snp':>5}{'indel':>7}{'unaln':>7}{'redund':>8}  verdict")
+    print("-" * 103)
     for r in sorted(rows, key=lambda r: (order.get(r.verdict, 9), r.barcode)):
         our_bp = r.our_len if r.our_len is not None else "-"
         alias = (r.alias[:24] + "..") if len(r.alias) > 25 else r.alias
         print(f"{r.barcode:<11}{alias:<26}{str(our_bp):>8}{str(r.epi_len):>8}"
-              f"{r.identity * 100:>7.2f}%{r.snps:>5}{r.indel_bp:>7}{r.redundancy_bp:>8}  {r.verdict}")
-    print("-" * 96)
+              f"{r.identity * 100:>7.2f}%{r.snps:>5}{r.indel_bp:>7}{r.unaligned_bp:>7}{r.redundancy_bp:>8}  {r.verdict}")
+    print("-" * 103)
 
     counts = {v: sum(1 for r in rows if r.verdict == v) for v in order}
     cleaner_or_same = sum(1 for r in rows if r.claim_ok)

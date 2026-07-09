@@ -72,6 +72,19 @@
   .steptotal .etaline b{color:var(--accent);font-weight:600}
   .sublegend{font-size:11px;color:var(--muted);margin-top:9px}
   .sublegend .ck{color:var(--pass);font-weight:700}
+  /* step-timing waterfall (profiling; toggled from the Total-elapsed row) */
+  .steptotal-r{display:inline-flex;align-items:center;gap:9px}
+  .wf-toggle{display:inline-flex;align-items:center;justify-content:center;padding:3px 6px;border:1px solid var(--line);
+    border-radius:7px;background:#fff;color:var(--muted);cursor:pointer;line-height:0}
+  .wf-toggle:hover{border-color:var(--accent);color:var(--accent)}
+  .waterfall{margin-top:14px}
+  .wf-head{font-size:11px;color:var(--muted);margin-bottom:9px;font-weight:600}
+  .wf-row{display:flex;align-items:center;gap:10px;height:20px}
+  .wf-name{width:168px;flex-shrink:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .wf-track{flex:1;position:relative;height:11px;background:#eef3f2;border-radius:3px}
+  .wf-bar{position:absolute;top:0;height:11px;border-radius:3px;min-width:2px}
+  .wf-dur{width:58px;text-align:right;font-size:10.5px;color:var(--ink);font-variant-numeric:tabular-nums}
 
   .meta{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border-bottom:1px solid var(--line)}
   .meta .cell{background:var(--panel);padding:13px 16px}
@@ -167,6 +180,22 @@
   function esc(s){return String(s==null?'':s).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
   function n(v){return v==null?'—':Number(v).toLocaleString();}
   function dur(s){s=Math.round(s);if(s<60)return s+'s';var m=Math.floor(s/60),r=s%60;return m+'m '+(r<10?'0':'')+r+'s';}
+  function durf(s){if(s==null)return '—';if(s<1)return Math.round(s*1000)+'ms';if(s<60)return (Math.round(s*10)/10)+'s';return dur(s);}
+  function wfColor(name){var n=String(name).split(':')[0].split('.')[0];
+    return {concat:'#7A4FB0',trim:'#2A7DAE',predict:'#B7791F',subsample:'#2A7DAE',assemble:'#0B6E64',
+      flye:'#0B6E64',deconcat:'#5AA79F',reconcile:'#0A544C',polish:'#7A4FB0',reorient:'#B7791F',
+      annotate:'#2A7DAE',variants:'#C0392B'}[n]||'#7C8A87';}
+  function buildWaterfall(tl){
+    if(!tl||!tl.spans||!tl.spans.length)return '';
+    var total=tl.total||1,rows='';
+    tl.spans.forEach(function(s){
+      var left=Math.max(0,s.off/total*100),w=Math.max(s.dur/total*100,0.5);
+      rows+='<div class="wf-row"><span class="wf-name" style="padding-left:'+((s.depth||0)*14)+'px" title="'+esc(s.name)+'">'+esc(s.name)+'</span>'+
+        '<span class="wf-track"><span class="wf-bar" style="left:'+left.toFixed(2)+'%;width:'+w.toFixed(2)+'%;background:'+wfColor(s.name)+'"></span></span>'+
+        '<span class="wf-dur">'+durf(s.dur)+'</span></div>';
+    });
+    return '<div class="wf-head">Step profile — total '+durf(total)+' · '+tl.spans.length+' steps</div>'+rows;
+  }
   function spin(label){return '<div class="pending"><span class="sp"></span>'+esc(label)+'</div>';}
 
   var CHK='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#1E8A5A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke="#1E8A5A22" stroke-width="2"/><path d="M8 12l2.5 2.5L16 9"/></svg>';
@@ -290,8 +319,12 @@
         if(!past&&isDone&&s.seconds!=null)doneSum+=s.seconds;
         st+='<div class="step '+c+'"><i class="node"></i><span class="lbl">'+esc(s.label)+'</span>'+tm+'</div>';});
       var eta=(D.eta!=null)?' <span class="etaline">· ETA <b id="pv-eta">'+dur(D.eta)+'</b> left</span>':'';
-      var tot=(D.elapsed!=null)?'<div class="steptotal"><span>Total elapsed'+eta+'</span><b id="pv-elapsed">'+dur(D.elapsed)+'</b></div>':'';
-      html+='<div class="steps"><h3>Pipeline progress</h3><div class="stepgrid">'+st+'</div>'+tot+'</div>';}
+      // Step-timing waterfall (profiling) — offered as an icon once the run is done.
+      var wf=(D.timeline&&D._done)?buildWaterfall(D.timeline):'';
+      var wfBtn=wf?'<button type="button" class="wf-toggle" title="Step timing profile" onclick="pvToggleWaterfall()"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="1" y="2" width="9" height="2.4" rx="1"/><rect x="3" y="6.8" width="12" height="2.4" rx="1"/><rect x="1" y="11.6" width="6" height="2.4" rx="1"/></svg></button>':'';
+      var tot=(D.elapsed!=null)?'<div class="steptotal"><span>Total elapsed'+eta+'</span><span class="steptotal-r">'+wfBtn+'<b id="pv-elapsed">'+dur(D.elapsed)+'</b></span></div>':'';
+      html+='<div class="steps"><h3>Pipeline progress</h3><div class="stepgrid">'+st+'</div>'+tot+
+        (wf?'<div class="waterfall" id="pv-waterfall" style="display:none">'+wf+'</div>':'')+'</div>';}
     // meta
     html+='<div class="meta">'+
       '<div class="cell"><div class="k">Client</div><div class="v">'+esc(s.client||'—')+'</div></div>'+
@@ -360,10 +393,14 @@
     var ck=D.checks||{};
     secs.push(['QC checklist', vf.has_reference?'automated — assembly quality + sequence identity':'automated — assembly quality (sequence checks need a reference)',
       ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+(i[2]?CHK:CROSS)+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):spin('pending assembly')]);
-    // deliverables
+    // deliverables — omitted when the report is opened as a downloaded/local file
+    // (file://): the download links only resolve inside the portal, so they'd break.
+    // Shown with working links when the report is served live by the portal.
     var dl=D.deliverables||{};
-    secs.push(['Deliverables','alias-named, ready for SnapGene / Benchling',
-      dl.ready?('<div class="dls">'+dl.files.map(function(f){var a=f.url?(' href="'+esc(f.url)+'" target="_blank"'):'';return '<a class="dl"'+a+'><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'):spin('files generated on completion')]);
+    if(location.protocol!=='file:'){
+      secs.push(['Deliverables','alias-named, ready for SnapGene / Benchling',
+        dl.ready?('<div class="dls">'+dl.files.map(function(f){var a=f.url?(' href="'+esc(f.url)+'" target="_blank"'):'';return '<a class="dl"'+a+'><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'):spin('files generated on completion')]);
+    }
 
     secs.forEach(function(sc,i){ html+=sec(('0'+(i+1)).slice(-2), sc[0], sc[1], sc[2]); });
     // footer
@@ -396,6 +433,11 @@
 
   // hover a feature table row -> spotlight its arc+label, dim the rest so
   // overlapping labels become readable
+  window.pvToggleWaterfall=function(){
+    var w=document.getElementById('pv-waterfall'); if(!w)return;
+    w.style.display=(!w.style.display||w.style.display==='none')?'block':'none';
+  };
+
   window.hl=function(i,on){
     document.querySelectorAll('.pmap .farc').forEach(function(e){e.style.opacity=on?'0.15':'';});
     document.querySelectorAll('.pmap text[id^="flbl-"]').forEach(function(e){e.style.opacity=on?'0.12':'';});

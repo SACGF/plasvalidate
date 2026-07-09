@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import secrets
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +25,48 @@ log = logging.getLogger("plasvalidate")
 
 def _env(name: str, default: str) -> str:
     return os.environ.get(name, default)
+
+
+def _load_or_create_secret(data_dir: Path) -> tuple[str, bool]:
+    """Resolve the session secret, returning ``(secret, ephemeral)``.
+
+    Persist a generated key at ``data_dir/.secret_key`` and reuse it, so login sessions
+    survive a server restart without anyone having to set an env var. Creation is atomic
+    (``O_CREAT|O_EXCL``) so that concurrent gunicorn workers on a first-ever start all
+    converge on the SAME key instead of each generating its own (which would reject each
+    other's cookies). Falls back to a per-process random key (``ephemeral=True``) only if
+    the file can't be read or written — e.g. a read-only filesystem.
+    """
+    key_file = data_dir / ".secret_key"
+
+    def _read() -> str:
+        try:
+            return key_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    existing = _read()
+    if existing:
+        return existing, False
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        secret = secrets.token_hex(32)
+        try:
+            fd = os.open(key_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(secret)
+            return secret, False
+        except FileExistsError:
+            # Another worker won the race and is writing it — read theirs.
+            for _ in range(100):
+                val = _read()
+                if val:
+                    return val, False
+                time.sleep(0.02)
+            return secret, True
+    except OSError as exc:
+        log.warning("could not persist session secret (%s); using an ephemeral key", exc)
+        return secrets.token_hex(32), True
 
 
 @dataclass
@@ -44,8 +87,14 @@ class Settings:
     def deliverables_dir(self) -> Path:
         return self.data_dir / "deliverables"
 
+    @property
+    def references_dir(self) -> Path:
+        """Persistent store for the uploaded reference library (FASTAs + primers)."""
+        return self.data_dir / "references"
+
     def ensure_dirs(self) -> None:
-        for d in (self.data_dir, self.scratch_dir, self.uploads_dir, self.deliverables_dir):
+        for d in (self.data_dir, self.scratch_dir, self.uploads_dir,
+                  self.deliverables_dir, self.references_dir):
             d.mkdir(parents=True, exist_ok=True)
 
 
@@ -54,10 +103,11 @@ def load_settings() -> Settings:
     scratch_dir = Path(_env("PLASVALIDATE_SCRATCH_DIR", str(data_dir / "scratch"))).resolve()
 
     secret = os.environ.get("PLASVALIDATE_SECRET_KEY", "")
-    ephemeral = not secret
-    if ephemeral:
-        # Sessions won't survive a restart; fine for dev, set the env var in prod.
-        secret = secrets.token_hex(32)
+    if secret:
+        ephemeral = False           # explicit env var (best for multi-machine / prod)
+    else:
+        # No env var: persist a key under data_dir so logins survive restarts.
+        secret, ephemeral = _load_or_create_secret(data_dir)
 
     database_url = _env("DATABASE_URL", f"sqlite:///{data_dir / 'plasvalidate.db'}")
     redis_url = _env("REDIS_URL", "redis://localhost:6379/0")

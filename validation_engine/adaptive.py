@@ -30,6 +30,7 @@ import logging
 import shutil
 from pathlib import Path
 
+from . import timing
 from .config import PipelineConfig
 from .fastq import find_barcode_files
 from .steps import assemble as assemble_step
@@ -64,8 +65,14 @@ def run_adaptive(
     assemble_dir: Path,
     deconcat_dir: Path,
     reconcile_dir: Path,
+    approx_size: int | None = None,
 ) -> ReconcileResult | None:
-    """Adaptively subsample/assemble/reconcile one barcode; write stage outputs."""
+    """Adaptively subsample/assemble/reconcile one barcode; write stage outputs.
+
+    ``approx_size`` (the operator's declared design size) and the read-length
+    ``predicted`` size are the two **size anchors**: assembly keeps drawing while the
+    current majority is off-size, and reconcile prefers the cluster that matches them.
+    """
     for d in (subsample_dir, assemble_dir, deconcat_dir, reconcile_dir):
         d.mkdir(parents=True, exist_ok=True)
 
@@ -76,6 +83,7 @@ def run_adaptive(
 
     sizes_file = predict_dir / "predicted_sizes.tsv"
     predicted = read_predicted_sizes(sizes_file).get(barcode) if sizes_file.exists() else None
+    expected = approx_size
 
     min_coverage = config.min_coverage_frac * config.target_coverage
     pool_size = max(config.subsamples, config.max_subsamples)
@@ -84,15 +92,16 @@ def run_adaptive(
     #    selection). Writing the subsample summary once, here, keeps this stage's
     #    timing honest: it no longer absorbs the slow Flye assembly that used to be
     #    interleaved between draws (which made "Subsample" wrongly show ~2m).
-    pool = subsample_step.subsample_barcode(
-        barcode, in_path, subsample_dir, predicted,
-        min_plasmid_size=config.min_plasmid_size,
-        target_coverage=config.target_coverage,
-        min_coverage=min_coverage,
-        subsamples=pool_size, seed=config.seed, index_offset=0,
-        window_low=config.read_window_low, window_high=config.read_window_high,
-        compress=config.compress, progress=None,
-    )
+    with timing.span("subsample.draw"):
+        pool = subsample_step.subsample_barcode(
+            barcode, in_path, subsample_dir, predicted,
+            min_plasmid_size=config.min_plasmid_size,
+            target_coverage=config.target_coverage,
+            min_coverage=min_coverage,
+            subsamples=pool_size, seed=config.seed, index_offset=0,
+            window_low=config.read_window_low, window_high=config.read_window_high,
+            length_bias=config.length_bias, compress=config.compress, progress=None,
+        )
     subsample_step.write_summary(subsample_dir / subsample_step.SUMMARY_FILENAME, [pool])
 
     asm_results: list = []            # AssembleResult per assembled subsample
@@ -108,64 +117,151 @@ def run_adaptive(
         ranked = [p for _, p in sorted(zip(reads, pool.outputs),
                                        key=lambda x: x[0], reverse=True)]
 
-        # 3. Assemble lazily, best batch first, stopping as soon as a length majority
-        #    emerges — assembly is the expensive part, so we do the minimum needed and
-        #    only reach into the rest of the pool when the first 4 don't agree.
+        # 3. Assemble lazily, best batch first, stopping once a length majority emerges
+        #    THAT ALSO MATCHES A SIZE ANCHOR — assembly is the expensive part, so we do
+        #    the minimum needed, but we keep drawing while the current majority is
+        #    off-size (a cluster of shorter dimer-halved assemblies) so the correct,
+        #    design-sized cluster still in the pool gets a chance to be assembled.
         batch = max(1, config.subsamples)
         assembled = 0
-        majority = False
+        stopped = False
         for start in range(0, len(ranked), batch):
             for out_path in ranked[start:start + batch]:
                 subname = _subname(out_path)
-                ares = assemble_step.assemble_barcode(
-                    subname, out_path, assemble_dir,
-                    threads=config.threads, predicted=predicted,
-                    deconcat_reads=config.deconcat_reads,
-                    deconcat_copy_tol=config.deconcat_read_copy_tol,
-                    progress=None,
-                )
+                with timing.span("flye:" + subname):
+                    ares = assemble_step.assemble_barcode(
+                        subname, out_path, assemble_dir,
+                        threads=config.threads, predicted=predicted,
+                        deconcat_reads=config.deconcat_reads,
+                        deconcat_copy_tol=config.deconcat_read_copy_tol,
+                        progress=None,
+                    )
                 asm_results.append(ares)
                 fasta = ares.output or (assemble_dir / subname / "assembly.fasta")
-                dres = deconcat_step.deconcat_subassembly(
-                    subname, fasta, predicted, ares.circular, deconcat_dir,
-                    size_tol=config.deconcat_tolerance, progress=None,
-                )
+                with timing.span("deconcat:" + subname):
+                    dres = deconcat_step.deconcat_subassembly(
+                        subname, fasta, predicted, ares.circular, deconcat_dir,
+                        size_tol=config.deconcat_tolerance, progress=None,
+                    )
                 dec_results.append(dres)
-                subassemblies.append(SubAssembly(subname, dres.length_after, dres.circular))
+                subassemblies.append(SubAssembly(
+                    subname, dres.length_after, dres.circular, getattr(dres, "copies", 1)))
             assembled += len(ranked[start:start + batch])
-            if reconcile_step.has_majority(subassemblies, config.reconcile_tolerance):
-                majority = True
+            if _size_concordant_majority(subassemblies, config, predicted, expected):
+                stopped = True
                 break
 
         if assembled > config.subsamples:
             log.info(
-                "%s: adaptive assembly used %d of %d pooled subsamples (%s majority)",
-                barcode, assembled, len(ranked), "reached" if majority else "no",
+                "%s: adaptive assembly used %d of %d pooled subsamples (%s size-majority)",
+                barcode, assembled, len(ranked), "reached" if stopped else "no",
             )
 
-    # 4. Assembly-stage summaries written once, at the end, so their mtime marks when
-    #    assembly actually finished — giving the Assemble stage its true duration.
-    assemble_step.write_summary(assemble_dir / assemble_step.SUMMARY_FILENAME, asm_results)
-    deconcat_step.write_summaries(deconcat_dir, dec_results)
-    return _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir)
+    def _flush_and_reconcile() -> ReconcileResult:
+        # Assembly-stage summaries written here (again after any retry) so their mtime
+        # marks when assembly actually finished — giving Assemble its true duration.
+        assemble_step.write_summary(assemble_dir / assemble_step.SUMMARY_FILENAME, asm_results)
+        deconcat_step.write_summaries(deconcat_dir, dec_results)
+        return _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
+                          predicted=predicted, expected=expected)
+
+    rec = _flush_and_reconcile()
+
+    # 5. Hard-case retry: the consensus genuinely matched NO size anchor (size_conflict)
+    #    — make ONE extra high-coverage attempt (Flye sometimes needs more reads to
+    #    resolve a difficult plasmid), then reconcile once more with it included.
+    if (rec.status == "size_conflict" and config.hard_retry and (predicted or expected)
+            and pool.status == "ok" and pool.outputs):
+        extra = _hard_retry_assembly(
+            barcode, in_path, config, predicted, min_coverage,
+            subsample_dir, assemble_dir, deconcat_dir, index_offset=pool_size)
+        if extra is not None:
+            ares, dres, sub = extra
+            asm_results.append(ares)
+            dec_results.append(dres)
+            subassemblies.append(sub)
+            log.info("%s: hard-retry produced a %s bp assembly", barcode, sub.length)
+            rec = _flush_and_reconcile()
+    return rec
 
 
-def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir) -> ReconcileResult:
+def _size_concordant_majority(subassemblies, config, predicted, expected) -> bool:
+    """True when one length cluster holds a majority AND matches a size anchor.
+
+    The adaptive stop condition: an off-size majority (e.g. shorter dimer-halved
+    assemblies) does NOT stop drawing, so the correct design-sized cluster still in the
+    pool gets assembled. Without anchors this is just the plain majority.
+    """
+    if not reconcile_step.has_majority(subassemblies, config.reconcile_tolerance):
+        return False
+    if not (predicted or expected):
+        return True
+    chosen = reconcile_step.choose_consensus(
+        subassemblies, config.reconcile_tolerance,
+        predicted=predicted, expected=expected, anchor_tol=config.size_anchor_tol)
+    return bool(chosen and chosen[3])          # size_ok
+
+
+def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
+                         subsample_dir, assemble_dir, deconcat_dir, *, index_offset):
+    """One extra high-coverage subsample → assemble → deconcat. Returns
+    ``(AssembleResult, DeconcatResult, SubAssembly)`` or None if nothing assembled."""
+    hi_cov = config.target_coverage * config.hard_retry_coverage
+    sres = subsample_step.subsample_barcode(
+        barcode, in_path, subsample_dir, predicted,
+        min_plasmid_size=config.min_plasmid_size,
+        target_coverage=hi_cov, min_coverage=min_coverage,
+        subsamples=1, seed=config.seed + 997, index_offset=index_offset,
+        window_low=config.read_window_low, window_high=config.read_window_high,
+        # Strong length bias here: a size_conflict is very likely a large-repeat collapse,
+        # so front-load the longest (repeat-spanning) reads to give Flye its best chance.
+        length_bias=max(config.length_bias, config.hard_retry_length_bias),
+        compress=config.compress, progress=None,
+    )
+    if sres.status != "ok" or not sres.outputs:
+        return None
+    out_path = sres.outputs[0]
+    subname = _subname(out_path)
+    with timing.span("flye:retry:" + subname):
+        ares = assemble_step.assemble_barcode(
+            subname, out_path, assemble_dir,
+            threads=config.threads, predicted=predicted,
+            deconcat_reads=config.deconcat_reads,
+            deconcat_copy_tol=config.deconcat_read_copy_tol, progress=None,
+        )
+    fasta = ares.output or (assemble_dir / subname / "assembly.fasta")
+    with timing.span("deconcat:retry:" + subname):
+        dres = deconcat_step.deconcat_subassembly(
+            subname, fasta, predicted, ares.circular, deconcat_dir,
+            size_tol=config.deconcat_tolerance, progress=None,
+        )
+    return ares, dres, SubAssembly(subname, dres.length_after, dres.circular,
+                                   getattr(dres, "copies", 1))
+
+
+def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
+               *, predicted=None, expected=None) -> ReconcileResult:
     """Choose the consensus over all assembled subsamples and copy it out."""
     lengths = [s.length for s in subassemblies]
-    chosen = reconcile_step.choose_consensus(subassemblies, config.reconcile_tolerance)
+    chosen = reconcile_step.choose_consensus(
+        subassemblies, config.reconcile_tolerance,
+        predicted=predicted, expected=expected, anchor_tol=config.size_anchor_tol)
     if chosen is None:
         rec = ReconcileResult(barcode, lengths, None, False, "0/0", "failed")
     else:
-        consensus_len, rep, agreement = chosen
+        consensus_len, rep, agreement, size_ok = chosen
         out_path = reconcile_dir / f"{barcode}.fasta"
         src = deconcat_dir / rep.subname / "assembly.fasta"
+        circular = rep.circular
         if src.exists():
             shutil.copyfile(src, out_path)
+            circular, trimmed = reconcile_step.recover_circularity(out_path, rep.circular)
+            consensus_len -= trimmed
         else:
             out_path = None
         rec = ReconcileResult(
-            barcode, lengths, consensus_len, rep.circular, agreement, "ok", out_path
+            barcode, lengths, consensus_len, circular, agreement,
+            "ok" if size_ok else "size_conflict", out_path,
         )
     reconcile_step.write_summary(reconcile_dir / reconcile_step.SUMMARY_FILENAME, [rec])
     return rec

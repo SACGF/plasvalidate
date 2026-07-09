@@ -14,8 +14,10 @@ import logging
 import os
 import shutil
 import socket
+import subprocess
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import redis
 from rq import Queue
@@ -40,9 +42,58 @@ def queue_available() -> bool:
         return False
 
 
+def ensure_redis(timeout: float = 6.0) -> bool:
+    """Make sure Redis is reachable; if it's down and the broker is LOCAL, start
+    ``redis-server`` (detached, no on-disk persistence) and wait for it to come up.
+
+    Returns True if Redis is reachable afterwards. Only auto-starts a *local* broker —
+    a remote REDIS_URL is left alone (start it there). No-op if already up.
+    """
+    if queue_available():
+        return True
+
+    host = (urlparse(settings.redis_url).hostname or "localhost").lower()
+    if host not in ("localhost", "127.0.0.1", "::1", ""):
+        log.warning("Redis not reachable at %s — it's not local, start it there.", settings.redis_url)
+        return False
+
+    exe = shutil.which("redis-server")
+    if not exe:
+        log.warning("Redis not running and 'redis-server' is not on PATH — install it "
+                    "(e.g. `sudo apt install redis-server`) or start it manually.")
+        return False
+
+    port = urlparse(settings.redis_url).port or 6379
+    log.info("Redis not running — starting redis-server on port %d", port)
+    try:
+        subprocess.Popen(
+            [exe, "--port", str(port), "--save", "", "--appendonly", "no"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,      # detach: survives the portal, immune to its Ctrl+C
+        )
+    except OSError as exc:
+        log.warning("could not start redis-server: %s", exc)
+        return False
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if queue_available():
+            log.info("Redis is up on port %d.", port)
+            return True
+        time.sleep(0.15)
+    log.warning("started redis-server but it didn't become reachable within %.0fs.", timeout)
+    return False
+
+
 def enqueue_sample(sample_id: int) -> str:
     """Queue one barcode's pipeline job. Returns the RQ job id."""
     job = queue.enqueue(run_sample_job, sample_id, job_timeout=JOB_TIMEOUT)
+    return job.id
+
+
+def enqueue_reference_validation(validation_id: int) -> str:
+    """Queue an on-demand reference validation. Returns the RQ job id."""
+    job = queue.enqueue(run_reference_validation, validation_id, job_timeout=JOB_TIMEOUT)
     return job.id
 
 
@@ -246,7 +297,16 @@ def run_sample_job(sample_id: int) -> str:
         db.commit()
 
         sheet = Path(run.sample_sheet_path) if run.sample_sheet_path else None
-        config = PipelineConfig(threads=settings.resources.pipeline_threads)
+
+        # Build this sample's pipeline config from its assigned configuration (or the
+        # editable default), and resolve its expected size (sample's own, else the
+        # configuration's default_approx_size).
+        from . import configs
+        cfg_row = configs.resolve_for_sample(sample, db)
+        config = configs.merge_pipeline_config(
+            cfg_row, threads=settings.resources.pipeline_threads
+        )
+        approx_size = configs.resolve_approx_size(sample, cfg_row)
 
         # Resolve this barcode's raw reads under the run's fastq_pass.
         resolved = concat_step.resolve_input_dir(Path(run.raw_path))
@@ -255,7 +315,7 @@ def run_sample_job(sample_id: int) -> str:
             raise FileNotFoundError(f"barcode dir '{sample.barcode}' not found under {resolved}")
 
         result = pl.run_barcode(
-            sample.barcode, raw_dir, subtree, config, approx_size=sample.approx_size
+            sample.barcode, raw_dir, subtree, config, approx_size=approx_size
         )
         if result.status == "error":
             raise RuntimeError(result.error or "pipeline error")
@@ -287,6 +347,66 @@ def run_sample_job(sample_id: int) -> str:
             job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
             db.commit()
         log.exception("job failed for sample %s", sample_id)
+        return "error"
+    finally:
+        db.close()
+
+
+def run_reference_validation(validation_id: int) -> str:
+    """RQ task: validate one finished sample's assembly against one reference.
+
+    Foundation stub — computes the pairwise metrics (circular-aware identity, SNPs,
+    indel bp) using the engine's ``benchmark.compare_sequences`` and records them; the
+    rich EPI2ME-style MSA + QC HTML report is a later pass. Never raises out of the
+    worker; failures are recorded on the RefValidation row.
+    """
+    from pathlib import Path as _Path
+
+    from . import references
+    from .db import SessionLocal
+
+    _now = lambda: models.dt.datetime.now(models.dt.timezone.utc)
+    db = SessionLocal()
+    try:
+        v = db.get(models.RefValidation, validation_id)
+        if v is None:
+            return "missing"
+        if v.status != models.JOB_QUEUED:
+            return "skipped"                         # superseded / already handled
+        v.status = models.JOB_RUNNING
+        db.commit()
+
+        asm = references.assembly_path(v.sample)
+        if asm is None:
+            raise FileNotFoundError("final assembly not found for this sample")
+        our = references.load_seq(asm)
+        exp = references.load_seq(_Path(v.reference.full_path))
+        if not our or not exp:
+            raise ValueError("empty assembly or reference sequence")
+
+        from validation_engine.benchmark import compare_sequences   # lazy (mappy)
+        cmp = compare_sequences(our, exp)
+        ident = round(cmp["identity"] * 100, 3)
+        v.identity = ident
+        v.n_snp = cmp.get("snps")
+        v.indel_bp = cmp.get("indel_bp")
+        v.redundancy_bp = cmp.get("redundancy_bp")
+        clean = (v.n_snp or 0) == 0 and (v.indel_bp or 0) == 0 and cmp.get("unaligned_bp", 0) == 0
+        v.verdict = "PASS" if (ident >= 99.0 and clean) else ("WARN" if ident >= 95.0 else "FAIL")
+        v.status = models.JOB_DONE
+        v.error = None
+        v.finished_at = _now()
+        db.commit()
+        return "done"
+    except Exception as exc:
+        db.rollback()
+        v = db.get(models.RefValidation, validation_id)
+        if v is not None:
+            v.status = models.JOB_ERROR
+            v.error = f"{type(exc).__name__}: {exc}"
+            v.finished_at = _now()
+            db.commit()
+        log.exception("reference validation %s failed", validation_id)
         return "error"
     finally:
         db.close()

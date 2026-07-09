@@ -18,6 +18,7 @@ function delivCell(r) {
   if (r.status === 'done') {
     h += '<a href="/samples/' + r.sample_id + '/download/fasta">FASTA</a>';
     h += '<a href="/samples/' + r.sample_id + '/download/gbk">GBK</a>';
+    h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate</a>';
   }
   return h + '</span>';
 }
@@ -38,7 +39,7 @@ function timeCell(r) {
   if (r.status === 'done') return fmtDur(r.elapsed);
   if (r.status === 'running') {
     var t = fmtDur(r.elapsed);
-    if (r.eta != null) t += ' <span class="eta">· ~' + fmtDur(r.eta) + ' left</span>';
+    if (r.eta != null) t += '<div class="eta">~' + fmtDur(r.eta) + ' left</div>';
     return t;
   }
   return '—';
@@ -90,6 +91,66 @@ document.addEventListener('change', function (e) {
     selCount(form);
   } else if (e.target.classList.contains('rowcb')) {
     selCount(e.target.closest('form'));
+  } else if (e.target.classList.contains('rowcfg')) {
+    // Inline per-sample configuration. If the sample has already STARTED a report
+    // (running or done), changing config prompts a rerun; declining reverts to the
+    // config it ran on. A queued/pending sample just picks up the new config on its
+    // own (the worker reads config at job start), so it saves silently.
+    var sel = e.target, id = sel.getAttribute('data-sample');
+    var prev = sel.getAttribute('data-prev') || '';
+    var cell = document.getElementById('status-' + id);
+    var t = cell ? cell.textContent.trim().toLowerCase() : '';
+    var started = t && t !== 'pending' && t !== 'queued' && t !== 'error';
+    function revert() { sel.value = prev; sel.classList.toggle('assigned', prev !== ''); }
+
+    var rerun = false;
+    if (started) {
+      if (confirm('This sample has already been run. Rerun it with the new configuration?')) {
+        rerun = true;
+      } else { revert(); return; }
+    }
+
+    var body = new URLSearchParams();
+    body.set('configuration_id', sel.value);
+    if (rerun) body.set('rerun', '1');
+    sel.classList.toggle('assigned', sel.value !== '');
+    sel.classList.remove('err', 'saved');
+    sel.classList.add('saving');
+    fetch('/samples/' + id + '/set-config', { method: 'POST', body: body })
+      .then(function (r) {
+        sel.classList.remove('saving');
+        if (!r.ok) { sel.classList.add('err'); revert(); return; }
+        sel.setAttribute('data-prev', sel.value);   // new baseline
+        sel.classList.add('saved');
+        setTimeout(function () { sel.classList.remove('saved'); }, 900);
+      })
+      .catch(function () { sel.classList.remove('saving'); sel.classList.add('err'); revert(); });
+  }
+});
+
+// "Run selected": if some picked samples are already run/queued (a plain run would
+// silently skip them), ask whether to requeue them. OK → requeue the whole selection;
+// Cancel → run only the not-yet-run ones (submit to the plain run route).
+document.addEventListener('click', function (e) {
+  var btn = e.target.closest('button');
+  if (!btn) return;
+  var action = btn.getAttribute('formaction') || '';
+  if (!/\/run$/.test(action) || btn.name === 'run_all') return;   // only "Run selected"
+  var form = btn.closest('form');
+  var checked = form.querySelectorAll('.rowcb:checked');
+  if (!checked.length) return;
+  var already = 0;
+  checked.forEach(function (cb) {
+    var cell = document.getElementById('status-' + cb.value);
+    var t = cell ? cell.textContent.trim().toLowerCase() : '';
+    if (t && t !== 'pending' && t !== 'error') already++;   // done / queued / running
+  });
+  if (already > 0) {
+    e.preventDefault();
+    var requeue = confirm(already + ' selected sample(s) have already been run or are queued. '
+      + 'Do you want to requeue these samples?');
+    form.setAttribute('action', requeue ? action.replace(/\/run$/, '/requeue') : action);
+    form.submit();
   }
 });
 

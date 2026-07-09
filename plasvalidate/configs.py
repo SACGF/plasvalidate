@@ -1,0 +1,246 @@
+"""Named pipeline configurations — create, edit, assign to samples, and merge.
+
+A ``Configuration`` row stores only the knobs it overrides (as JSON); at run time the
+worker merges those over the engine's ``PipelineConfig`` defaults. One row is the
+editable **default**, applied to any sample without an explicit assignment. Fields are
+declared once in ``FIELDS`` and drive both validation here and the form in the UI.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, fields as dc_fields
+from typing import Any, Callable
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from . import models
+from .db import SessionLocal
+
+log = logging.getLogger("plasvalidate")
+
+DEFAULT_NAME = "Default"
+
+
+@dataclass(frozen=True)
+class Field:
+    key: str
+    label: str
+    kind: str            # "int" | "float" | "bool" | "str" | "choice"
+    help: str = ""
+    choices: tuple[str, ...] = ()
+    cast: Callable[[str], Any] | None = None
+
+
+# The curated knobs a configuration may override. ``key`` matches a
+# ``validation_engine.PipelineConfig`` field EXCEPT ``default_approx_size`` (a
+# Configuration column, handled separately) — so unknown/future keys (e.g. an
+# assembler choice before the engine supports it) are stored but ignored on merge.
+FIELDS: list[Field] = [
+    Field("assembler", "Assembler", "choice",
+          "Assembly backend. Flye is the default; others are added in a later step.",
+          choices=("flye",)),
+    Field("target_coverage", "Target coverage (×)", "float",
+          "Fold depth each subsample is downsampled to (0 = keep all)."),
+    Field("subsamples", "Subsamples per batch", "int",
+          "How many independent subsamples to assemble per adaptive round."),
+    Field("max_subsamples", "Max subsamples", "int",
+          "Adaptive cap — stop drawing once this many are assembled."),
+    Field("min_quality", "Min read quality (Q)", "float",
+          "Reads below this mean quality are filtered before assembly."),
+    Field("reconcile_tolerance", "Reconcile tolerance", "float",
+          "Relative length tolerance for two subsamples to count as the same size."),
+    Field("size_anchor_tol", "Size-anchor tolerance", "float",
+          "How close a cluster must be to the expected size to be size-concordant."),
+    Field("length_bias", "Length bias", "float",
+          "Soft preference for longer reads in the draw (0 = uniform)."),
+    Field("hard_retry", "Hard retry on size conflict", "bool",
+          "One extra high-coverage attempt when no cluster matches the expected size."),
+    Field("medaka_model", "Medaka model", "str",
+          "Polishing model; 'auto' lets Medaka choose."),
+    Field("min_plasmid_size", "Min plasmid size (bp)", "int",
+          "Skip barcodes whose predicted size is below this."),
+]
+FIELDS_BY_KEY = {f.key: f for f in FIELDS}
+
+# keys that are real PipelineConfig dataclass fields (merge target)
+def _pipeline_field_names() -> set[str]:
+    from validation_engine.config import PipelineConfig
+    return {f.name for f in dc_fields(PipelineConfig)}
+
+
+def coerce(field: Field, raw: str):
+    """Parse a form string into the field's type, or None to unset."""
+    raw = (raw or "").strip()
+    if field.kind == "bool":
+        return raw.lower() in ("1", "true", "on", "yes")
+    if raw == "":
+        return None
+    if field.kind == "int":
+        return int(float(raw))
+    if field.kind == "float":
+        return float(raw)
+    return raw          # str / choice
+
+
+def overrides_of(config: "models.Configuration") -> dict:
+    try:
+        return json.loads(config.settings_json or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def merge_pipeline_config(config: "models.Configuration | None", *, threads: int):
+    """Build a ``PipelineConfig`` = engine defaults + this config's overrides + threads.
+
+    Only keys that are genuine PipelineConfig fields are applied (so an assembler choice
+    or other forward-looking key is safely ignored until the engine grows that field).
+    """
+    from validation_engine.config import PipelineConfig
+
+    kw: dict = {"threads": threads}
+    if config is not None:
+        valid = _pipeline_field_names()
+        for k, v in overrides_of(config).items():
+            if k in valid and v is not None:
+                kw[k] = v
+    return PipelineConfig(**kw)
+
+
+def resolve_for_sample(sample: "models.Sample", db: Session) -> "models.Configuration | None":
+    """The configuration governing a sample: its own, else the default."""
+    if sample.configuration is not None:
+        return sample.configuration
+    return get_default(db)
+
+
+def resolve_approx_size(sample: "models.Sample", config: "models.Configuration | None") -> int | None:
+    """Expected plasmid size for a sample: its own, else the config's default."""
+    if sample.approx_size:
+        return sample.approx_size
+    return config.default_approx_size if config is not None else None
+
+
+# --------------------------------------------------------------------------- #
+# CRUD
+# --------------------------------------------------------------------------- #
+def get_default(db: Session) -> "models.Configuration | None":
+    return db.query(models.Configuration).filter_by(is_default=True).first()
+
+
+def list_configs(db: Session) -> list["models.Configuration"]:
+    return (db.query(models.Configuration)
+            .order_by(models.Configuration.is_default.desc(), models.Configuration.name)
+            .all())
+
+
+def engine_defaults() -> dict:
+    """The engine's default value for every editable field, so the Default config can
+    carry the full concrete settings (not an empty override set) and new configs can
+    clone a complete starting point."""
+    from validation_engine.config import PipelineConfig
+    pc = PipelineConfig()
+    out: dict = {}
+    for f in FIELDS:
+        if hasattr(pc, f.key):
+            out[f.key] = getattr(pc, f.key)
+        elif f.key == "assembler":
+            out[f.key] = f.choices[0] if f.choices else "flye"
+    return out
+
+
+def ensure_default() -> None:
+    """Create the editable Default configuration once (race-safe), populated with the
+    engine's full default values; backfill an older empty Default in place."""
+    db = SessionLocal()
+    try:
+        d = get_default(db)
+        if d is None:
+            db.add(models.Configuration(name=DEFAULT_NAME, is_default=True,
+                                        settings_json=json.dumps(engine_defaults())))
+            db.commit()
+        elif not overrides_of(d):          # older empty default → fill it in
+            d.settings_json = json.dumps(engine_defaults())
+            db.commit()
+    except IntegrityError:
+        db.rollback()          # another worker seeded it first — fine.
+    finally:
+        db.close()
+
+
+def default_prefill(db: Session) -> tuple[dict, "int | None"]:
+    """Starting values for a NEW config = a clone of the current Default."""
+    d = get_default(db)
+    if d is None:
+        return engine_defaults(), None
+    return (overrides_of(d) or engine_defaults()), d.default_approx_size
+
+
+def _clean_overrides(raw: dict) -> str:
+    """Keep only known field keys with non-None values; serialise to JSON."""
+    out = {}
+    for f in FIELDS:
+        if f.key in raw and raw[f.key] is not None:
+            out[f.key] = raw[f.key]
+    return json.dumps(out)
+
+
+def create_config(db: Session, name: str, overrides: dict,
+                  default_approx_size: int | None, notes: str | None) -> "models.Configuration":
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Configuration needs a name.")
+    cfg = models.Configuration(
+        name=name, is_default=False, settings_json=_clean_overrides(overrides),
+        default_approx_size=default_approx_size, notes=(notes or None),
+    )
+    db.add(cfg)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ValueError(f"A configuration named '{name}' already exists.")
+    return cfg
+
+
+def update_config(db: Session, config_id: int, *, name: str | None, overrides: dict,
+                  default_approx_size: int | None, notes: str | None) -> "models.Configuration":
+    cfg = db.get(models.Configuration, config_id)
+    if cfg is None:
+        raise ValueError("Configuration not found.")
+    if name and not cfg.is_default:          # the default keeps its name
+        cfg.name = name.strip()
+    cfg.settings_json = _clean_overrides(overrides)
+    cfg.default_approx_size = default_approx_size
+    cfg.notes = (notes or None)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ValueError("That name is already taken.")
+    return cfg
+
+
+def delete_config(db: Session, config_id: int) -> None:
+    cfg = db.get(models.Configuration, config_id)
+    if cfg is None:
+        return
+    if cfg.is_default:
+        raise ValueError("The default configuration can't be deleted.")
+    # detach any samples using it (they fall back to the default)
+    for s in list(cfg.samples):
+        s.configuration_id = None
+    db.delete(cfg)
+    db.commit()
+
+
+def bulk_set_config(db: Session, sample_ids: list[int], config_id: int | None) -> int:
+    """Assign a configuration (or None → default) to the given samples."""
+    if not sample_ids:
+        return 0
+    q = db.query(models.Sample).filter(models.Sample.id.in_(sample_ids))
+    n = q.update({models.Sample.configuration_id: config_id}, synchronize_session=False)
+    db.commit()
+    return n

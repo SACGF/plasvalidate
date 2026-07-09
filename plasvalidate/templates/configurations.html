@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Configurations · PlasValidate{% endblock %}
+
+{% macro field_input(f, ov) %}
+  {% set val = ov.get(f.key) %}
+  {% if f.kind == 'bool' %}
+    <label class="cfgf bool" title="{{ f.help }}"><input type="checkbox" name="{{ f.key }}" {{ 'checked' if val else '' }}> {{ f.label }}</label>
+  {% elif f.kind == 'choice' %}
+    <label class="cfgf" title="{{ f.help }}"><span>{{ f.label }}</span>
+      <select name="{{ f.key }}"><option value="">default</option>
+      {% for c in f.choices %}<option value="{{ c }}" {{ 'selected' if val == c else '' }}>{{ c }}</option>{% endfor %}
+      </select></label>
+  {% else %}
+    <label class="cfgf" title="{{ f.help }}"><span>{{ f.label }}</span>
+      <input name="{{ f.key }}" value="{{ val if val is not none else '' }}" placeholder="default"
+             inputmode="{{ 'decimal' if f.kind in ('int','float') else 'text' }}"></label>
+  {% endif %}
+{% endmacro %}
+
+{% macro config_detail(cfg, ov, approx) %}
+  <form method="post" action="{{ ('/configurations/' ~ cfg.id) if cfg else '/configurations' }}" class="card cfgcard">
+    <div class="cfghead">
+      {% if cfg and cfg.is_default %}
+        <input name="name" value="{{ cfg.name }}" class="cfgname" readonly title="the default can't be renamed">
+        <span class="hint" style="margin:0">base config — applied to any unassigned sample; new configs clone it</span>
+      {% else %}
+        <input name="name" value="{{ cfg.name if cfg else '' }}" class="cfgname" placeholder="e.g. 7kbp-plasmids" required>
+      {% endif %}
+      <span class="sp"></span>
+      <button type="submit">{{ 'Save changes' if cfg else 'Create' }}</button>
+      {% if cfg and not cfg.is_default %}
+        <button type="submit" class="linkbtn danger" formaction="/configurations/{{ cfg.id }}/delete"
+                formnovalidate onclick="return confirm('Delete configuration “{{ cfg.name }}”? Samples using it fall back to the default.')">Delete</button>
+      {% endif %}
+    </div>
+    <div class="cfggrid">
+      <label class="cfgf" title="Expected plasmid size for samples with none of their own — anchors reconcile instead of the read-length prediction.">
+        <span>Default approx size (bp)</span>
+        <input name="default_approx_size" value="{{ approx if approx else '' }}"
+               placeholder="predict" inputmode="numeric"></label>
+      {% for f in fields %}{{ field_input(f, ov) }}{% endfor %}
+    </div>
+    <label class="cfgf wide" style="margin-top:12px"><span>Notes</span>
+      <input name="notes" value="{{ cfg.notes if cfg and cfg.notes else '' }}" placeholder="optional"></label>
+  </form>
+{% endmacro %}
+
+{% block content %}
+<div class="head">
+  <h1>Pipeline configurations</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>
+</div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+
+<div class="cfg-layout">
+  <aside class="cfg-list">
+    {% for c in configs %}
+      <a class="cfg-item {{ 'on' if selected and selected.id == c.id else '' }}" href="/configurations/{{ c.id }}">
+        <span class="cfg-item-name">{{ c.name }}</span>
+        {% if c.is_default %}<span class="pl pass">default</span>{% endif %}
+      </a>
+    {% endfor %}
+    <a class="cfg-add {{ 'on' if is_new else '' }}" href="/configurations/new">+ New configuration</a>
+  </aside>
+
+  <div class="cfg-detail">
+    {% if is_new %}
+      {{ config_detail(none, prefill, prefill_approx) }}
+    {% elif selected %}
+      {{ config_detail(selected, overrides_of(selected), selected.default_approx_size) }}
+    {% else %}
+      <div class="card"><p class="hint" style="margin:0">Pick a configuration on the left, or create a new one.</p></div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
