@@ -100,7 +100,8 @@ def run_adaptive(
             min_coverage=min_coverage,
             subsamples=pool_size, seed=config.seed, index_offset=0,
             window_low=config.read_window_low, window_high=config.read_window_high,
-            length_bias=config.length_bias, compress=config.compress, progress=None,
+            length_bias=config.length_bias, auto_length_bias=config.auto_length_bias,
+            compress=config.compress, progress=None,
         )
     subsample_step.write_summary(subsample_dir / subsample_step.SUMMARY_FILENAME, [pool])
 

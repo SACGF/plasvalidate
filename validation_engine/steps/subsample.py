@@ -45,6 +45,31 @@ log = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "subsample_summary.tsv"
 
+# Auto length-bias detection (see subsample_barcode). Near-full-length = >= this
+# fraction of the predicted size; auto-bias fires only when those reads can cover the
+# target on their own YET are below _AUTO_BIAS_MAX_FRAC of the pool (so uniform
+# sampling would under-represent the repeat-spanning reads and let Flye collapse a
+# tandem array). A clean plasmid whose reads are mostly full-length stays uniform.
+_AUTO_BIAS_FULLLEN_FRAC = 0.9
+_AUTO_BIAS_MAX_FRAC = 0.5
+
+
+def _auto_bias_applies(reads, predicted_size: int, target_coverage: float) -> tuple[bool, int, float]:
+    """Return ``(fire, n_full_length, full_length_coverage)``.
+
+    ``fire`` is True when near-full-length reads (>= ``_AUTO_BIAS_FULLLEN_FRAC`` of the
+    predicted size) are abundant enough to cover ``target_coverage`` on their own but are
+    a minority (< ``_AUTO_BIAS_MAX_FRAC``) of the pool — the concatemer/tandem-array
+    signature where a uniform draw dilutes the spanning reads.
+    """
+    if not predicted_size or predicted_size <= 0 or target_coverage <= 0 or not reads:
+        return False, 0, 0.0
+    floor = _AUTO_BIAS_FULLLEN_FRAC * predicted_size
+    full = [r for r in reads if r.length >= floor]
+    cov = sum(r.length for r in full) / predicted_size
+    fire = cov >= target_coverage and len(full) < _AUTO_BIAS_MAX_FRAC * len(reads)
+    return fire, len(full), cov
+
 
 @dataclass
 class SubsampleResult:
@@ -111,6 +136,7 @@ def subsample_barcode(
     window_low: float = 0.0,
     window_high: float = 0.0,
     length_bias: float = 0.0,
+    auto_length_bias: float = 0.0,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,
 ) -> SubsampleResult:
@@ -168,6 +194,19 @@ def subsample_barcode(
         log.info("%s: %.1fx < %.0fx, skipped (low coverage)", barcode, available, min_coverage)
         return SubsampleResult(barcode, predicted_size, reads_in, available, status="low_coverage", seconds=elapsed)
 
+    # Effective draw bias. If the caller didn't force a bias but enabled auto-bias,
+    # front-load long reads ONLY when the reads show the concatemer/tandem signature
+    # (abundant but minority near-full-length reads) — so Flye gets repeat-spanning
+    # reads on pass 1 instead of collapsing the array and needing the hard-retry.
+    eff_bias = length_bias
+    if length_bias <= 0 < auto_length_bias:
+        fire, n_full, fl_cov = _auto_bias_applies(reads, predicted_size, target_coverage)
+        if fire:
+            eff_bias = auto_length_bias
+            log.info(
+                "%s: %d near-full-length reads (%.0fx, %.0f%% of pool) — length-biasing "
+                "draw to span repeats", barcode, n_full, fl_cov, 100 * n_full / reads_used)
+
     ext = ".fastq.gz" if compress else ".fastq"
     target_bases = (
         target_coverage * predicted_size
@@ -181,7 +220,7 @@ def subsample_barcode(
     for k in range(subsamples):
         idx = index_offset + k
         rng = random.Random(seed + idx)  # independent draw per subsample
-        order = _draw_order(reads, rng, length_bias)
+        order = _draw_order(reads, rng, eff_bias)
 
         if target_bases is not None:
             kept: list[int] = []
@@ -216,13 +255,14 @@ def subsample_barcode(
 
 def _subsample_worker(task) -> SubsampleResult:
     (barcode, in_path, out_dir, size, min_plasmid_size, target_coverage,
-     min_coverage, subsamples, seed, window_low, window_high, length_bias, compress) = task
+     min_coverage, subsamples, seed, window_low, window_high, length_bias,
+     auto_length_bias, compress) = task
     return subsample_barcode(
         barcode, in_path, out_dir, size,
         min_plasmid_size=min_plasmid_size, target_coverage=target_coverage,
         min_coverage=min_coverage, subsamples=subsamples, seed=seed,
         window_low=window_low, window_high=window_high, length_bias=length_bias,
-        compress=compress, progress=None,
+        auto_length_bias=auto_length_bias, compress=compress, progress=None,
     )
 
 
@@ -257,6 +297,7 @@ def run(
     window_low: float = 0.0,
     window_high: float = 0.0,
     length_bias: float = 0.0,
+    auto_length_bias: float = 0.0,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,
 ) -> list[SubsampleResult]:
@@ -282,20 +323,22 @@ def run(
     output_dir.mkdir(parents=True, exist_ok=True)
     tasks = [
         (bc, path, output_dir, sizes.get(bc), min_plasmid_size, target_coverage,
-         min_coverage, subsamples, seed, window_low, window_high, length_bias, compress)
+         min_coverage, subsamples, seed, window_low, window_high, length_bias,
+         auto_length_bias, compress)
         for bc, path in files
     ]
     total = len(tasks)
 
     results: list[SubsampleResult] = []
     if processes == 1:
-        for (bc, path, out_dir, size, minsz, cov, mincov, subs, sd, wlo, whi, lbias, comp) in tasks:
+        for (bc, path, out_dir, size, minsz, cov, mincov, subs, sd, wlo, whi, lbias,
+             albias, comp) in tasks:
             results.append(
                 subsample_barcode(
                     bc, path, out_dir, size,
                     min_plasmid_size=minsz, target_coverage=cov, min_coverage=mincov,
                     subsamples=subs, seed=sd, window_low=wlo, window_high=whi,
-                    length_bias=lbias, compress=comp, progress=progress,
+                    length_bias=lbias, auto_length_bias=albias, compress=comp, progress=progress,
                 )
             )
     else:

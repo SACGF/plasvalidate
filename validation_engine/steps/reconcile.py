@@ -110,19 +110,26 @@ def choose_consensus(
     predicted: int | None = None,
     expected: int | None = None,
     anchor_tol: float = 0.03,
+    fragment_floor: float = 0.6,
+    collapse_tol: float = 0.06,
 ):
     """Return ``(consensus_length, representative, agreement, size_ok)`` or None.
 
     Selection, in order of preference:
 
-      * **Size-anchored** (when ``predicted`` and/or ``expected`` are given): score each
-        cluster by how many size anchors it is concordant with — ``expected`` (the
-        operator's design size) counts double, ``predicted`` (read-length estimate,
-        less reliable) counts single — then break ties by support, then closeness, then
-        length. This lets a small cluster that matches the expected size beat a larger
-        cluster of shorter, noisier assemblies (the dominant benchmark failure), while a
-        spurious read-length prediction can't override the design. ``size_ok`` is False
-        when the chosen cluster matches *no* anchor (→ caller flags ``size_conflict``).
+      * **Size-anchored** (when ``predicted`` and/or ``expected`` are given): first
+        discard clusters that can't be the real molecule — **fragments** (median below
+        ``fragment_floor`` of the design size) and **collapsed tandem multimers** (median
+        ×2/3/4 lands on an anchor while the median itself does not, the signature of Flye
+        squashing a repeat array, e.g. 2494×3≈7365). Whatever survives is then scored by
+        how many anchors it is concordant with — ``expected`` (the operator's design size)
+        counts double, ``predicted`` (read-length estimate) single — with ties broken by
+        support, then **closeness to the nearest anchor**, then length. This lets a lone
+        correct-sized assembly beat a big cluster of collapses (the dominant benchmark
+        failure) even when neither is inside the tight ``anchor_tol`` gate. If filtering
+        would eliminate every cluster it is skipped (never leaves nothing to choose).
+        ``size_ok`` is False when the chosen cluster matches *no* anchor within
+        ``anchor_tol`` (→ caller flags ``size_conflict`` — honest even for a near miss).
       * **Unanchored** fallback: the largest cluster, ties toward the longer construct.
 
     The representative prefers a **direct monomer** (``copies == 1``) over a
@@ -153,8 +160,20 @@ def choose_consensus(
             s += 1                                   # read-length corroboration
         return s
 
+    def is_collapse(cl: list[SubAssembly]) -> bool:
+        """Median is a 1/2, 1/3 or 1/4 sub-multiple of a design anchor (repeat collapse),
+        and not itself anchor-sized — so it's one squashed copy, not the real molecule."""
+        m = med(cl)
+        if any(abs(m - a) / a <= collapse_tol for a in anchors):
+            return False
+        return any(abs(m * k - a) / a <= collapse_tol for a in anchors for k in (2, 3, 4))
+
     if anchors:
-        best = max(clusters, key=lambda cl: (anchor_score(cl), len(cl), -dist(cl), med(cl)))
+        basis = expected or predicted            # trust the design size over read-length
+        floor = fragment_floor * basis
+        eligible = [cl for cl in clusters if med(cl) >= floor and not is_collapse(cl)]
+        candidates = eligible or clusters        # never eliminate every option
+        best = max(candidates, key=lambda cl: (anchor_score(cl), len(cl), -dist(cl), med(cl)))
         size_ok = anchor_score(best) > 0
     else:
         best = max(clusters, key=lambda cl: (len(cl), med(cl)))
