@@ -1,6 +1,8 @@
-{# One run: header + bulk toolbar + sample table. Shared by the dashboard (one
-   section per run) and the single-run page. Status/deliverable cells carry stable
-   ids so console.js can live-update them by poll without wiping checkboxes/inputs. #}
+{# One run: header + (collapsed) 4-cell summary + (expanded) bulk toolbar + sample table.
+   Shared by the dashboard, the single-run page, and the read-only Archive. Status cells
+   carry stable ids so console.js live-updates them by poll without wiping inputs; the
+   summary cells + donut carry ids too so the minimised view stays live.
+   Params: readonly=True drops mutating controls (archive); expanded=False starts minimised. #}
 
 {% macro status_pill(job, st) %}
 {%- if st == 'pending' -%}<span class="pl pend">Pending</span>
@@ -13,25 +15,67 @@
 
 {% macro deliv_cell(s) %}
 {%- if s.job and s.job.is_viewable -%}
-<span class="dl"><a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a><a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}</span>
+<span class="dl"><a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a><a href="/samples/{{ s.id }}/export">Export</a>{% if not readonly %}<a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}{% endif %}</span>
 {%- else -%}<span class="bc">—</span>{%- endif -%}
 {% endmacro %}
 
-{% macro run_section(run, clients, request, configs=[], proc_label="") %}
-<section class="runsec">
+{% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True) %}
+{%- set ns = namespace(pass=0, warn=0, fail=0, running=0, queued=0, pending=0, done=0, err=0, lensum=0, lencount=0) -%}
+{%- for s in run.samples -%}
+  {%- set j = s.job -%}{%- set stt = j.status if j else 'pending' -%}
+  {%- if stt == 'running' -%}{%- set ns.running = ns.running + 1 -%}
+  {%- elif stt == 'queued' -%}{%- set ns.queued = ns.queued + 1 -%}
+  {%- elif stt == 'error' -%}{%- set ns.err = ns.err + 1 -%}
+  {%- elif stt == 'done' -%}{%- set ns.done = ns.done + 1 -%}
+    {%- if j.verdict == 'PASS' -%}{%- set ns.pass = ns.pass + 1 -%}
+    {%- elif j.verdict == 'WARN' -%}{%- set ns.warn = ns.warn + 1 -%}
+    {%- elif j.verdict == 'FAIL' -%}{%- set ns.fail = ns.fail + 1 -%}{%- endif -%}
+    {%- if j.length -%}{%- set ns.lensum = ns.lensum + j.length -%}{%- set ns.lencount = ns.lencount + 1 -%}{%- endif -%}
+  {%- else -%}{%- set ns.pending = ns.pending + 1 -%}{%- endif -%}
+{%- endfor -%}
+{%- set avg = (ns.lensum // ns.lencount) if ns.lencount else 0 -%}
+<section class="runsec {{ '' if expanded else 'collapsed' }}" id="runsec-{{ run.id }}">
   <div class="runhead">
+    <button type="button" class="rtoggle" data-run="{{ run.id }}" title="Expand / collapse" aria-label="Expand or collapse run">▸</button>
     <h2>{{ run.name }}</h2>
-    <span class="runmeta">Run #{{ run.id }} · {{ run.samples|length }} sample(s) ·
+    <span class="rtok" title="run id">{{ run.token or run.id }}</span>
+    {% if run.operator %}<span class="rown" title="owner">{{ run.operator.email }}</span>{% endif %}
+    {% if run.is_archived %}<span class="arch" title="archived {{ run.archived_at }}">Archived</span>{% endif %}
+    <span class="runmeta">{{ run.samples|length }} sample(s) ·
       <span title="total time spent processing this run's samples">Σ <span id="runtime-{{ run.id }}">{{ proc_label }}</span></span></span>
     <span class="sp"></span>
-    <a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>
+    <a class="linkbtn" href="/runs/{{ run.id }}/samplesheet" title="Download this run's sample sheet (CSV)">Sample sheet ↓</a>
+    {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
           onsubmit="return confirm('Delete run “{{ run.name }}” and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
-      <button class="linkbtn danger" type="submit">Delete run</button>
+      <button class="linkbtn danger" type="submit">Delete{% if run.is_archived %} archive{% else %} run{% endif %}</button>
     </form>
   </div>
+
+  {# minimised summary — shown when the section is collapsed #}
+  <div class="rsum">
+    <div class="rcell"><div class="rk">Samples</div><div class="rv" id="rsum-total-{{ run.id }}">{{ run.samples|length }}</div></div>
+    <div class="rcell"><div class="rk">QC</div>
+      <div class="rv rqc" id="rsum-qc-{{ run.id }}">
+        <span class="qp">{{ ns.pass }} ✓</span> <span class="qw">{{ ns.warn }} ⚠</span> <span class="qf">{{ ns.fail }} ✗</span>
+      </div></div>
+    <div class="rcell"><div class="rk">Avg recovered</div>
+      <div class="rv" id="rsum-avg-{{ run.id }}">{% if avg %}{{ '{:,}'.format(avg) }} bp{% else %}—{% endif %}</div></div>
+    <div class="rcell rdcell">
+      <svg class="rdonut" id="donut-{{ run.id }}" viewBox="0 0 44 44" width="50" height="50"
+           data-done="{{ ns.done }}" data-running="{{ ns.running }}" data-queued="{{ ns.queued }}"
+           data-pending="{{ ns.pending }}" data-error="{{ ns.err }}" data-total="{{ run.samples|length }}"></svg>
+      <div class="rleg">
+        <span><i class="dq drun"></i><b id="leg-run-{{ run.id }}">{{ ns.running }}</b> running</span>
+        <span><i class="dq dqueued"></i><b id="leg-q-{{ run.id }}">{{ ns.queued }}</b> queued</span>
+        <span><i class="dq dpending"></i><b id="leg-p-{{ run.id }}">{{ ns.pending }}</b> pending</span>
+      </div>
+    </div>
+  </div>
+
   <form method="post" class="runform">
     <input type="hidden" name="return_to" value="{{ request.url.path }}">
+    {% if not readonly %}
     <div class="toolbar">
       <label class="sel"><input type="checkbox" class="selall"> <span class="selcount">Select all</span></label>
       <span class="tdiv"></span>
@@ -47,16 +91,17 @@
       </select>
       <button class="ghost" formaction="/runs/{{ run.id }}/bulk-config">Set config → selected</button>
       <span class="sp"></span>
-      <button class="ghost" formaction="/runs/{{ run.id }}/requeue" title="Reset & re-run the selected samples (retry errors, or re-run after a config change)">Requeue</button>
+      <button class="ghost" formaction="/runs/{{ run.id }}/requeue" title="Reset & re-run the selected samples (retry errors, or re-run after a config change). The current results are archived first.">Requeue</button>
       <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear (un-run) the selected samples? Running jobs are left alone.')" title="Cancel & reset the selected samples to pending">Clear</button>
       <button class="ghost danger" formaction="/runs/{{ run.id }}/delete-samples" onclick="return confirm('Delete the selected samples and their data? This cannot be undone.')" title="Delete the selected samples">Delete</button>
       <span class="tdiv"></span>
       <button formaction="/runs/{{ run.id }}/run">Run selected</button>
       <button formaction="/runs/{{ run.id }}/run" name="run_all" value="1">Run all →</button>
     </div>
+    {% endif %}
     <table class="tbl">
       <thead><tr>
-        <th style="width:30px"></th><th>Sample</th><th>Config</th>
+        {% if not readonly %}<th style="width:30px"></th>{% endif %}<th>Sample</th><th>Config</th>
         <th style="text-align:right">Approx size</th><th style="text-align:right">Recovered size</th>
         <th>Status</th><th>Time</th><th>Deliverables</th>
       </tr></thead>
@@ -64,15 +109,28 @@
       {% for s in run.samples %}
         {% set job = s.job %}{% set st = job.status if job else 'pending' %}
         <tr>
-          <td><input type="checkbox" class="rowcb" name="sample_ids" value="{{ s.id }}"></td>
-          <td class="al">{{ s.alias }}<div class="bc sub">{{ s.barcode }}</div></td>
+          {% if not readonly %}<td><input type="checkbox" class="rowcb" name="sample_ids" value="{{ s.id }}"></td>{% endif %}
+          <td class="al">
+            <span class="editable" data-field="alias" data-sample="{{ s.id }}">
+              <span class="ev">{{ s.alias }}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit alias">✎</button>{% endif %}
+            </span>
+            <div class="bc sub">{{ s.barcode }}</div>
+          </td>
           <td>
+            {% if readonly %}
+              <span class="bc">{{ s.configuration.name if s.configuration and not s.configuration.is_default else 'Default' }}</span>
+            {% else %}
             <select class="rowcfg {{ 'assigned' if s.configuration_id else '' }}" data-sample="{{ s.id }}" data-prev="{{ s.configuration_id or '' }}" title="pipeline configuration for this sample">
               <option value="">Default</option>
               {% for c in configs if not c.is_default %}<option value="{{ c.id }}" {{ 'selected' if s.configuration_id == c.id else '' }}>{{ c.name }}</option>{% endfor %}
             </select>
+            {% endif %}
           </td>
-          <td class="ln mono">{% if s.approx_size %}{{ '{:,}'.format(s.approx_size) }}{% else %}<span class="predict">predict</span>{% endif %}</td>
+          <td class="ln mono">
+            <span class="editable" data-field="approx" data-sample="{{ s.id }}">
+              <span class="ev">{% if s.approx_size %}{{ '{:,}'.format(s.approx_size) }}{% else %}<span class="predict">predict</span>{% endif %}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit expected size">✎</button>{% endif %}
+            </span>
+          </td>
           <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% else %}—{% endif %}</td>
           <td id="status-{{ s.id }}">{{ status_pill(job, st) }}</td>
           <td class="mono time" id="time-{{ s.id }}">—</td>

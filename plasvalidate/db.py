@@ -40,6 +40,7 @@ def init_db() -> None:
     settings.ensure_dirs()
     Base.metadata.create_all(engine)
     _ensure_columns()
+    _backfill_run_tokens()
     from . import configs
     configs.ensure_default()
 
@@ -63,6 +64,12 @@ def _ensure_columns() -> None:
     additive = {
         "job": [("rq_id", "VARCHAR(64)")],
         "sample": [("configuration_id", "INTEGER")],
+        "run": [
+            ("token", "VARCHAR(32)"),
+            ("is_archived", "BOOLEAN DEFAULT 0"),
+            ("archived_of", "INTEGER"),
+            ("archived_at", "DATETIME"),
+        ],
     }
     for table, spec in additive.items():
         if table not in tables:
@@ -77,3 +84,29 @@ def _ensure_columns() -> None:
             except (OperationalError, ProgrammingError):
                 # already added by another worker / a previous run — harmless.
                 pass
+
+
+def _backfill_run_tokens() -> None:
+    """Give any pre-existing run a public token (the column is added NULL by ALTER).
+
+    Idempotent and safe under concurrent workers — only fills rows still missing one.
+    """
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    from .models import _short_token
+
+    insp = inspect(engine)
+    if "run" not in set(insp.get_table_names()):
+        return
+    if "token" not in {c["name"] for c in insp.get_columns("run")}:
+        return
+    try:
+        with engine.begin() as conn:
+            ids = [r[0] for r in conn.execute(
+                text("SELECT id FROM run WHERE token IS NULL OR token = ''")).all()]
+            for rid in ids:
+                conn.execute(text("UPDATE run SET token = :t WHERE id = :i"),
+                             {"t": _short_token(), "i": rid})
+    except (OperationalError, ProgrammingError):
+        pass

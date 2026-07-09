@@ -1,17 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Configurations · PlasValidate{% endblock %}
 
+{% macro info(text) %}<i class="info" data-tip="{{ text }}" onclick="event.preventDefault()" aria-label="{{ text }}">i</i>{% endmacro %}
+
 {% macro field_input(f, ov) %}
   {% set val = ov.get(f.key) %}
   {% if f.kind == 'bool' %}
-    <label class="cfgf bool" title="{{ f.help }}"><input type="checkbox" name="{{ f.key }}" {{ 'checked' if val else '' }}> {{ f.label }}</label>
+    <label class="cfgf bool"><input type="checkbox" name="{{ f.key }}" {{ 'checked' if val else '' }}> {{ f.label }}{{ info(f.help) }}</label>
   {% elif f.kind == 'choice' %}
-    <label class="cfgf" title="{{ f.help }}"><span>{{ f.label }}</span>
+    <label class="cfgf"><span>{{ f.label }}{{ info(f.help) }}</span>
       <select name="{{ f.key }}"><option value="">default</option>
       {% for c in f.choices %}<option value="{{ c }}" {{ 'selected' if val == c else '' }}>{{ c }}</option>{% endfor %}
       </select></label>
   {% else %}
-    <label class="cfgf" title="{{ f.help }}"><span>{{ f.label }}</span>
+    <label class="cfgf"><span>{{ f.label }}{{ info(f.help) }}</span>
       <input name="{{ f.key }}" value="{{ val if val is not none else '' }}" placeholder="default"
              inputmode="{{ 'decimal' if f.kind in ('int','float') else 'text' }}"></label>
   {% endif %}
@@ -34,8 +36,8 @@
       {% endif %}
     </div>
     <div class="cfggrid">
-      <label class="cfgf" title="Expected plasmid size for samples with none of their own — anchors reconcile instead of the read-length prediction.">
-        <span>Default approx size (bp)</span>
+      <label class="cfgf">
+        <span>Default approx size (bp){{ info("Expected plasmid size for samples with none of their own — anchors reconcile instead of the read-length prediction.") }}</span>
         <input name="default_approx_size" value="{{ approx if approx else '' }}"
                placeholder="predict" inputmode="numeric"></label>
       {% for f in fields %}{{ field_input(f, ov) }}{% endfor %}
