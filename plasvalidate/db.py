@@ -40,6 +40,8 @@ def init_db() -> None:
     settings.ensure_dirs()
     Base.metadata.create_all(engine)
     _ensure_columns()
+    from . import configs
+    configs.ensure_default()
 
 
 def _ensure_columns() -> None:
@@ -56,16 +58,22 @@ def _ensure_columns() -> None:
     from sqlalchemy.exc import OperationalError, ProgrammingError
 
     insp = inspect(engine)
-    if "job" not in insp.get_table_names():
-        return
-    additive = [("rq_id", "VARCHAR(64)")]
-    cols = {c["name"] for c in insp.get_columns("job")}
-    for name, coltype in additive:
-        if name in cols:
+    tables = set(insp.get_table_names())
+    # per-table additive columns introduced after the first release.
+    additive = {
+        "job": [("rq_id", "VARCHAR(64)")],
+        "sample": [("configuration_id", "INTEGER")],
+    }
+    for table, spec in additive.items():
+        if table not in tables:
             continue
-        try:
-            with engine.begin() as conn:
-                conn.execute(text(f"ALTER TABLE job ADD COLUMN {name} {coltype}"))
-        except (OperationalError, ProgrammingError):
-            # already added by another worker / a previous run — harmless.
-            pass
+        cols = {c["name"] for c in insp.get_columns(table)}
+        for name, coltype in spec:
+            if name in cols:
+                continue
+            try:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {coltype}"))
+            except (OperationalError, ProgrammingError):
+                # already added by another worker / a previous run — harmless.
+                pass

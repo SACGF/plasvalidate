@@ -13,6 +13,8 @@
     {% if user %}
       {% if user.is_operator %}
         <a class="nav-link" href="/dashboard">Console</a>
+        <a class="nav-link" href="/configurations">Configs</a>
+        <a class="nav-link" href="/references">References</a>
         <a class="nav-link" href="/logs">Workers</a>
       {% endif %}
       <span class="who">{{ user.email }}{% if user.is_operator %} · operator{% else %}{% if user.client %} · {{ user.client.name }}{% endif %}{% endif %}</span>

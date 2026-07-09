@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Validate {{ sample.alias }} · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Validate against reference</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/samples/{{ sample.id }}/reference-validation" style="color:var(--muted)">history →</a>
+</div>
+<div class="sumbar"><b>{{ sample.alias }}</b> <span class="bc">{{ sample.barcode }}</span></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+
+{% set has_refs = sets and sets|map(attribute='references')|map('length')|sum > 0 %}
+{% if not has_refs %}
+  <div class="card"><p class="hint" style="margin:0">No references yet — add some in the <a href="/references">reference library</a>.</p></div>
+{% else %}
+<form method="post" action="/samples/{{ sample.id }}/validate" class="card">
+  <label style="margin-bottom:16px">Reference
+    <select name="reference_id" required style="margin-top:6px">
+      <option value="">— pick a reference —</option>
+      {% for s in sets %}
+        {% if s.references %}
+        <optgroup label="{{ s.name }}">
+          {% for r in s.references %}<option value="{{ r.id }}">{{ r.name }} · {{ '{:,}'.format(r.full_length) if r.full_length else '?' }} bp</option>{% endfor %}
+        </optgroup>
+        {% endif %}
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Run reference validation</button>
+  <p class="hint">Aligns this sample's final assembly to the reference (circular-aware) and records identity + variants. Needs the sample's pipeline run to have finished.</p>
+</form>
+{% endif %}
+{% endblock %}
