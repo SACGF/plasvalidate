@@ -30,7 +30,7 @@ dependencies:
   - bcftools>=1.17       # variant calls (medaka / 12_variants)
 
   # --- job queue broker (portal) — provides the `redis-server` binary ---
-  - redis>=7             # conda-forge 'redis' = the SERVER (serve auto-starts it)
+  - redis                # conda-forge 'redis' = the SERVER (serve auto-starts it); any 5+ is fine
 
   # --- Python libraries (installed with pip) ---
   - pip>=23
