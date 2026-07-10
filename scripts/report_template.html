@@ -37,6 +37,11 @@
     padding:11px 20px 11px 16px;border-radius:11px;background:var(--pass-soft);color:var(--pass);border:1px solid #1e8a5a33}
   .chip.warn{background:var(--warn-soft);color:var(--warn);border-color:#b7791f33}
   .chip.fail{background:var(--fail-soft);color:var(--fail);border-color:#c0392b33}
+  .errbanner{margin:0;padding:16px 34px;background:var(--fail-soft);color:var(--fail-strong,#8f2318);
+    border-bottom:1px solid #c0392b33;font-size:13px;line-height:1.5}
+  .errbanner b{color:var(--fail)}
+  .errbanner pre{margin:8px 0 0;padding:10px 12px;background:#fff;border:1px solid #c0392b22;border-radius:8px;
+    font-family:var(--mono);font-size:11.5px;color:var(--ink);white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:200px}
   .chip.run{background:var(--ground);color:var(--muted);border-color:var(--line-strong)}
   .chip .glyph{width:20px;height:20px}
   .verdict .sub{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -305,16 +310,20 @@
     var s=D.sample||{}, html='';
     // header
     var v=D.verdict||{}, chip;
-    if(v.ready){var cls=v.status==='PASS'?'':(v.status==='WARN'?'warn':'fail');
+    if(D.error){
+      chip='<span class="chip fail"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>Error</span>';}
+    else if(v.ready){var cls=v.status==='PASS'?'':(v.status==='WARN'?'warn':'fail');
       var gl=v.status==='PASS'?'<path d="M20 6 9 17l-5-5"/>':(v.status==='WARN'?'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>':'<circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/>');
       chip='<span class="chip '+cls+'"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+gl+'</svg>'+v.status+'</span>';}
     else chip='<span class="chip run"><span class="sp"></span>Processing</span>';
+    var errBanner=D.error?('<div class="errbanner"><b>Pipeline error — the run stopped before finishing.</b> The sections below show how far it got.<pre>'+esc(D.error)+'</pre></div>'):'';
     var nchk=(D.checks&&D.checks.items)?D.checks.items.length:0;
     var passchk=(D.checks&&D.checks.items)?D.checks.items.filter(function(i){return i[2];}).length:0;
     html+='<header class="head"><div class="head-top"><div class="brand"><span class="dot"></span> PlasValidate <small>· Nanopore clone validation</small></div><span class="tag">'+esc(s.barcode||'')+'</span></div>'+
       '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report</div><h1>'+esc(s.alias||s.barcode||'—')+'</h1>'+
       '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads — results will populate below as each step completes.')+'</p></div>'+
-      '<div class="verdict">'+chip+'<span class="sub">'+(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress')+'</span></div></div></header>';
+      '<div class="verdict">'+chip+'<span class="sub">'+(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress'))+'</span></div></div></header>';
+    html+=errBanner;
     // pipeline progress — vertical stepper (green done · teal active · grey pending).
     // The active step shows a live-ticking timer in its own time slot: it counts up
     // from 0 (elapsed minus the summed durations of the finished steps), so when it

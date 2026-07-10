@@ -177,6 +177,36 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     return deliv
 
 
+def _flush_partial_report(sample: "models.Sample", error_msg: str) -> Path | None:
+    """Bake a PARTIAL report from a failed run's scratch subtree, so the operator can open
+    the report and see how far the pipeline got and exactly what failed. Returns the
+    deliverables dir (or None if nothing could be written)."""
+    from . import reporting
+
+    job = sample.job
+    subtree = Path(job.subtree_path) if (job and job.subtree_path) else None
+    deliv = settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode
+    deliv.mkdir(parents=True, exist_ok=True)
+
+    data = {"sample": {"barcode": sample.barcode, "alias": sample.alias},
+            "progress": [], "_done": True, "error": error_msg}
+    if subtree and subtree.exists():
+        try:
+            sheet = Path(sample.run.sample_sheet_path) if sample.run.sample_sheet_path else None
+            data = reporting.extract(subtree, sample.barcode, sheet)
+            reporting.add_download_urls(data, sample.id)
+        except Exception:
+            pass
+    data["error"] = error_msg           # surface the failure regardless of how far it got
+    data["_done"] = True
+    try:
+        (deliv / "report.html").write_text(reporting.build_static(data), encoding="utf-8")
+    except Exception as exc:
+        log.warning("partial report bake failed for %s: %s", sample.barcode, exc)
+        return None
+    return deliv
+
+
 def purge_queue() -> dict:
     """Empty the queue and clear the failed/finished registries.
 
@@ -407,6 +437,13 @@ def run_sample_job(sample_id: int) -> str:
             return "skipped"
 
         subtree = settings.scratch_dir / f"run{run.id}" / sample.barcode
+        deliv_dir = settings.deliverables_dir / f"run{run.id}" / sample.barcode
+        # Fresh start: wipe any stale scratch intermediates AND old deliverables from a
+        # prior run of this barcode, so a re-run never mixes new results with old files.
+        # (A requeue archives the old deliverables into a separate run dir first, so this
+        # only removes the live copy — the archive is untouched.)
+        shutil.rmtree(subtree, ignore_errors=True)
+        shutil.rmtree(deliv_dir, ignore_errors=True)
         subtree.mkdir(parents=True, exist_ok=True)
         (subtree / "_start.json").write_text(json.dumps({"t": time.time()}), encoding="utf-8")
 
@@ -478,6 +515,14 @@ def run_sample_job(sample_id: int) -> str:
             job.status = models.JOB_ERROR
             job.error = f"{type(exc).__name__}: {exc}"
             job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
+            # Bake a partial report of how far it got + the error, so the operator can
+            # open it and diagnose the failure (best-effort — never mask the original).
+            try:
+                deliv = _flush_partial_report(sample, job.error)
+                if deliv is not None:
+                    job.deliverables_path = str(deliv)
+            except Exception:
+                log.warning("partial report for %s failed (non-fatal)", sample_id)
             db.commit()
         log.exception("job failed for sample %s", sample_id)
         return "error"

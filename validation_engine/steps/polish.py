@@ -268,11 +268,17 @@ def run(
     output_dir = Path(output_dir)
     processes = max(1, processes)
 
+    output_dir.mkdir(parents=True, exist_ok=True)
     drafts = sorted(drafts_dir.glob("*.fasta"))
     if not drafts:
-        raise FileNotFoundError(f"No consensus FASTAs found in {drafts_dir} (run 'reconcile' first).")
+        # No consensus was reconciled — e.g. nothing assembled, or no alignment survived.
+        # That's a genuine FAILURE of the sample, not a pipeline crash: skip polishing so
+        # the run completes with "no assembly produced" (a FAIL verdict) instead of raising
+        # and erroring the whole job.
+        log.warning("no consensus FASTA in %s — assembly failed, nothing to polish", drafts_dir)
+        write_summary(output_dir / SUMMARY_FILENAME, [])   # marker so the stage reads 'done'
+        return []
 
-    output_dir.mkdir(parents=True, exist_ok=True)
     tasks = [
         (draft.stem, draft, _find_reads(reads_dir, draft.stem), output_dir,
          model, threads, medaka_cmd, max_overlap)

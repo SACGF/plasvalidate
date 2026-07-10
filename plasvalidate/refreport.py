@@ -103,10 +103,10 @@ def _msa_block(msa, ref_label="Reference", qry_label="Assembly", max_cols=6000) 
         rseg, mseg, qseg = ref[i:i + W], mid[i:i + W], qry[i:i + W]
         rbases = sum(1 for c in rseg if c != "-")
         out.append(
-            f'<div class="msa-row"><span class="msa-lab">{escape(ref_label)[:4]:>4} {rpos:>6}</span>'
+            f'<div class="msa-row"><span class="msa-lab">{escape(ref_label)[:3]:<3} {rpos:>6}</span>'
             f'<span class="msa-seq">{escape(rseg)}</span></div>'
             f'<div class="msa-row"><span class="msa-lab"></span><span class="msa-seq msa-mid">{escape(mseg)}</span></div>'
-            f'<div class="msa-row"><span class="msa-lab">{escape(qry_label)[:4]:>4}</span>'
+            f'<div class="msa-row"><span class="msa-lab">{escape(qry_label)[:3]:<3}</span>'
             f'<span class="msa-seq">{escape(qseg)}</span></div><div class="msa-gap"></div>')
         rpos += rbases
     note = ('<div class="note">Alignment truncated to the first '
@@ -259,8 +259,10 @@ border:1px solid var(--accent-soft);border-radius:6px;padding:2px 7px;font-weigh
 .note{{font-size:12.5px;color:var(--muted);background:#fbfcfc;border:1px dashed var(--line);border-radius:11px;padding:12px 14px}}
 .note.ok{{color:var(--pass);border-color:#1e8a5a44;background:var(--pass-soft)}}
 .msa{{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fbfdfc;overflow-x:auto;font-family:var(--mono);font-size:11.5px;line-height:1.35}}
+.msa{{tab-size:1}}
 .msa-row{{display:flex;gap:12px;white-space:pre}}
-.msa-lab{{color:var(--muted);flex-shrink:0;white-space:pre}}.msa-seq{{letter-spacing:.5px}}
+.msa-lab{{color:var(--muted);flex-shrink:0;flex-grow:0;width:11ch;white-space:pre;text-align:left}}
+.msa-seq{{white-space:pre;flex-shrink:0}}
 .msa-mid{{color:var(--accent)}}.msa-gap{{height:8px}}
 .foot-note{{padding:20px 34px 28px;border-top:1px solid var(--line);background:#fafcfb;font-size:11.5px;color:var(--muted);line-height:1.6}}
 .foot-note b{{color:var(--ink)}}
