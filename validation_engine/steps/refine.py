@@ -23,6 +23,7 @@ from pathlib import Path
 from ..fastq import find_barcode_files, iter_records
 from .predict import read_predicted_sizes
 from .reconcile import recover_circularity
+from .reorient import revcomp
 
 log = logging.getLogger(__name__)
 
@@ -133,20 +134,24 @@ def refine_barcode(
         if not (lo <= rec.length <= hi):
             continue
         reads_in_window += 1
-        q = rec.seq.upper()
-        qlen = len(q) or 1
+        q0 = rec.seq.upper()
+        qlen = len(q0) or 1
         # keep only the best HIGH-QUALITY alignment: confidently + almost-fully mapped, and
-        # highly identical to the consensus. Poorly-aligning reads are dropped, not counted.
-        best = None
-        for h in aligner.map(q):
-            if h.mapq < min_mapq:
-                continue
-            if (h.mlen / h.blen if h.blen else 0.0) < min_identity:
-                continue
-            if (h.q_en - h.q_st) / qlen < min_read_frac:
-                continue
-            if best is None or (h.q_en - h.q_st) > (best.q_en - best.q_st):
-                best = h
+        # highly identical to the consensus. BOTH orientations are tried and only forward-
+        # strand hits accepted, so a reverse-strand read's bases are compared in the right
+        # orientation (walking the CIGAR against the query that actually aligned). Poorly-
+        # aligning reads are dropped, not counted.
+        best, q = None, q0
+        for cand in (q0, revcomp(q0)):
+            for h in aligner.map(cand):
+                if h.strand != 1 or h.mapq < min_mapq:
+                    continue
+                if (h.mlen / h.blen if h.blen else 0.0) < min_identity:
+                    continue
+                if (h.q_en - h.q_st) / qlen < min_read_frac:
+                    continue
+                if best is None or (h.q_en - h.q_st) > (best.q_en - best.q_st):
+                    best, q = h, cand
         if best is None:
             continue
         reads_used += 1
