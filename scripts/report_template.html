@@ -136,7 +136,11 @@
   .ftbl th{text-align:left;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--line-strong)}
   .ftbl td{padding:7px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
   .ftbl tr:last-child td{border-bottom:none}.ftbl .fname{font-weight:550}
-  .ftbl .fdesc{font-weight:400;font-size:11px;color:var(--muted);margin:2px 0 0 17px;line-height:1.35;max-width:32ch}
+  .ftbl .fdesc{font-weight:400;font-size:11px;color:var(--muted);margin:2px 0 0 17px;line-height:1.35;max-width:38ch;
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+  .ftbl .fdesc.expanded{-webkit-line-clamp:unset;display:block;overflow:visible}
+  .ftbl .fmore{margin:2px 0 0 17px;background:none;border:none;padding:0;color:var(--accent);font-size:10.5px;cursor:pointer}
+  .ftbl .fmore:hover{text-decoration:underline}
   .swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:8px;vertical-align:middle}
   .strand{font-family:var(--mono);color:var(--muted)}
 
@@ -180,6 +184,7 @@
     if(t.indexOf('bind')>=0)return'bind'; return'misc';}
   function esc(s){return String(s==null?'':s).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
   function n(v){return v==null?'—':Number(v).toLocaleString();}
+  function p2(v){var f=parseFloat(v);return isNaN(f)?null:f.toFixed(2);}   // percent -> ##.##
   function dur(s){s=Math.round(s);if(s<60)return s+'s';var m=Math.floor(s/60),r=s%60;return m+'m '+(r<10?'0':'')+r+'s';}
   function durf(s){if(s==null)return '—';if(s<1)return Math.round(s*1000)+'ms';if(s<60)return (Math.round(s*10)/10)+'s';return dur(s);}
   function wfColor(name){var n=String(name).split(':')[0].split('.')[0];
@@ -284,14 +289,14 @@
     var r='<table class="ftbl"><thead><tr><th>Feature</th><th>Type</th><th style="text-align:right">Position</th><th style="text-align:right">Length</th><th style="text-align:right">Match</th><th style="text-align:right">Identity</th></tr></thead><tbody>';
     F.forEach(function(f){var c=C[tkey(f.t)];
       var bp=(f.bp!=null?n(f.bp)+'&nbsp;bp':(f.s!=null&&f.e!=null?n(Math.abs(f.e-f.s)+1)+'&nbsp;bp':'—'));
-      var ml=(f.ml!=null&&f.ml!==''?esc(f.ml)+'%':'—');
+      var ml=(p2(f.ml)!=null?p2(f.ml)+'%':'—');
       var desc=f.desc?'<div class="fdesc">'+esc(f.desc)+'</div>':'';
       r+='<tr id="frow-'+f._i+'" onmouseover="hl('+f._i+',1)" onmouseout="hl('+f._i+',0)"><td class="fname"><span class="swatch" style="background:'+c+'"></span>'+esc(f.n)+desc+'</td>'+
         '<td style="color:var(--muted)">'+esc(f.t)+'</td>'+
         '<td style="text-align:right"><span class="strand">'+(f.str>0?'▸':'◂')+'</span> '+n(f.s)+'–'+n(f.e)+'</td>'+
         '<td style="text-align:right">'+bp+'</td>'+
         '<td style="text-align:right">'+ml+'</td>'+
-        '<td style="text-align:right">'+esc(f.id)+'%</td></tr>';});
+        '<td style="text-align:right">'+(p2(f.id)!=null?p2(f.id):esc(f.id))+'%</td></tr>';});
     return r+'</tbody></table>';
   }
 
@@ -414,6 +419,15 @@
       '<div class="grid"><span><b>Pipeline</b> · <span class="prov">PlasValidate</span></span><span><b>Basecaller</b> · <span class="prov">dna_r10.4.1_e8.2_400bps_sup@v5.0.0</span></span><span><b>Assembler</b> · <span class="prov">Flye · nano-hq</span></span><span><b>Polisher</b> · <span class="prov">Medaka · r1041_e82_400bps_sup_v5.0.0</span></span><span><b>Annotation</b> · <span class="prov">pLannotate v2.0.0</span></span><span><b>Verification</b> · <span class="prov">on request (reference required)</span></span></div></div>';
 
     document.getElementById('sheet').innerHTML=html;
+
+    // Annotation descriptions clamp to 3 lines; add a "view more" toggle only where the
+    // text actually overflows (re-runs each render, so re-check after every innerHTML set).
+    document.querySelectorAll('.ftbl .fdesc').forEach(function(el){
+      if(el.scrollHeight<=el.clientHeight+2)return;
+      var b=document.createElement('button');b.type='button';b.className='fmore';b.textContent='view more';
+      b.onclick=function(){var ex=el.classList.toggle('expanded');b.textContent=ex?'view less':'view more';};
+      el.parentNode.insertBefore(b,el.nextSibling);
+    });
 
     // Live clocks: re-base from the server's real elapsed on every render, then
     // advance locally each second (drift-corrected — no clock-sync needed). Drives

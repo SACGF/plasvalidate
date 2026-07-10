@@ -568,17 +568,17 @@ def delete_run(run_id: int, op=Depends(auth.require_operator), db: Session = Dep
     return RedirectResponse("/dashboard", status_code=302)
 
 
-@app.post("/runs/{run_id}/force-kill")
-def force_kill_run_route(
-    run_id: int, request: Request, op=Depends(auth.require_operator),
-    return_to: str = Form(""), db: Session = Depends(get_session),
-):
+@app.post("/samples/{sample_id}/force-kill")
+def force_kill_sample_route(sample_id: int, op=Depends(auth.require_operator),
+                            db: Session = Depends(get_session)):
+    """Force-kill one sample's pipeline run (per barcode). AJAX — the console poll picks
+    up the new status."""
     try:
-        killed, cancelled = services.force_kill_run(db, run_id)
+        outcome = services.force_kill_sample(db, sample_id)
     except ValueError as exc:
-        return _run_detail_error(request, op, db, run_id, str(exc))
-    log.info("run %s: force-killed %d running, cancelled %d queued", run_id, killed, cancelled)
-    return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    log.info("sample %s: force-kill -> %s", sample_id, outcome)
+    return JSONResponse({"ok": True, "outcome": outcome})
 
 
 @app.post("/runs/{run_id}/bulk-assign")
@@ -857,19 +857,24 @@ async def upload_reference_set(request: Request, op=Depends(auth.require_operato
                                db: Session = Depends(get_session)):
     form = await request.form()
 
-    async def _txt(field):
-        f = form.get(field)
-        if f is None or isinstance(f, str) or not getattr(f, "filename", ""):
-            return None
-        data = await f.read()
-        return data.decode("utf-8", "replace") if data else None
+    async def _concat(field):
+        """Read every file uploaded under *field* and concatenate their text — so a set
+        can be assembled from several separate FASTA files (each header = one reference)."""
+        parts = []
+        for f in form.getlist(field):
+            if isinstance(f, str) or not getattr(f, "filename", ""):
+                continue
+            data = await f.read()
+            if data:
+                parts.append(data.decode("utf-8", "replace"))
+        return "\n".join(parts) if parts else None
 
-    full_text = await _txt("full_fasta")
+    full_text = await _concat("full_fasta")
     if not full_text:
-        return _refs_page(request, op, db, "A full-reference FASTA file is required.", status_code=400)
+        return _refs_page(request, op, db, "At least one full-reference FASTA file is required.", status_code=400)
     try:
         references_mod.create_set(db, form.get("name", ""), form.get("notes"),
-                                  full_text, await _txt("insert_fasta"), await _txt("primers_tsv"))
+                                  full_text, await _concat("insert_fasta"), await _concat("primers_tsv"))
     except ValueError as exc:
         return _refs_page(request, op, db, str(exc), status_code=400)
     return RedirectResponse("/references", status_code=302)

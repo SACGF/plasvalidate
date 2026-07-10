@@ -380,36 +380,35 @@ def set_sample_approx(db: Session, sample_id: int, approx_size: int | None) -> m
     return s
 
 
-def force_kill_run(db: Session, run_id: int) -> tuple[int, int]:
-    """Force-stop a whole run: kill every RUNNING job (terminating its Flye/Medaka process
-    tree via the RQ work-horse) and cancel every QUEUED job. Running jobs become ``error``
-    (they were interrupted, keeping their start time); queued jobs reset to ``pending``.
-    Returns ``(killed_running, cancelled_queued)``. Use this when a run hangs."""
-    run = db.get(models.Run, run_id)
-    if run is None:
-        raise ValueError("run not found")
-    if run.is_archived:
+def force_kill_sample(db: Session, sample_id: int) -> str:
+    """Force-stop ONE sample's pipeline run (per barcode). A RUNNING job has its Flye/
+    Medaka process tree terminated (via the RQ work-horse) and becomes ``error`` (keeping
+    its start time); a QUEUED job is cancelled and reset to ``pending``. Returns the
+    outcome: ``killed`` | ``cancelled`` | ``noop``."""
+    s = db.get(models.Sample, sample_id)
+    if s is None:
+        raise ValueError("sample not found")
+    if s.run.is_archived:
         raise ValueError("this run is archived (read-only)")
-    killed = cancelled = 0
-    for s in run.samples:
-        job = s.job
-        if job is None:
-            continue
-        if job.status == models.JOB_RUNNING:
-            jobs._stop_rq_job(job.rq_id)
-            job.status = models.JOB_ERROR
-            job.error = "force-killed by operator"
-            job.finished_at = dt.datetime.now(dt.timezone.utc)
-            job.rq_id = None
-            killed += 1
-        elif job.status == models.JOB_QUEUED:
-            jobs.cancel_job(job.rq_id)
-            _reset_results(job)
-            job.status = models.JOB_PENDING
-            job.rq_id = None
-            cancelled += 1
-    db.commit()
-    return killed, cancelled
+    job = s.job
+    if job is None:
+        return "noop"
+    if job.status == models.JOB_RUNNING:
+        jobs._stop_rq_job(job.rq_id)
+        job.status = models.JOB_ERROR
+        job.error = "force-killed by operator"
+        job.finished_at = dt.datetime.now(dt.timezone.utc)
+        job.rq_id = None
+        db.commit()
+        return "killed"
+    if job.status == models.JOB_QUEUED:
+        jobs.cancel_job(job.rq_id)
+        _reset_results(job)
+        job.status = models.JOB_PENDING
+        job.rq_id = None
+        db.commit()
+        return "cancelled"
+    return "noop"
 
 
 def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:

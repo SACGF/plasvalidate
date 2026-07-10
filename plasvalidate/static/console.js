@@ -7,10 +7,14 @@ function escAttr(s) {
     .replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function killBtn(id) {
+  return ' <button type="button" class="killbtn" data-sample="' + id + '" title="Force-kill this pipeline run">✕</button>';
+}
+
 function pill(r) {
   if (r.status === 'pending') return '<span class="pl pend">Pending</span>';
-  if (r.status === 'queued')  return '<span class="pl pend">Queued</span>';
-  if (r.status === 'running') return '<span class="pl run"><span class="sp-ring"></span>' + (r.stage || 'Running') + '</span>';
+  if (r.status === 'queued')  return '<span class="pl pend">Queued</span>' + killBtn(r.sample_id);
+  if (r.status === 'running') return '<span class="pl run"><span class="sp-ring"></span>' + (r.stage || 'Running') + '</span>' + killBtn(r.sample_id);
   if (r.status === 'error')   return '<span class="pl fail err-pill" title="click for the error" data-err="' + escAttr(r.error) + '">Error ⓘ</span>';
   var v = r.verdict || 'Done';
   var c = v === 'PASS' ? 'pass' : (v === 'WARN' ? 'warn' : (v === 'FAIL' ? 'fail' : 'pend'));
@@ -154,6 +158,19 @@ document.addEventListener('click', function (e) {
   var p = e.target.closest('.err-pill');
   if (!p) return;
   showErrModal('Pipeline error', p.getAttribute('data-err') || '');
+});
+
+// force-kill one sample's pipeline run (per barcode); the poll picks up the new status
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('.killbtn');
+  if (!b) return;
+  if (!confirm('Force-kill this pipeline run? It terminates the assembler/polisher process for this barcode.')) return;
+  var id = b.getAttribute('data-sample');
+  b.disabled = true;
+  fetch('/samples/' + id + '/force-kill', { method: 'POST' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (!d.ok) { alert(d.error || 'force-kill failed'); b.disabled = false; } })
+    .catch(function () { b.disabled = false; });
 });
 
 // ---- sortable columns (per run table) ------------------------------------
