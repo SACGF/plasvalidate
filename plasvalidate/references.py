@@ -157,7 +157,11 @@ def start_set_validation(db: Session, sample_id: int, set_id: int) -> "models.Re
         raise ValueError("this reference set has no sequences")
     if not jobs.queue_available():
         raise ValueError("job queue (Redis) not reachable")
-    v = models.RefValidation(sample_id=sample_id, set_id=set_id, status=models.JOB_QUEUED)
+    # Seed reference_id with a placeholder (the set's first reference): on databases created
+    # before set-validation, this column is NOT NULL, so a NULL insert would fail. The
+    # worker overwrites it with the actual best match once scoring completes.
+    v = models.RefValidation(sample_id=sample_id, set_id=set_id,
+                             reference_id=rs.references[0].id, status=models.JOB_QUEUED)
     db.add(v)
     db.commit()
     v.rq_id = jobs.enqueue_reference_validation(v.id)
