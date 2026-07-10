@@ -404,6 +404,94 @@ def try_monitor_lock(ttl: int) -> bool:
         return False
 
 
+def _candidate_sizes(subtree: Path, barcode: str) -> list:
+    """Distinct read-length size peaks for this barcode (from the trim histogram)."""
+    from validation_engine.steps.predict import find_candidate_peaks, read_length_hist
+    hp = subtree / "03_trim" / "length_hist.tsv"
+    if not hp.exists():
+        return []
+    return find_candidate_peaks(read_length_hist(hp).get(barcode, {}))
+
+
+def _refine_mean_agreement(sub: Path, barcode: str) -> float:
+    import csv
+    p = sub / "08b_refine" / "refine_summary.tsv"
+    if not p.exists():
+        return 0.0
+    with open(p, encoding="utf-8") as fh:
+        for row in csv.DictReader(fh, delimiter="\t"):
+            if row.get("barcode") == barcode:
+                try:
+                    return float(row.get("mean_agreement") or 0)
+                except ValueError:
+                    return 0.0
+    return 0.0
+
+
+def _feature_count(sub: Path, barcode: str) -> int:
+    p = sub / "11_annotate" / f"{barcode}_pLann.csv"
+    if not p.exists():
+        return 0
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return max(0, sum(1 for _ in fh) - 1)
+    except OSError:
+        return 0
+
+
+def _size_run_score(sub: Path, barcode: str, result) -> tuple:
+    """Rank a candidate-size run: produced > circular > consensus agreement > gene count."""
+    return (1 if result.produced else 0, 1 if result.circular else 0,
+            _refine_mean_agreement(sub, barcode), _feature_count(sub, barcode),
+            result.length or 0)
+
+
+def _write_size_candidates(best_sub: Path, barcode: str, runs: list, chosen: int) -> None:
+    """Record every candidate size + its result into the chosen run's subtree so the report
+    can show the alternatives and which size was picked."""
+    with open(best_sub / "size_candidates.tsv", "w", encoding="utf-8") as fh:
+        fh.write("size\tproduced\tcircular\tlength\tagreement\tfeatures\tchosen\n")
+        for size, sub, r in runs:
+            fh.write(f"{size}\t{'yes' if r.produced else 'no'}\t{'yes' if r.circular else 'no'}\t"
+                     f"{r.length or ''}\t{_refine_mean_agreement(sub, barcode):.4f}\t"
+                     f"{_feature_count(sub, barcode)}\t{'yes' if size == chosen else 'no'}\n")
+
+
+def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run_id, sheet,
+                         baseline) -> tuple:
+    """Run the whole pipeline once per candidate size (the dominant one is the already-done
+    *baseline*), bake each size's own report, and return ``(best_subtree, best_result)`` —
+    best by circularity, then consensus agreement, then gene count."""
+    from validation_engine import pipeline as pl
+    from . import reporting
+
+    def bake_candidate(size, sub):
+        try:
+            sd = settings.deliverables_dir / f"run{run_id}" / barcode / f"size_{size}"
+            sd.mkdir(parents=True, exist_ok=True)
+            data = reporting.extract(sub, barcode, sheet)
+            (sd / "report.html").write_text(reporting.build_static(data), encoding="utf-8")
+        except Exception:
+            log.warning("candidate report bake failed for %s size %s", barcode, size)
+
+    runs = [(candidates[0], baseline[1], baseline[2])]   # dominant = baseline (already ran)
+    bake_candidate(candidates[0], baseline[1])
+    for size in candidates[1:]:
+        sub = base_subtree.parent / f"{barcode}__size{size}"
+        shutil.rmtree(sub, ignore_errors=True)
+        sub.mkdir(parents=True, exist_ok=True)
+        r = pl.run_barcode(barcode, raw_dir, sub, config, force_size=size)
+        runs.append((size, sub, r))
+        bake_candidate(size, sub)
+
+    runs.sort(key=lambda it: _size_run_score(it[1], barcode, it[2]), reverse=True)
+    best_size, best_sub, best_r = runs[0]
+    _write_size_candidates(best_sub, barcode, runs, best_size)
+    log.info("%s: %d candidate sizes %s -> chose %s bp", barcode, len(candidates),
+             candidates, best_size)
+    return best_sub, best_r
+
+
 def run_sample_job(sample_id: int) -> str:
     """RQ task: run the whole pipeline for one barcode and record the result.
 
@@ -482,13 +570,24 @@ def run_sample_job(sample_id: int) -> str:
         if result.status == "error":
             raise RuntimeError(result.error or "pipeline error")
 
-        # QC verdict for this sample.
+        # Multi-size: with NO operator size, if the reads show several distinct size peaks,
+        # run the whole pipeline once per candidate and keep the best (circular > consensus
+        # agreement > gene count). Each candidate also gets its own baked report.
+        eff_subtree = subtree
+        if not approx_size:
+            candidates = _candidate_sizes(subtree, sample.barcode)
+            if len(candidates) > 1:
+                eff_subtree, result = _run_candidate_sizes(
+                    sample.barcode, raw_dir, subtree, config, candidates, run.id, sheet,
+                    baseline=(candidates[0], subtree, result))
+
+        # QC verdict for this sample (on the chosen run).
         verdict = None
-        recs = qc_mod.run(subtree, sheet)
+        recs = qc_mod.run(eff_subtree, sheet)
         if recs:
             verdict = recs[0].verdict
 
-        deliv = _flush_deliverables(subtree, sample, sheet)
+        deliv = _flush_deliverables(eff_subtree, sample, sheet)
 
         job.status = models.JOB_DONE
         job.verdict = verdict

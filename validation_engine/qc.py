@@ -26,6 +26,10 @@ EXPECTED_COVERAGE = 95.0     # percent of the query aligned to the reference
 SIZE_WARN = 0.20             # warn if assembled size is >20% off expected
 SIZE_FAIL = 0.50             # fail if outside [0.5x, 2x] of expected
 MIN_COVERAGE_WARN = 30.0     # warn below this achieved fold-coverage
+# Read diversity: the DISTINCT coverage across all subsamples must exceed the per-
+# subsample depth by at least this factor. If not, the subsamples reused the same reads
+# (correlated, not independent replicates) — the per-subsample "60x" is misleading.
+SUBSAMPLE_DIVERSITY_MIN = 2.0
 # Read-length prediction vs expected size: the read-length peak IS the molecule the
 # reads came from. If it disagrees with the operator's expected size, the expected size
 # (or the sample) is wrong — flag it, rather than silently forcing the operator's size.
@@ -43,7 +47,8 @@ class QCRecord:
     assembled: bool = False
     length: int | None = None
     circular: bool = False
-    coverage: float | None = None
+    coverage: float | None = None          # per-subsample achieved depth (~target)
+    unique_coverage: float | None = None   # distinct depth across ALL subsamples
     features: int | None = None
     read_estimate: int | None = None       # read-length peak (before any approx fallback)
     predict_source: str = ""               # "reads" | "approx_size"
@@ -120,11 +125,27 @@ def evaluate(record: QCRecord) -> QCRecord:
         elif ratio < 1 - SIZE_WARN or ratio > 1 + SIZE_WARN:
             warn.append(f"size {record.length} off expected {record.expected_size} (x{ratio:.2f})")
 
+    # Zero annotated genes on an assembly that WAS produced is a genuine failure — the
+    # recovered sequence isn't a recognisable plasmid (bad assembly / not a plasmid).
+    # ``features is None`` = annotation didn't run (don't flag); ``0`` = ran, found nothing.
+    if record.features == 0:
+        fail.append("no annotated genes — the assembly is not a recognisable plasmid")
+
     if not record.circular:
         warn.append("assembly not circularised")
 
     if record.coverage is not None and record.coverage < MIN_COVERAGE_WARN:
         warn.append(f"low depth {record.coverage:.0f}x")
+
+    # Read reuse: distinct coverage across all subsamples barely exceeds one subsample's
+    # depth → the subsamples are the same reads reshuffled, so the per-subsample depth
+    # overstates real support and the replicate assemblies are correlated, not independent.
+    if (record.coverage and record.coverage > 0 and record.unique_coverage is not None
+            and record.unique_coverage < SUBSAMPLE_DIVERSITY_MIN * record.coverage):
+        warn.append(
+            f"low read diversity: only {record.unique_coverage:.0f}x distinct coverage "
+            f"across all subsamples vs {record.coverage:.0f}x per subsample — reads were "
+            f"heavily reused (subsamples not independent)")
 
     if record.ref_identity is not None:
         if record.ref_identity < 95.0:
@@ -179,6 +200,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 
         rec.circular = reconcile.get(bc, {}).get("circular", "").lower() == "yes"
         rec.coverage = _to_float(subsample.get(bc, {}).get("achieved_coverage"))
+        rec.unique_coverage = _to_float(subsample.get(bc, {}).get("unique_coverage"))
         rec.features = _to_int(annotate.get(bc, {}).get("n_features"))
 
         var = variants.get(bc)

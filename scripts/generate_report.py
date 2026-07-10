@@ -98,7 +98,8 @@ _STAGES = [
     ("01_concat", "Concatenate", "concat"), ("03_trim", "Read QC", "trim"),
     ("04_predict", "Size", "predict"), ("05_subsample", "Subsample", "subsample"),
     ("06_assemble", "Assemble", "assemble"), ("08_reconcile", "Reconcile", "reconcile"),
-    ("09_polish", "Polish", "polish"), ("11_annotate", "Annotate", "annotate"),
+    ("08b_refine", "Read consensus", "refine"), ("09_polish", "Polish", "polish"),
+    ("11_annotate", "Annotate", "annotate"),
 ]
 # Variants is no longer a pipeline stage in the stepper — base-level comparison to a
 # reference is now the on-demand Reference-validation report, not part of the main run.
@@ -112,6 +113,7 @@ _STAGE_MARKERS = [
     ("subsample", "05_subsample/subsample_summary.tsv"),
     ("assemble", "06_assemble/assembly_summary.tsv"),
     ("reconcile", "08_reconcile/reconcile_summary.tsv"),
+    ("refine", "08b_refine/refine_summary.tsv"),
     ("polish", "09_polish/polish_summary.tsv"),
     ("annotate", "11_annotate/annotation_summary.tsv"),
     ("variants", "12_variants/variant_summary.tsv"),
@@ -121,9 +123,48 @@ _STAGE_MARKERS = [
 # the fraction of (weighted) stages finished. Assembly/polish/annotate dominate.
 _STAGE_WEIGHTS = {
     "concat": 0.03, "trim": 0.05, "predict": 0.02, "subsample": 0.06,
-    "assemble": 0.45, "reconcile": 0.03, "polish": 0.20, "annotate": 0.13,
+    "assemble": 0.45, "reconcile": 0.03, "polish": 0.20, "refine": 0.10, "annotate": 0.13,
     "variants": 0.03,
 }
+
+
+def _read_size_candidates(run_dir: Path):
+    """Candidate-size runs (portal multi-size fan-out): size, produced, circular, length,
+    agreement, features, chosen. Empty unless the sample had multiple size peaks."""
+    path = run_dir / "size_candidates.tsv"
+    if not path.exists():
+        return []
+    out = []
+    with open(path, encoding="utf-8") as fh:
+        header = fh.readline().rstrip("\n").split("\t")
+        for line in fh:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == len(header):
+                r = dict(zip(header, parts))
+                out.append({
+                    "size": _to_int(r.get("size")), "produced": r.get("produced") == "yes",
+                    "circular": r.get("circular") == "yes", "length": _to_int(r.get("length")),
+                    "agreement": _to_float(r.get("agreement")), "features": _to_int(r.get("features")),
+                    "chosen": r.get("chosen") == "yes",
+                })
+    return out
+
+
+def _read_agreement_track(run_dir: Path, barcode: str):
+    """Per-base consensus-agreement track (downsampled) written by the refine step:
+    rows of [pos, depth, agreement|None]."""
+    path = run_dir / "08b_refine" / f"{barcode}.agreement_track.tsv"
+    if not path.exists():
+        return []
+    out = []
+    with open(path, encoding="utf-8") as fh:
+        next(fh, None)
+        for line in fh:
+            p = line.rstrip("\n").split("\t")
+            if len(p) == 3:
+                ag = _to_float(p[2]) if p[2] != "" else None
+                out.append([_to_int(p[0]), _to_float(p[1]), ag])
+    return out
 
 
 def _marker_done(run_dir: Path, rel: str) -> bool:
@@ -198,6 +239,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     sub = _tsv_row(run_dir / "05_subsample" / "subsample_summary.tsv", barcode)
     recon = _tsv_row(run_dir / "08_reconcile" / "reconcile_summary.tsv", barcode)
     polish = _tsv_row(run_dir / "09_polish" / "polish_summary.tsv", barcode)
+    refine = _tsv_row(run_dir / "08b_refine" / "refine_summary.tsv", barcode)
     variants = _tsv_row(run_dir / "12_variants" / "variant_summary.tsv", barcode)
     feats = _features(run_dir, barcode)
 
@@ -223,7 +265,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         progress.append({"label": label, "done": done, "seconds": times.get(tkey)})
     # "done done" = every required stage finished (Variants is optional — only runs
     # with a reference). Gates deliverables so they don't appear before annotation.
-    all_done = all(s["done"] for s in progress if s["label"] != "Variants")
+    # Variants is optional; Read consensus (refine) is implied by Annotate finishing after
+    # it, so excluding it here keeps older runs (no refine stage) from stalling the report.
+    all_done = all(s["done"] for s in progress if s["label"] not in ("Variants", "Read consensus"))
 
     data: dict = {
         "sample": {
@@ -263,16 +307,29 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     else:
         data["reads"] = {"ready": False}
 
-    # subsampling: the full-length window around the plasmid size, reads within it
+    # subsampling: the full-length window, centred on the MIDPOINT of the predicted and
+    # expected (operator approx) sizes — or just predicted when no approx — and spanning
+    # -20% to +50% of that centre (asymmetric: extra headroom for multimer/over-length
+    # reads). ``expected`` = approx or predicted, so the midpoint collapses to predicted
+    # when no approx was given.
     hist = data["reads"].get("hist") if data["reads"].get("ready") else None
     if sub and predicted and hist:
-        lo, hi = int(predicted * 0.8), int(predicted * 1.3)
+        centre = (predicted + expected) / 2 if expected else predicted
+        lo, hi = int(centre * 0.8), int(centre * 1.5)
         reads_in_window = sum(c for b, c in hist if lo <= b <= hi)
         data["subsampling"] = {
             "ready": True, "predicted": predicted, "expected": expected,
             "band": [lo, hi], "reads_in_window": reads_in_window,
             "reads_out": data["reads"].get("reads_out"),
             "coverage": _to_float(sub.get("achieved_coverage")),
+            # coverage available = total depth of ALL passing reads; coverage used = the
+            # per-subsample target depth actually drawn (each subsample is an independent
+            # draw, so they overlap — N subsamples don't need N x reads_per_sub reads).
+            "cov_available": _to_float(sub.get("available_coverage")),
+            "cov_used": _to_float(sub.get("achieved_coverage")),
+            "cov_distinct": _to_float(sub.get("unique_coverage")),
+            "unique_reads": _to_int(sub.get("unique_reads")),
+            "reads_in": _to_int(sub.get("reads_in")),
             "subsamples": _to_int(sub.get("n_subsamples")),
             "reads_per_sub": sub.get("reads_per_subsample", ""),
             "windowed": sub.get("windowed", "") == "yes",
@@ -304,14 +361,48 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         data["glance"] = {
             "ready": True, "length": length, "circular": circular, "depth": depth,
             "expected": expected, "mean_q": data["reads"].get("mean_q"),
-            "features_n": len(feats) if feats else None,
+            "features_n": len(feats) if feats is not None else None,   # 0 = ran, none found
         }
     else:
         data["assembly"] = {"ready": False}
         data["glance"] = {"ready": False}
 
-    data["map"] = {"ready": bool(feats), "length": length,
-                   "features": feats or []}
+    # ``ready`` = has features to draw a map. ``done`` = annotation finished (which can be
+    # zero genes). ``n`` = feature count (0 means annotated-but-empty, None means not run
+    # yet). This lets the report show "no genes found" instead of an endless spinner.
+    # read-anchored consensus (refine): agreement of all window reads with the consensus
+    if refine and refine.get("status") == "ok":
+        subs_ = _to_int(refine.get("subs")) or 0
+        ins_ = _to_int(refine.get("inserted_bp")) or 0
+        del_ = _to_int(refine.get("deleted_bp")) or 0
+        data["refinement"] = {
+            "ready": True,
+            "mean_agreement": _to_float(refine.get("mean_agreement")),
+            "min_agreement": _to_float(refine.get("min_agreement")),
+            "mean_depth": _to_float(refine.get("mean_depth")),
+            "reads_used": _to_int(refine.get("reads_used")),
+            "reads_in_window": _to_int(refine.get("reads_in_window")),
+            "corrections": subs_ + ins_ + del_,
+            "subs": subs_, "inserted_bp": ins_, "deleted_bp": del_,
+            "trimmed": _to_int(refine.get("trimmed")),
+            "draft_length": _to_int(refine.get("draft_length")),
+            "length": _to_int(refine.get("length")),
+            "low_agreement": _to_int(refine.get("low_agreement")),
+            "track": _read_agreement_track(run_dir, barcode),
+        }
+    else:
+        data["refinement"] = {"ready": bool(refine)}
+
+    # multi-size fan-out (portal): candidate sizes when the reads had several peaks
+    cands = _read_size_candidates(run_dir)
+    if cands:
+        data["size_candidates"] = cands
+
+    data["map"] = {
+        "ready": bool(feats), "done": bool("annotate" in done_keys or all_done),
+        "n": (len(feats) if feats is not None else None),
+        "length": length, "features": feats or [],
+    }
 
     if variants:
         data["verification"] = {
@@ -335,6 +426,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              not any(r.startswith("size ") for r in rec.reasons)],
             ["Depth ≥ target", f"{depth:.0f}×" if depth else "-",
              not any("depth" in r for r in rec.reasons)],
+            ["Genes annotated",
+             f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
+             bool(rec.features)],
         ]
         if data["verification"]["has_reference"]:
             ident = data["verification"]["identity"]
