@@ -32,6 +32,11 @@ class Field:
     help: str = ""
     choices: tuple[str, ...] = ()
     cast: Callable[[str], Any] | None = None
+    section: str = "Pipeline"    # "Pipeline" (data knobs) | "QC" (verdict thresholds)
+
+
+# Config screen sections, in display order.
+SECTIONS = ["Pipeline", "QC"]
 
 
 # The curated knobs a configuration may override. ``key`` matches a
@@ -62,6 +67,24 @@ FIELDS: list[Field] = [
           "Polishing model; 'auto' lets Medaka choose."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
           "Skip barcodes whose predicted size is below this."),
+    Field("refine_min_agreement", "Read-consensus agreement floor", "float",
+          "A consensus base 'agrees' when at least this fraction of the covering reads "
+          "support it (0–1). Drives the read-anchored consensus + the agreement diagram."),
+    # -- QC verdict thresholds (QC section) --------------------------------
+    Field("qc_predict_size_warn", "Size-vs-prediction WARN", "float",
+          "WARN when the assembly length differs from the read-length prediction by more "
+          "than this fraction (e.g. reads predict 1.3 kb, assembly is 10 kb).", section="QC"),
+    Field("qc_size_window_lo", "Expected-size window (low ×)", "float",
+          "FAIL when the assembly length is below expected_size × this.", section="QC"),
+    Field("qc_size_window_hi", "Expected-size window (high ×)", "float",
+          "FAIL when the assembly length is above expected_size × this.", section="QC"),
+    Field("qc_min_agree_columns", "Min agreeing columns", "float",
+          "FAIL when fewer than this fraction of consensus columns clear the agreement "
+          "floor (0–1) — the reads don't broadly support the consensus.", section="QC"),
+    Field("qc_min_reads_aligned", "Min reads aligned to consensus", "float",
+          "FAIL when fewer than this fraction of full-length-window reads align to the "
+          "consensus (0–1) — e.g. only 4 of 30 aligned means it isn't the real molecule.",
+          section="QC"),
 ]
 FIELDS_BY_KEY = {f.key: f for f in FIELDS}
 
