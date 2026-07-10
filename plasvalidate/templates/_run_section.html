@@ -45,12 +45,7 @@
       <span title="total time spent processing this run's samples">Σ <span id="runtime-{{ run.id }}">{{ proc_label }}</span></span></span>
     <span class="sp"></span>
     <a class="linkbtn" href="/runs/{{ run.id }}/samplesheet" title="Download this run's sample sheet (CSV)">Sample sheet ↓</a>
-    {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>
-    <form method="post" action="/runs/{{ run.id }}/force-kill" style="display:inline;margin:0"
-          onsubmit="return confirm('Force-kill run “{{ run.name }}”? This stops every running job (terminating its assembler/polisher process) and un-queues the rest.')">
-      <input type="hidden" name="return_to" value="{{ request.url.path }}">
-      <button class="linkbtn danger" type="submit" title="Stop all running jobs and un-queue the rest">Force kill</button>
-    </form>{% endif %}
+    {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
           onsubmit="return confirm('Delete run “{{ run.name }}” and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
       <button class="linkbtn danger" type="submit">Delete{% if run.is_archived %} archive{% else %} run{% endif %}</button>
@@ -140,7 +135,7 @@
             </span>
           </td>
           <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% else %}—{% endif %}</td>
-          <td id="status-{{ s.id }}">{{ status_pill(job, st) }}</td>
+          <td id="status-{{ s.id }}">{{ status_pill(job, st) }}{% if not readonly and st in ['running','queued'] %}<button type="button" class="killbtn" data-sample="{{ s.id }}" title="Force-kill this pipeline run">✕</button>{% endif %}</td>
           <td class="mono time" id="time-{{ s.id }}">—</td>
           <td id="deliv-{{ s.id }}">{{ deliv_cell(s) }}</td>
         </tr>
