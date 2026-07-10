@@ -245,6 +245,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
 
     predicted = _to_int(predict["predicted_size"]) if predict else None
     read_est = _to_int(predict.get("read_estimate")) if predict else None
+    # ``approx`` is the OPERATOR's expected size (None when they chose "predict") — the only
+    # thing shown as "Expected size". ``expected`` (approx or predicted) is an INTERNAL
+    # value used only to centre the full-length window; it must never be displayed as the
+    # expected size, or "predict" would look like a set size.
     expected = approx or predicted
     length = _to_int(polish["polished_length"]) if polish else None
     assembled = bool(polish and polish.get("status") == "ok" and length)
@@ -272,7 +276,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     data: dict = {
         "sample": {
             "alias": alias, "barcode": barcode,
-            "expected_size": expected,
+            "expected_size": approx,
             "client": next((getattr(e, "client", "") for e in entries if e.barcode == barcode), ""),
             "run": run_dir.name,
         },
@@ -318,7 +322,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         lo, hi = int(centre * 0.8), int(centre * 1.5)
         reads_in_window = sum(c for b, c in hist if lo <= b <= hi)
         data["subsampling"] = {
-            "ready": True, "predicted": predicted, "expected": expected,
+            "ready": True, "predicted": predicted, "expected": approx,
             "band": [lo, hi], "reads_in_window": reads_in_window,
             "reads_out": data["reads"].get("reads_out"),
             "coverage": _to_float(sub.get("achieved_coverage")),
@@ -360,7 +364,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         }
         data["glance"] = {
             "ready": True, "length": length, "circular": circular, "depth": depth,
-            "expected": expected, "mean_q": data["reads"].get("mean_q"),
+            "expected": approx, "mean_q": data["reads"].get("mean_q"),
             "features_n": len(feats) if feats is not None else None,   # 0 = ran, none found
         }
     else:
@@ -418,11 +422,11 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         items = [
             ["Assembly produced", "single contig recovered" if rec.assembled else "no assembly", rec.assembled],
             ["Read length supports size",
-             f"reads ~{read_est:,} bp vs expected {expected:,} bp" if (read_est and expected) else "-",
+             f"reads ~{read_est:,} bp vs expected {approx:,} bp" if (read_est and approx) else "no expected size (predict)",
              not any(("reads indicate" in r) or ("read-length" in r) for r in rec.reasons)],
             ["Circular topology", f"3/3 agreement" if circular else "not circularised", circular],
             ["Size within expected",
-             f"{length:,} bp vs {expected:,} bp" if (length and expected) else "-",
+             f"{length:,} bp vs {approx:,} bp" if (length and approx) else "no expected size (predict)",
              not any(r.startswith("size ") for r in rec.reasons)],
             ["Depth ≥ target", f"{depth:.0f}×" if depth else "-",
              not any("depth" in r for r in rec.reasons)],
