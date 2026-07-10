@@ -47,7 +47,8 @@ class RefineResult:
     inserted_bp: int = 0               # bases the reads added (plasmid grew)
     deleted_bp: int = 0                # bases the reads removed (plasmid shrank)
     trimmed: int = 0                   # circular-seam bp trimmed after refinement
-    low_agreement: int = 0
+    low_agreement: int = 0             # covered columns BELOW the agreement floor
+    covered: int = 0                   # covered columns (depth >= min_depth)
     status: str = "ok"                  # ok | no_draft | no_reads
     output: Path | None = None
 
@@ -233,8 +234,8 @@ def refine_barcode(
         round(agree_sum / covered, 4) if covered else 0.0,
         round(min_ag, 4) if covered else 0.0,
         round(depth_sum / covered, 1) if covered else 0.0,
-        subs, inserted_bp, deleted_bp, trimmed, low,
-        "ok" if reads_used else "no_reads", out_path,
+        subs, inserted_bp, deleted_bp, trimmed, low, covered=covered,
+        status="ok" if reads_used else "no_reads", output=out_path,
     )
 
 
@@ -242,13 +243,14 @@ def write_summary(path: Path, results: list[RefineResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tdraft_length\tlength\treads_in_window\treads_used\tmean_agreement\t"
                  "min_agreement\tmean_depth\tsubs\tinserted_bp\tdeleted_bp\ttrimmed\t"
-                 "low_agreement\tstatus\n")
+                 "low_agreement\tcovered\tstatus\n")
         for r in results:
             dl = "" if r.draft_length is None else str(r.draft_length)
             ln = "" if r.length is None else str(r.length)
             fh.write(f"{r.barcode}\t{dl}\t{ln}\t{r.reads_in_window}\t{r.reads_used}\t"
                      f"{r.mean_agreement}\t{r.min_agreement}\t{r.mean_depth}\t{r.subs}\t"
-                     f"{r.inserted_bp}\t{r.deleted_bp}\t{r.trimmed}\t{r.low_agreement}\t{r.status}\n")
+                     f"{r.inserted_bp}\t{r.deleted_bp}\t{r.trimmed}\t{r.low_agreement}\t"
+                     f"{r.covered}\t{r.status}\n")
 
 
 def run(draft_dir: Path, reads_dir: Path, output_dir: Path, predict_dir: Path,

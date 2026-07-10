@@ -772,7 +772,8 @@ def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: b
     return templates.TemplateResponse(
         request, "configurations.html",
         {"user": op, "configs": configs_mod.list_configs(db),
-         "fields": configs_mod.FIELDS, "overrides_of": configs_mod.overrides_of,
+         "fields": configs_mod.FIELDS, "sections": configs_mod.SECTIONS,
+         "overrides_of": configs_mod.overrides_of,
          "selected": selected, "is_new": is_new,
          "prefill": prefill or {}, "prefill_approx": prefill_approx, "error": error},
         status_code=status_code,

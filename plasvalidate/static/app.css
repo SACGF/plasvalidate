@@ -225,6 +225,9 @@ tr:hover .editbtn{opacity:.65}
 .cfghead .cfgname{width:auto;min-width:220px;margin:0;font-weight:600;font-size:15px}
 .cfghead .cfgname[readonly]{border-color:transparent;background:transparent;padding-left:0}
 .cfghead button{padding:8px 15px}
+.cfgsec{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--accent-dark);
+  margin:18px 0 10px;padding-bottom:5px;border-bottom:1px solid var(--line)}
+.cfgsec:first-of-type{margin-top:4px}
 .cfggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px 16px}
 .cfgf{display:flex;flex-direction:column;gap:2px;margin:0;font-size:12px;color:var(--muted)}
 .cfgf span{font-size:11px}

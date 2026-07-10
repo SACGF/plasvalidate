@@ -392,6 +392,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "draft_length": _to_int(refine.get("draft_length")),
             "length": _to_int(refine.get("length")),
             "low_agreement": _to_int(refine.get("low_agreement")),
+            "covered": _to_int(refine.get("covered")),
             "track": _read_agreement_track(run_dir, barcode),
         }
     else:
@@ -434,6 +435,20 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
              bool(rec.features)],
         ]
+        rf = data.get("refinement", {})
+        if rf.get("ready"):
+            rused, rin = rf.get("reads_used"), rf.get("reads_in_window")
+            af = (rused / rin) if (rused is not None and rin) else None
+            items.append([
+                "Reads align to consensus",
+                f"{rused}/{rin} window reads ({af * 100:.0f}%)" if af is not None else "-",
+                not any("aligned to the consensus" in r for r in rec.reasons)])
+            cov, low = rf.get("covered"), rf.get("low_agreement")
+            frac = (1 - low / cov) if (cov and low is not None) else None
+            items.append([
+                "Consensus agreement",
+                f"{frac * 100:.0f}% of columns supported by reads" if frac is not None else "-",
+                not any("read agreement" in r for r in rec.reasons)])
         if data["verification"]["has_reference"]:
             ident = data["verification"]["identity"]
             nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)

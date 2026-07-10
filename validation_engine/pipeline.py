@@ -66,6 +66,24 @@ _DIRS = {
 }
 
 
+def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
+    """Persist the QC verdict thresholds into the subtree so BOTH the worker's stored
+    verdict and the report's checklist evaluate against the same (config-driven) values."""
+    import json
+    payload = {
+        "qc_predict_size_warn": config.qc_predict_size_warn,
+        "qc_size_window_lo": config.qc_size_window_lo,
+        "qc_size_window_hi": config.qc_size_window_hi,
+        "qc_min_agree_columns": config.qc_min_agree_columns,
+        "qc_min_reads_aligned": config.qc_min_reads_aligned,
+        "refine_min_agreement": config.refine_min_agreement,
+    }
+    try:
+        (subtree / "qc_config.json").write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+
 @dataclass
 class BarcodeResult:
     """Lightweight, picklable outcome of one barcode's run (the task return)."""
@@ -108,6 +126,8 @@ def run_barcode(
     size (from the sample sheet), used as predict's fallback.
     """
     subtree = Path(subtree)
+    subtree.mkdir(parents=True, exist_ok=True)
+    _write_qc_config(subtree, config)          # thresholds QC reads (worker + report agree)
     start_i = STAGES.index(start)
 
     def active(stage: str) -> bool:
@@ -191,6 +211,7 @@ def run_barcode(
                     refine_step.run(
                         d("reconcile"), d("trim"), d("refine"), d("predict"),
                         approx_sizes=({barcode: approx_size} if approx_size else None),
+                        low_agree=config.refine_min_agreement,
                     )
 
             # Medaka polishes the read-anchored consensus (or the raw reconcile draft if

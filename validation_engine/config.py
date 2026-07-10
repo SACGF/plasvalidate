@@ -97,8 +97,30 @@ class PipelineConfig:
     medaka_cmd: str = "medaka_consensus"
     polish_max_overlap: int = 1000
 
+    # -- refine (read-anchored consensus) ---------------------------------
+    # A consensus column "agrees" when at least this fraction of the covering reads support
+    # the consensus base. Data-level knob (drives the read-anchored consensus + the report's
+    # agreement track); QC's "enough columns agree" check is measured against this floor.
+    refine_min_agreement: float = 0.7
+
     # -- reorient / variants (reference-based, optional) ------------------
     reorient_min_coverage: float = 0.5
+
+    # -- QC verdict thresholds --------------------------------------------
+    # WARN when the assembled length diverges from the READ-length prediction by more than
+    # this fraction (the reads indicate one size, the assembly is very different).
+    qc_predict_size_warn: float = 0.30
+    # The OPERATOR expected-size window: FAIL when the assembly length falls outside
+    # [expected * qc_size_window_lo, expected * qc_size_window_hi].
+    qc_size_window_lo: float = 0.8
+    qc_size_window_hi: float = 1.5
+    # FAIL when fewer than this fraction of covered consensus columns meet the agreement
+    # floor (refine_min_agreement) — i.e. the reads don't broadly support the consensus.
+    qc_min_agree_columns: float = 0.9
+    # FAIL when fewer than this fraction of the full-length-window reads actually align to
+    # the consensus (even if the few that do agree well) — e.g. 4 of 30 window reads
+    # aligned means the consensus doesn't represent the reads.
+    qc_min_reads_aligned: float = 0.5
 
     @classmethod
     def from_args(cls, args: Any) -> "PipelineConfig":
@@ -139,5 +161,11 @@ class PipelineConfig:
             medaka_model=args.medaka_model,
             medaka_cmd=args.medaka_cmd,
             polish_max_overlap=args.polish_max_overlap,
+            refine_min_agreement=getattr(args, "refine_min_agreement", 0.7),
             reorient_min_coverage=args.reorient_min_coverage,
+            qc_predict_size_warn=getattr(args, "qc_predict_size_warn", 0.30),
+            qc_size_window_lo=getattr(args, "qc_size_window_lo", 0.8),
+            qc_size_window_hi=getattr(args, "qc_size_window_hi", 1.5),
+            qc_min_agree_columns=getattr(args, "qc_min_agree_columns", 0.9),
+            qc_min_reads_aligned=getattr(args, "qc_min_reads_aligned", 0.5),
         )

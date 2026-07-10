@@ -52,6 +52,11 @@ class QCRecord:
     features: int | None = None
     read_estimate: int | None = None       # read-length peak (before any approx fallback)
     predict_source: str = ""               # "reads" | "approx_size"
+    predicted_size: int | None = None      # the size used to drive assembly (predict/approx)
+    agree_columns: int | None = None       # covered consensus columns (read-anchored step)
+    low_agree_columns: int | None = None   # covered columns below the agreement floor
+    reads_in_window: int | None = None     # full-length-window reads offered to refine
+    reads_aligned: int | None = None       # of those, how many aligned to the consensus
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
@@ -93,8 +98,38 @@ def _to_float(v: str | None) -> float | None:
         return None
 
 
-def evaluate(record: QCRecord) -> QCRecord:
+@dataclass
+class QCThresholds:
+    """Configurable QC verdict thresholds (from the pipeline config; defaults match the
+    module constants). Loaded per-run from ``qc_config.json`` so the worker verdict and
+    the report checklist agree."""
+    predict_size_warn: float = 0.30       # WARN if |length - predicted| / predicted > this
+    size_window_lo: float = 0.8           # FAIL if length outside [expected*lo, expected*hi]
+    size_window_hi: float = 1.5
+    min_agree_columns: float = 0.9        # FAIL if < this fraction of columns meet the floor
+    min_agreement: float = 0.7            # the per-column agreement floor (for the message)
+    min_reads_aligned: float = 0.5        # FAIL if < this fraction of window reads aligned
+
+    @classmethod
+    def from_file(cls, path: Path) -> "QCThresholds":
+        import json
+        try:
+            d = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return cls()
+        return cls(
+            predict_size_warn=d.get("qc_predict_size_warn", cls.predict_size_warn),
+            size_window_lo=d.get("qc_size_window_lo", cls.size_window_lo),
+            size_window_hi=d.get("qc_size_window_hi", cls.size_window_hi),
+            min_agree_columns=d.get("qc_min_agree_columns", cls.min_agree_columns),
+            min_agreement=d.get("refine_min_agreement", cls.min_agreement),
+            min_reads_aligned=d.get("qc_min_reads_aligned", cls.min_reads_aligned),
+        )
+
+
+def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRecord:
     """Fill in ``verdict`` + ``reasons`` from the record's metrics."""
+    t = thresholds or QCThresholds()
     fail: list[str] = []
     warn: list[str] = []
 
@@ -118,18 +153,51 @@ def evaluate(record: QCRecord) -> QCRecord:
         record.verdict = "FAIL"
         return record
 
-    ratio = record.size_ratio
-    if ratio is not None:
-        if ratio < SIZE_FAIL or ratio > 1 / SIZE_FAIL:
-            fail.append(f"size {record.length} vs expected {record.expected_size} (x{ratio:.2f})")
-        elif ratio < 1 - SIZE_WARN or ratio > 1 + SIZE_WARN:
-            warn.append(f"size {record.length} off expected {record.expected_size} (x{ratio:.2f})")
+    # Assembly length vs the READ-length prediction (always available): a big divergence —
+    # e.g. reads predict ~1.3 kb but the assembly is 10 kb — is a WARN (the assembly doesn't
+    # match the size the reads indicate).
+    if record.predicted_size and record.predicted_size > 0 and record.length:
+        off = abs(record.length - record.predicted_size) / record.predicted_size
+        if off > t.predict_size_warn:
+            warn.append(f"assembly {record.length} bp differs from the read prediction "
+                        f"{record.predicted_size} bp ({off * 100:.0f}% off)")
+
+    # Assembly length vs the OPERATOR's expected size: outside the expected-size window is a
+    # FAIL (they expected ~1.3 kb, the assembly is 10 kb -> outside the window -> fail).
+    if record.expected_size and record.expected_size > 0 and record.length:
+        lo = record.expected_size * t.size_window_lo
+        hi = record.expected_size * t.size_window_hi
+        if not (lo <= record.length <= hi):
+            fail.append(f"assembly {record.length} bp is outside the expected "
+                        f"{record.expected_size} bp window [{lo:.0f}–{hi:.0f} bp]")
 
     # Zero annotated genes on an assembly that WAS produced is a genuine failure — the
     # recovered sequence isn't a recognisable plasmid (bad assembly / not a plasmid).
     # ``features is None`` = annotation didn't run (don't flag); ``0`` = ran, found nothing.
     if record.features == 0:
         fail.append("no annotated genes — the assembly is not a recognisable plasmid")
+
+    # Read support: FAIL when only a small fraction of the full-length-window reads actually
+    # align to the consensus (even if those few agree well) — the consensus doesn't
+    # represent the reads (e.g. 4 of 30 window reads aligned -> not the real molecule).
+    if record.reads_in_window and record.reads_in_window > 0 and record.reads_aligned is not None:
+        af = record.reads_aligned / record.reads_in_window
+        if af < t.min_reads_aligned:
+            fail.append(
+                f"only {record.reads_aligned}/{record.reads_in_window} window reads "
+                f"({af * 100:.0f}%) aligned to the consensus (need ≥{t.min_reads_aligned * 100:.0f}%) "
+                f"— it doesn't represent the reads")
+
+    # Read-anchored consensus agreement: FAIL when fewer than the required fraction of
+    # covered columns clear the per-column agreement floor — i.e. the reads don't broadly
+    # support the recovered consensus (mis-assembly, mixed population, or contamination).
+    if record.agree_columns and record.agree_columns > 0 and record.low_agree_columns is not None:
+        agree_frac = 1.0 - record.low_agree_columns / record.agree_columns
+        if agree_frac < t.min_agree_columns:
+            fail.append(
+                f"only {agree_frac * 100:.0f}% of consensus columns have "
+                f"≥{t.min_agreement * 100:.0f}% read agreement "
+                f"(need ≥{t.min_agree_columns * 100:.0f}%) — reads don't support the consensus")
 
     if not record.circular:
         warn.append("assembly not circularised")
@@ -167,9 +235,11 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     predict = _read_tsv(run_dir / "04_predict" / "predicted_sizes.tsv")
     subsample = _read_tsv(run_dir / "05_subsample" / "subsample_summary.tsv")
     reconcile = _read_tsv(run_dir / "08_reconcile" / "reconcile_summary.tsv")
+    refine = _read_tsv(run_dir / "08b_refine" / "refine_summary.tsv")
     polish = _read_tsv(run_dir / "09_polish" / "polish_summary.tsv")
     annotate = _read_tsv(run_dir / "11_annotate" / "annotation_summary.tsv")
     variants = _read_tsv(run_dir / "12_variants" / "variant_summary.tsv")
+    thresholds = QCThresholds.from_file(run_dir / "qc_config.json")
 
     entries = load_sample_sheet(sample_sheet) if sample_sheet else []
     alias_of = {e.barcode: e.alias for e in entries}
@@ -196,6 +266,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         # so QC can flag when the reads disagree with the operator's expected size.
         rec.read_estimate = _to_int(pred.get("read_estimate"))
         rec.predict_source = pred.get("source", "")
+        rec.predicted_size = _to_int(pred.get("predicted_size"))
 
         pol = polish.get(bc, {})
         rec.assembled = pol.get("status") == "ok" and _to_int(pol.get("polished_length")) is not None
@@ -206,12 +277,18 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.unique_coverage = _to_float(subsample.get(bc, {}).get("unique_coverage"))
         rec.features = _to_int(annotate.get(bc, {}).get("n_features"))
 
+        ref = refine.get(bc, {})
+        rec.agree_columns = _to_int(ref.get("covered"))
+        rec.low_agree_columns = _to_int(ref.get("low_agreement"))
+        rec.reads_in_window = _to_int(ref.get("reads_in_window"))
+        rec.reads_aligned = _to_int(ref.get("reads_used"))
+
         var = variants.get(bc)
         if var and var.get("status") in ("ok", "identical", "low_coverage"):
             rec.ref_identity = _to_float(var.get("identity_pct"))
             rec.ref_variants = _to_int(var.get("total"))
 
-        records.append(evaluate(rec))
+        records.append(evaluate(rec, thresholds))
     return records
 
 
