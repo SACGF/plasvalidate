@@ -141,11 +141,15 @@ def run(
     output_dir = Path(output_dir)
     processes = max(1, processes)
 
+    output_dir.mkdir(parents=True, exist_ok=True)
     fastas = sorted(input_dir.glob("*.fasta"))
     if not fastas:
-        raise FileNotFoundError(f"No FASTAs found in {input_dir}.")
+        # Nothing assembled/polished upstream — skip annotation gracefully so a failed
+        # sample completes (FAIL verdict) rather than erroring the whole pipeline.
+        log.warning("no FASTA to annotate in %s — assembly failed, skipping annotation", input_dir)
+        write_summary(output_dir / SUMMARY_FILENAME, [])   # marker so the stage reads 'done'
+        return []
 
-    output_dir.mkdir(parents=True, exist_ok=True)
     tasks = [(fasta.stem, fasta, output_dir) for fasta in fastas]
     total = len(tasks)
 

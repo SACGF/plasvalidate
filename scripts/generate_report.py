@@ -202,6 +202,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     feats = _features(run_dir, barcode)
 
     predicted = _to_int(predict["predicted_size"]) if predict else None
+    read_est = _to_int(predict.get("read_estimate")) if predict else None
     expected = approx or predicted
     length = _to_int(polish["polished_length"]) if polish else None
     assembled = bool(polish and polish.get("status") == "ok" and length)
@@ -237,7 +238,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     }
 
     # ---- verdict ----
-    if rec is not None and assembled:
+    # Show the verdict once the run has finished its required stages (all_done) — not only
+    # when it assembled, so a FAIL (e.g. reads don't support the expected size, or no
+    # assembly) still surfaces its verdict + reasons instead of reading "in progress".
+    if rec is not None and (assembled or all_done):
         data["verdict"] = {"ready": True, "status": rec.verdict,
                            "reasons": rec.reasons}
     else:
@@ -319,13 +323,16 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     else:
         data["verification"] = {"ready": True, "has_reference": False}
 
-    if rec is not None and assembled:
+    if rec is not None and (assembled or all_done):
         items = [
-            ["Assembly produced", "single contig recovered", rec.assembled],
+            ["Assembly produced", "single contig recovered" if rec.assembled else "no assembly", rec.assembled],
+            ["Read length supports size",
+             f"reads ~{read_est:,} bp vs expected {expected:,} bp" if (read_est and expected) else "-",
+             not any(("reads indicate" in r) or ("read-length" in r) for r in rec.reasons)],
             ["Circular topology", f"3/3 agreement" if circular else "not circularised", circular],
             ["Size within expected",
              f"{length:,} bp vs {expected:,} bp" if (length and expected) else "-",
-             not any("size" in r for r in rec.reasons)],
+             not any(r.startswith("size ") for r in rec.reasons)],
             ["Depth ≥ target", f"{depth:.0f}×" if depth else "-",
              not any("depth" in r for r in rec.reasons)],
         ]

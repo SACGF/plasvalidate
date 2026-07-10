@@ -1178,7 +1178,7 @@ def report(sample_id: int, user=Depends(auth.current_user), db: Session = Depend
         raise HTTPException(status.HTTP_409_CONFLICT, "report not ready")
 
     ddir = _deliverables_dir(sample)
-    if job.status == models.JOB_DONE and ddir and (ddir / "report.html").exists():
+    if job.status in (models.JOB_DONE, models.JOB_ERROR) and ddir and (ddir / "report.html").exists():
         html = (ddir / "report.html").read_text(encoding="utf-8")
     else:
         html = reporting.build_live_shell(f"/api/samples/{sample_id}/report-data")
@@ -1242,11 +1242,16 @@ def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = D
                 data["eta"] = round(max(0.0, avg - elapsed), 1) if avg is not None else None
             else:
                 data["eta"] = None
+            if job and job.status == models.JOB_ERROR:      # stop polling + show the error
+                data["error"] = job.error
+                data["_done"] = True
             return JSONResponse(data)
         except Exception as exc:
             log.warning("report-data extract failed: %s", exc)
+    errored = bool(job and job.status == models.JOB_ERROR)
     return JSONResponse({"sample": {"barcode": sample.barcode, "alias": sample.alias},
-                         "progress": [], "_done": job.status == models.JOB_DONE if job else False})
+                         "progress": [], "error": job.error if errored else None,
+                         "_done": bool(job and job.status in (models.JOB_DONE, models.JOB_ERROR))})
 
 
 def _alias_stem(s: models.Sample) -> str:

@@ -26,6 +26,13 @@ EXPECTED_COVERAGE = 95.0     # percent of the query aligned to the reference
 SIZE_WARN = 0.20             # warn if assembled size is >20% off expected
 SIZE_FAIL = 0.50             # fail if outside [0.5x, 2x] of expected
 MIN_COVERAGE_WARN = 30.0     # warn below this achieved fold-coverage
+# Read-length prediction vs expected size: the read-length peak IS the molecule the
+# reads came from. If it disagrees with the operator's expected size, the expected size
+# (or the sample) is wrong — flag it, rather than silently forcing the operator's size.
+PREDICT_WARN = 0.15          # warn if read peak is >15% off expected
+PREDICT_FAIL = 0.30          # fail if read peak is >30% off expected
+MIN_CREDIBLE_PEAK = 1000     # a read peak below this is fragment noise, not a molecule
+                             # (large plasmids legitimately collapse here → don't flag)
 
 
 @dataclass
@@ -38,6 +45,8 @@ class QCRecord:
     circular: bool = False
     coverage: float | None = None
     features: int | None = None
+    read_estimate: int | None = None       # read-length peak (before any approx fallback)
+    predict_source: str = ""               # "reads" | "approx_size"
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
@@ -84,9 +93,23 @@ def evaluate(record: QCRecord) -> QCRecord:
     fail: list[str] = []
     warn: list[str] = []
 
+    # Read-length support: the read peak IS the molecule sequenced. If it strongly
+    # disagrees with the expected size, the expected size (or the sample) is wrong — flag
+    # it even when a fallback forced the operator's size onto assembly. Skipped when the
+    # read peak collapsed below molecule scale (large plasmids yield few full-length
+    # reads → fragment noise, which the approx_size fallback legitimately handles).
+    re_, exp = record.read_estimate, record.expected_size
+    if re_ is not None and re_ >= MIN_CREDIBLE_PEAK and exp and exp > 0:
+        off = abs(re_ - exp) / exp
+        if off > PREDICT_FAIL:
+            fail.append(f"reads indicate ~{re_} bp but expected {exp} bp ({off * 100:.0f}% off) "
+                        f"— the read lengths don't support the expected size")
+        elif off > PREDICT_WARN:
+            warn.append(f"read-length ~{re_} bp is {off * 100:.0f}% off expected {exp} bp")
+
     if not record.assembled:
         fail.append("no assembly produced")
-        record.reasons = fail
+        record.reasons = fail + warn
         record.verdict = "FAIL"
         return record
 
@@ -142,8 +165,13 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     records: list[QCRecord] = []
     for bc in barcodes:
         rec = QCRecord(barcode=bc, alias=alias_of.get(bc, ""))
+        pred = predict.get(bc, {})
         # Expected size: operator approx_size, else the predicted size.
-        rec.expected_size = approx_of.get(bc) or _to_int(predict.get(bc, {}).get("predicted_size"))
+        rec.expected_size = approx_of.get(bc) or _to_int(pred.get("predicted_size"))
+        # The raw read-length peak (before any approx fallback) + which source was used —
+        # so QC can flag when the reads disagree with the operator's expected size.
+        rec.read_estimate = _to_int(pred.get("read_estimate"))
+        rec.predict_source = pred.get("source", "")
 
         pol = polish.get(bc, {})
         rec.assembled = pol.get("status") == "ok" and _to_int(pol.get("polished_length")) is not None

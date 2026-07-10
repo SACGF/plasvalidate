@@ -160,8 +160,9 @@ class Job(Base):
 
     @property
     def is_viewable(self) -> bool:
-        """A report can be shown once the job is running or finished."""
-        return self.status in (JOB_RUNNING, JOB_DONE)
+        """A report can be shown once the job is running, finished, or errored (an errored
+        job shows a partial report of how far it got + the failure)."""
+        return self.status in (JOB_RUNNING, JOB_DONE, JOB_ERROR)
 
 
 # --- reference library + on-demand reference validation (#4) ---------------
