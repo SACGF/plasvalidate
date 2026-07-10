@@ -187,8 +187,11 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     for bc in barcodes:
         rec = QCRecord(barcode=bc, alias=alias_of.get(bc, ""))
         pred = predict.get(bc, {})
-        # Expected size: operator approx_size, else the predicted size.
-        rec.expected_size = approx_of.get(bc) or _to_int(pred.get("predicted_size"))
+        # Expected size = the OPERATOR's approx_size ONLY. None when they chose "predict" —
+        # then the size / read-length-vs-expected checks skip (there's nothing the operator
+        # expected to check against), rather than checking against the read prediction and
+        # reporting that as an "expected size".
+        rec.expected_size = approx_of.get(bc)
         # The raw read-length peak (before any approx fallback) + which source was used —
         # so QC can flag when the reads disagree with the operator's expected size.
         rec.read_estimate = _to_int(pred.get("read_estimate"))
