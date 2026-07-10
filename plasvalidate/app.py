@@ -1185,6 +1185,19 @@ def report(sample_id: int, user=Depends(auth.current_user), db: Session = Depend
     return HTMLResponse(_inject_report_nav(html, sample, user))
 
 
+@app.get("/samples/{sample_id}/size/{size}/report", response_class=HTMLResponse)
+def size_candidate_report(sample_id: int, size: int, user=Depends(auth.current_user),
+                          db: Session = Depends(get_session)):
+    """One candidate size's own baked report (from the multi-size fan-out)."""
+    sample = _sample_or_404(db, sample_id)
+    auth.authorize_sample(sample, user)
+    path = (settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode
+            / f"size_{size}" / "report.html")
+    if not path.exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "size report not found")
+    return HTMLResponse(_inject_report_nav(path.read_text(encoding="utf-8"), sample, user))
+
+
 @app.get("/samples/{sample_id}/report.html", response_class=HTMLResponse)
 def report_html_download(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
     """Download the self-contained, interactive report (data baked in, works offline)."""

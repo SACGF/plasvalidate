@@ -37,6 +37,7 @@ from .steps import concat as concat_step
 from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
+from .steps import refine as refine_step
 from .steps import reorient as reorient_step
 from .steps import stats as stats_step
 from .steps import variants as variants_step
@@ -44,7 +45,7 @@ from .steps import variants as variants_step
 # Ordered stages (mirrors cli.AUTO_STAGES; kept here so pipeline has no CLI import).
 STAGES = [
     "concat", "filter", "trim", "predict", "subsample", "assemble", "deconcat",
-    "reconcile", "polish", "reorient", "annotate", "variants",
+    "reconcile", "refine", "polish", "reorient", "annotate", "variants",
 ]
 
 # Per-barcode subtree stage directory names.
@@ -57,6 +58,7 @@ _DIRS = {
     "assemble": "06_assemble",
     "deconcat": "07_deconcat",
     "reconcile": "08_reconcile",
+    "refine": "08b_refine",
     "polish": "09_polish",
     "reorient": "10_reorient",
     "annotate": "11_annotate",
@@ -94,6 +96,7 @@ def run_barcode(
     host_reference: Path | None = None,
     references: Path | None = None,
     approx_size: int | None = None,
+    force_size: int | None = None,
     start: str = "concat",
 ) -> BarcodeResult:
     """Run every active stage for a single barcode inside its own subtree.
@@ -157,10 +160,12 @@ def run_barcode(
             if active("predict"):
                 with timing.span("predict"):
                     approx = {barcode: approx_size} if approx_size else None
+                    forced = {barcode: force_size} if force_size else None
                     predict_step.run(
                         d("trim"), d("predict"),
                         min_size=config.min_size,
                         approx_sizes=approx,
+                        force_sizes=forced,
                     )
 
             # -- subsample → assemble → deconcat → reconcile (ADAPTIVE unit) -------
@@ -176,11 +181,31 @@ def run_barcode(
                         approx_size=approx_size,
                     )
 
+            # -- refine (read-anchored consensus) — BEFORE Medaka -----------------
+            # Realign every full-length-window read to the reconciled draft and take the
+            # per-base majority WITH INDELS as the read-anchored consensus, so the plasmid
+            # can grow/shrink to what the reads support (then the circular seam is re-trimmed
+            # inside the step). Medaka polishes this read-anchored consensus next.
+            if active("refine"):
+                with timing.span("refine"):
+                    refine_step.run(
+                        d("reconcile"), d("trim"), d("refine"), d("predict"),
+                        approx_sizes=({barcode: approx_size} if approx_size else None),
+                    )
+
+            # Medaka polishes the read-anchored consensus (or the raw reconcile draft if
+            # refine produced nothing).
+            polish_input = (
+                d("refine")
+                if (d("refine").is_dir() and any(d("refine").glob("*.fasta")))
+                else d("reconcile")
+            )
+
             # -- polish (Medaka) --------------------------------------------------
             if active("polish"):
                 with timing.span("polish"):
                     polish_step.run(
-                        d("reconcile"), d("trim"), d("polish"),
+                        polish_input, d("trim"), d("polish"),
                         processes=1, model=config.medaka_model,
                         threads=config.threads, medaka_cmd=config.medaka_cmd,
                         max_overlap=config.polish_max_overlap,
@@ -196,7 +221,7 @@ def run_barcode(
                         progress=None,
                     )
 
-            # most-processed sequence: reorient if it ran, else polish.
+            # most-processed sequence: reorient if it ran, else the Medaka polish.
             final_dir = (
                 d("reorient")
                 if (d("reorient").is_dir() and any(d("reorient").glob("*.fasta")))
@@ -260,6 +285,7 @@ _SUMMARY_FILES = [
     ("06_assemble", "assembly_summary.tsv"),
     ("07_deconcat", "deconcat_summary.tsv"),
     ("08_reconcile", "reconcile_summary.tsv"),
+    ("08b_refine", "refine_summary.tsv"),
     ("09_polish", "polish_summary.tsv"),
     ("10_reorient", "reorient_summary.tsv"),
     ("11_annotate", "annotation_summary.tsv"),
@@ -271,7 +297,7 @@ _KNOWN_SUMMARIES = {name for _, name in _SUMMARY_FILES} | {"readdeconcat_summary
 
 # Stage dirs whose per-barcode *final* files are republished to the top level
 # (small deliverables only — big intermediates stay in the subtree).
-_ARTIFACT_DIRS = ["08_reconcile", "09_polish", "10_reorient", "11_annotate", "12_variants"]
+_ARTIFACT_DIRS = ["08_reconcile", "08b_refine", "09_polish", "10_reorient", "11_annotate", "12_variants"]
 
 
 def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool, str]:

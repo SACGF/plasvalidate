@@ -118,6 +118,56 @@ def predict_size(
     return predicted, peak_count, total_reads, multimer
 
 
+def find_candidate_peaks(
+    hist: dict[int, int],
+    *,
+    min_size: int = 500,
+    smooth_window: int = 3,
+    rel_height: float = 0.4,
+    max_candidates: int = 4,
+) -> list[int]:
+    """Distinct candidate plasmid sizes = the significant peaks in the read-length
+    histogram (each at least ``rel_height`` of the tallest), refined to sub-bin resolution
+    and de-duplicated, EXCLUDING integer multiples of a smaller peak (concatemers). Sorted
+    dominant-first. One peak → one candidate; several comparable peaks → an ambiguous
+    sample whose true size can't be told from the reads alone.
+    """
+    bins = sorted(b for b in hist if b >= min_size)
+    if not bins:
+        return []
+    bin_size = _infer_bin_size(sorted(hist))
+    counts = [hist[b] for b in bins]
+    smoothed = _moving_average([float(c) for c in counts], smooth_window)
+    peak_h = max(smoothed) if smoothed else 0.0
+    if peak_h <= 0:
+        return []
+
+    raw: list[tuple[float, int]] = []
+    for i in range(len(bins)):
+        if smoothed[i] < rel_height * peak_h:
+            continue
+        lo, hi = max(0, i - 1), min(len(bins), i + 2)
+        if smoothed[i] < max(smoothed[lo:hi]):        # not a local maximum
+            continue
+        a, b = max(0, i - smooth_window), min(len(bins), i + smooth_window + 1)
+        w = sum(counts[j] for j in range(a, b))
+        size = (int(round(sum((bins[j] + bin_size / 2) * counts[j] for j in range(a, b)) / w))
+                if w else bins[i] + bin_size // 2)
+        raw.append((smoothed[i], size))
+
+    raw.sort(reverse=True)                            # tallest first
+    kept: list[int] = []
+    for _, size in raw:
+        if any(abs(size - s) <= 2 * bin_size for s in kept):
+            continue                                  # merge near-equal peaks
+        if any(abs(size - k * s) <= bin_size for s in kept for k in (2, 3, 4)):
+            continue                                  # concatemer of a kept smaller peak
+        kept.append(size)
+        if len(kept) >= max_candidates:
+            break
+    return kept
+
+
 def read_predicted_sizes(path: Path) -> dict[str, int | None]:
     """Read ``predicted_sizes.tsv`` into {barcode: predicted_size or None}."""
     sizes: dict[str, int | None] = {}
@@ -131,27 +181,30 @@ def read_predicted_sizes(path: Path) -> dict[str, int | None]:
     return sizes
 
 
+MIN_CREDIBLE_PEAK = 1000     # a read-length peak below this is fragment noise, not a molecule
+
+
 def apply_approx_fallback(
     read_estimate: int | None,
     approx: int | None,
     *,
-    tol: float = 0.5,
+    min_credible_peak: int = MIN_CREDIBLE_PEAK,
 ) -> tuple[int | None, str]:
-    """Fall back to the operator's *approx* size when the read-length estimate fails.
+    """Choose the size that drives assembly: the read-length estimate, falling back to the
+    operator's *approx* ONLY when the reads give no usable signal.
 
-    Large plasmids yield few full-length reads, so the read-length histogram is
-    dominated by short fragments and ``read_estimate`` collapses to a tiny value
-    (e.g. 671 for a 9 kb plasmid). When an operator ``approx_size`` is available and
-    the read estimate is missing or implausible — outside ``[tol, 1/tol] * approx``
-    — we use ``approx`` instead (matching EPI2ME, which drives assembly from the
-    sample sheet). Otherwise the data-driven read estimate is kept (it is more
-    precise than a round operator guess). Returns ``(size, source)``.
+    The read-length peak IS the molecule the reads came from, so a CREDIBLE read estimate
+    is ALWAYS kept — even when it disagrees with the operator's ``approx``. The prediction
+    must NOT be silently set to ``approx`` just because they differ: a disagreement means
+    the ``approx`` (or the sample) is wrong, which QC flags — it doesn't mean the reads are
+    wrong. ``approx`` is used only when the read estimate is missing or below molecule
+    scale (< ``min_credible_peak`` — fragment noise; a large plasmid yields few full-length
+    reads and its read peak collapses here, e.g. ~671 for a 9 kb plasmid). Returns
+    ``(size, source)``.
     """
     if approx is None or approx <= 0:
         return read_estimate, "reads"
-    if read_estimate is None or read_estimate <= 0:
-        return approx, "approx_size"
-    if read_estimate < tol * approx or read_estimate > approx / tol:
+    if read_estimate is None or read_estimate < min_credible_peak:
         return approx, "approx_size"
     return read_estimate, "reads"
 
@@ -175,13 +228,16 @@ def run(
     min_size: int = 500,
     smooth_window: int = 3,
     approx_sizes: dict[str, int] | None = None,
-    approx_tol: float = 0.5,
+    min_credible_peak: int = MIN_CREDIBLE_PEAK,
+    force_sizes: dict[str, int] | None = None,
 ) -> list[SizePrediction]:
     """Predict plasmid sizes from the trim step's ``length_hist.tsv``.
 
-    If *approx_sizes* (barcode -> operator approx_size, from the sample sheet) is
-    given, it is used as a fallback when the read-length estimate fails or is
-    implausible (see :func:`apply_approx_fallback`).
+    If *approx_sizes* (barcode -> operator approx_size, from the sample sheet) is given, it
+    is used ONLY as a fallback when the read-length estimate is missing or fragment-noise
+    (see :func:`apply_approx_fallback`) — a credible read estimate is never overwritten by
+    the operator's size. *force_sizes* (barcode -> size) hard-sets the predicted size (the
+    portal's per-candidate multi-size fan-out uses this to drive one run per read peak).
     """
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
@@ -194,6 +250,7 @@ def run(
 
     hists = read_length_hist(hist_path)
     approx_sizes = approx_sizes or {}
+    force_sizes = force_sizes or {}
     output_dir.mkdir(parents=True, exist_ok=True)
 
     results: list[SizePrediction] = []
@@ -201,9 +258,12 @@ def run(
         read_est, peak_count, total_reads, multimer = predict_size(
             hists[barcode], min_size=min_size, smooth_window=smooth_window
         )
-        size, source = apply_approx_fallback(
-            read_est, approx_sizes.get(barcode), tol=approx_tol
-        )
+        if force_sizes.get(barcode):
+            size, source = int(force_sizes[barcode]), "forced"
+        else:
+            size, source = apply_approx_fallback(
+                read_est, approx_sizes.get(barcode), min_credible_peak=min_credible_peak
+            )
         results.append(
             SizePrediction(barcode, size, peak_count, total_reads, multimer, source, read_est)
         )

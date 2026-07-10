@@ -82,7 +82,12 @@ class SubsampleResult:
     status: str = "ok"                  # "ok" | "too_small" | "low_coverage"
     outputs: list = field(default_factory=list)            # per-subsample paths
     reads_per_subsample: list = field(default_factory=list)
-    achieved_coverage: float = 0.0                          # per subsample (~equal)
+    achieved_coverage: float = 0.0                          # per subsample (~equal, ~= target)
+    # DISTINCT coverage across ALL subsamples: bases of the UNION of reads drawn over every
+    # subsample / predicted size. This is the honest ceiling — if it's barely above
+    # achieved_coverage, the subsamples reused the same reads (not independent replicates).
+    unique_coverage: float = 0.0
+    unique_reads: int = 0               # distinct reads used across all subsamples
     reads_windowed: int = 0             # reads inside the size window that were used
     windowed: bool = False              # True if the length window was applied
     seconds: float = 0.0
@@ -217,6 +222,7 @@ def subsample_barcode(
     outputs: list[Path] = []
     per_subsample: list[int] = []
     first_bases = 0
+    used_indices: set[int] = set()          # union of reads drawn across ALL subsamples
     for k in range(subsamples):
         idx = index_offset + k
         rng = random.Random(seed + idx)  # independent draw per subsample
@@ -240,16 +246,26 @@ def subsample_barcode(
                 write_record(out, reads[i])
         outputs.append(out_path)
         per_subsample.append(len(kept))
+        used_indices.update(kept)
         if k == 0:
             first_bases = bases
 
-    achieved = first_bases / predicted_size if (predicted_size and predicted_size > 0) else 0.0
+    denom = predicted_size if (predicted_size and predicted_size > 0) else 0
+    achieved = first_bases / denom if denom else 0.0
+    # Distinct coverage = the UNION of reads over every subsample. If this barely exceeds
+    # the per-subsample achieved coverage, the subsamples reused the same reads (they are
+    # correlated, not independent replicates) — the honest signal the per-subsample number
+    # hides.
+    unique_bases = sum(reads[i].length for i in used_indices)
+    unique_cov = unique_bases / denom if denom else 0.0
     elapsed = time.perf_counter() - start
     if progress is not None:
         progress.finish()
     return SubsampleResult(
         barcode, predicted_size, reads_in, available, "ok",
-        outputs, per_subsample, achieved, reads_used, windowed, elapsed,
+        outputs, per_subsample, achieved,
+        unique_coverage=unique_cov, unique_reads=len(used_indices),
+        reads_windowed=reads_used, windowed=windowed, seconds=elapsed,
     )
 
 
@@ -271,7 +287,7 @@ def write_summary(path: Path, results: list[SubsampleResult]) -> None:
         fh.write(
             "barcode\tpredicted_size\treads_in\treads_windowed\twindowed\t"
             "available_coverage\tstatus\tn_subsamples\treads_per_subsample\t"
-            "achieved_coverage\n"
+            "achieved_coverage\tunique_coverage\tunique_reads\n"
         )
         for r in results:
             size = "" if r.predicted_size is None else str(r.predicted_size)
@@ -279,7 +295,8 @@ def write_summary(path: Path, results: list[SubsampleResult]) -> None:
             fh.write(
                 f"{r.barcode}\t{size}\t{r.reads_in}\t{r.reads_windowed}\t"
                 f"{'yes' if r.windowed else 'no'}\t{r.available_coverage:.1f}\t{r.status}\t"
-                f"{r.n_subsamples}\t{per_sub}\t{r.achieved_coverage:.1f}\n"
+                f"{r.n_subsamples}\t{per_sub}\t{r.achieved_coverage:.1f}\t"
+                f"{r.unique_coverage:.1f}\t{r.unique_reads}\n"
             )
 
 

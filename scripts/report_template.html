@@ -40,6 +40,14 @@
   .errbanner{margin:0;padding:16px 34px;background:var(--fail-soft);color:var(--fail-strong,#8f2318);
     border-bottom:1px solid #c0392b33;font-size:13px;line-height:1.5}
   .errbanner b{color:var(--fail)}
+  .nogenes{background:var(--warn-soft);color:var(--warn);border:1px solid #b7791f33;border-radius:11px;
+    padding:16px 18px;font-size:13px;line-height:1.55}.nogenes b{color:var(--warn)}
+  .candbanner{margin:0;padding:16px 34px;background:var(--accent-soft);color:var(--accent-ink);
+    border-bottom:1px solid #0b6e6433;font-size:13px;line-height:1.5}.candbanner b{color:var(--accent-ink)}
+  .candtbl{width:auto;min-width:360px;border-collapse:collapse;margin-top:10px;font-size:12.5px;background:#fff;border-radius:8px;overflow:hidden}
+  .candtbl th{text-align:left;font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:6px 12px;border-bottom:1px solid var(--line)}
+  .candtbl td{padding:6px 12px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.candtbl td.num{text-align:right}
+  .candtbl tr:last-child td{border-bottom:none}.candtbl tr.chosen{background:var(--pass-soft)}.candtbl tr.chosen td{font-weight:600}
   .errbanner pre{margin:8px 0 0;padding:10px 12px;background:#fff;border:1px solid #c0392b22;border-radius:8px;
     font-family:var(--mono);font-size:11.5px;color:var(--ink);white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:200px}
   .chip.run{background:var(--ground);color:var(--muted);border-color:var(--line-strong)}
@@ -305,6 +313,39 @@
     return r+'</tbody></table>';
   }
 
+  /* ---------- consensus agreement (read-anchored) ---------- */
+  function agreementSVG(rf){
+    var T=rf.track||[]; if(!T.length)return spin('waiting for read consensus');
+    var W=520,H=180,padL=36,padR=8,padB=22,padT=12;
+    var L=rf.length||(T[T.length-1][0]||1);
+    function xx(p){return padL+(p/L)*(W-padL-padR);}
+    function ya(a){return padT+(1-a)*(H-padT-padB);}          // 0..1 agreement
+    var s='';
+    [1,0.9,0.7,0.5].forEach(function(v){var gy=ya(v);
+      s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="#EDF3F1" stroke-width="1"/>';
+      s+='<text x="'+(padL-5)+'" y="'+(gy+3).toFixed(1)+'" class="axis" text-anchor="end">'+(v*100).toFixed(0)+'%</text>';});
+    var pts=[]; T.forEach(function(t){if(t[2]!=null)pts.push([xx(t[0]),ya(t[2])]);});
+    if(pts.length){
+      var d='M'+pts[0][0].toFixed(1)+' '+(H-padB)+' ';
+      pts.forEach(function(p){d+='L'+p[0].toFixed(1)+' '+p[1].toFixed(1)+' ';});
+      d+='L'+pts[pts.length-1][0].toFixed(1)+' '+(H-padB)+' Z';
+      s+='<path d="'+d+'" fill="#0B6E64" opacity="0.13"/>';
+      var dl='M'+pts[0][0].toFixed(1)+' '+pts[0][1].toFixed(1)+' ';
+      pts.forEach(function(p){dl+='L'+p[0].toFixed(1)+' '+p[1].toFixed(1)+' ';});
+      s+='<path d="'+dl+'" fill="none" stroke="#0B6E64" stroke-width="1.4"/>';
+    }
+    T.forEach(function(t){if(t[2]!=null&&t[2]<0.7)s+='<circle cx="'+xx(t[0]).toFixed(1)+'" cy="'+ya(t[2]).toFixed(1)+'" r="2.3" fill="#C0392B"/>';});
+    var gy=ya(0.7); s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="#B7791F" stroke-width="1.1" stroke-dasharray="5 3"/>';
+    var step=L<=3000?500:L<=9000?1000:2000;
+    for(var v=0;v<=L;v+=step){s+='<text x="'+xx(v).toFixed(1)+'" y="'+(H-6)+'" class="axis" text-anchor="middle">'+(v>=1000?(v/1000)+'k':v)+'</text>';}
+    s+='<line x1="'+padL+'" y1="'+(H-padB)+'" x2="'+(W-padR)+'" y2="'+(H-padB)+'" stroke="#C7D6D2" stroke-width="1"/>';
+    return '<div class="chart"><div class="cap"><span>Per-base agreement of '+n(rf.reads_used)+' reads with the consensus</span><span>mean '+(rf.mean_agreement!=null?(rf.mean_agreement*100).toFixed(1)+'%':'—')+'</span></div>'+
+      '<svg viewBox="0 0 520 180">'+s+'</svg><div class="legend">'+
+      '<span><i style="background:var(--accent)"></i> agreement</span>'+
+      '<span><i style="background:var(--prom)"></i> 70% floor</span>'+
+      '<span><i style="background:var(--fail)"></i> low-support base</span></div></div>';
+  }
+
   /* ---------- main render ---------- */
   window.render=function(D){
     var s=D.sample||{}, html='';
@@ -324,6 +365,23 @@
       '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads — results will populate below as each step completes.')+'</p></div>'+
       '<div class="verdict">'+chip+'<span class="sub">'+(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress'))+'</span></div></div></header>';
     html+=errBanner;
+    // multiple candidate sizes (no approx, several read peaks) — ran the pipeline per size
+    var cands=D.size_candidates||[];
+    if(cands.length>1){
+      var crows=cands.map(function(c){
+        var nm=(c.size!=null?n(c.size)+'&nbsp;bp':'—');
+        var lbl=c.url?('<a href="'+esc(c.url)+'" target="_blank">'+nm+'</a>'):nm;
+        var ag=(c.agreement!=null?(c.agreement*100).toFixed(1)+'%':'—');
+        return '<tr'+(c.chosen?' class="chosen"':'')+'><td>'+lbl+(c.chosen?' ✓':'')+'</td>'+
+          '<td>'+(c.produced?(c.circular?'circular':'linear'):'no assembly')+'</td>'+
+          '<td class="num">'+ag+'</td><td class="num">'+n(c.features)+'</td></tr>';
+      }).join('');
+      html+='<div class="candbanner"><b>Multiple possible sizes.</b> The reads showed '+cands.length+
+        ' size peaks and no expected size was given, so the pipeline was run for each. The best result '+
+        '(circular → read agreement → genes) is shown below; open a row for that size’s own report.'+
+        '<table class="candtbl"><thead><tr><th>Size</th><th>Topology</th><th>Agreement</th><th>Genes</th></tr></thead><tbody>'+
+        crows+'</tbody></table></div>';
+    }
     // pipeline progress — vertical stepper (green done · teal active · grey pending).
     // The active step shows a live-ticking timer in its own time slot: it counts up
     // from 0 (elapsed minus the summed durations of the finished steps), so when it
@@ -382,7 +440,11 @@
         row('Predicted size',ss.predicted?n(ss.predicted)+' bp':'—')+
         row('Expected size',ss.expected?n(ss.expected)+' bp':'<span style="color:var(--muted)">not provided</span>')+
         row('Full-length reads in window',n(ss.reads_in_window)+' of '+n(ss.reads_out))+
-        row('Subsampling depth',(ss.subsamples||'—')+' × '+(ss.coverage?ss.coverage.toFixed(0):'—')+'×')+
+        row('Coverage available',ss.cov_available!=null?ss.cov_available.toFixed(0)+'× ('+n(ss.reads_in)+' passing reads)':'—')+
+        row('Coverage used / subsample',ss.cov_used!=null?ss.cov_used.toFixed(0)+'×':'—')+
+        (function(){var d=ss.cov_distinct,u=ss.cov_used;var lo=(d!=null&&u!=null&&d<2*u);
+          return row('Distinct coverage (all subsamples)',d!=null?('<span style="'+(lo?'color:var(--warn);font-weight:600':'')+'">'+d.toFixed(0)+'×'+(lo?' — reads reused':'')+'</span>'+(ss.unique_reads!=null?' <span style="color:var(--muted)">('+n(ss.unique_reads)+' distinct reads)</span>':'')):'—');})()+
+        row('Subsamples',(ss.subsamples||'—')+' × '+(ss.coverage?ss.coverage.toFixed(0):'—')+'× (independent draws, overlapping)')+
         row('Reads per subsample',esc(ss.reads_per_sub||'—'))+
       '</div></div>'):spin('waiting for subsampling')]);
     // assembly
@@ -396,6 +458,20 @@
       '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+
         (a.sub_lengths||[]).map(function(x,i){var win=parseInt(x,10)===a.length;var nm=(a.sub_names||[])[i]||('#'+(i+1));return '<span class="sub'+(win?' win':'')+'" title="'+esc(nm)+'">'+esc(nm)+' · '+esc(x)+' bp'+(win?' ✓':'')+'</span>';}).join('')+
       '</div><div class="sublegend"><span class="ck">✓</span> length matches the reconciled consensus ('+n(a.length)+'&nbsp;bp) · each chip is one subsample (hover for its id)</div></div></div></div>'):spin('waiting for assembly')]);
+    // read-anchored consensus — every window read realigned to the consensus
+    var rf=D.refinement||{};
+    var grew=(rf.draft_length!=null&&rf.length!=null)?(rf.length-rf.draft_length):null;
+    var lenStr=(rf.draft_length!=null?n(rf.draft_length):'—')+' → '+(rf.length!=null?n(rf.length):'—')+' bp'+
+      (grew!=null&&grew!==0?' <span style="color:'+(grew>0?'var(--accent-ink)':'var(--warn)')+'">('+(grew>0?'grew '+n(grew):'shrank '+n(-grew))+' bp)</span>':'');
+    secs.push(['Read-anchored consensus','the reconciled draft realigned against every full-length read, majority-called with indels (can grow/shrink) — polished by Medaka next', rf.ready?
+      ('<div class="grid2">'+agreementSVG(rf)+'<div class="rows">'+
+        row('Consensus length',lenStr)+
+        row('Reads realigned',n(rf.reads_used)+' of '+n(rf.reads_in_window)+' in window')+
+        row('Mean agreement',rf.mean_agreement!=null?(rf.mean_agreement*100).toFixed(1)+'%':'—')+
+        row('Lowest agreement',rf.min_agreement!=null?(rf.min_agreement*100).toFixed(1)+'%':'—')+
+        row('Base changes',n(rf.subs)+' sub · +'+n(rf.inserted_bp)+' ins · −'+n(rf.deleted_bp)+' del bp')+
+        row('Seam trimmed / depth',n(rf.trimmed)+' bp · '+(rf.mean_depth!=null?rf.mean_depth.toFixed(0)+'×':'—'))+
+      '</div></div>'):spin('waiting for read consensus')]);
     // sequence verification — ONLY when a reference was supplied (variants ran); omitted otherwise.
     var vf=D.verification||{};
     if(vf.ready && vf.has_reference){var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);
@@ -407,8 +483,16 @@
     }
     // plasmid map
     if(D.map&&D.map.features)D.map.features.forEach(function(f,i){f._i=i;});
-    secs.push(['Plasmid map &amp; annotation','pLannotate · SnapGene · hover a row to locate it on the map',
-      (D.map&&D.map.ready)?('<div style="max-width:460px;margin:0 auto 22px">'+mapSVG(D.map)+'</div><div style="overflow-x:auto">'+ftable(D.map)+'</div>'):spin('waiting for annotation')]);
+    var mapBody;
+    if(D.map&&D.map.ready){
+      mapBody='<div style="max-width:460px;margin:0 auto 22px">'+mapSVG(D.map)+'</div><div style="overflow-x:auto">'+ftable(D.map)+'</div>';
+    } else if(D.map&&D.map.done){
+      // annotation finished but found nothing — a clear "no genes" state, not a spinner
+      mapBody='<div class="nogenes"><b>No genes annotated.</b> pLannotate found no recognisable features in the recovered sequence — it is likely not a valid plasmid (a mis-assembly, or not a plasmid at all). See the QC checklist.</div>';
+    } else {
+      mapBody=spin('waiting for annotation');
+    }
+    secs.push(['Plasmid map &amp; annotation','pLannotate · SnapGene · hover a row to locate it on the map', mapBody]);
     // qc checklist
     var ck=D.checks||{};
     secs.push(['QC checklist', vf.has_reference?'automated — assembly quality + sequence identity':'automated — assembly quality (sequence checks need a reference)',
