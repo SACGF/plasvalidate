@@ -192,7 +192,9 @@ def _flush_partial_report(sample: "models.Sample", error_msg: str) -> Path | Non
             "progress": [], "_done": True, "error": error_msg}
     if subtree and subtree.exists():
         try:
-            sheet = Path(sample.run.sample_sheet_path) if sample.run.sample_sheet_path else None
+            sub_sheet = subtree / "sample_sheet.csv"      # fresh DB-derived sheet if written
+            sheet = sub_sheet if sub_sheet.exists() else (
+                Path(sample.run.sample_sheet_path) if sample.run.sample_sheet_path else None)
             data = reporting.extract(subtree, sample.barcode, sheet)
             reporting.add_download_urls(data, sample.id)
         except Exception:
@@ -404,6 +406,22 @@ def try_monitor_lock(ttl: int) -> bool:
         return False
 
 
+def _write_sample_sheet(sample: "models.Sample", dest: Path, approx: int | None) -> Path:
+    """Write a one-row sample sheet from the sample's CURRENT DB values (alias + resolved
+    expected size + client). QC and the report read expected size from a sheet, so using
+    this fresh sheet — not the run's static uploaded one — makes console edits (e.g.
+    clearing the size to 'predict') actually take effect for the run's QC + report."""
+    import csv
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["barcode", "alias", "approx_size", "client"])
+        w.writerow([sample.barcode, sample.alias or sample.barcode,
+                    approx if approx else "",
+                    sample.client.name if sample.client else ""])
+    return dest
+
+
 def _candidate_sizes(subtree: Path, barcode: str) -> list:
     """Distinct read-length size peaks for this barcode (from the trim histogram)."""
     from validation_engine.steps.predict import find_candidate_peaks, read_length_hist
@@ -542,8 +560,6 @@ def run_sample_job(sample_id: int) -> str:
         job.error = None
         db.commit()
 
-        sheet = Path(run.sample_sheet_path) if run.sample_sheet_path else None
-
         # Build this sample's pipeline config from its assigned configuration (or the
         # editable default), and resolve its expected size (sample's own, else the
         # configuration's default_approx_size).
@@ -557,6 +573,11 @@ def run_sample_job(sample_id: int) -> str:
         # reads are compressed AFTER the report is ready (see below).
         config.compress = False
         approx_size = configs.resolve_approx_size(sample, cfg_row)
+
+        # Sheet for QC + report: written fresh from the CURRENT DB values (not the run's
+        # static uploaded sheet), so an operator clearing/editing the expected size in the
+        # console actually reflects in this run's QC + report (not the stale sheet value).
+        sheet = _write_sample_sheet(sample, subtree / "sample_sheet.csv", approx_size)
 
         # Resolve this barcode's raw reads under the run's fastq_pass.
         resolved = concat_step.resolve_input_dir(Path(run.raw_path))
