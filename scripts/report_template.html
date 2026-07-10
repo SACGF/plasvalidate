@@ -324,6 +324,15 @@
     [1,0.9,0.7,0.5].forEach(function(v){var gy=ya(v);
       s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="#EDF3F1" stroke-width="1"/>';
       s+='<text x="'+(padL-5)+'" y="'+(gy+3).toFixed(1)+'" class="axis" text-anchor="end">'+(v*100).toFixed(0)+'%</text>';});
+    // read depth (how many reads cover each base) — faint line on a secondary scale
+    var maxD=1; T.forEach(function(t){if(t[1]>maxD)maxD=t[1];});
+    function yd(v){return padT+(1-v/maxD)*(H-padT-padB);}
+    var dp=T.map(function(t){return [xx(t[0]),yd(t[1])];});
+    if(dp.length){var dd='M'+dp[0][0].toFixed(1)+' '+dp[0][1].toFixed(1)+' ';
+      dp.forEach(function(p){dd+='L'+p[0].toFixed(1)+' '+p[1].toFixed(1)+' ';});
+      s+='<path d="'+dd+'" fill="none" stroke="#93C1BA" stroke-width="1" opacity="0.8"/>';
+      s+='<text x="'+(W-padR)+'" y="'+(padT+3)+'" class="axis" text-anchor="end">'+n(maxD)+'&nbsp;reads</text>';}
+    // agreement (main) — how many reads agree with the consensus base, as a fraction
     var pts=[]; T.forEach(function(t){if(t[2]!=null)pts.push([xx(t[0]),ya(t[2])]);});
     if(pts.length){
       var d='M'+pts[0][0].toFixed(1)+' '+(H-padB)+' ';
@@ -341,7 +350,8 @@
     s+='<line x1="'+padL+'" y1="'+(H-padB)+'" x2="'+(W-padR)+'" y2="'+(H-padB)+'" stroke="#C7D6D2" stroke-width="1"/>';
     return '<div class="chart"><div class="cap"><span>Per-base agreement of '+n(rf.reads_used)+' reads with the consensus</span><span>mean '+(rf.mean_agreement!=null?(rf.mean_agreement*100).toFixed(1)+'%':'—')+'</span></div>'+
       '<svg viewBox="0 0 520 180">'+s+'</svg><div class="legend">'+
-      '<span><i style="background:var(--accent)"></i> agreement</span>'+
+      '<span><i style="background:var(--accent)"></i> reads agreeing (%)</span>'+
+      '<span><i style="background:#93C1BA"></i> read depth</span>'+
       '<span><i style="background:var(--prom)"></i> 70% floor</span>'+
       '<span><i style="background:var(--fail)"></i> low-support base</span></div></div>';
   }
@@ -449,7 +459,7 @@
       '</div></div>'):spin('waiting for subsampling')]);
     // assembly
     var a=D.assembly||{};
-    secs.push(['Assembly &amp; consensus','Flye · triplicate · Medaka polish', a.ready?
+    secs.push(['Assembly &amp; consensus','de novo Flye assemblies · reconciled to a consensus', a.ready?
       ('<div class="grid2"><div class="rows">'+
         row('Assembler','Flye (nano-hq)')+row('Length agreement',esc(a.agreement||'—'))+
         row('Consensus polishing','Medaka · r1041 sup v5')+
