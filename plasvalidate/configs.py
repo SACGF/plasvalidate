@@ -81,10 +81,9 @@ FIELDS: list[Field] = [
     Field("qc_min_agree_columns", "Min agreeing columns", "float",
           "FAIL when fewer than this fraction of consensus columns clear the agreement "
           "floor (0–1) — the reads don't broadly support the consensus.", section="QC"),
-    Field("qc_min_reads_aligned", "Min reads aligned to consensus", "float",
-          "FAIL when fewer than this fraction of full-length-window reads align to the "
-          "consensus (0–1) — e.g. only 4 of 30 aligned means it isn't the real molecule.",
-          section="QC"),
+    # Read support is failed on consensus DEPTH, not on an aligned-read fraction: the reads
+    # that align to the consensus must reach the "Target coverage" (Pipeline section). A low
+    # aligned fraction is fine; too little depth from the aligned reads is the failure.
 ]
 FIELDS_BY_KEY = {f.key: f for f in FIELDS}
 
