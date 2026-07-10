@@ -117,10 +117,9 @@ class PipelineConfig:
     # FAIL when fewer than this fraction of covered consensus columns meet the agreement
     # floor (refine_min_agreement) — i.e. the reads don't broadly support the consensus.
     qc_min_agree_columns: float = 0.9
-    # FAIL when fewer than this fraction of the full-length-window reads actually align to
-    # the consensus (even if the few that do agree well) — e.g. 4 of 30 window reads
-    # aligned means the consensus doesn't represent the reads.
-    qc_min_reads_aligned: float = 0.5
+    # NOTE: read support is failed on consensus DEPTH, not on the fraction of window reads
+    # that aligned — the reads that aligned must reach ``target_coverage`` (above). A low
+    # aligned-fraction is fine on its own; too little depth from those reads is the failure.
 
     @classmethod
     def from_args(cls, args: Any) -> "PipelineConfig":
@@ -167,5 +166,4 @@ class PipelineConfig:
             qc_size_window_lo=getattr(args, "qc_size_window_lo", 0.8),
             qc_size_window_hi=getattr(args, "qc_size_window_hi", 1.5),
             qc_min_agree_columns=getattr(args, "qc_min_agree_columns", 0.9),
-            qc_min_reads_aligned=getattr(args, "qc_min_reads_aligned", 0.5),
         )

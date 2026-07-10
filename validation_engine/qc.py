@@ -57,6 +57,7 @@ class QCRecord:
     low_agree_columns: int | None = None   # covered columns below the agreement floor
     reads_in_window: int | None = None     # full-length-window reads offered to refine
     reads_aligned: int | None = None       # of those, how many aligned to the consensus
+    consensus_depth: float | None = None   # mean depth of the aligned reads over the consensus
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
@@ -108,7 +109,10 @@ class QCThresholds:
     size_window_hi: float = 1.5
     min_agree_columns: float = 0.9        # FAIL if < this fraction of columns meet the floor
     min_agreement: float = 0.7            # the per-column agreement floor (for the message)
-    min_reads_aligned: float = 0.5        # FAIL if < this fraction of window reads aligned
+    # The read-anchored consensus must be supported to at least this fold-depth by the reads
+    # that actually aligned to it. We don't fail on the FRACTION of window reads that aligned
+    # — only on whether the aligned reads reach our coverage target. None = check disabled.
+    target_coverage: float | None = None
 
     @classmethod
     def from_file(cls, path: Path) -> "QCThresholds":
@@ -123,7 +127,7 @@ class QCThresholds:
             size_window_hi=d.get("qc_size_window_hi", cls.size_window_hi),
             min_agree_columns=d.get("qc_min_agree_columns", cls.min_agree_columns),
             min_agreement=d.get("refine_min_agreement", cls.min_agreement),
-            min_reads_aligned=d.get("qc_min_reads_aligned", cls.min_reads_aligned),
+            target_coverage=d.get("target_coverage", cls.target_coverage),
         )
 
 
@@ -177,16 +181,18 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     if record.features == 0:
         fail.append("no annotated genes — the assembly is not a recognisable plasmid")
 
-    # Read support: FAIL when only a small fraction of the full-length-window reads actually
-    # align to the consensus (even if those few agree well) — the consensus doesn't
-    # represent the reads (e.g. 4 of 30 window reads aligned -> not the real molecule).
-    if record.reads_in_window and record.reads_in_window > 0 and record.reads_aligned is not None:
-        af = record.reads_aligned / record.reads_in_window
-        if af < t.min_reads_aligned:
+    # Read support: FAIL only when the reads that DID align to the consensus don't reach our
+    # coverage target. A low fraction-aligned is fine on its own (off-window, chimeric, or
+    # contaminant reads legitimately drop out) — what matters is that the aligned reads give
+    # us adequate depth. So we fail on consensus depth < target, not on the aligned fraction
+    # (e.g. 4 of 30 window reads aligning is only ~4x, well under target -> FAIL for depth).
+    if (record.consensus_depth is not None and t.target_coverage
+            and record.reads_in_window and record.reads_in_window > 0):
+        if record.consensus_depth < t.target_coverage:
             fail.append(
-                f"only {record.reads_aligned}/{record.reads_in_window} window reads "
-                f"({af * 100:.0f}%) aligned to the consensus (need ≥{t.min_reads_aligned * 100:.0f}%) "
-                f"— it doesn't represent the reads")
+                f"read-anchored consensus depth {record.consensus_depth:.0f}x is below the "
+                f"{t.target_coverage:.0f}x target coverage — too few reads aligned to support "
+                f"the consensus")
 
     # Read-anchored consensus agreement: FAIL when fewer than the required fraction of
     # covered columns clear the per-column agreement floor — i.e. the reads don't broadly
@@ -282,6 +288,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.low_agree_columns = _to_int(ref.get("low_agreement"))
         rec.reads_in_window = _to_int(ref.get("reads_in_window"))
         rec.reads_aligned = _to_int(ref.get("reads_used"))
+        rec.consensus_depth = _to_float(ref.get("mean_depth"))
 
         var = variants.get(bc)
         if var and var.get("status") in ("ok", "identical", "low_coverage"):

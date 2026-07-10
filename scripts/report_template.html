@@ -79,6 +79,14 @@
   .step .stime{margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
   .step.pending .stime{display:none}
   .step.active .stime{color:var(--accent);font-weight:600}
+  /* error states: the step the run died on (red) + the steps it never reached (greyed) */
+  .step.failed .node{background:var(--fail);box-shadow:0 0 0 4px var(--fail-soft)}
+  .step.failed .lbl{color:var(--fail);font-weight:600}
+  .step.failed::before{background:var(--pass)}
+  .step.failed .stime{color:var(--fail);font-weight:600}
+  .step.skipped .node{background:var(--line-strong);opacity:.45}
+  .step.skipped .lbl{color:var(--muted);opacity:.65}
+  .step.skipped .stime{display:none}
   .steptotal{margin-top:13px;padding-top:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted)}
   .steptotal b{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}
   .steptotal .etaline{color:var(--accent);font-weight:400}
@@ -179,6 +187,11 @@
   .prov{font-family:var(--mono);font-size:11px}
 
   .pending{display:flex;align-items:center;gap:11px;color:var(--muted);font-size:13px;padding:20px 4px}
+  /* a step whose section never produced data because the run stopped (errored/finished) */
+  .stepfail{display:flex;gap:11px;align-items:flex-start;padding:16px 4px}
+  .stepfail .ic{flex-shrink:0;width:18px;height:18px;margin-top:1px}
+  .stepfail .t{font-size:13px;font-weight:600;color:var(--fail)}
+  .stepfail .d{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.5;max-width:56ch}
   .sp{width:15px;height:15px;border:2px solid var(--line-strong);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;flex-shrink:0}
   @keyframes spin{to{transform:rotate(360deg)}}
   @media(prefers-reduced-motion:reduce){.sp{animation:none}}
@@ -359,6 +372,16 @@
   /* ---------- main render ---------- */
   window.render=function(D){
     var s=D.sample||{}, html='';
+    var errored=!!D.error, terminal=errored||!!D._done;
+    // A step's section shows a spinner while the run is still going; but once the run has
+    // stopped — errored partway, or finished without ever producing this step's output —
+    // say so plainly instead of spinning on data that will never arrive.
+    function waiting(spinLabel,stepName){
+      if(!terminal)return spin(spinLabel);
+      return '<div class="stepfail">'+CROSS+'<div><div class="t">'+esc(stepName||'This step')+' did not complete</div>'+
+        '<div class="d">'+(errored?'The run stopped before this step produced results — see the error above.'
+          :'The run finished without producing this step’s output — see the QC checklist for why.')+'</div></div></div>';
+    }
     // header
     var v=D.verdict||{}, chip;
     if(D.error){
@@ -397,13 +420,21 @@
     // from 0 (elapsed minus the summed durations of the finished steps), so when it
     // completes its time freezes there and the next step starts ticking from 0.
     var doneSum=0,hasActive=false;
-    if(D.progress&&D.progress.length){var st='',act=true,past=false;
+    if(D.progress&&D.progress.length){var st='',act=true,past=false,failed=false;
       D.progress.forEach(function(s){
-        var isDone=s.done||D._done;
-        var c=isDone?'done':(act&&!s.done?(act=false,'active'):'pending');
+        // On a hard error D._done is set, but the steps didn't really all finish: show green
+        // up to the last completed step, RED at the step it died on, and grey the rest as
+        // "not reached" — instead of falsely painting everything done.
+        var isDone=s.done||(D._done&&!errored);
+        var c;
+        if(isDone)c='done';
+        else if(errored)c=failed?'skipped':(failed=true,'failed');
+        else if(act&&!s.done){act=false;c='active';}
+        else c='pending';
         var tm='';
         if(c==='active'){tm='<span class="stime" id="pv-steptime"></span>';hasActive=true;past=true;}
-        else if(s.seconds!=null){tm='<span class="stime">'+dur(s.seconds)+'</span>';}
+        else if(c==='failed'){tm='<span class="stime">failed here</span>';past=true;}
+        else if(isDone&&s.seconds!=null){tm='<span class="stime">'+dur(s.seconds)+'</span>';}
         if(!past&&isDone&&s.seconds!=null)doneSum+=s.seconds;
         st+='<div class="step '+c+'"><i class="node"></i><span class="lbl">'+esc(s.label)+'</span>'+tm+'</div>';});
       var eta=(D.eta!=null)?' <span class="etaline">· ETA <b id="pv-eta">'+dur(D.eta)+'</b> left</span>':'';
@@ -430,7 +461,7 @@
         stat('Expected size',g.expected?n(g.expected)+' <small>bp</small>':'—','')+
         stat('Read quality','Q'+(g.mean_q?g.mean_q.toFixed(1):'—'),'mean')+
         stat('Features',g.features_n!=null?n(g.features_n):'—','')+'</div>';
-    } else html+='<div style="padding:22px 34px 4px">'+spin('assembling — summary metrics pending')+'</div>';
+    } else html+='<div style="padding:22px 34px 4px">'+waiting('assembling — summary metrics pending','Assembly')+'</div>';
     // Build sections into an array so numbers stay contiguous when one is omitted.
     var secs=[];
     // reads
@@ -442,7 +473,7 @@
         row('Mean read length',(rd.mean_len?rd.mean_len.toFixed(0):'—')+' bp')+
         row('Total yield',(rd.yield_mb||'—')+' Mb')+
         row('Predicted plasmid size',rd.predicted?n(rd.predicted)+' bp':'—')+
-      '</div></div>'):spin('waiting for read QC')]);
+      '</div></div>'):waiting('waiting for read QC','Read QC')]);
     // subsampling — full-length window, coverage, predicted vs expected
     var ss=D.subsampling||{};
     secs.push(['Subsampling','coverage-targeted draw from the full-length reads', ss.ready?
@@ -456,7 +487,7 @@
           return row('Distinct coverage (all subsamples)',d!=null?('<span style="'+(lo?'color:var(--warn);font-weight:600':'')+'">'+d.toFixed(0)+'×'+(lo?' — reads reused':'')+'</span>'+(ss.unique_reads!=null?' <span style="color:var(--muted)">('+n(ss.unique_reads)+' distinct reads)</span>':'')):'—');})()+
         row('Subsamples',(ss.subsamples||'—')+' × '+(ss.coverage?ss.coverage.toFixed(0):'—')+'× (independent draws, overlapping)')+
         row('Reads per subsample',esc(ss.reads_per_sub||'—'))+
-      '</div></div>'):spin('waiting for subsampling')]);
+      '</div></div>'):waiting('waiting for subsampling','Subsampling')]);
     // assembly
     var a=D.assembly||{};
     secs.push(['Assembly &amp; consensus','de novo Flye assemblies · reconciled to a consensus', a.ready?
@@ -467,7 +498,7 @@
         row('Final topology',a.circular?'<span class="pill g">circular</span>':'<span class="pill">linear</span>')+
       '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+
         (a.sub_lengths||[]).map(function(x,i){var win=parseInt(x,10)===a.length;var nm=(a.sub_names||[])[i]||('#'+(i+1));return '<span class="sub'+(win?' win':'')+'" title="'+esc(nm)+'">'+esc(nm)+' · '+esc(x)+' bp'+(win?' ✓':'')+'</span>';}).join('')+
-      '</div><div class="sublegend"><span class="ck">✓</span> length matches the reconciled consensus ('+n(a.length)+'&nbsp;bp) · each chip is one subsample (hover for its id)</div></div></div></div>'):spin('waiting for assembly')]);
+      '</div><div class="sublegend"><span class="ck">✓</span> length matches the reconciled consensus ('+n(a.length)+'&nbsp;bp) · each chip is one subsample (hover for its id)</div></div></div></div>'):waiting('waiting for assembly','Assembly')]);
     // read-anchored consensus — every window read realigned to the consensus
     var rf=D.refinement||{};
     var grew=(rf.draft_length!=null&&rf.length!=null)?(rf.length-rf.draft_length):null;
@@ -481,7 +512,7 @@
         row('Lowest agreement',rf.min_agreement!=null?(rf.min_agreement*100).toFixed(1)+'%':'—')+
         row('Base changes',n(rf.subs)+' sub · +'+n(rf.inserted_bp)+' ins · −'+n(rf.deleted_bp)+' del bp')+
         row('Seam trimmed / depth',n(rf.trimmed)+' bp · '+(rf.mean_depth!=null?rf.mean_depth.toFixed(0)+'×':'—'))+
-      '</div></div>'):spin('waiting for read consensus')]);
+      '</div></div>'):waiting('waiting for read consensus','Read-anchored consensus')]);
     // sequence verification — ONLY when a reference was supplied (variants ran); omitted otherwise.
     var vf=D.verification||{};
     if(vf.ready && vf.has_reference){var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);
@@ -500,20 +531,20 @@
       // annotation finished but found nothing — a clear "no genes" state, not a spinner
       mapBody='<div class="nogenes"><b>No genes annotated.</b> pLannotate found no recognisable features in the recovered sequence — it is likely not a valid plasmid (a mis-assembly, or not a plasmid at all). See the QC checklist.</div>';
     } else {
-      mapBody=spin('waiting for annotation');
+      mapBody=waiting('waiting for annotation','Annotation');
     }
     secs.push(['Plasmid map &amp; annotation','pLannotate · SnapGene · hover a row to locate it on the map', mapBody]);
     // qc checklist
     var ck=D.checks||{};
     secs.push(['QC checklist', vf.has_reference?'automated — assembly quality + sequence identity':'automated — assembly quality (sequence checks need a reference)',
-      ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+(i[2]?CHK:CROSS)+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):spin('pending assembly')]);
+      ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+(i[2]?CHK:CROSS)+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):waiting('pending assembly','QC checklist')]);
     // deliverables — omitted when the report is opened as a downloaded/local file
     // (file://): the download links only resolve inside the portal, so they'd break.
     // Shown with working links when the report is served live by the portal.
     var dl=D.deliverables||{};
     if(location.protocol!=='file:'){
       secs.push(['Deliverables','alias-named, ready for SnapGene / Benchling',
-        dl.ready?('<div class="dls">'+dl.files.map(function(f){var a=f.url?(' href="'+esc(f.url)+'" target="_blank"'):'';return '<a class="dl"'+a+'><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'):spin('files generated on completion')]);
+        dl.ready?('<div class="dls">'+dl.files.map(function(f){var a=f.url?(' href="'+esc(f.url)+'" target="_blank"'):'';return '<a class="dl"'+a+'><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'):waiting('files generated on completion','Deliverables')]);
     }
 
     secs.forEach(function(sc,i){ html+=sec(('0'+(i+1)).slice(-2), sc[0], sc[1], sc[2]); });

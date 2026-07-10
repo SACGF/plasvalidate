@@ -430,19 +430,20 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              f"{length:,} bp vs {approx:,} bp" if (length and approx) else "no expected size (predict)",
              not any(r.startswith("size ") for r in rec.reasons)],
             ["Depth ≥ target", f"{depth:.0f}×" if depth else "-",
-             not any("depth" in r for r in rec.reasons)],
+             not any("low depth" in r for r in rec.reasons)],
             ["Genes annotated",
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
              bool(rec.features)],
         ]
         rf = data.get("refinement", {})
         if rf.get("ready"):
+            md = rf.get("mean_depth")
             rused, rin = rf.get("reads_used"), rf.get("reads_in_window")
-            af = (rused / rin) if (rused is not None and rin) else None
             items.append([
-                "Reads align to consensus",
-                f"{rused}/{rin} window reads ({af * 100:.0f}%)" if af is not None else "-",
-                not any("aligned to the consensus" in r for r in rec.reasons)])
+                "Consensus depth ≥ target",
+                (f"{md:.0f}× from {rused}/{rin} aligned reads"
+                 if md is not None else "-"),
+                not any("consensus depth" in r for r in rec.reasons)])
             cov, low = rf.get("covered"), rf.get("low_agreement")
             frac = (1 - low / cov) if (cov and low is not None) else None
             items.append([

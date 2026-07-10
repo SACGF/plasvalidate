@@ -75,7 +75,7 @@ def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
         "qc_size_window_lo": config.qc_size_window_lo,
         "qc_size_window_hi": config.qc_size_window_hi,
         "qc_min_agree_columns": config.qc_min_agree_columns,
-        "qc_min_reads_aligned": config.qc_min_reads_aligned,
+        "target_coverage": config.target_coverage,   # consensus-depth floor for QC
         "refine_min_agreement": config.refine_min_agreement,
     }
     try:
