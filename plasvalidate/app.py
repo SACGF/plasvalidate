@@ -1117,22 +1117,33 @@ def _deliverables_dir(sample: models.Sample) -> Path | None:
     return p if p.is_dir() else None
 
 
-def _inject_report_nav(html: str, sample: models.Sample, user: models.User) -> str:
+def _inject_report_nav(html: str, sample: models.Sample, user: models.User,
+                       size: int | None = None) -> str:
     """Prepend a portal nav bar (with export actions) to a self-contained report.
 
     The report is its own HTML document, so we inject a sticky bar + styles right
-    after <body>. Hidden when printing.
+    after <body>. Hidden when printing. When ``size`` is given the report is one
+    candidate size from the multi-size fan-out, so the export actions scope to THAT
+    size (its own report) rather than the sample's chosen-plasmid bundle.
     """
     back = "/dashboard" if user.is_operator else "/portal"
     sid = sample.id
+    name = escape(sample.alias or sample.barcode) + (f" · {size:,} bp" if size is not None else "")
+    if size is not None:
+        # A candidate size only has its own baked report on disk (the sequence deliverables
+        # persist for the chosen plasmid only), so offer just that size's report — the full
+        # bundle stays on the main report's "Export all".
+        actions = f'<a href="/samples/{sid}/size/{size}/report.html">Save this size</a>'
+    else:
+        actions = (f'<a href="/samples/{sid}/report.html">Save HTML</a>'
+                   f'<a href="/samples/{sid}/export">Export all</a>')
     nav = (
         '<div class="pv-rnav">'
         f'<a class="pv-back" href="{back}">&larr; Back</a>'
-        f'<span class="pv-name">{escape(sample.alias or sample.barcode)}</span>'
+        f'<span class="pv-name">{name}</span>'
         '<span class="pv-sp"></span>'
         '<button type="button" onclick="window.print()">Print / PDF</button>'
-        f'<a href="/samples/{sid}/report.html">Save HTML</a>'
-        f'<a href="/samples/{sid}/export">Export all</a>'
+        f'{actions}'
         '</div>'
         '<style>'
         '.pv-rnav{position:sticky;top:0;z-index:9999;display:flex;align-items:center;gap:12px;'
@@ -1196,7 +1207,25 @@ def size_candidate_report(sample_id: int, size: int, user=Depends(auth.current_u
             / f"size_{size}" / "report.html")
     if not path.exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "size report not found")
-    return HTMLResponse(_inject_report_nav(path.read_text(encoding="utf-8"), sample, user))
+    return HTMLResponse(_inject_report_nav(path.read_text(encoding="utf-8"), sample, user, size=size))
+
+
+@app.get("/samples/{sample_id}/size/{size}/report.html", response_class=HTMLResponse)
+def size_candidate_report_html(sample_id: int, size: int, user=Depends(auth.current_user),
+                               db: Session = Depends(get_session)):
+    """Download one candidate size's self-contained report (works offline; the cross-size
+    table is dropped when opened as a file)."""
+    sample = _sample_or_404(db, sample_id)
+    auth.authorize_sample(sample, user)
+    path = (settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode
+            / f"size_{size}" / "report.html")
+    if not path.exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "size report not found")
+    fn = f"{_safe_filename(sample.alias or sample.barcode)}.{size}bp.report.html"
+    return HTMLResponse(
+        path.read_text(encoding="utf-8"),
+        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+    )
 
 
 @app.get("/samples/{sample_id}/report.html", response_class=HTMLResponse)
