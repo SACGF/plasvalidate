@@ -141,6 +141,26 @@ def _gzip_input_reads(raw_dir: Path) -> None:
         f.unlink()
 
 
+def _reap_scratch(subtree: Path) -> None:
+    """Delete a finished barcode's scratch tree — plus any multi-size candidate siblings
+    (``{barcode}__size{N}``) — now that its deliverables and baked report are safely on
+    persistent disk. Scratch is transient tmpfs/RAM working space: a completed job serves
+    the baked static report, so nothing reads the subtree afterwards, and holding it just
+    accumulates RAM (one full intermediate tree per barcode). Best-effort and never raises —
+    a leftover tree is harmless (it's wiped at the start of the next run of the barcode).
+    NOT called on failure: a failed run keeps its scratch for the partial-report bake."""
+    try:
+        base = Path(subtree)
+        parent, prefix = base.parent, base.name + "__size"
+        shutil.rmtree(base, ignore_errors=True)
+        if parent.is_dir():
+            for sib in parent.iterdir():
+                if sib.name.startswith(prefix):
+                    shutil.rmtree(sib, ignore_errors=True)
+    except Exception:
+        log.warning("scratch reap failed for %s (non-fatal)", subtree)
+
+
 def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | None) -> Path:
     """Copy the durable deliverables out of the tmpfs subtree to persistent disk.
 
@@ -655,6 +675,10 @@ def run_sample_job(sample_id: int) -> str:
             _gzip_input_reads(raw_dir)
         except Exception:
             log.warning("post-run input compression failed for %s (non-fatal)", sample.barcode)
+        # Scratch is transient RAM: with deliverables + the baked report on disk, drop the
+        # barcode's intermediate tree (and any multi-size candidate siblings) so it doesn't
+        # accumulate in tmpfs. Only on success — a failure keeps scratch for the partial bake.
+        _reap_scratch(subtree)
         return "done"
     except Exception as exc:
         db.rollback()

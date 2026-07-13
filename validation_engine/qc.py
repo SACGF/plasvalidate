@@ -209,8 +209,12 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     if not record.circular:
         warn.append("assembly not circularised")
 
-    if record.coverage is not None and record.coverage < MIN_COVERAGE_WARN:
-        warn.append(f"low depth {record.coverage:.0f}x (min {MIN_COVERAGE_WARN:.0f}x)")
+    # Depth floor = the operator's configured target coverage (what subsamples are drawn to),
+    # falling back to the module default only when no target was written (older runs). So a
+    # run configured for 10x is judged against 10x, not a fixed 30x.
+    depth_floor = t.target_coverage or MIN_COVERAGE_WARN
+    if record.coverage is not None and record.coverage < depth_floor:
+        warn.append(f"low depth {record.coverage:.0f}x (min {depth_floor:.0f}x)")
 
     # Read reuse: distinct coverage across all subsamples barely exceeds one subsample's
     # depth → the subsamples are the same reads reshuffled, so the per-subsample depth

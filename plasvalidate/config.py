@@ -5,7 +5,9 @@ are geared to local-first single-machine use; point the env vars elsewhere for a
 cloud/Postgres deployment without touching code.
 
 Storage split (see build-instructions.md):
-  * ``scratch_dir``      — tmpfs (RAM): per-barcode pipeline intermediates.
+  * ``scratch_dir``      — tmpfs (RAM): per-barcode pipeline intermediates. Defaults to
+                           ``/dev/shm/plasvalidate`` when that tmpfs is present (Linux),
+                           else a ``data_dir`` subdir. Reaped per barcode when its run ends.
   * ``data_dir``         — persistent disk: uploads + deliverables (durable).
 """
 
@@ -25,6 +27,19 @@ log = logging.getLogger("plasvalidate")
 
 def _env(name: str, default: str) -> str:
     return os.environ.get(name, default)
+
+
+def _default_scratch(data_dir: Path) -> Path:
+    """Prefer tmpfs (RAM) for the pipeline's throwaway intermediates — ``/dev/shm`` on Linux
+    — so scratch I/O never touches disk. Fall back to a ``data_dir`` subdir where /dev/shm is
+    absent or unwritable (Windows/macOS dev boxes, restricted containers)."""
+    shm = Path("/dev/shm")
+    try:
+        if shm.is_dir() and os.access(shm, os.W_OK):
+            return shm / "plasvalidate"
+    except OSError:
+        pass
+    return data_dir / "scratch"
 
 
 def _load_or_create_secret(data_dir: Path) -> tuple[str, bool]:
@@ -105,7 +120,8 @@ class Settings:
 
 def load_settings() -> Settings:
     data_dir = Path(_env("PLASVALIDATE_DATA_DIR", "data/plasvalidate")).resolve()
-    scratch_dir = Path(_env("PLASVALIDATE_SCRATCH_DIR", str(data_dir / "scratch"))).resolve()
+    scratch_env = os.environ.get("PLASVALIDATE_SCRATCH_DIR")
+    scratch_dir = (Path(scratch_env) if scratch_env else _default_scratch(data_dir)).resolve()
 
     secret = os.environ.get("PLASVALIDATE_SECRET_KEY", "")
     if secret:
