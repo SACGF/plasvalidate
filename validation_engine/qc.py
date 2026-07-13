@@ -58,6 +58,7 @@ class QCRecord:
     reads_in_window: int | None = None     # full-length-window reads offered to refine
     reads_aligned: int | None = None       # of those, how many aligned to the consensus
     consensus_depth: float | None = None   # mean depth of the aligned reads over the consensus
+    target_coverage: float | None = None   # the depth floor this run's consensus was held to
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
@@ -289,6 +290,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.reads_in_window = _to_int(ref.get("reads_in_window"))
         rec.reads_aligned = _to_int(ref.get("reads_used"))
         rec.consensus_depth = _to_float(ref.get("mean_depth"))
+        rec.target_coverage = thresholds.target_coverage
 
         var = variants.get(bc)
         if var and var.get("status") in ("ok", "identical", "low_coverage"):

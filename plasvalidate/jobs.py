@@ -464,6 +464,21 @@ def _size_run_score(sub: Path, barcode: str, result) -> tuple:
             result.length or 0)
 
 
+def _same_plasmid(a, b) -> bool:
+    """Two candidate-size runs recovered the SAME molecule: same circularity and a final
+    length within tolerance (a few bp of polishing/subsampling jitter). Different predicted
+    peaks routinely converge on one real plasmid — so we don't want to list them as
+    alternatives."""
+    if bool(getattr(a, "produced", False)) != bool(getattr(b, "produced", False)):
+        return False
+    if bool(a.circular) != bool(b.circular):
+        return False
+    la, lb = a.length or 0, b.length or 0
+    if not la or not lb:
+        return la == lb
+    return abs(la - lb) <= max(30, 0.005 * max(la, lb))
+
+
 def _write_size_candidates(best_sub: Path, barcode: str, runs: list, chosen: int) -> None:
     """Record every candidate size + its result into the chosen run's subtree so the report
     can show the alternatives and which size was picked."""
@@ -504,9 +519,23 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
 
     runs.sort(key=lambda it: _size_run_score(it[1], barcode, it[2]), reverse=True)
     best_size, best_sub, best_r = runs[0]
-    _write_size_candidates(best_sub, barcode, runs, best_size)
-    log.info("%s: %d candidate sizes %s -> chose %s bp", barcode, len(candidates),
-             candidates, best_size)
+
+    # Collapse candidates that recovered the SAME plasmid: keep the best-scoring run of each
+    # distinct molecule (runs are best-first, so the first of each group is its best). When
+    # several predicted peaks all converge on one plasmid, there's nothing to choose between
+    # — only write the alternatives table (and show the "multiple sizes" banner) if genuinely
+    # different plasmids remain; otherwise it renders as a single confident result.
+    distinct: list = []
+    for item in runs:
+        if not any(_same_plasmid(item[2], d[2]) for d in distinct):
+            distinct.append(item)
+    if len(distinct) > 1:
+        _write_size_candidates(best_sub, barcode, distinct, best_size)
+        log.info("%s: %d candidate sizes %s -> %d distinct plasmid(s), chose %s bp",
+                 barcode, len(candidates), candidates, len(distinct), best_size)
+    else:
+        log.info("%s: %d candidate sizes %s all converged on one %s bp plasmid",
+                 barcode, len(candidates), candidates, best_r.length)
     return best_sub, best_r
 
 
