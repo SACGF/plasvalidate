@@ -420,35 +420,50 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         data["verification"] = {"ready": True, "has_reference": False}
 
     if rec is not None and (assembled or all_done):
+        # Each check's state is "pass" (green), "warn" (yellow) or "fail" (red). Reason-keyed
+        # rows take their severity from WHICH list the tripping reason is in — a soft warning
+        # (e.g. assembly differs from the read-length prediction, which isn't authoritative
+        # when no expected size was given) shows yellow, not a red cross.
+        fails = getattr(rec, "failures", None) or []
+        warns = getattr(rec, "warnings", None) or []
+
+        def _sev(*keys):
+            if any(k in r for r in fails for k in keys):
+                return "fail"
+            if any(k in r for r in warns for k in keys):
+                return "warn"
+            return "pass"
+
         items = [
-            ["Assembly produced", "single contig recovered" if rec.assembled else "no assembly", rec.assembled],
+            ["Assembly produced", "single contig recovered" if rec.assembled else "no assembly",
+             "pass" if rec.assembled else "fail"],
             ["Read length supports size",
              f"reads ~{read_est:,} bp vs expected {approx:,} bp" if (read_est and approx) else "no expected size (predict)",
-             not any(("reads indicate" in r) or ("read-length" in r) for r in rec.reasons)],
-            ["Circular topology", f"3/3 agreement" if circular else "not circularised", circular],
+             _sev("reads indicate", "read-length")],
+            ["Circular topology", "3/3 agreement" if circular else "not circularised",
+             "pass" if circular else "warn"],
             ["Size within expected",
              f"{length:,} bp vs {approx:,} bp" if (length and approx) else "no expected size (predict)",
-             not any("outside the expected" in r for r in rec.reasons)],
+             _sev("outside the expected")],
             ["Depth ≥ target",
              f"{depth:.0f}× / {(getattr(rec, 'target_coverage', None) or qc_mod.MIN_COVERAGE_WARN):.0f}×"
              if depth else "-",
-             not any("low depth" in r for r in rec.reasons)],
+             _sev("low depth")],
             ["Genes annotated",
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
-             bool(rec.features)],
+             "pass" if rec.features else "fail"],
         ]
-        # Assembly length vs the read-length prediction (WARN when they diverge a lot) — its
-        # own row so that WARN isn't invisible against a size that's still inside the window.
+        # Assembly length vs the read-length prediction — a soft WARN (yellow), especially when
+        # no expected size was given so the prediction isn't authoritative.
         if predicted and length:
             items.append(["Size matches read prediction",
                           f"{length:,} bp vs {predicted:,} bp predicted",
-                          not any("differs from the read prediction" in r for r in rec.reasons)])
-        # Subsample read diversity (WARN when subsamples reused the same reads, so the
-        # per-subsample depth overstates real, independent support).
+                          _sev("differs from the read prediction")])
+        # Subsample read diversity (WARN when subsamples reused the same reads).
         if rec.unique_coverage is not None and rec.coverage:
             items.append(["Read diversity",
                           f"{rec.unique_coverage:.0f}× distinct / {rec.coverage:.0f}× per subsample",
-                          not any("low read diversity" in r for r in rec.reasons)])
+                          _sev("low read diversity")])
         rf = data.get("refinement", {})
         if rf.get("ready"):
             md = rf.get("mean_depth")
@@ -460,20 +475,18 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 depth_detail = f"{md:.0f}× ({rused}/{rin} reads aligned)"
             else:
                 depth_detail = "-"
-            items.append([
-                "Consensus depth ≥ target", depth_detail,
-                not any("consensus depth" in r for r in rec.reasons)])
+            items.append(["Consensus depth ≥ target", depth_detail, _sev("consensus depth")])
             cov, low = rf.get("covered"), rf.get("low_agreement")
             frac = (1 - low / cov) if (cov and low is not None) else None
             items.append([
                 "Consensus agreement",
                 f"{frac * 100:.0f}% of columns supported by reads" if frac is not None else "-",
-                not any("read agreement" in r for r in rec.reasons)])
+                _sev("read agreement")])
         if data["verification"]["has_reference"]:
             ident = data["verification"]["identity"]
             nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)
-            items.append(["Identity ≥ 99%", f"{ident:.2f}% to reference" if ident else "-", (ident or 0) >= 99])
-            items.append(["No sequence variants", f"{nvar} variant(s)", nvar == 0])
+            items.append(["Identity ≥ 99%", f"{ident:.2f}% to reference" if ident else "-", _sev("identity")])
+            items.append(["No sequence variants", f"{nvar} variant(s)", _sev("variant(s) vs reference")])
         data["checks"] = {"ready": True, "items": items}
     else:
         data["checks"] = {"ready": False}

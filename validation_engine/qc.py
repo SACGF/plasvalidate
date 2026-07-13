@@ -63,6 +63,8 @@ class QCRecord:
     ref_variants: int | None = None
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
     reasons: list = field(default_factory=list)
+    failures: list = field(default_factory=list)   # hard-fail reasons only
+    warnings: list = field(default_factory=list)   # soft-warn reasons only
 
     @property
     def size_ratio(self) -> float | None:
@@ -234,6 +236,8 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         if record.ref_variants:
             warn.append(f"{record.ref_variants} variant(s) vs reference")
 
+    record.failures = fail
+    record.warnings = warn
     record.reasons = fail + warn
     record.verdict = "FAIL" if fail else ("WARN" if warn else "PASS")
     return record

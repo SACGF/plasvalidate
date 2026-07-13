@@ -40,12 +40,6 @@
   .errbanner{margin:0;padding:16px 34px;background:var(--fail-soft);color:var(--fail-strong,#8f2318);
     border-bottom:1px solid #c0392b33;font-size:13px;line-height:1.5}
   .errbanner b{color:var(--fail)}
-  /* verdict reasons — always lists WARN/FAIL reasons so a flagged sample explains itself */
-  .reasonbanner{margin:0;padding:14px 34px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.5}
-  .reasonbanner.warn{background:var(--warn-soft);color:var(--warn)}
-  .reasonbanner.fail{background:var(--fail-soft);color:var(--fail)}
-  .reasonbanner b{display:block;margin-bottom:5px}
-  .reasonbanner ul{margin:0;padding-left:18px}.reasonbanner li{margin:2px 0}
   .nogenes{background:var(--warn-soft);color:var(--warn);border:1px solid #b7791f33;border-radius:11px;
     padding:16px 18px;font-size:13px;line-height:1.55}.nogenes b{color:var(--warn)}
   .candbanner{margin:0;padding:16px 34px;background:var(--accent-soft);color:var(--accent-ink);
@@ -238,6 +232,10 @@
 
   var CHK='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#1E8A5A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke="#1E8A5A22" stroke-width="2"/><path d="M8 12l2.5 2.5L16 9"/></svg>';
   var CROSS='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#C0392B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke="#C0392B22" stroke-width="2"/><path d="M15 9l-6 6M9 9l6 6"/></svg>';
+  var WARNIC='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#B7791F" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.9 3.6 1.9 19a1.3 1.3 0 0 0 1.1 2h18a1.3 1.3 0 0 0 1.1-2L13.1 3.6a1.3 1.3 0 0 0-2.2 0z" stroke="#B7791F22" stroke-width="2"/><path d="M12 9.5v4.2M12 17.3h.01"/></svg>';
+  // 3-state check icon: green tick (pass) · amber triangle (warn) · red cross (fail).
+  // Accepts the string state or a legacy boolean.
+  function ckIcon(s){return (s===true||s==='pass')?CHK:(s==='warn'?WARNIC:CROSS);}
 
   function sec(num,title,hint,body){
     return '<section><div class="sec-h"><span class="n">'+num+'</span><h2>'+title+'</h2>'+
@@ -398,21 +396,12 @@
     else chip='<span class="chip run"><span class="sp"></span>Processing</span>';
     var errBanner=D.error?('<div class="errbanner"><b>Pipeline error — the run stopped before finishing.</b> The sections below show how far it got.<pre>'+esc(D.error)+'</pre></div>'):'';
     var nchk=(D.checks&&D.checks.items)?D.checks.items.length:0;
-    var passchk=(D.checks&&D.checks.items)?D.checks.items.filter(function(i){return i[2];}).length:0;
+    var passchk=(D.checks&&D.checks.items)?D.checks.items.filter(function(i){return i[2]===true||i[2]==='pass';}).length:0;
     html+='<header class="head"><div class="head-top"><div class="brand"><span class="dot"></span> PlasValidate <small>· Nanopore clone validation</small></div><span class="tag">'+esc(s.barcode||'')+'</span></div>'+
       '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report</div><h1>'+esc(s.alias||s.barcode||'—')+'</h1>'+
       '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads — results will populate below as each step completes.')+'</p></div>'+
       '<div class="verdict">'+chip+'<span class="sub">'+(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress'))+'</span></div></div></header>';
     html+=errBanner;
-    // Verdict reasons — always list every WARN/FAIL reason so a flagged sample explains
-    // itself, even for a reason that isn't one of the checklist's highlighted rows (a green
-    // 8/8 checklist next to a WARN chip is otherwise a mystery).
-    var vr=(v.ready&&v.status&&v.status!=='PASS'&&v.reasons&&v.reasons.length)?v.reasons:[];
-    if(vr.length){
-      html+='<div class="reasonbanner '+(v.status==='FAIL'?'fail':'warn')+'"><b>'+
-        (v.status==='FAIL'?'Why this failed':'Why this was flagged')+'</b><ul>'+
-        vr.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul></div>';
-    }
     // multiple candidate sizes (no approx, several read peaks) — ran the pipeline per size.
     // Shown only in the live portal: the row links point at portal routes that don't resolve
     // from a downloaded/exported file, and an exported report is a single plasmid — so an
@@ -556,7 +545,7 @@
     // qc checklist
     var ck=D.checks||{};
     secs.push(['QC checklist', vf.has_reference?'automated — assembly quality + sequence identity':'automated — assembly quality (sequence checks need a reference)',
-      ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+(i[2]?CHK:CROSS)+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):waiting('pending assembly','QC checklist')]);
+      ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+ckIcon(i[2])+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):waiting('pending assembly','QC checklist')]);
     // deliverables — omitted when the report is opened as a downloaded/local file
     // (file://): the download links only resolve inside the portal, so they'd break.
     // Shown with working links when the report is served live by the portal.
