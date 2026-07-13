@@ -429,7 +429,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             ["Size within expected",
              f"{length:,} bp vs {approx:,} bp" if (length and approx) else "no expected size (predict)",
              not any(r.startswith("size ") for r in rec.reasons)],
-            ["Depth ≥ target", f"{depth:.0f}×" if depth else "-",
+            ["Depth ≥ target",
+             f"{depth:.0f}× / {qc_mod.MIN_COVERAGE_WARN:.0f}×" if depth else "-",
              not any("low depth" in r for r in rec.reasons)],
             ["Genes annotated",
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
@@ -441,9 +442,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             tc = getattr(rec, "target_coverage", None)
             rused, rin = rf.get("reads_used"), rf.get("reads_in_window")
             if md is not None and tc:
-                depth_detail = f"{md:.0f}× recovered vs {tc:.0f}× target ({rused}/{rin} reads aligned)"
+                depth_detail = f"{md:.0f}× / {tc:.0f}× ({rused}/{rin} reads aligned)"
             elif md is not None:
-                depth_detail = f"{md:.0f}× from {rused}/{rin} aligned reads"
+                depth_detail = f"{md:.0f}× ({rused}/{rin} reads aligned)"
             else:
                 depth_detail = "-"
             items.append([
