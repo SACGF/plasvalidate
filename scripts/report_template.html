@@ -196,6 +196,8 @@
   .sv{border:1px solid var(--line);border-radius:11px;padding:12px 14px;background:#fdfefe;margin:0 0 22px}
   .sv-bar{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px}
   .sv-title{font-weight:600;color:var(--ink)}.sv-pos{font-variant-numeric:tabular-nums;color:var(--muted)}.sv-sp{flex:1}
+  .sv-info{font-variant-numeric:tabular-nums;color:var(--accent-ink);background:var(--accent-soft);
+    border-radius:999px;padding:2px 9px;font-size:11px;font-weight:600}
   .sv-bar button{border:1px solid var(--line-strong);background:#fff;border-radius:7px;height:26px;min-width:26px;
     cursor:pointer;color:var(--ink);font-size:14px;line-height:1;padding:0 8px}
   .sv-bar button:hover{border-color:var(--accent);color:var(--accent)}
@@ -388,6 +390,7 @@
   /* ---------- base-support viewer (pileup vs the final sequence) ---------- */
   function svCol(ch){return {A:'#2E9B4E',C:'#2A7DAE',G:'#141414',T:'#C0392B'}[ch]||'#7C8A87';}
   var SV_DETAIL=420;                                    // widest span (bp) that still shows peaks+letters
+  var SV_DEFAULT=50;                                    // span (bp) shown on load / reset
   function svSmooth(pts,f){                              // Catmull-Rom → Bézier: passes through
     if(!pts.length)return '';                           // every point, just rounds the joins (f
     if(pts.length<3)return 'M'+pts.map(function(p){return p[0].toFixed(1)+' '+p[1].toFixed(1);}).join(' L');
@@ -402,7 +405,11 @@
   function supportViewer(D){
     var sup=D.support||{};
     if(!sup.ready||!sup.length)return '';
+    var md=(sup.mean_depth!=null)?sup.mean_depth:(sup.dep&&sup.dep.length?Math.round(sup.dep.reduce(function(a,b){return a+b;},0)/sup.dep.length):null);
+    var info=(sup.reads_used!=null?(n(sup.reads_used)+(sup.reads_total?' / '+n(sup.reads_total):'')+' reads'):'')+
+             (md!=null?(sup.reads_used!=null?' · ':'')+Math.round(md)+'× avg depth':'');
     return '<div class="sv"><div class="sv-bar"><span class="sv-title">Read support · per-base</span>'+
+      (info?'<span class="sv-info">'+info+'</span>':'')+
       '<span class="sv-pos" id="sv-pos"></span><span class="sv-sp"></span>'+
       '<button type="button" title="Zoom out" onclick="svZoom(0.5)">&minus;</button>'+
       '<button type="button" title="Zoom in" onclick="svZoom(2)">+</button>'+
@@ -421,7 +428,7 @@
     s=Math.max(0,Math.min(st.L-ns,s)); st.win=[s,s+ns]; window.svDraw();
   }
   window.svZoom=function(f){var st=window.__sv;if(st)svZoomAt(f,(st.win[0]+st.win[1])/2);};
-  window.svReset=function(){var st=window.__sv;if(st){st.win=[0,Math.min(st.L,SV_DETAIL)];window.svDraw();}};
+  window.svReset=function(){var st=window.__sv;if(st){st.win=[0,Math.min(st.L,SV_DEFAULT)];window.svDraw();}};
   window.svArc=function(s,e,L){                       // darken the current window on the map ring
     var el=document.getElementById('sv-window-arc'); if(!el)return;
     if(e-s>=L){el.setAttribute('d','');return;}
@@ -501,7 +508,7 @@
   };
   window.svInit=function(D){
     var sup=D.support; if(!sup||!sup.ready){window.__sv=null;return;}
-    var prev=window.__sv, win=(prev&&prev.L===sup.length)?prev.win:[0,Math.min(sup.length,SV_DETAIL)];
+    var prev=window.__sv, win=(prev&&prev.L===sup.length)?prev.win:[0,Math.min(sup.length,SV_DEFAULT)];
     window.__sv={L:sup.length,mapL:((D.map&&D.map.length)||sup.length),
                  seq:sup.seq,a:sup.a,c:sup.c,g:sup.g,t:sup.t,dep:sup.dep,
                  feats:(D.map&&D.map.features)||[],win:win};

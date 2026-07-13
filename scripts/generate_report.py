@@ -191,8 +191,12 @@ def _read_base_support(run_dir: Path, barcode: str):
             t.append(_to_int(p[6]) or 0)
     if not seq:
         return None
+    summ = _tsv_row(run_dir / "13_support" / "support_summary.tsv", barcode)
     return {"length": len(seq), "seq": "".join(seq),
-            "dep": dep, "a": a, "c": c, "g": g, "t": t}
+            "dep": dep, "a": a, "c": c, "g": g, "t": t,
+            "reads_used": _to_int(summ.get("reads_used")) if summ else None,
+            "reads_total": _to_int(summ.get("reads_total")) if summ else None,
+            "mean_depth": _to_float(summ.get("mean_depth")) if summ else None}
 
 
 def _marker_done(run_dir: Path, rel: str) -> bool:

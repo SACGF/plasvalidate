@@ -29,7 +29,7 @@ _BIDX = {"A": 0, "C": 1, "G": 2, "T": 3}
 class SupportResult:
     barcode: str
     length: int = 0
-    reads_in_window: int = 0
+    reads_total: int = 0                # all reads considered
     reads_used: int = 0                 # reads that aligned highly to the final sequence
     mean_depth: float = 0.0
     status: str = "ok"                  # ok | no_seq | no_reads
@@ -51,17 +51,17 @@ def pileup_barcode(
     reads_path: Path,
     out_dir: Path,
     *,
-    window_lo_frac: float = 0.8,
-    window_hi_frac: float = 1.5,
     min_mapq: int = 20,
     min_identity: float = 0.9,
     min_read_frac: float = 0.8,
 ) -> SupportResult:
-    """Realign the full-length-window reads to *final_fasta* and count, per final position,
-    how many reads carry each base (+ how many delete it). Only reads that align **highly**
-    are counted — mapping quality >= ``min_mapq``, identity >= ``min_identity``, and at least
-    ``min_read_frac`` of the read aligned — so partial/chimeric/contaminant reads don't skew
-    the per-base support. Writes a per-base track: ``pos  base  depth  A  C  G  T``."""
+    """Realign **every** read to *final_fasta* and count, per final position, how many reads
+    carry each base (+ how many delete it). This is a true pileup — fragment reads are counted
+    too, not just full-length ones — so the per-base support reflects ALL the reads covering
+    each position. Only reads that align **highly** contribute — mapping quality >=
+    ``min_mapq``, identity >= ``min_identity``, and at least ``min_read_frac`` of the read
+    aligned — so chimeric/contaminant reads don't skew it. Writes a per-base track:
+    ``pos  base  depth  A  C  G  T``."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     seq = _load_single_fasta(Path(final_fasta))
@@ -69,7 +69,6 @@ def pileup_barcode(
     if L == 0:
         return SupportResult(barcode, status="no_seq")
 
-    lo, hi = window_lo_frac * L, window_hi_frac * L
     import mappy  # lazy — worker env only
     aligner = mappy.Aligner(seq=seq + seq, preset="map-ont")   # doubled for circular wrap
     if not aligner:
@@ -77,11 +76,9 @@ def pileup_barcode(
 
     counts = [[0, 0, 0, 0] for _ in range(L)]      # A/C/G/T matches per final position
     dels = [0] * L                                 # reads deleting each final position
-    reads_in_window = reads_used = 0
+    reads_total = reads_used = 0
     for rec in iter_records(reads_path):
-        if not (lo <= rec.length <= hi):
-            continue
-        reads_in_window += 1
+        reads_total += 1
         q0 = rec.seq.upper()
         qlen = len(q0) or 1
         # best HIGH-QUALITY alignment, forward-strand only, trying both orientations so a
@@ -130,7 +127,7 @@ def pileup_barcode(
             fh.write(f"{pos}\t{seq[pos]}\t{depth}\t{a}\t{c}\t{g}\t{t}\n")
 
     return SupportResult(
-        barcode, L, reads_in_window, reads_used,
+        barcode, L, reads_total, reads_used,
         round(depth_sum / covered, 1) if covered else 0.0,
         status="ok" if reads_used else "no_reads", output=out_path,
     )
@@ -138,9 +135,9 @@ def pileup_barcode(
 
 def write_summary(path: Path, results: list[SupportResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tlength\treads_in_window\treads_used\tmean_depth\tstatus\n")
+        fh.write("barcode\tlength\treads_total\treads_used\tmean_depth\tstatus\n")
         for r in results:
-            fh.write(f"{r.barcode}\t{r.length}\t{r.reads_in_window}\t{r.reads_used}\t"
+            fh.write(f"{r.barcode}\t{r.length}\t{r.reads_total}\t{r.reads_used}\t"
                      f"{r.mean_depth}\t{r.status}\n")
 
 
