@@ -428,7 +428,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             ["Circular topology", f"3/3 agreement" if circular else "not circularised", circular],
             ["Size within expected",
              f"{length:,} bp vs {approx:,} bp" if (length and approx) else "no expected size (predict)",
-             not any(r.startswith("size ") for r in rec.reasons)],
+             not any("outside the expected" in r for r in rec.reasons)],
             ["Depth ≥ target",
              f"{depth:.0f}× / {(getattr(rec, 'target_coverage', None) or qc_mod.MIN_COVERAGE_WARN):.0f}×"
              if depth else "-",
@@ -437,6 +437,18 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
              bool(rec.features)],
         ]
+        # Assembly length vs the read-length prediction (WARN when they diverge a lot) — its
+        # own row so that WARN isn't invisible against a size that's still inside the window.
+        if predicted and length:
+            items.append(["Size matches read prediction",
+                          f"{length:,} bp vs {predicted:,} bp predicted",
+                          not any("differs from the read prediction" in r for r in rec.reasons)])
+        # Subsample read diversity (WARN when subsamples reused the same reads, so the
+        # per-subsample depth overstates real, independent support).
+        if rec.unique_coverage is not None and rec.coverage:
+            items.append(["Read diversity",
+                          f"{rec.unique_coverage:.0f}× distinct / {rec.coverage:.0f}× per subsample",
+                          not any("low read diversity" in r for r in rec.reasons)])
         rf = data.get("refinement", {})
         if rf.get("ready"):
             md = rf.get("mean_depth")
