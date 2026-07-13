@@ -387,6 +387,7 @@
 
   /* ---------- base-support viewer (pileup vs the final sequence) ---------- */
   function svCol(ch){return {A:'#2E9B4E',C:'#2A7DAE',G:'#141414',T:'#C0392B'}[ch]||'#7C8A87';}
+  var SV_DETAIL=420;                                    // widest span (bp) that still shows peaks+letters
   function svSmooth(pts,f){                              // Catmull-Rom → Bézier: passes through
     if(!pts.length)return '';                           // every point, just rounds the joins (f
     if(pts.length<3)return 'M'+pts.map(function(p){return p[0].toFixed(1)+' '+p[1].toFixed(1);}).join(' L');
@@ -420,7 +421,7 @@
     s=Math.max(0,Math.min(st.L-ns,s)); st.win=[s,s+ns]; window.svDraw();
   }
   window.svZoom=function(f){var st=window.__sv;if(st)svZoomAt(f,(st.win[0]+st.win[1])/2);};
-  window.svReset=function(){var st=window.__sv;if(st){st.win=[0,st.L];window.svDraw();}};
+  window.svReset=function(){var st=window.__sv;if(st){st.win=[0,Math.min(st.L,SV_DETAIL)];window.svDraw();}};
   window.svArc=function(s,e,L){                       // darken the current window on the map ring
     var el=document.getElementById('sv-window-arc'); if(!el)return;
     if(e-s>=L){el.setAttribute('d','');return;}
@@ -438,11 +439,11 @@
     var W=900,padL=46,padR=14,pw=W-padL-padR;
     function xx(p){return padL+((p-s)/span)*pw;}
     var Aa=st.a,Cc=st.c,Gg=st.g,Tt=st.t,DEP=st.dep,SEQ=st.seq;
-    var detail=span<=190;                              // per-base line graph + peaks (~2 extra zoom steps)
-    var H=detail?200:100;                              // zoomed-out overview is half height
+    var detail=span<=SV_DETAIL;                         // per-base peaks + letters + line graph
+    var H=detail?200:70;                               // zoomed-out overview is short
     svg.setAttribute('viewBox','0 0 900 '+H);
     var rulerY=11, letterY=26, pk0=32, pk1=92,
-        ln0=detail?100:18, ln1=detail?168:74, ft0=detail?176:80, ft1=detail?194:96;
+        ln0=detail?100:18, ln1=detail?168:42, ft0=detail?176:46, ft1=detail?194:62;
     var o='';
     function yf(fr){return ln1-fr*(ln1-ln0);}          // 0..1 support fraction
     var maxDep=1; for(var p0=s;p0<e;p0++){if(DEP[p0]>maxDep)maxDep=DEP[p0];}
@@ -457,33 +458,26 @@
       for(var p=s;p<e;p++){var d=DEP[p]||0,x=xx(p+0.5);
         if(d>0){ser.A.push([x,yf(Aa[p]/d)]);ser.C.push([x,yf(Cc[p]/d)]);ser.G.push([x,yf(Gg[p]/d)]);ser.T.push([x,yf(Tt[p]/d)]);}
         dpts.push([x,yd(d)]);}
-      // letters shrink to fit the column width, so the ACGT row lasts a bit further out
-      var showLet=pw/span>=5, lfs=Math.max(7,Math.min(12,pw/span*1.5));
-      for(var q=s;q<e;q++){var cx=xx(q+0.5),half=Math.max(pw/span*0.42,1.3);
+      // peaks + letters are coupled — wherever a peak shows its base letter shows too, shrunk
+      // to fit the column so they never overlap.
+      var lfs=Math.max(3,Math.min(12,pw/span*1.6));
+      for(var q=s;q<e;q++){var cx=xx(q+0.5),half=Math.max(pw/span*0.42,0.6);
         [['A',Aa[q]],['C',Cc[q]],['G',Gg[q]],['T',Tt[q]]].forEach(function(bc){if(!bc[1])return;
           var h=(bc[1]/maxDep)*(pk1-pk0),top=pk1-h;
           o+='<path d="M'+(cx-half).toFixed(1)+' '+pk1+' Q'+cx.toFixed(1)+' '+(top-5).toFixed(1)+' '+(cx+half).toFixed(1)+' '+pk1+'" fill="'+svCol(bc[0])+'" opacity="0.5"/>';});
-        if(showLet)o+='<text x="'+cx.toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="600" fill="'+svCol(SEQ[q])+'">'+esc(SEQ[q])+'</text>';}
+        o+='<text x="'+cx.toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="600" fill="'+svCol(SEQ[q])+'">'+esc(SEQ[q])+'</text>';}
       if(dpts.length>1)o+='<path d="'+svSmooth(dpts,0.4)+'" fill="none" stroke="#B9C8C4" stroke-width="1"/>';
       ['A','C','G','T'].forEach(function(b){if(ser[b].length>1)o+='<path d="'+svSmooth(ser[b],0.4)+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1.4" opacity="0.9"/>';});
     } else {
-      // zoomed out: stacked composition bars. Each bin shows its mean A/C/G/T read fractions
-      // as segments coloured by base, stacked largest-on-top — so a clean base is one solid
-      // bar and a mixed column (e.g. 80% T over 20% C) shows red over blue. Bar height = the
-      // covering fraction, so a gappy/low-support column leaves empty space at the top.
-      var bins=Math.max(20,Math.min(span,Math.floor(pw/6))), binw=pw/bins, Hh=ln1-ln0;
-      for(var bi=0;bi<bins;bi++){
-        var q0=s+Math.floor(bi*span/bins),q1=s+Math.floor((bi+1)*span/bins); if(q1<=q0)q1=q0+1;
-        var fa=0,fc=0,fg=0,ft=0,cnt=0;
-        for(var p2=q0;p2<q1&&p2<e;p2++){var d2=DEP[p2]||0;if(d2>0){
-          fa+=Aa[p2]/d2;fc+=Cc[p2]/d2;fg+=Gg[p2]/d2;ft+=Tt[p2]/d2;cnt++;}}
-        if(!cnt||(fa+fc+fg+ft)<=0)continue;
-        fa/=cnt;fc/=cnt;fg/=cnt;ft/=cnt;
-        var segs=[['A',fa],['C',fc],['G',fg],['T',ft]].filter(function(z){return z[1]>0.002;}).sort(function(x,y){return y[1]-x[1];});
-        var bx=padL+bi*binw, ww=Math.max(0.6,binw-0.6), yb=ln0;
-        segs.forEach(function(z){var h=z[1]*Hh;
-          o+='<rect x="'+bx.toFixed(1)+'" y="'+yb.toFixed(1)+'" width="'+ww.toFixed(1)+'" height="'+h.toFixed(1)+'" fill="'+svCol(z[0])+'"/>';
-          yb+=h;});
+      // zoomed-out: Geneious-style sequence track. While bases are still wide enough, draw the
+      // consensus as solid colour blocks (each base its own colour, no stacking); once they'd
+      // be sub-pixel, collapse to a single black line. Annotation sits below either way.
+      var cw=pw/span, by0=ln0+1, bh=ln1-ln0;
+      if(cw>=0.55){
+        for(var p2=s;p2<e;p2++)o+='<rect x="'+xx(p2).toFixed(2)+'" y="'+by0+'" width="'+Math.max(0.5,cw).toFixed(2)+'" height="'+bh+'" fill="'+svCol(SEQ[p2])+'"/>';
+      } else {
+        var my=by0+bh/2;
+        o+='<line x1="'+padL+'" y1="'+my.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+my.toFixed(1)+'" stroke="#141414" stroke-width="1.6"/>';
       }
     }
     var ts=span<=60?10:span<=200?50:span<=1000?200:span<=4000?1000:span<=12000?2000:5000,t0=Math.ceil(s/ts)*ts;
@@ -507,7 +501,7 @@
   };
   window.svInit=function(D){
     var sup=D.support; if(!sup||!sup.ready){window.__sv=null;return;}
-    var prev=window.__sv, win=(prev&&prev.L===sup.length)?prev.win:[0,sup.length];
+    var prev=window.__sv, win=(prev&&prev.L===sup.length)?prev.win:[0,Math.min(sup.length,SV_DETAIL)];
     window.__sv={L:sup.length,mapL:((D.map&&D.map.length)||sup.length),
                  seq:sup.seq,a:sup.a,c:sup.c,g:sup.g,t:sup.t,dep:sup.dep,
                  feats:(D.map&&D.map.features)||[],win:win};
