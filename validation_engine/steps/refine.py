@@ -119,7 +119,14 @@ def refine_barcode(
     if L == 0:
         return RefineResult(barcode, status="no_draft")
 
-    centre = ((predicted or L) + (approx or predicted or L)) / 2.0
+    # Centre the full-length window on the DRAFT length (the molecule we're refining against)
+    # — NOT on the read-length prediction/approx. We're realigning reads to a draft of length
+    # L, so the reads we want are the ones that span L, whatever the predictor guessed. When
+    # the prediction disagrees with the assembly (a fragment or multimer peak, e.g. predicted
+    # ~1.6 kb but the draft is ~8.8 kb), centring on it would exclude every real full-length
+    # read → reads_in_window ≈ 0, depth ≈ 0, and a spurious low-depth QC failure even with
+    # abundant coverage. ``predicted``/``approx`` are retained for signature stability only.
+    centre = float(L)
     lo, hi = window_lo_frac * centre, window_hi_frac * centre
 
     import mappy  # lazy — worker env only

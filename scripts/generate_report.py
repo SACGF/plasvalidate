@@ -438,11 +438,16 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         rf = data.get("refinement", {})
         if rf.get("ready"):
             md = rf.get("mean_depth")
+            tc = getattr(rec, "target_coverage", None)
             rused, rin = rf.get("reads_used"), rf.get("reads_in_window")
+            if md is not None and tc:
+                depth_detail = f"{md:.0f}× recovered vs {tc:.0f}× target ({rused}/{rin} reads aligned)"
+            elif md is not None:
+                depth_detail = f"{md:.0f}× from {rused}/{rin} aligned reads"
+            else:
+                depth_detail = "-"
             items.append([
-                "Consensus depth ≥ target",
-                (f"{md:.0f}× from {rused}/{rin} aligned reads"
-                 if md is not None else "-"),
+                "Consensus depth ≥ target", depth_detail,
                 not any("consensus depth" in r for r in rec.reasons)])
             cov, low = rf.get("covered"), rf.get("low_agreement")
             frac = (1 - low / cov) if (cov and low is not None) else None

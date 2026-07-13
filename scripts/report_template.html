@@ -409,9 +409,10 @@
           '<td>'+(c.produced?(c.circular?'circular':'linear'):'no assembly')+'</td>'+
           '<td class="num">'+ag+'</td><td class="num">'+n(c.features)+'</td></tr>';
       }).join('');
-      html+='<div class="candbanner"><b>Multiple possible sizes.</b> The reads showed '+cands.length+
-        ' size peaks and no expected size was given, so the pipeline was run for each. The best result '+
-        '(circular → read agreement → genes) is shown below; open a row for that size’s own report.'+
+      html+='<div class="candbanner"><b>Multiple possible sizes.</b> No expected size was given and the '+
+        'read-length peaks pointed to more than one size, so the pipeline was run for each; they produced '+
+        cands.length+' distinct plasmids (sizes that converged on the same molecule are merged). The best '+
+        'result (circular → read agreement → genes) is shown below; open a row for that size’s own report.'+
         '<table class="candtbl"><thead><tr><th>Size</th><th>Topology</th><th>Agreement</th><th>Genes</th></tr></thead><tbody>'+
         crows+'</tbody></table></div>';
     }
