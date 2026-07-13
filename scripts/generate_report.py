@@ -167,6 +167,34 @@ def _read_agreement_track(run_dir: Path, barcode: str):
     return out
 
 
+def _read_base_support(run_dir: Path, barcode: str):
+    """Full-resolution per-base read support against the FINAL sequence (from the support
+    step): the consensus letters plus, at every position, the depth and the A/C/G/T read
+    counts. Returned as compact parallel arrays so the report's base-support viewer can draw
+    the sequence, the per-column support/peaks, and the depth in one coordinate system —
+    baked into the report so it works offline. Empty when the step hasn't run."""
+    path = run_dir / "13_support" / f"{barcode}.base_support.tsv"
+    if not path.exists():
+        return None
+    seq, dep, a, c, g, t = [], [], [], [], [], []
+    with open(path, encoding="utf-8") as fh:
+        next(fh, None)
+        for line in fh:
+            p = line.rstrip("\n").split("\t")
+            if len(p) != 7:
+                continue
+            seq.append(p[1])
+            dep.append(_to_int(p[2]) or 0)
+            a.append(_to_int(p[3]) or 0)
+            c.append(_to_int(p[4]) or 0)
+            g.append(_to_int(p[5]) or 0)
+            t.append(_to_int(p[6]) or 0)
+    if not seq:
+        return None
+    return {"length": len(seq), "seq": "".join(seq),
+            "dep": dep, "a": a, "c": c, "g": g, "t": t}
+
+
 def _marker_done(run_dir: Path, rel: str) -> bool:
     """A stage is done once its completion marker exists (non-empty dir / any file)."""
     p = run_dir / rel
@@ -408,6 +436,11 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         "n": (len(feats) if feats is not None else None),
         "length": length, "features": feats or [],
     }
+
+    # Per-base read support against the final sequence (base-support viewer). Baked in full
+    # so the viewer works offline; shares coordinates with the map + features above.
+    support = _read_base_support(run_dir, barcode)
+    data["support"] = {"ready": True, **support} if support else {"ready": False}
 
     if variants:
         data["verification"] = {

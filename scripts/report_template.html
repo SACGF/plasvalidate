@@ -192,6 +192,17 @@
   .stepfail .ic{flex-shrink:0;width:18px;height:18px;margin-top:1px}
   .stepfail .t{font-size:13px;font-weight:600;color:var(--fail)}
   .stepfail .d{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.5;max-width:56ch}
+  /* base-support viewer (pileup vs the final sequence) */
+  .sv{border:1px solid var(--line);border-radius:11px;padding:12px 14px;background:#fdfefe;margin:0 0 22px}
+  .sv-bar{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px}
+  .sv-title{font-weight:600;color:var(--ink)}.sv-pos{font-variant-numeric:tabular-nums;color:var(--muted)}.sv-sp{flex:1}
+  .sv-bar button{border:1px solid var(--line-strong);background:#fff;border-radius:7px;height:26px;min-width:26px;
+    cursor:pointer;color:var(--ink);font-size:14px;line-height:1;padding:0 8px}
+  .sv-bar button:hover{border-color:var(--accent);color:var(--accent)}
+  #sv-svg{width:100%;height:auto;touch-action:none;cursor:ew-resize;-webkit-user-select:none;user-select:none}
+  .sv-legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:11.5px;color:var(--muted);align-items:center}
+  .sv-legend>span{display:inline-flex;align-items:center;gap:5px}.sv-legend i{width:10px;height:10px;border-radius:2px}
+  .sv-legend .sv-hint{margin-left:auto;font-style:italic}
   .sp{width:15px;height:15px;border:2px solid var(--line-strong);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;flex-shrink:0}
   @keyframes spin{to{transform:rotate(360deg)}}
   @media(prefers-reduced-motion:reduce){.sp{animation:none}}
@@ -299,7 +310,8 @@
     function arc(r,p1,p2,w,col,id){var a1=ang(p1),a2=ang(p2);if(p2<p1)a2+=2*Math.PI;if(a2-a1<0.02)a2=a1+0.02;
       var A=pt(r,a1),B=pt(r,a2),lg=(a2-a1)>Math.PI?1:0;
       return '<path id="'+id+'" class="farc" d="M'+A[0].toFixed(1)+' '+A[1].toFixed(1)+' A'+r+' '+r+' 0 '+lg+' 1 '+B[0].toFixed(1)+' '+B[1].toFixed(1)+'" fill="none" stroke="'+col+'" stroke-width="'+w+'"/>';}
-    var s='<circle cx="200" cy="200" r="132" fill="none" stroke="#E4ECEA" stroke-width="13"/>';
+    var s='<circle cx="200" cy="200" r="132" fill="none" stroke="#E4ECEA" stroke-width="13"/>'+
+      '<path id="sv-window-arc" fill="none" stroke="#12201E" stroke-opacity="0.17" stroke-width="15" stroke-linecap="butt"/>';
     for(var p=0;p<L;p+=Math.max(500,Math.round(L/6/500)*500)){var a=ang(p),o=pt(140,a),i=pt(124,a),lp=pt(150,a);
       s+='<line x1="'+o[0].toFixed(1)+'" y1="'+o[1].toFixed(1)+'" x2="'+i[0].toFixed(1)+'" y2="'+i[1].toFixed(1)+'" stroke="#C7D6D2" stroke-width="1"/>';
       s+='<text x="'+lp[0].toFixed(1)+'" y="'+lp[1].toFixed(1)+'" class="axis" text-anchor="middle" dominant-baseline="middle">'+(p/1000).toFixed(1)+'k</text>';}
@@ -372,6 +384,103 @@
       '<span><i style="background:var(--prom)"></i> 70% floor</span>'+
       '<span><i style="background:var(--fail)"></i> low-support base</span></div></div>';
   }
+
+  /* ---------- base-support viewer (pileup vs the final sequence) ---------- */
+  function svCol(ch){return {A:'#2E9B4E',C:'#2A7DAE',G:'#141414',T:'#C0392B'}[ch]||'#7C8A87';}
+  function supportViewer(D){
+    var sup=D.support||{};
+    if(!sup.ready||!sup.length)return '';
+    return '<div class="sv"><div class="sv-bar"><span class="sv-title">Read support · per-base</span>'+
+      '<span class="sv-pos" id="sv-pos"></span><span class="sv-sp"></span>'+
+      '<button type="button" title="Zoom out" onclick="svZoom(0.5)">&minus;</button>'+
+      '<button type="button" title="Zoom in" onclick="svZoom(2)">+</button>'+
+      '<button type="button" onclick="svReset()">Reset</button></div>'+
+      '<svg id="sv-svg" viewBox="0 0 900 300" preserveAspectRatio="xMidYMid meet"></svg>'+
+      '<div class="sv-legend"><span><i style="background:'+svCol('A')+'"></i>A</span>'+
+      '<span><i style="background:'+svCol('C')+'"></i>C</span><span><i style="background:'+svCol('G')+'"></i>G</span>'+
+      '<span><i style="background:'+svCol('T')+'"></i>T</span>'+
+      '<span><i style="background:#B9C8C4"></i>read depth</span>'+
+      '<span class="sv-hint">scroll to zoom · drag to pan</span></div></div>';
+  }
+  function svZoomAt(f,center){
+    var st=window.__sv; if(!st)return;
+    var span=st.win[1]-st.win[0], ns=Math.max(24,Math.min(st.L,Math.round(span/f)));
+    var frac=span?((center-st.win[0])/span):0.5, s=Math.round(center-ns*frac);
+    s=Math.max(0,Math.min(st.L-ns,s)); st.win=[s,s+ns]; window.svDraw();
+  }
+  window.svZoom=function(f){var st=window.__sv;if(st)svZoomAt(f,(st.win[0]+st.win[1])/2);};
+  window.svReset=function(){var st=window.__sv;if(st){st.win=[0,st.L];window.svDraw();}};
+  window.svArc=function(s,e,L){                       // darken the current window on the map ring
+    var el=document.getElementById('sv-window-arc'); if(!el)return;
+    if(e-s>=L){el.setAttribute('d','');return;}
+    var cx=200,cy=200,r=132;
+    function ang(p){return (p/L)*2*Math.PI-Math.PI/2;}
+    function pt(a){return [cx+r*Math.cos(a),cy+r*Math.sin(a)];}
+    var a1=ang(s),a2=ang(e); if(a2<a1)a2+=2*Math.PI;
+    var big=(a2-a1)>Math.PI?1:0,p1=pt(a1),p2=pt(a2);
+    el.setAttribute('d','M'+p1[0].toFixed(1)+' '+p1[1].toFixed(1)+' A'+r+' '+r+' 0 '+big+' 1 '+p2[0].toFixed(1)+' '+p2[1].toFixed(1));
+  };
+  window.svDraw=function(){
+    var st=window.__sv; if(!st)return;
+    var svg=document.getElementById('sv-svg'); if(!svg)return;
+    var L=st.L,s=st.win[0],e=st.win[1],span=Math.max(1,e-s);
+    var W=900,padL=46,padR=14,pw=W-padL-padR;
+    function xx(p){return padL+((p-s)/span)*pw;}
+    var Aa=st.a,Cc=st.c,Gg=st.g,Tt=st.t,DEP=st.dep,SEQ=st.seq;
+    var detail=span<=110;                              // letters + peaks only when legible
+    var rulerY=14, letterY=36, pk0=44, pk1=138, ln0=detail?150:52, ln1=232, ft0=248, ft1=278;
+    var o='';
+    function yf(fr){return ln1-fr*(ln1-ln0);}          // 0..1 support fraction
+    [0,0.5,1].forEach(function(v){var y=yf(v);
+      o+='<line x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'" stroke="#EDF3F1"/>';
+      o+='<text x="'+(padL-5)+'" y="'+(y+3).toFixed(1)+'" class="axis" text-anchor="end">'+(v*100)+'%</text>';});
+    var step=Math.max(1,Math.floor(span/pw));
+    var maxDep=1; for(var p=s;p<e;p+=step){if(DEP[p]>maxDep)maxDep=DEP[p];}
+    function yd(d){return ln1-Math.min(1,d/maxDep)*(ln1-ln0);}
+    var ser={A:[],C:[],G:[],T:[]},dpts=[];
+    for(var p=s;p<e;p+=step){var d=DEP[p]||0,x=xx(p+0.5);
+      if(d>0){ser.A.push(x.toFixed(1)+' '+yf(Aa[p]/d).toFixed(1));ser.C.push(x.toFixed(1)+' '+yf(Cc[p]/d).toFixed(1));
+        ser.G.push(x.toFixed(1)+' '+yf(Gg[p]/d).toFixed(1));ser.T.push(x.toFixed(1)+' '+yf(Tt[p]/d).toFixed(1));}
+      dpts.push(x.toFixed(1)+' '+yd(d).toFixed(1));}
+    if(dpts.length>1)o+='<polyline points="'+dpts.join(' ')+'" fill="none" stroke="#B9C8C4" stroke-width="1"/>';
+    ['A','C','G','T'].forEach(function(b){if(ser[b].length>1)o+='<polyline points="'+ser[b].join(' ')+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1.5" opacity="0.9"/>';});
+    if(detail){
+      for(var q=s;q<e;q++){var dq=DEP[q]||0,cx=xx(q+0.5),half=Math.max(pw/span*0.42,1.3);
+        [['A',Aa[q]],['C',Cc[q]],['G',Gg[q]],['T',Tt[q]]].forEach(function(bc){if(!bc[1])return;
+          var h=(bc[1]/maxDep)*(pk1-pk0),top=pk1-h;
+          o+='<path d="M'+(cx-half).toFixed(1)+' '+pk1+' Q'+cx.toFixed(1)+' '+(top-5).toFixed(1)+' '+(cx+half).toFixed(1)+' '+pk1+'" fill="'+svCol(bc[0])+'" opacity="0.5"/>';});
+        if(pw/span>=7)o+='<text x="'+cx.toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="12" font-family="'+FONT+'" font-weight="600" fill="'+svCol(SEQ[q])+'">'+esc(SEQ[q])+'</text>';}
+    }
+    var ts=span<=60?10:span<=200?50:span<=1000?200:span<=4000?1000:span<=12000?2000:5000,t0=Math.ceil(s/ts)*ts;
+    for(var v=t0;v<e;v+=ts){var xv=xx(v);
+      o+='<line x1="'+xv.toFixed(1)+'" y1="'+(rulerY+2)+'" x2="'+xv.toFixed(1)+'" y2="'+(rulerY+7)+'" stroke="#C7D6D2"/>';
+      o+='<text x="'+xv.toFixed(1)+'" y="'+rulerY+'" class="axis" text-anchor="middle">'+(v>=1000?(v/1000)+'k':v)+'</text>';}
+    (st.feats||[]).forEach(function(f){if(f.s==null||f.e==null)return;
+      var lo=Math.min(f.s,f.e),hi=Math.max(f.s,f.e),a1=Math.max(s,lo),a2=Math.min(e,hi);if(a2<=a1)return;
+      var x1=xx(a1),x2=xx(a2),col=C[tkey(f.t)];
+      o+='<rect x="'+x1.toFixed(1)+'" y="'+ft0+'" width="'+Math.max(1,x2-x1).toFixed(1)+'" height="'+(ft1-ft0)+'" rx="3" fill="'+col+'" opacity="0.85"/>';
+      if(x2-x1>44)o+='<text x="'+((x1+x2)/2).toFixed(1)+'" y="'+((ft0+ft1)/2+3).toFixed(1)+'" text-anchor="middle" font-size="9.5" font-family="'+FONT+'" fill="#fff">'+esc(f.n)+'</text>';});
+    svg.innerHTML=o;
+    var pe=document.getElementById('sv-pos');
+    if(pe)pe.textContent=(span>=L?'whole plasmid · '+n(L)+' bp':n(s+1)+'–'+n(e)+' bp');
+    window.svArc(s,e,L);
+  };
+  window.svInit=function(D){
+    var sup=D.support; if(!sup||!sup.ready){window.__sv=null;return;}
+    var prev=window.__sv, win=(prev&&prev.L===sup.length)?prev.win:[0,sup.length];
+    window.__sv={L:sup.length,seq:sup.seq,a:sup.a,c:sup.c,g:sup.g,t:sup.t,dep:sup.dep,
+                 feats:(D.map&&D.map.features)||[],win:win};
+    var svg=document.getElementById('sv-svg'); if(!svg)return;
+    var drag=false,lastX=0;
+    svg.onwheel=function(ev){ev.preventDefault();var st=window.__sv;var r=svg.getBoundingClientRect();
+      var fx=(ev.clientX-r.left)/r.width,span=st.win[1]-st.win[0];svZoomAt(ev.deltaY<0?1.3:1/1.3,st.win[0]+fx*span);};
+    svg.onpointerdown=function(ev){drag=true;lastX=ev.clientX;try{svg.setPointerCapture(ev.pointerId);}catch(_){}};
+    svg.onpointermove=function(ev){if(!drag)return;var st=window.__sv;var r=svg.getBoundingClientRect();
+      var span=st.win[1]-st.win[0],dbp=-(ev.clientX-lastX)/r.width*span;lastX=ev.clientX;
+      var s2=Math.max(0,Math.min(st.L-span,Math.round(st.win[0]+dbp)));st.win=[s2,s2+span];window.svDraw();};
+    svg.onpointerup=svg.onpointercancel=function(){drag=false;};
+    window.svDraw();
+  };
 
   /* ---------- main render ---------- */
   window.render=function(D){
@@ -534,10 +643,11 @@
     if(D.map&&D.map.features)D.map.features.forEach(function(f,i){f._i=i;});
     var mapBody;
     if(D.map&&D.map.ready){
-      mapBody='<div style="max-width:460px;margin:0 auto 22px">'+mapSVG(D.map)+'</div><div style="overflow-x:auto">'+ftable(D.map)+'</div>';
+      // circular map · then the per-base read-support viewer · then the feature table
+      mapBody='<div style="max-width:460px;margin:0 auto 22px">'+mapSVG(D.map)+'</div>'+supportViewer(D)+'<div style="overflow-x:auto">'+ftable(D.map)+'</div>';
     } else if(D.map&&D.map.done){
       // annotation finished but found nothing — a clear "no genes" state, not a spinner
-      mapBody='<div class="nogenes"><b>No genes annotated.</b> pLannotate found no recognisable features in the recovered sequence — it is likely not a valid plasmid (a mis-assembly, or not a plasmid at all). See the QC checklist.</div>';
+      mapBody='<div class="nogenes"><b>No genes annotated.</b> pLannotate found no recognisable features in the recovered sequence — it is likely not a valid plasmid (a mis-assembly, or not a plasmid at all). See the QC checklist.</div>'+supportViewer(D);
     } else {
       mapBody=waiting('waiting for annotation','Annotation');
     }
@@ -561,6 +671,9 @@
       '<div class="grid"><span><b>Pipeline</b> · <span class="prov">PlasValidate</span></span><span><b>Basecaller</b> · <span class="prov">dna_r10.4.1_e8.2_400bps_sup@v5.0.0</span></span><span><b>Assembler</b> · <span class="prov">Flye · nano-hq</span></span><span><b>Polisher</b> · <span class="prov">Medaka · r1041_e82_400bps_sup_v5.0.0</span></span><span><b>Annotation</b> · <span class="prov">pLannotate v2.0.0</span></span><span><b>Verification</b> · <span class="prov">on request (reference required)</span></span></div></div>';
 
     document.getElementById('sheet').innerHTML=html;
+
+    // Wire up the base-support viewer (zoom/pan + the map's window arc) once the DOM is in.
+    if(window.svInit)window.svInit(D);
 
     // Annotation descriptions clamp to 3 lines; add a "view more" toggle only where the
     // text actually overflows (re-runs each render, so re-check after every innerHTML set).

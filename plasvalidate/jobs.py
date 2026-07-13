@@ -511,10 +511,12 @@ def _write_size_candidates(best_sub: Path, barcode: str, runs: list, chosen: int
 
 
 def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run_id, sheet,
-                         baseline) -> tuple:
+                         baseline, alias="") -> tuple:
     """Run the whole pipeline once per candidate size (the dominant one is the already-done
-    *baseline*), bake each size's own report, and return ``(best_subtree, best_result)`` —
-    best by circularity, then consensus agreement, then gene count."""
+    *baseline*), persist each size's OWN full deliverables + report, and return
+    ``(best_subtree, best_result)`` — best by circularity, then consensus agreement, then
+    gene count."""
+    from validation_engine import export as export_mod
     from validation_engine import pipeline as pl
     from . import reporting
 
@@ -522,10 +524,17 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
         try:
             sd = settings.deliverables_dir / f"run{run_id}" / barcode / f"size_{size}"
             sd.mkdir(parents=True, exist_ok=True)
+            # Full deliverables for THIS size (alias-named FASTA/GenBank/map/CSV, + VCF if a
+            # reference ran), so a single candidate size can be exported on its own — scratch
+            # is reaped after the run, so we must capture them now, while ``sub`` still exists.
+            export_mod.export_barcode(sub, barcode, alias, sd)
+            vcf = sub / "12_variants" / f"{barcode}.vcf"
+            if vcf.exists():
+                shutil.copyfile(vcf, sd / f"{alias or barcode}.variants.vcf")
             data = reporting.extract(sub, barcode, sheet)
             (sd / "report.html").write_text(reporting.build_static(data), encoding="utf-8")
         except Exception:
-            log.warning("candidate report bake failed for %s size %s", barcode, size)
+            log.warning("candidate deliverables bake failed for %s size %s", barcode, size)
 
     runs = [(candidates[0], baseline[1], baseline[2])]   # dominant = baseline (already ran)
     bake_candidate(candidates[0], baseline[1])
@@ -649,7 +658,7 @@ def run_sample_job(sample_id: int) -> str:
             if len(candidates) > 1:
                 eff_subtree, result = _run_candidate_sizes(
                     sample.barcode, raw_dir, subtree, config, candidates, run.id, sheet,
-                    baseline=(candidates[0], subtree, result))
+                    baseline=(candidates[0], subtree, result), alias=sample.alias or "")
 
         # QC verdict for this sample (on the chosen run).
         verdict = None

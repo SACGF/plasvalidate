@@ -39,13 +39,14 @@ from .steps import polish as polish_step
 from .steps import predict as predict_step
 from .steps import refine as refine_step
 from .steps import reorient as reorient_step
+from .steps import support as support_step
 from .steps import stats as stats_step
 from .steps import variants as variants_step
 
 # Ordered stages (mirrors cli.AUTO_STAGES; kept here so pipeline has no CLI import).
 STAGES = [
     "concat", "filter", "trim", "predict", "subsample", "assemble", "deconcat",
-    "reconcile", "refine", "polish", "reorient", "annotate", "variants",
+    "reconcile", "refine", "polish", "reorient", "annotate", "variants", "support",
 ]
 
 # Per-barcode subtree stage directory names.
@@ -63,6 +64,7 @@ _DIRS = {
     "reorient": "10_reorient",
     "annotate": "11_annotate",
     "variants": "12_variants",
+    "support": "13_support",
 }
 
 
@@ -266,6 +268,14 @@ def run_barcode(
                         progress=None,
                     )
 
+            # -- base support (pileup vs the FINAL sequence for the report viewer) --
+            # Per-final-position A/C/G/T read counts + depth, in the SAME coordinates as the
+            # published sequence/map/annotations, so the report's base-support viewer can
+            # overlay letters, per-column support, and features on one axis.
+            if active("support"):
+                with timing.span("support"):
+                    support_step.run(final_dir, d("trim"), d("support"))
+
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(
             barcode=barcode, subtree=subtree, produced=produced,
@@ -311,6 +321,7 @@ _SUMMARY_FILES = [
     ("10_reorient", "reorient_summary.tsv"),
     ("11_annotate", "annotation_summary.tsv"),
     ("12_variants", "variant_summary.tsv"),
+    ("13_support", "support_summary.tsv"),
 ]
 
 # Known summary filenames (excluded when copying per-barcode artifacts).

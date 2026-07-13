@@ -1130,10 +1130,9 @@ def _inject_report_nav(html: str, sample: models.Sample, user: models.User,
     sid = sample.id
     name = escape(sample.alias or sample.barcode) + (f" · {size:,} bp" if size is not None else "")
     if size is not None:
-        # A candidate size only has its own baked report on disk (the sequence deliverables
-        # persist for the chosen plasmid only), so offer just that size's report — the full
-        # bundle stays on the main report's "Export all".
-        actions = f'<a href="/samples/{sid}/size/{size}/report.html">Save this size</a>'
+        # Export just THIS candidate size — its own deliverables bundle, not the sample's
+        # chosen-plasmid bundle.
+        actions = f'<a href="/samples/{sid}/size/{size}/export">Export</a>'
     else:
         actions = (f'<a href="/samples/{sid}/report.html">Save HTML</a>'
                    f'<a href="/samples/{sid}/export">Export all</a>')
@@ -1210,21 +1209,26 @@ def size_candidate_report(sample_id: int, size: int, user=Depends(auth.current_u
     return HTMLResponse(_inject_report_nav(path.read_text(encoding="utf-8"), sample, user, size=size))
 
 
-@app.get("/samples/{sample_id}/size/{size}/report.html", response_class=HTMLResponse)
-def size_candidate_report_html(sample_id: int, size: int, user=Depends(auth.current_user),
-                               db: Session = Depends(get_session)):
-    """Download one candidate size's self-contained report (works offline; the cross-size
-    table is dropped when opened as a file)."""
+@app.get("/samples/{sample_id}/size/{size}/export")
+def size_candidate_export(sample_id: int, size: int, user=Depends(auth.current_user),
+                          db: Session = Depends(get_session)):
+    """Export ONE candidate size on its own — its report + that size's deliverables
+    (FASTA, GenBank, map, CSV, VCF) as a zip. Not the sample's chosen-plasmid bundle."""
     sample = _sample_or_404(db, sample_id)
     auth.authorize_sample(sample, user)
-    path = (settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode
-            / f"size_{size}" / "report.html")
-    if not path.exists():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "size report not found")
-    fn = f"{_safe_filename(sample.alias or sample.barcode)}.{size}bp.report.html"
-    return HTMLResponse(
-        path.read_text(encoding="utf-8"),
-        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+    sdir = (settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode / f"size_{size}")
+    if not sdir.is_dir() or not any(sdir.iterdir()):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "size export not found")
+    stem = f"{_safe_filename(sample.alias or sample.barcode)}.{size}bp"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(sdir.iterdir()):
+            if f.is_file():
+                z.write(f, f"{stem}/{f.name}")
+    buf.seek(0)
+    return Response(
+        buf.getvalue(), media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{stem}_validation.zip"'},
     )
 
 
