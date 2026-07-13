@@ -210,7 +210,7 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         warn.append("assembly not circularised")
 
     if record.coverage is not None and record.coverage < MIN_COVERAGE_WARN:
-        warn.append(f"low depth {record.coverage:.0f}x")
+        warn.append(f"low depth {record.coverage:.0f}x (min {MIN_COVERAGE_WARN:.0f}x)")
 
     # Read reuse: distinct coverage across all subsamples barely exceeds one subsample's
     # depth → the subsamples are the same reads reshuffled, so the per-subsample depth
