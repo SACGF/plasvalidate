@@ -430,7 +430,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              f"{length:,} bp vs {approx:,} bp" if (length and approx) else "no expected size (predict)",
              not any(r.startswith("size ") for r in rec.reasons)],
             ["Depth ≥ target",
-             f"{depth:.0f}× / {qc_mod.MIN_COVERAGE_WARN:.0f}×" if depth else "-",
+             f"{depth:.0f}× / {(getattr(rec, 'target_coverage', None) or qc_mod.MIN_COVERAGE_WARN):.0f}×"
+             if depth else "-",
              not any("low depth" in r for r in rec.reasons)],
             ["Genes annotated",
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
