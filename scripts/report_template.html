@@ -398,9 +398,12 @@
       '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads — results will populate below as each step completes.')+'</p></div>'+
       '<div class="verdict">'+chip+'<span class="sub">'+(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress'))+'</span></div></div></header>';
     html+=errBanner;
-    // multiple candidate sizes (no approx, several read peaks) — ran the pipeline per size
+    // multiple candidate sizes (no approx, several read peaks) — ran the pipeline per size.
+    // Shown only in the live portal: the row links point at portal routes that don't resolve
+    // from a downloaded/exported file, and an exported report is a single plasmid — so an
+    // offline (file://) report drops the cross-size table entirely.
     var cands=D.size_candidates||[];
-    if(cands.length>1){
+    if(cands.length>1 && location.protocol!=='file:'){
       var crows=cands.map(function(c){
         var nm=(c.size!=null?n(c.size)+'&nbsp;bp':'—');
         var lbl=c.url?('<a href="'+esc(c.url)+'" target="_blank">'+nm+'</a>'):nm;
