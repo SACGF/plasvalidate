@@ -1309,6 +1309,43 @@ def export_bundle(sample_id: int, user=Depends(auth.current_user), db: Session =
     )
 
 
+@app.get("/runs/{run_id}/export")
+def export_run_bundle(run_id: int, op=Depends(auth.require_operator),
+                      db: Session = Depends(get_session)):
+    """Export every finished sample in a run — each sample's report + deliverables — as one zip,
+    one folder per sample."""
+    run = db.get(models.Run, run_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
+    buf = io.BytesIO()
+    n = 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for sample in run.samples:
+            job = sample.job
+            if job is None or not job.is_viewable:
+                continue
+            alias = _safe_filename(sample.alias) if sample.alias else ""
+            folder = f"{sample.barcode}_{alias}" if alias else sample.barcode
+            try:
+                z.writestr(f"{folder}/report.html", _static_report_html(sample))
+                ddir = _deliverables_dir(sample)
+                if ddir:
+                    for f in sorted(ddir.iterdir()):
+                        if f.is_file() and f.name != "report.html":
+                            z.write(f, f"{folder}/{f.name}")
+                n += 1
+            except Exception:
+                log.warning("run export: skipped sample %s", sample.id)
+    if n == 0:
+        raise HTTPException(status.HTTP_409_CONFLICT, "no finished samples to export")
+    buf.seek(0)
+    rname = _safe_filename(run.name or f"run{run.id}")
+    return Response(
+        buf.getvalue(), media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{rname}_all_validations.zip"'},
+    )
+
+
 @app.get("/api/samples/{sample_id}/report-data")
 def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
     sample = _sample_or_404(db, sample_id)
