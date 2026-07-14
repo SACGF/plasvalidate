@@ -19,7 +19,7 @@
 {%- else -%}<span class="bc">—</span>{%- endif -%}
 {% endmacro %}
 
-{% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True) %}
+{% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False) %}
 {%- set ns = namespace(pass=0, warn=0, fail=0, running=0, queued=0, pending=0, done=0, err=0, lensum=0, lencount=0) -%}
 {%- for s in run.samples -%}
   {%- set j = s.job -%}{%- set stt = j.status if j else 'pending' -%}
@@ -36,6 +36,8 @@
 {%- set avg = (ns.lensum // ns.lencount) if ns.lencount else 0 -%}
 <section class="runsec {{ '' if expanded else 'collapsed' }}" id="runsec-{{ run.id }}">
   <div class="runhead">
+    {% if selectable %}<input type="checkbox" class="runcb" name="run_ids" value="{{ run.id }}" form="archdel"
+      title="Select this run for deletion" onclick="event.stopPropagation()">{% endif %}
     <button type="button" class="rtoggle" data-run="{{ run.id }}" title="Expand / collapse" aria-label="Expand or collapse run">▸</button>
     <h2>{{ run.name }}</h2>
     <span class="rtok" title="run id">{{ run.token or run.id }}</span>

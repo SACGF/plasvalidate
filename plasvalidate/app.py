@@ -568,6 +568,19 @@ def delete_run(run_id: int, op=Depends(auth.require_operator), db: Session = Dep
     return RedirectResponse("/dashboard", status_code=302)
 
 
+@app.post("/archive/delete")
+def delete_archived_runs(
+    op=Depends(auth.require_operator),
+    run_ids: list[int] = Form(default=[]),
+    db: Session = Depends(get_session),
+):
+    """Bulk-delete selected archived runs (archive multi-select). Guarded to archived
+    runs only, so a stray id can never delete a live run."""
+    n = services.delete_runs(db, run_ids, archived_only=True)
+    log.info("archive: deleted %d run(s)", n)
+    return RedirectResponse("/archive", status_code=302)
+
+
 @app.post("/samples/{sample_id}/force-kill")
 def force_kill_sample_route(sample_id: int, op=Depends(auth.require_operator),
                             db: Session = Depends(get_session)):

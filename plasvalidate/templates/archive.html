@@ -16,11 +16,47 @@
 
 {% if not runs %}
   <div class="card"><p class="hint" style="margin:0">No archived runs yet. A snapshot is created the first time you requeue a run that already has results.</p></div>
+{% else %}
+  {# Standalone delete form: the per-run checkboxes live inside each run header but bind
+     here via form="archdel", so no <form> is nested inside another. #}
+  <form id="archdel" method="post" action="/archive/delete"
+        onsubmit="return confirmArchDelete(this)">
+    <div class="toolbar">
+      <label class="sel"><input type="checkbox" id="archselall"> <span class="selcount">Select all</span></label>
+      <span class="sp"></span>
+      <button class="ghost danger" type="submit">Delete selected</button>
+    </div>
+  </form>
 {% endif %}
 
 {% for run in runs %}
-  {{ run_section(run, clients, request, configs, proc[run.id], readonly=True, expanded=False) }}
+  {{ run_section(run, clients, request, configs, proc[run.id], readonly=True, expanded=False, selectable=True) }}
 {% endfor %}
 {% endblock %}
 
-{% block script %}<script src="/static/console.js"></script>{% endblock %}
+{% block script %}<script src="/static/console.js"></script>
+<script>
+(function () {
+  var all = document.getElementById('archselall');
+  var boxes = function () { return Array.prototype.slice.call(document.querySelectorAll('.runcb')); };
+  if (all) {
+    all.addEventListener('change', function () {
+      boxes().forEach(function (cb) { cb.checked = all.checked; });
+    });
+    // keep "select all" in sync when individual rows change
+    document.addEventListener('change', function (e) {
+      if (e.target && e.target.classList && e.target.classList.contains('runcb')) {
+        var bs = boxes();
+        all.checked = bs.length > 0 && bs.every(function (cb) { return cb.checked; });
+      }
+    });
+  }
+  window.confirmArchDelete = function (form) {
+    // checkboxes bind via form="archdel" but live in the run headers, not inside the
+    // form element — count them from the document, not form.querySelectorAll.
+    var n = document.querySelectorAll('.runcb:checked').length;
+    if (n === 0) { alert('Select at least one archived run to delete.'); return false; }
+    return confirm('Delete ' + n + ' archived run(s)? This permanently removes their reports and deliverables and cannot be undone.');
+  };
+})();
+</script>{% endblock %}

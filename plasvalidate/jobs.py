@@ -625,6 +625,16 @@ def run_sample_job(sample_id: int) -> str:
         subtree.mkdir(parents=True, exist_ok=True)
         (subtree / "_start.json").write_text(json.dumps({"t": time.time()}), encoding="utf-8")
 
+        # Keep EVERY intermediate in RAM. Flye (--out-dir) and Medaka (-o) already write
+        # into the scratch subtree, but tools they shell out to (samtools sort, etc.) fall
+        # back to $TMPDIR — which defaults to the system /tmp on disk. Pin the temp dir to
+        # a subdir of the tmpfs subtree so nothing spills to disk; it's reaped with the
+        # subtree. RQ forks a child per job on POSIX, so this env write is per-job scoped.
+        tmp_dir = subtree / "_tmp"
+        tmp_dir.mkdir(exist_ok=True)
+        for _var in ("TMPDIR", "TEMP", "TMP"):
+            os.environ[_var] = str(tmp_dir)
+
         job.status = models.JOB_RUNNING
         job.worker = _worker_name()
         job.subtree_path = str(subtree)

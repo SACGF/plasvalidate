@@ -481,6 +481,22 @@ def delete_run(db: Session, run_id: int) -> bool:
     return True
 
 
+def delete_runs(db: Session, run_ids: list[int], *, archived_only: bool = False) -> int:
+    """Delete several runs at once (for the archive's bulk-delete). With
+    ``archived_only`` set, silently skip any run that isn't archived — a guard so the
+    archive's multi-delete can never take out a live run."""
+    n = 0
+    for rid in run_ids:
+        run = db.get(models.Run, rid)
+        if run is None:
+            continue
+        if archived_only and not run.is_archived:
+            continue
+        if delete_run(db, rid):
+            n += 1
+    return n
+
+
 def bulk_assign(db: Session, sample_ids: list[int], client_name: str) -> int:
     """Assign (or, with an empty name, unassign) a client for many samples at once."""
     client_id = get_or_create_client(db, client_name).id if client_name.strip() else None
