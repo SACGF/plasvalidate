@@ -280,8 +280,8 @@ def run_barcode(
                 with timing.span("support"):
                     support_step.run(final_dir, d("trim"), d("support"),
                                      min_mapq=config.align_min_mapq,
-                                     min_identity=config.align_min_identity,
-                                     min_read_frac=config.align_min_read_frac)
+                                     min_identity=config.support_min_identity,
+                                     min_read_frac=config.support_min_read_frac)
 
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(
