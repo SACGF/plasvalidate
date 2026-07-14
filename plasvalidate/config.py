@@ -93,6 +93,8 @@ class Settings:
     secret_key: str
     resources: Resources
     secret_is_ephemeral: bool
+    auth_backend: str         # "local" (default) | "ldap" | "oauth" — the pluggable auth seam
+    session_https_only: bool  # mark the session cookie Secure (set True behind HTTPS in deploy)
 
     @property
     def uploads_dir(self) -> Path:
@@ -133,6 +135,12 @@ def load_settings() -> Settings:
     database_url = _env("DATABASE_URL", f"sqlite:///{data_dir / 'plasvalidate.db'}")
     redis_url = _env("REDIS_URL", "redis://localhost:6379/0")
 
+    auth_backend = _env("PLASVALIDATE_AUTH_BACKEND", "local").strip().lower()
+    # Mark the session cookie Secure so browsers only send it over HTTPS. Off by default
+    # so local/HTTP testing works; set PLASVALIDATE_HTTPS_ONLY=1 once TLS is in front.
+    session_https_only = _env("PLASVALIDATE_HTTPS_ONLY", "").strip().lower() in (
+        "1", "true", "yes", "on")
+
     return Settings(
         database_url=database_url,
         redis_url=redis_url,
@@ -141,6 +149,8 @@ def load_settings() -> Settings:
         secret_key=secret,
         resources=plan(),
         secret_is_ephemeral=ephemeral,
+        auth_backend=auth_backend,
+        session_https_only=session_https_only,
     )
 
 

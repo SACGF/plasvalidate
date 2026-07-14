@@ -3,16 +3,90 @@
 Two roles: ``operator`` (sees/manages everything) and ``client`` (sees only their
 own samples). Sessions are signed cookies (Starlette ``SessionMiddleware``);
 passwords are bcrypt-hashed. The key rule lives in :func:`authorize_sample`.
+
+**Pluggable auth backend.** Everything downstream of login — the session, the role
+checks, the per-client authorization — only ever sees a local :class:`models.User`,
+so it's backend-agnostic. Swapping *how* a user proves who they are therefore touches
+exactly one seam, :func:`authenticate`, selected by ``PLASVALIDATE_AUTH_BACKEND``:
+
+* ``local`` — email + bcrypt hash in our DB (testing / default).
+* ``ldap``  — bind against an org directory, find-or-create a mirror User (deployment).
+* ``oauth`` — Google/GitHub redirect flow (publish); adds its own callback routes.
 """
 
 from __future__ import annotations
 
+import logging
+import os
+
 import bcrypt
+import redis as _redis_lib
 from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models
+from .config import settings
 from .db import get_session
+
+log = logging.getLogger("plasvalidate")
+
+# A throwaway hash we verify against when the email doesn't exist, so a failed login
+# takes ~the same time whether or not the account is real — closing the timing side
+# channel that would otherwise reveal which emails are registered.
+_DUMMY_HASH = bcrypt.hashpw(b"timing-equalizer", bcrypt.gensalt()).decode("utf-8")
+
+# --------------------------------------------------------------------------- #
+# Login rate limiting — brute-force throttle, shared across gunicorn workers via
+# Redis (in-process counters wouldn't be seen by sibling workers). Counts FAILED
+# attempts per client IP and per account within a rolling window; a success resets
+# them so an honest typo-then-success never locks anyone out.
+# --------------------------------------------------------------------------- #
+LOGIN_MAX_ATTEMPTS = int(os.environ.get("PLASVALIDATE_LOGIN_MAX_ATTEMPTS", "3"))
+LOGIN_WINDOW_SECONDS = int(os.environ.get("PLASVALIDATE_LOGIN_WINDOW_SECONDS", str(24 * 3600)))
+_login_redis = _redis_lib.from_url(settings.redis_url)
+
+
+def _login_keys(ip: str, email: str) -> tuple[str, str]:
+    return f"pv:login:ip:{ip}", f"pv:login:acct:{(email or '').strip().lower()}"
+
+
+def login_blocked(ip: str, email: str) -> bool:
+    """True if this IP or account has reached the failed-login limit in the window.
+
+    Fails OPEN (returns False) if Redis is unreachable — a broker outage shouldn't lock
+    everyone out, and the queue being down is surfaced elsewhere."""
+    try:
+        vals = _login_redis.mget(*_login_keys(ip, email))
+    except Exception:
+        log.warning("login rate-limit check skipped — Redis unreachable")
+        return False
+    for v in vals:
+        try:
+            if v is not None and int(v) >= LOGIN_MAX_ATTEMPTS:
+                return True
+        except (ValueError, TypeError):
+            continue
+    return False
+
+
+def record_login_failure(ip: str, email: str) -> None:
+    """Count one failed attempt against both the IP and the account; the counter expires
+    ``LOGIN_WINDOW_SECONDS`` after the FIRST failure (fixed window)."""
+    try:
+        for k in _login_keys(ip, email):
+            if _login_redis.incr(k) == 1:
+                _login_redis.expire(k, LOGIN_WINDOW_SECONDS)
+    except Exception:
+        pass
+
+
+def reset_login_failures(ip: str, email: str) -> None:
+    """Clear the counters after a successful login."""
+    try:
+        _login_redis.delete(*_login_keys(ip, email))
+    except Exception:
+        pass
 
 
 def hash_password(password: str) -> str:
@@ -27,6 +101,43 @@ def verify_password(password: str, password_hash: str) -> bool:
         return bcrypt.checkpw(password.encode("utf-8")[:72], password_hash.encode("utf-8"))
     except (ValueError, TypeError):
         return False
+
+
+def _authenticate_local(db: Session, email: str, password: str) -> models.User | None:
+    """Email + bcrypt hash held in our own DB (the default/testing backend)."""
+    email = (email or "").strip().lower()
+    user = db.scalar(select(models.User).where(models.User.email == email))
+    if user is None:
+        verify_password(password, _DUMMY_HASH)      # equalize timing; ignore result
+        return None
+    if not verify_password(password, user.password_hash):
+        return None
+    return user
+
+
+def authenticate(db: Session, email: str, password: str) -> models.User | None:
+    """Authenticate a username/password against the configured backend, returning the
+    matching local :class:`models.User` or ``None``. This is the single seam every
+    credential-based auth method plugs into.
+
+    OAuth (Google/GitHub) is a *redirect* flow, not a password form, so it does NOT go
+    through here: those providers add their own ``/auth/<provider>/callback`` routes and
+    call :func:`login_session` directly once the provider confirms identity.
+    """
+    backend = settings.auth_backend or "local"
+    if backend == "local":
+        return _authenticate_local(db, email, password)
+    if backend == "ldap":
+        # Bolt-on point: bind email/password to the directory; on success find-or-create
+        # a local User (mirroring role/client from an LDAP group). Needs `ldap3`.
+        raise NotImplementedError(
+            "LDAP auth backend is not wired up yet (auth._authenticate_local is the "
+            "reference). Set PLASVALIDATE_AUTH_BACKEND=local until it is.")
+    if backend in ("oauth", "google", "github"):
+        raise NotImplementedError(
+            "OAuth backends authenticate via redirect callbacks, not the password form. "
+            "Set PLASVALIDATE_AUTH_BACKEND=local until the callback routes exist.")
+    raise ValueError(f"unknown PLASVALIDATE_AUTH_BACKEND: {backend!r}")
 
 
 def login_session(request: Request, user: models.User) -> None:

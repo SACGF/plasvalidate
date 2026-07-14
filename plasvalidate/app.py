@@ -49,6 +49,11 @@ app = FastAPI(title="PlasValidate", version="0.1.0")
 app.add_middleware(
     SessionMiddleware, secret_key=settings.secret_key,
     max_age=30 * 24 * 3600, same_site="lax",
+    # Secure flag: browsers only send the cookie over HTTPS. Off for local/HTTP testing,
+    # on in deployment (PLASVALIDATE_HTTPS_ONLY=1). same_site=lax blocks the cookie on
+    # cross-site POSTs (baseline CSRF defence) while allowing the OAuth redirect later.
+    https_only=settings.session_https_only,
+    session_cookie="plasvalidate_session",
 )
 app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static")
 templates = Jinja2Templates(directory=str(_HERE / "templates"))
@@ -99,6 +104,13 @@ def _safe_next(target: str | None, default: str) -> str:
     if target and target.startswith("/") and not target.startswith("//"):
         return target
     return default
+
+
+def _client_ip(request: Request) -> str:
+    """The caller's IP for rate limiting. Behind NGINX, uvicorn's proxy-header handling
+    (trusted only from the local proxy) rewrites ``request.client`` to the real client,
+    so we don't parse X-Forwarded-For ourselves (which a client could spoof)."""
+    return request.client.host if request.client else "?"
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -254,12 +266,25 @@ def login(
     next: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    user = db.scalar(select(models.User).where(models.User.email == email.strip().lower()))
-    if user is None or not auth.verify_password(password, user.password_hash):
+    ip = _client_ip(request)
+    # Brute-force throttle: block once this IP/account has burned its daily attempts,
+    # before touching the password so a locked-out attacker learns nothing.
+    if auth.login_blocked(ip, email):
+        return templates.TemplateResponse(
+            request, "login.html",
+            {"error": "Too many failed attempts. Try again tomorrow.", "next": next},
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+    user = auth.authenticate(db, email, password)
+    if user is None:
+        auth.record_login_failure(ip, email)
         return templates.TemplateResponse(
             request, "login.html", {"error": "Invalid email or password.", "next": next},
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
+    auth.reset_login_failures(ip, email)
+    # Drop any pre-login session state before establishing the authenticated session.
+    request.session.clear()
     auth.login_session(request, user)
     return RedirectResponse(_safe_next(next, "/"), status_code=302)
 
