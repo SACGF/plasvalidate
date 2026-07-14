@@ -36,7 +36,7 @@ dependencies:
   - gsl=2.7              # provides libgsl.so.25 (the soname bcftools links)
 
   # --- job queue broker (portal) — provides the `redis-server` binary ---
-  - redis                # conda-forge 'redis' = the SERVER (serve auto-starts it); any 5+ is fine
+  - redis-server         # conda-forge package that ships the redis-server daemon (serve auto-starts it)
 
   # --- Python libraries (installed with pip) ---
   - pip>=23
