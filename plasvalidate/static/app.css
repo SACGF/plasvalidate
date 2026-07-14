@@ -125,7 +125,12 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .toolbar .tin{margin:0;width:150px;padding:7px 10px;font-size:12.5px}
 .toolbar .tin.sm{width:110px;text-align:right}
 .toolbar button{padding:7px 13px;font-size:12.5px}
-.rowcb,.toolbar input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
+.rowcb,.runcb,.toolbar input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
+/* run-level select checkbox in a run header (archive bulk-delete) */
+.runhead .runcb{align-self:center;width:16px;height:16px;margin:0 -2px 0 0;flex:none}
+/* live "N selected" counter in a bulk toolbar */
+.toolbar .selstat{font-size:12px;color:var(--muted);font-weight:550}
+.toolbar .selstat.on{color:var(--fail)}
 
 /* dashboard: one section per run */
 .runsec{margin:0 0 26px}

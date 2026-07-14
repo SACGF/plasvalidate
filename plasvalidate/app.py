@@ -79,6 +79,8 @@ async def _start_watchdog() -> None:
             try:
                 if jobs.try_monitor_lock(_MONITOR_INTERVAL - 5):
                     await asyncio.to_thread(jobs.reap_stalled_jobs)
+                    # storage hygiene: drop upload sessions abandoned before finalize
+                    await asyncio.to_thread(services.purge_orphan_uploads)
             except Exception:
                 log.exception("watchdog tick failed")
 
@@ -349,18 +351,30 @@ def _upload_session_dir(token: str) -> Path:
     return settings.uploads_dir / f"session-{token}"
 
 
-async def _stream_to(upload: UploadFile, dest: Path) -> int:
-    """Stream an UploadFile to *dest* in chunks; returns bytes written."""
+async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False) -> int:
+    """Stream an UploadFile to *dest* in chunks; returns the number of *source* bytes read.
+
+    With ``compress`` the bytes are gzip-compressed on the fly at max level (9) as they
+    land — so an uncompressed FASTQ upload never touches disk in its bulky form. Storage
+    is at a premium, so we pay the CPU to keep raw reads small from the moment they arrive.
+    """
+    import gzip
     dest.parent.mkdir(parents=True, exist_ok=True)
     total = 0
-    with dest.open("wb") as out:
+    raw = dest.open("wb")
+    out = gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=9) if compress else raw
+    try:
         while True:
             chunk = await upload.read(_UPLOAD_CHUNK)
             if not chunk:
                 break
             out.write(chunk)
             total += len(chunk)
-    await upload.close()
+    finally:
+        out.close()
+        if compress:
+            raw.close()
+        await upload.close()
     return total
 
 
@@ -388,8 +402,13 @@ async def upload_run_file(
     # flat folder of FASTQs is treated as a SINGLE barcode ("barcode01").
     m = _BARCODE_RE.search(relpath or "")
     barcode = m.group(1).lower() if m else "barcode01"
-    dest = base / "fastq_pass" / barcode / Path(file.filename or "reads").name
-    n = await _stream_to(file, dest)
+    name = Path(file.filename or "reads").name
+    # Heavily compress on arrival: an already-gzipped upload (the ONT norm) is stored as-is
+    # (re-gzipping compressed data wastes CPU for ~nothing); a plain .fastq/.fq is gzipped
+    # at level 9 on the fly and stored with a .gz suffix. The pipeline reads .gz natively.
+    already_gz = name.endswith(".gz")
+    dest = base / "fastq_pass" / barcode / (name if already_gz else name + ".gz")
+    n = await _stream_to(file, dest, compress=not already_gz)
     return JSONResponse({"ok": True, "barcode": barcode, "bytes": n})
 
 

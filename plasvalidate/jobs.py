@@ -600,6 +600,7 @@ def run_sample_job(sample_id: int) -> str:
     from .db import SessionLocal
 
     db: Session = SessionLocal()
+    subtree = None
     try:
         sample = db.get(models.Sample, sample_id)
         if sample is None:
@@ -710,7 +711,7 @@ def run_sample_job(sample_id: int) -> str:
             log.warning("post-run input compression failed for %s (non-fatal)", sample.barcode)
         # Scratch is transient RAM: with deliverables + the baked report on disk, drop the
         # barcode's intermediate tree (and any multi-size candidate siblings) so it doesn't
-        # accumulate in tmpfs. Only on success — a failure keeps scratch for the partial bake.
+        # accumulate in tmpfs. (The failure path reaps too, after baking its partial report.)
         _reap_scratch(subtree)
         return "done"
     except Exception as exc:
@@ -731,6 +732,11 @@ def run_sample_job(sample_id: int) -> str:
                 log.warning("partial report for %s failed (non-fatal)", sample_id)
             db.commit()
         log.exception("job failed for sample %s", sample_id)
+        # The partial report is now baked to persistent disk, so the intermediate tree is
+        # no longer needed even on failure. Storage is tight — reap it rather than leaving
+        # a full scratch tree behind (in RAM, or on the volume if scratch is redirected).
+        if subtree is not None:
+            _reap_scratch(subtree)
         return "error"
     finally:
         db.close()
