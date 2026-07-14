@@ -11,7 +11,9 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import io
+import logging
 import shutil
+import time
 from pathlib import Path
 
 from sqlalchemy import select
@@ -19,6 +21,8 @@ from sqlalchemy.orm import Session
 
 from . import configs as configs_mod, jobs, models
 from .config import settings
+
+log = logging.getLogger("plasvalidate")
 
 # Canonical sample-sheet columns (order preserved in generated/example sheets).
 SHEET_COLUMNS = ["barcode", "alias", "approx_size", "client", "config"]
@@ -450,6 +454,107 @@ def _remove_output_dirs(run_id: int, barcode: str | None = None) -> None:
             pass
 
 
+def _upload_session_root(raw_path: str) -> Path | None:
+    """The ``session-<token>`` dir under ``uploads_dir`` that a run's ``raw_path`` lives
+    in, or None if the path is a server-side location the operator registered in place
+    (which we must never delete — it isn't ours)."""
+    raw = (raw_path or "").strip()
+    if not raw:
+        return None
+    up = settings.uploads_dir.resolve()
+    try:
+        rawr = Path(raw).resolve()
+    except OSError:
+        return None
+    if rawr != up and up not in rawr.parents:
+        return None                      # not under our uploads dir → not ours to delete
+    node = rawr
+    while node.parent != up and node.parent != node:
+        node = node.parent
+    return node if (node.parent == up and node != up) else None
+
+
+def _maybe_remove_uploads(db: Session, run: models.Run) -> None:
+    """Delete a run's uploaded raw reads once NO run still references them.
+
+    Only ever removes an operator-uploaded ``session-*`` dir under ``uploads_dir`` — never
+    a server path registered in place. Archives share their parent's ``raw_path``, so we
+    skip while any OTHER run row still points at the same uploads (the last one out wins)."""
+    root = _upload_session_root(run.raw_path)
+    if root is None:
+        return
+    still_used = db.scalars(
+        select(models.Run.id)
+        .where(models.Run.raw_path == run.raw_path, models.Run.id != run.id)
+    ).first()
+    if still_used is not None:
+        return
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def _tree_mtime(root: Path) -> float:
+    """Newest mtime anywhere under *root* (so an upload still writing deep in the tree
+    isn't mistaken for idle)."""
+    import os
+    newest = root.stat().st_mtime
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            try:
+                m = (Path(dirpath) / name).stat().st_mtime
+            except OSError:
+                continue
+            if m > newest:
+                newest = m
+    return newest
+
+
+def purge_orphan_uploads(min_age_seconds: int = 6 * 3600) -> int:
+    """Sweep upload sessions left behind by abandoned uploads (started, never finalised).
+
+    Removes ``session-*`` dirs under ``uploads_dir`` that no run references and that
+    haven't been written to for ``min_age_seconds`` (so an in-flight upload is never
+    touched). Best-effort; runs off the watchdog. Returns how many were removed."""
+    from .db import SessionLocal
+
+    up = settings.uploads_dir
+    if not up.is_dir():
+        return 0
+    db = SessionLocal()
+    removed = 0
+    try:
+        referenced: set[str] = set()
+        for (raw,) in db.execute(select(models.Run.raw_path)).all():
+            if not raw:
+                continue
+            try:
+                r = Path(raw).resolve()
+            except OSError:
+                continue
+            referenced.add(str(r))
+            referenced.update(str(a) for a in r.parents)
+        now = time.time()
+        for child in up.iterdir():
+            if not child.is_dir() or not child.name.startswith("session-"):
+                continue
+            if str(child.resolve()) in referenced:
+                continue
+            try:
+                if now - _tree_mtime(child) < min_age_seconds:
+                    continue
+            except OSError:
+                continue
+            shutil.rmtree(child, ignore_errors=True)
+            removed += 1
+        if removed:
+            log.info("purged %d orphan upload session(s)", removed)
+        return removed
+    except Exception:
+        log.exception("orphan-upload purge failed")
+        return 0
+    finally:
+        db.close()
+
+
 def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     """Delete the SELECTED samples: cancel their queued jobs, remove their outputs,
     and drop the rows (the Job cascades)."""
@@ -476,6 +581,7 @@ def delete_run(db: Session, run_id: int) -> bool:
         if s.job and s.job.rq_id:
             jobs.cancel_job(s.job.rq_id)
     _remove_output_dirs(run_id)
+    _maybe_remove_uploads(db, run)          # drop the raw uploads if no run still needs them
     db.delete(run)
     db.commit()
     return True
