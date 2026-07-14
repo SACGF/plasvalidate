@@ -928,14 +928,17 @@ def ref_validation_list(sample_id: int, request: Request, op=Depends(auth.requir
     )
 
 
-def _ref_report_nav(sample_id: int, alias: str) -> str:
+def _ref_report_nav(sample_id: int, alias: str, validation_id: int | None = None) -> str:
     back = f"/samples/{sample_id}/reference-validation"
+    save = (f'<a href="/samples/{sample_id}/reference-validation/{validation_id}/report.html">Save HTML</a>'
+            if validation_id is not None else '')
     return (
         '<div class="pv-rnav">'
         f'<a class="pv-back" href="{back}">&larr; Validations</a>'
         f'<span class="pv-name">{escape(alias)}</span>'
         '<span class="pv-sp"></span>'
-        '<button type="button" onclick="window.print()">Print / PDF</button></div>'
+        '<button type="button" onclick="window.print()">Print / PDF</button>'
+        f'{save}</div>'
         '<style>.pv-rnav{position:sticky;top:0;z-index:9999;display:flex;align-items:center;gap:12px;'
         'padding:9px 18px;background:#0B6E64;color:#fff;font:600 13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}'
         '.pv-rnav .pv-sp{flex:1}.pv-rnav .pv-name{opacity:.9;font-weight:500}'
@@ -1018,24 +1021,47 @@ def ref_validation_report(sample_id: int, validation_id: int, op=Depends(auth.re
             sample_id, validation_id, sample.alias or sample.barcode, sample.barcode,
             v.status, v.error))
 
-    if v.report_path and Path(v.report_path).exists():
-        html = Path(v.report_path).read_text(encoding="utf-8")
-    else:
-        from . import refreport
-        ref = v.reference
-        html = refreport.build_ref_report({
-            "sample_alias": sample.alias, "sample_barcode": sample.barcode,
-            "reference_name": ref.name if ref else "—", "verdict": v.verdict,
-            "set_name": v.ref_set.name if v.ref_set else None,
-            "identity": v.identity, "assembly_len": None,
-            "reference_len": ref.full_length if ref else None,
-            "snps": v.n_snp, "indel_bp": v.indel_bp, "redundancy_bp": v.redundancy_bp,
-            "unaligned_bp": None,
-            "created_at": v.created_at.strftime("%Y-%m-%d %H:%M UTC") if v.created_at else "",
-        })
-    nav = _ref_report_nav(sample_id, sample.alias or sample.barcode)
+    html = _ref_report_html(sample, v)
+    nav = _ref_report_nav(sample_id, sample.alias or sample.barcode, validation_id)
     html = html.replace("<body>", "<body>" + nav, 1) if "<body>" in html else nav + html
     return HTMLResponse(html)
+
+
+def _ref_report_html(sample: models.Sample, v: "models.RefValidation") -> str:
+    """The self-contained reference-validation report HTML (the baked file if present, else
+    rebuilt from the stored metrics). No portal nav — safe to download and open offline."""
+    if v.report_path and Path(v.report_path).exists():
+        return Path(v.report_path).read_text(encoding="utf-8")
+    from . import refreport
+    ref = v.reference
+    return refreport.build_ref_report({
+        "sample_alias": sample.alias, "sample_barcode": sample.barcode,
+        "reference_name": ref.name if ref else "—", "verdict": v.verdict,
+        "set_name": v.ref_set.name if v.ref_set else None,
+        "identity": v.identity, "assembly_len": None,
+        "reference_len": ref.full_length if ref else None,
+        "snps": v.n_snp, "indel_bp": v.indel_bp, "redundancy_bp": v.redundancy_bp,
+        "unaligned_bp": None,
+        "created_at": v.created_at.strftime("%Y-%m-%d %H:%M UTC") if v.created_at else "",
+    })
+
+
+@app.get("/samples/{sample_id}/reference-validation/{validation_id}/report.html",
+         response_class=HTMLResponse)
+def ref_validation_report_html(sample_id: int, validation_id: int,
+                               op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+    """Download the finished reference-validation report as a self-contained HTML file."""
+    sample = _sample_or_404(db, sample_id)
+    v = db.get(models.RefValidation, validation_id)
+    if v is None or v.sample_id != sample_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
+    if v.status != models.JOB_DONE:
+        raise HTTPException(status.HTTP_409_CONFLICT, "validation not finished")
+    fn = f"{_safe_filename(sample.alias or sample.barcode)}.reference_validation.html"
+    return HTMLResponse(
+        _ref_report_html(sample, v),
+        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+    )
 
 
 @app.get("/samples/{sample_id}/reference-validation/{validation_id}/report-data")
