@@ -99,9 +99,10 @@ def refine_barcode(
     indel_frac: float = 0.6,
     low_agree: float = 0.7,
     track_bins: int = 240,
-    min_mapq: int = 20,
+    min_mapq: int = 0,
     min_identity: float = 0.9,
     min_read_frac: float = 0.8,
+    use_all_reads: bool = True,
 ) -> RefineResult:
     """Realign the full-length-window reads to *draft_fasta*, majority-call with indels so
     the consensus can grow/shrink, re-trim the circular seam, and emit the agreement track.
@@ -139,7 +140,7 @@ def refine_barcode(
     inserts: list[Counter | None] = [None] * L     # inserted seq (before this position)
     reads_in_window = reads_used = 0
     for rec in iter_records(reads_path):
-        if not (lo <= rec.length <= hi):
+        if not use_all_reads and not (lo <= rec.length <= hi):
             continue
         reads_in_window += 1
         q0 = rec.seq.upper()
@@ -148,7 +149,8 @@ def refine_barcode(
         # highly identical to the consensus. BOTH orientations are tried and only forward-
         # strand hits accepted, so a reverse-strand read's bases are compared in the right
         # orientation (walking the CIGAR against the query that actually aligned). Poorly-
-        # aligning reads are dropped, not counted.
+        # aligning reads are dropped, not counted. (min_mapq defaults to 0 — mapq is unreliable
+        # on the DOUBLED circular reference, where a body read matches both copies.)
         best, q = None, q0
         for cand in (q0, revcomp(q0)):
             for h in aligner.map(cand):

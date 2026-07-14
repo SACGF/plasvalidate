@@ -477,9 +477,22 @@ def _feature_count(sub: Path, barcode: str) -> int:
         return 0
 
 
+def _tandem_copies_of(sub: Path, barcode: str) -> int:
+    """How many tandem copies the candidate's final sequence is (1 = not a tandem)."""
+    from validation_engine import qc as qc_mod
+    seq = qc_mod._load_final_seq(sub, barcode)
+    if not seq:
+        return 1
+    return qc_mod.detect_tandem(seq)[0]
+
+
 def _size_run_score(sub: Path, barcode: str, result) -> tuple:
-    """Rank a candidate-size run: produced > circular > consensus agreement > gene count."""
-    return (1 if result.produced else 0, 1 if result.circular else 0,
+    """Rank a candidate-size run: produced > NOT a tandem repeat > circular > agreement > genes.
+    A tandem (k copies of one unit — a concatemer) is demoted below any real single-copy
+    plasmid, so the monomer is chosen as the primary result and the tandem is only an
+    alternative."""
+    not_tandem = 1 if _tandem_copies_of(sub, barcode) < 2 else 0
+    return (1 if result.produced else 0, not_tandem, 1 if result.circular else 0,
             _refine_mean_agreement(sub, barcode), _feature_count(sub, barcode),
             result.length or 0)
 
@@ -503,11 +516,12 @@ def _write_size_candidates(best_sub: Path, barcode: str, runs: list, chosen: int
     """Record every candidate size + its result into the chosen run's subtree so the report
     can show the alternatives and which size was picked."""
     with open(best_sub / "size_candidates.tsv", "w", encoding="utf-8") as fh:
-        fh.write("size\tproduced\tcircular\tlength\tagreement\tfeatures\tchosen\n")
+        fh.write("size\tproduced\tcircular\tlength\tagreement\tfeatures\tchosen\ttandem\n")
         for size, sub, r in runs:
+            tandem = _tandem_copies_of(sub, barcode) if r.produced else 1
             fh.write(f"{size}\t{'yes' if r.produced else 'no'}\t{'yes' if r.circular else 'no'}\t"
                      f"{r.length or ''}\t{_refine_mean_agreement(sub, barcode):.4f}\t"
-                     f"{_feature_count(sub, barcode)}\t{'yes' if size == chosen else 'no'}\n")
+                     f"{_feature_count(sub, barcode)}\t{'yes' if size == chosen else 'no'}\t{tandem}\n")
 
 
 def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run_id, sheet,

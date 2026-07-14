@@ -59,6 +59,8 @@ class QCRecord:
     reads_aligned: int | None = None       # of those, how many aligned to the consensus
     consensus_depth: float | None = None   # mean depth of the aligned reads over the consensus
     target_coverage: float | None = None   # the depth floor this run's consensus was held to
+    tandem_copies: int = 1                 # k>1 = the assembly is k tandem copies of one unit
+    tandem_unit: int | None = None         # length of the repeated unit (the likely true size)
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
@@ -71,6 +73,44 @@ class QCRecord:
         if self.expected_size and self.expected_size > 0 and self.length:
             return self.length / self.expected_size
         return None
+
+
+_FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
+
+
+def _load_final_seq(run_dir: Path, barcode: str) -> str | None:
+    """The published sequence (reorient if it ran, else the Medaka polish)."""
+    for sub in ("10_reorient", "09_polish"):
+        for suf in _FASTA_SUFFIXES:
+            p = run_dir / sub / f"{barcode}{suf}"
+            if p.exists():
+                seq = []
+                with open(p, encoding="utf-8") as fh:
+                    for line in fh:
+                        if not line.startswith(">"):
+                            seq.append(line.strip())
+                return "".join(seq).upper()
+    return None
+
+
+def detect_tandem(seq: str, ks=(6, 5, 4, 3, 2), min_identity: float = 0.90) -> tuple[int, int]:
+    """Is a (circular) sequence just k tandem copies of a shorter unit? A genuine plasmid is
+    never k near-identical copies of itself, so a strong self-match at period L/k means the
+    assembly is a k× concatemer (self-ligation / unresolved tandem) — the true molecule is the
+    unit. Returns ``(copies, unit_len)``; ``(1, len)`` if not a tandem. Tests largest k first so
+    the smallest (fundamental) repeat unit wins."""
+    L = len(seq)
+    if L < 400:
+        return 1, L
+    for k in ks:
+        p = round(L / k)
+        if p < 100:
+            continue
+        # circular shift by one unit: seq[i] should equal seq[i+p] for a k-copy tandem
+        match = sum(1 for i in range(L) if seq[i] == seq[(i + p) % L])
+        if match / L >= min_identity:
+            return k, p
+    return 1, L
 
 
 def _read_tsv(path: Path) -> dict[str, dict[str, str]]:
@@ -116,6 +156,7 @@ class QCThresholds:
     # that actually aligned to it. We don't fail on the FRACTION of window reads that aligned
     # — only on whether the aligned reads reach our coverage target. None = check disabled.
     target_coverage: float | None = None
+    disable_tandem: bool = False          # True = don't FAIL on a tandem-repeat assembly
 
     @classmethod
     def from_file(cls, path: Path) -> "QCThresholds":
@@ -131,6 +172,7 @@ class QCThresholds:
             min_agree_columns=d.get("qc_min_agree_columns", cls.min_agree_columns),
             min_agreement=d.get("refine_min_agreement", cls.min_agreement),
             target_coverage=d.get("target_coverage", cls.target_coverage),
+            disable_tandem=d.get("qc_disable_tandem_fail", cls.disable_tandem),
         )
 
 
@@ -159,6 +201,17 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         record.reasons = fail + warn
         record.verdict = "FAIL"
         return record
+
+    # Tandem duplication: the recovered sequence is k identical copies of one unit (every
+    # feature appears k times) — a concatemer / self-ligation, not a unique plasmid. The true
+    # molecule is the unit, so flag it rather than passing the k× size off as real.
+    if not t.disable_tandem and record.tandem_copies and record.tandem_copies >= 2:
+        unit = record.tandem_unit or (record.length // record.tandem_copies if record.length else None)
+        fail.append(
+            f"recovered {record.length} bp is a {record.tandem_copies}× tandem repeat"
+            f"{f' of a ~{unit} bp unit' if unit else ''} — the same plasmid duplicated "
+            f"(concatemer / self-ligation), not a unique {record.length} bp plasmid"
+            f"{f'; true size ~{unit} bp' if unit else ''}")
 
     # Assembly length vs the READ-length prediction (always available): a big divergence —
     # e.g. reads predict ~1.3 kb but the assembly is 10 kb — is a WARN (the assembly doesn't
@@ -286,6 +339,12 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         pol = polish.get(bc, {})
         rec.assembled = pol.get("status") == "ok" and _to_int(pol.get("polished_length")) is not None
         rec.length = _to_int(pol.get("polished_length"))
+
+        # Tandem-duplication check on the final sequence (concatemer / self-ligation).
+        if rec.assembled:
+            final_seq = _load_final_seq(run_dir, bc)
+            if final_seq:
+                rec.tandem_copies, rec.tandem_unit = detect_tandem(final_seq)
 
         rec.circular = reconcile.get(bc, {}).get("circular", "").lower() == "yes"
         rec.coverage = _to_float(subsample.get(bc, {}).get("achieved_coverage"))

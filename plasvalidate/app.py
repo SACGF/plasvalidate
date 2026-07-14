@@ -725,6 +725,23 @@ def set_sample_approx_route(
     return JSONResponse({"ok": True, "approx_size": size})
 
 
+@app.post("/samples/{sample_id}/rerun-size/{size}")
+def rerun_sample_at_size(sample_id: int, size: int, op=Depends(auth.require_operator),
+                         db: Session = Depends(get_session)):
+    """Re-queue a sample at a corrected expected size — used by the tandem-repeat 'Re-run at
+    ~N bp' button, which sets the monomer (unit) size so the re-run recovers the single copy."""
+    sample = db.get(models.Sample, sample_id)
+    if sample is None:
+        return JSONResponse({"ok": False, "error": "sample not found"}, status_code=404)
+    if sample.run.is_archived:
+        return JSONResponse({"ok": False, "error": "run is archived (read-only)"}, status_code=400)
+    services.set_sample_approx(db, sample_id, int(size))
+    err = _rerun_after_edit(db, sample)
+    if err is not None:
+        return err
+    return JSONResponse({"ok": True, "approx_size": int(size)})
+
+
 @app.get("/runs/{run_id}/samplesheet")
 def download_run_samplesheet(run_id: int, op=Depends(auth.require_operator),
                              db: Session = Depends(get_session)):

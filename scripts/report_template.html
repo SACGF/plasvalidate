@@ -44,6 +44,11 @@
     padding:16px 18px;font-size:13px;line-height:1.55}.nogenes b{color:var(--warn)}
   .candbanner{margin:0;padding:16px 34px;background:var(--accent-soft);color:var(--accent-ink);
     border-bottom:1px solid #0b6e6433;font-size:13px;line-height:1.5}.candbanner b{color:var(--accent-ink)}
+  .candsub{font-size:10px;color:var(--muted);font-weight:400;margin-top:1px}
+  .tanbanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
+    border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.tanbanner b{color:var(--warn)}
+  .tan-rerun{margin-left:6px;border:1px solid var(--warn);background:var(--warn);color:#fff;border-radius:7px;
+    padding:5px 12px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}.tan-rerun:hover{opacity:.9}
   .candtbl{width:auto;min-width:360px;border-collapse:collapse;margin-top:10px;font-size:12.5px;background:#fff;border-radius:8px;overflow:hidden}
   .candtbl th{text-align:left;font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:6px 12px;border-bottom:1px solid var(--line)}
   .candtbl td{padding:6px 12px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.candtbl td.num{text-align:right}
@@ -448,39 +453,29 @@
     function xx(p){return padL+((p-s)/span)*pw;}
     var Aa=st.a,Cc=st.c,Gg=st.g,Tt=st.t,DEP=st.dep,SEQ=st.seq;
     var detail=span<=SV_DETAIL;                         // per-base peaks + letters + line graph
-    var H=detail?200:70;                               // zoomed-out overview is short
+    var H=detail?110:70;                               // detail ~half height · overview short
     svg.setAttribute('viewBox','0 0 900 '+H);
-    var rulerY=11, letterY=26, pk0=32, pk1=92,
-        ln0=detail?100:18, ln1=detail?168:42, ft0=detail?176:46, ft1=detail?194:62;
+    var rulerY=detail?9:11, letterY=20,
+        ln0=detail?26:18, ln1=detail?88:42, ft0=detail?94:46, ft1=detail?108:62;
     var o='';
     function yf(fr){return ln1-fr*(ln1-ln0);}          // 0..1 support fraction
     var maxDep=1; for(var p0=s;p0<e;p0++){if(DEP[p0]>maxDep)maxDep=DEP[p0];}
     if(detail){
-      // % gridlines (only in detail; the zoomed-out bars read as composition without them)
-      [0,0.5,1].forEach(function(v){var y=yf(v);
+      // Sanger-style chromatogram: ALL four base channels drawn as continuous smoothed traces
+      // with a light fill under each — the tallest at each position is the called base. Letters
+      // on top. (Like a real Sanger read: every channel present, not just the consensus.)
+      function yt(fr){return ln1-Math.min(1,fr)*(ln1-ln0);}
+      [0,0.5,1].forEach(function(v){var y=yt(v);
         o+='<line x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'" stroke="#EDF3F1"/>';
         o+='<text x="'+(padL-5)+'" y="'+(y+3).toFixed(1)+'" class="axis" text-anchor="end">'+(v*100)+'%</text>';});
-      // per-base: chromatogram peaks, consensus letters, and the 4 %-support lines + depth
-      function yd(d){return ln1-Math.min(1,d/maxDep)*(ln1-ln0);}
-      var ser={A:[],C:[],G:[],T:[]},dpts=[];
-      for(var p=s;p<e;p++){var d=DEP[p]||0,x=xx(p+0.5);
-        if(d>0){ser.A.push([x,yf(Aa[p]/d)]);ser.C.push([x,yf(Cc[p]/d)]);ser.G.push([x,yf(Gg[p]/d)]);ser.T.push([x,yf(Tt[p]/d)]);}
-        dpts.push([x,yd(d)]);}
-      // chromatogram: 4 smoothed channel traces (one per base, Sanger-style) instead of a
-      // sharp bell per column — the smoothing rounds off the spikes. Letters are coupled to
-      // the peaks and shrink to fit the column so they never overlap.
-      var lfs=Math.max(3,Math.min(12,pw/span*1.6));
-      var ch={A:[],C:[],G:[],T:[]};
-      for(var q=s;q<e;q++){var cx=xx(q+0.5);
-        ch.A.push([cx,pk1-(Aa[q]/maxDep)*(pk1-pk0)]);ch.C.push([cx,pk1-(Cc[q]/maxDep)*(pk1-pk0)]);
-        ch.G.push([cx,pk1-(Gg[q]/maxDep)*(pk1-pk0)]);ch.T.push([cx,pk1-(Tt[q]/maxDep)*(pk1-pk0)]);
-        o+='<text x="'+cx.toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="600" fill="'+svCol(SEQ[q])+'">'+esc(SEQ[q])+'</text>';}
-      ['A','C','G','T'].forEach(function(b){var pts=ch[b]; if(pts.length<2)return;
-        var d=svSmooth(pts,0.65);
-        o+='<path d="'+d+' L'+pts[pts.length-1][0].toFixed(1)+' '+pk1+' L'+pts[0][0].toFixed(1)+' '+pk1+' Z" fill="'+svCol(b)+'" opacity="0.28"/>';
-        o+='<path d="'+d+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1" opacity="0.75"/>';});
-      if(dpts.length>1)o+='<path d="'+svSmooth(dpts,0.4)+'" fill="none" stroke="#B9C8C4" stroke-width="1"/>';
-      ['A','C','G','T'].forEach(function(b){if(ser[b].length>1)o+='<path d="'+svSmooth(ser[b],0.4)+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1.4" opacity="0.9"/>';});
+      var lfs=Math.max(3,Math.min(11,pw/span*1.6)), chan={A:Aa,C:Cc,G:Gg,T:Tt};
+      ['A','C','G','T'].forEach(function(b){var arr=chan[b],pts=[];
+        for(var q=s;q<e;q++){var d=DEP[q]||0; pts.push([xx(q+0.5),yt(d?arr[q]/d:0)]);}
+        if(pts.length<2)return;
+        var dl=svSmooth(pts,0.5);
+        o+='<path d="'+dl+' L'+pts[pts.length-1][0].toFixed(1)+' '+ln1+' L'+pts[0][0].toFixed(1)+' '+ln1+' Z" fill="'+svCol(b)+'" opacity="0.13"/>';
+        o+='<path d="'+dl+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1.2" opacity="0.9"/>';});
+      for(var q2=s;q2<e;q2++)o+='<text x="'+xx(q2+0.5).toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="600" fill="'+svCol(SEQ[q2])+'">'+esc(SEQ[q2])+'</text>';
     } else {
       // zoomed-out: Geneious-style sequence track. While bases are still wide enough, draw the
       // consensus as solid colour blocks (each base its own colour, no stacking); once they'd
@@ -559,25 +554,44 @@
       '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads — results will populate below as each step completes.')+'</p></div>'+
       '<div class="verdict">'+chip+'<span class="sub">'+(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress'))+'</span></div></div></header>';
     html+=errBanner;
+    // tandem-repeat flag — the assembly is k identical copies of one unit (a concatemer);
+    // offer a one-click re-run at the monomer (unit) size to recover the single copy.
+    var tan=D.tandem;
+    if(tan&&tan.copies>=2){
+      var rr=(tan.rerun_url&&location.protocol!=='file:')?
+        '<button type="button" class="tan-rerun" onclick="pvRerun(\''+esc(tan.rerun_url)+'\')">Re-run at ~'+n(tan.unit)+'&nbsp;bp</button>':'';
+      html+='<div class="tanbanner"><b>⚠ Tandem repeat — the same plasmid duplicated.</b> This '+n(tan.length)+
+        '&nbsp;bp assembly is '+tan.copies+'× a ~'+n(tan.unit)+'&nbsp;bp unit (every feature appears '+tan.copies+
+        '×) — almost certainly a concatemer / self-ligation, not a unique '+n(tan.length)+'&nbsp;bp plasmid. '+
+        'Likely true size <b>~'+n(tan.unit)+'&nbsp;bp</b>. '+rr+'</div>';
+    }
     // multiple candidate sizes (no approx, several read peaks) — ran the pipeline per size.
     // Shown only in the live portal: the row links point at portal routes that don't resolve
     // from a downloaded/exported file, and an exported report is a single plasmid — so an
     // offline (file://) report drops the cross-size table entirely.
-    var cands=D.size_candidates||[];
+    // only candidates that actually assembled — don't list "no assembly" rows
+    var cands=(D.size_candidates||[]).filter(function(c){return c.produced&&c.length!=null;});
+    // dedup rows by recovered size (two predicted peaks can recover the same plasmid)
+    var seenLen={}; cands=cands.filter(function(c){var k=Math.round(c.length/25);
+      if(seenLen[k])return false; seenLen[k]=1; return true;});
     if(cands.length>1 && location.protocol!=='file:'){
       var crows=cands.map(function(c){
-        var nm=(c.size!=null?n(c.size)+'&nbsp;bp':'—');
-        var lbl=c.url?('<a href="'+esc(c.url)+'" target="_blank">'+nm+'</a>'):nm;
+        // main = RECOVERED size; sub-heading = the predicted (approx) size that was tried
+        var rec=n(c.length)+'&nbsp;bp';
+        var lbl=c.url?('<a href="'+esc(c.url)+'" target="_blank">'+rec+'</a>'):rec;
+        var sub=(c.size!=null)?'<div class="candsub">predicted '+n(c.size)+'&nbsp;bp</div>':'';
         var ag=(c.agreement!=null?(c.agreement*100).toFixed(1)+'%':'—');
-        return '<tr'+(c.chosen?' class="chosen"':'')+'><td>'+lbl+(c.chosen?' ✓':'')+'</td>'+
-          '<td>'+(c.produced?(c.circular?'circular':'linear'):'no assembly')+'</td>'+
+        var topo=(c.circular?'circular':'linear');
+        if(c.tandem>=2)topo+=' · <span style="color:var(--warn);font-weight:600">tandem '+c.tandem+'×</span>';
+        return '<tr'+(c.chosen?' class="chosen"':'')+'><td>'+lbl+(c.chosen?' ✓':'')+sub+'</td>'+
+          '<td>'+topo+'</td>'+
           '<td class="num">'+ag+'</td><td class="num">'+n(c.features)+'</td></tr>';
       }).join('');
       html+='<div class="candbanner"><b>Multiple possible sizes.</b> No expected size was given and the '+
         'read-length peaks pointed to more than one size, so the pipeline was run for each; they produced '+
         cands.length+' distinct plasmids (sizes that converged on the same molecule are merged). The best '+
         'result (circular → read agreement → genes) is shown below; open a row for that size’s own report.'+
-        '<table class="candtbl"><thead><tr><th>Size</th><th>Topology</th><th>Agreement</th><th>Genes</th></tr></thead><tbody>'+
+        '<table class="candtbl"><thead><tr><th>Recovered size</th><th>Topology</th><th>Agreement</th><th>Genes</th></tr></thead><tbody>'+
         crows+'</tbody></table></div>';
     }
     // pipeline progress — vertical stepper (green done · teal active · grey pending).
@@ -763,6 +777,14 @@
   window.pvToggleWaterfall=function(){
     var w=document.getElementById('pv-waterfall'); if(!w)return;
     w.style.display=(!w.style.display||w.style.display==='none')?'block':'none';
+  };
+
+  // Tandem re-run: set the monomer size + re-queue this sample (portal only).
+  window.pvRerun=function(url){
+    if(!confirm('Re-queue this sample at the corrected (monomer) size?'))return;
+    fetch(url,{method:'POST'}).then(function(r){return r.json().catch(function(){return {ok:r.ok};});})
+      .then(function(d){if(d&&d.ok){location.reload();}else{alert('Re-run failed'+(d&&d.error?': '+d.error:''));}})
+      .catch(function(){alert('Re-run failed');});
   };
 
   window.hl=function(i,on){

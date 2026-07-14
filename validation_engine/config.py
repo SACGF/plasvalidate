@@ -103,6 +103,16 @@ class PipelineConfig:
     # agreement track); QC's "enough columns agree" check is measured against this floor.
     refine_min_agreement: float = 0.7
 
+    # -- read-alignment gate (read-anchored consensus + support pileup) ---
+    # Quality a read must clear to count toward the consensus / per-base support.
+    align_min_mapq: int = 0            # min mapping quality; 0 = keep all. mapq is unreliable on
+                                       # the DOUBLED circular reference (a body read matches both
+                                       # copies -> low mapq), so identity + read-fraction are the
+                                       # real quality signals.
+    align_min_identity: float = 0.9    # min matched-bases / alignment-length
+    align_min_read_frac: float = 0.8   # min fraction of the read that aligns
+    refine_use_all_reads: bool = True  # pile up ALL reads, not just the 0.8–1.5x full-length window
+
     # -- reorient / variants (reference-based, optional) ------------------
     reorient_min_coverage: float = 0.5
 
@@ -120,6 +130,10 @@ class PipelineConfig:
     # NOTE: read support is failed on consensus DEPTH, not on the fraction of window reads
     # that aligned — the reads that aligned must reach ``target_coverage`` (above). A low
     # aligned-fraction is fine on its own; too little depth from those reads is the failure.
+    # Don't FAIL when the assembly is a tandem repeat (k identical copies of one unit — a
+    # concatemer / self-ligation); leave True to flag them, set False... (see qc.py) — this
+    # toggle lets a genuinely repeated design pass instead of failing.
+    qc_disable_tandem_fail: bool = False
 
     @classmethod
     def from_args(cls, args: Any) -> "PipelineConfig":
@@ -161,9 +175,14 @@ class PipelineConfig:
             medaka_cmd=args.medaka_cmd,
             polish_max_overlap=args.polish_max_overlap,
             refine_min_agreement=getattr(args, "refine_min_agreement", 0.7),
+            align_min_mapq=getattr(args, "align_min_mapq", 0),
+            align_min_identity=getattr(args, "align_min_identity", 0.9),
+            align_min_read_frac=getattr(args, "align_min_read_frac", 0.8),
+            refine_use_all_reads=not getattr(args, "no_all_reads", False),
             reorient_min_coverage=args.reorient_min_coverage,
             qc_predict_size_warn=getattr(args, "qc_predict_size_warn", 0.30),
             qc_size_window_lo=getattr(args, "qc_size_window_lo", 0.8),
             qc_size_window_hi=getattr(args, "qc_size_window_hi", 1.5),
             qc_min_agree_columns=getattr(args, "qc_min_agree_columns", 0.9),
+            qc_disable_tandem_fail=getattr(args, "qc_disable_tandem_fail", False),
         )

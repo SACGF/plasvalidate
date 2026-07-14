@@ -70,6 +70,15 @@ FIELDS: list[Field] = [
     Field("refine_min_agreement", "Read-consensus agreement floor", "float",
           "A consensus base 'agrees' when at least this fraction of the covering reads "
           "support it (0–1). Drives the read-anchored consensus + the agreement diagram."),
+    Field("align_min_mapq", "Read alignment min MAPQ", "int",
+          "Min mapping quality for a read to count toward the consensus / support pileup. "
+          "0 = keep all (MAPQ is unreliable on the doubled circular reference)."),
+    Field("align_min_identity", "Read alignment min identity", "float",
+          "Min matched-bases / alignment-length for a read to count (0–1)."),
+    Field("align_min_read_frac", "Read alignment min read fraction", "float",
+          "Min fraction of the read that must align for it to count (0–1)."),
+    Field("refine_use_all_reads", "Use all reads for consensus", "bool",
+          "Pile up ALL reads, not just the 0.8–1.5× full-length window."),
     # -- QC verdict thresholds (QC section) --------------------------------
     Field("qc_predict_size_warn", "Size-vs-prediction WARN", "float",
           "WARN when the assembly length differs from the read-length prediction by more "
@@ -81,6 +90,9 @@ FIELDS: list[Field] = [
     Field("qc_min_agree_columns", "Min agreeing columns", "float",
           "FAIL when fewer than this fraction of consensus columns clear the agreement "
           "floor (0–1) — the reads don't broadly support the consensus.", section="QC"),
+    Field("qc_disable_tandem_fail", "Disable tandem-repeat FAIL", "bool",
+          "When on, don't FAIL an assembly that is a tandem repeat (k identical copies of one "
+          "unit / a concatemer). Leave off to flag them.", section="QC"),
     # Read support is failed on consensus DEPTH, not on an aligned-read fraction: the reads
     # that align to the consensus must reach the "Target coverage" (Pipeline section). A low
     # aligned fraction is fine; too little depth from the aligned reads is the failure.

@@ -145,7 +145,7 @@ def _read_size_candidates(run_dir: Path):
                     "size": _to_int(r.get("size")), "produced": r.get("produced") == "yes",
                     "circular": r.get("circular") == "yes", "length": _to_int(r.get("length")),
                     "agreement": _to_float(r.get("agreement")), "features": _to_int(r.get("features")),
-                    "chosen": r.get("chosen") == "yes",
+                    "chosen": r.get("chosen") == "yes", "tandem": _to_int(r.get("tandem")) or 1,
                 })
     return out
 
@@ -327,6 +327,11 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     else:
         data["verdict"] = {"ready": False}
 
+    # ---- tandem duplication (concatemer) ----  a k-copy repeat of one unit
+    _tc = (getattr(rec, "tandem_copies", 1) or 1) if rec is not None else 1
+    data["tandem"] = ({"copies": _tc, "unit": getattr(rec, "tandem_unit", None), "length": rec.length}
+                      if (rec is not None and _tc >= 2) else None)
+
     # ---- glance / reads / assembly / map / verification / checks ----
     if trim:
         data["reads"] = {
@@ -471,9 +476,13 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 return "warn"
             return "pass"
 
+        _tc = getattr(rec, "tandem_copies", 1) or 1
         items = [
             ["Assembly produced", "single contig recovered" if rec.assembled else "no assembly",
              "pass" if rec.assembled else "fail"],
+            ["Not a tandem duplication",
+             (f"{_tc}× repeat of ~{rec.tandem_unit:,} bp" if _tc >= 2 and rec.tandem_unit else "unique sequence"),
+             "fail" if _tc >= 2 else "pass"],
             ["Read length supports size",
              f"reads ~{read_est:,} bp vs expected {approx:,} bp" if (read_est and approx) else "no expected size (predict)",
              _sev("reads indicate", "read-length")],
