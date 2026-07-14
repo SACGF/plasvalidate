@@ -79,6 +79,7 @@ def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
         "qc_min_agree_columns": config.qc_min_agree_columns,
         "target_coverage": config.target_coverage,   # consensus-depth floor for QC
         "refine_min_agreement": config.refine_min_agreement,
+        "qc_disable_tandem_fail": config.qc_disable_tandem_fail,
     }
     try:
         (subtree / "qc_config.json").write_text(json.dumps(payload), encoding="utf-8")
@@ -214,6 +215,9 @@ def run_barcode(
                         d("reconcile"), d("trim"), d("refine"), d("predict"),
                         approx_sizes=({barcode: approx_size} if approx_size else None),
                         low_agree=config.refine_min_agreement,
+                        min_mapq=config.align_min_mapq, min_identity=config.align_min_identity,
+                        min_read_frac=config.align_min_read_frac,
+                        use_all_reads=config.refine_use_all_reads,
                     )
 
             # Medaka polishes the read-anchored consensus (or the raw reconcile draft if
@@ -274,7 +278,10 @@ def run_barcode(
             # overlay letters, per-column support, and features on one axis.
             if active("support"):
                 with timing.span("support"):
-                    support_step.run(final_dir, d("trim"), d("support"))
+                    support_step.run(final_dir, d("trim"), d("support"),
+                                     min_mapq=config.align_min_mapq,
+                                     min_identity=config.align_min_identity,
+                                     min_read_frac=config.align_min_read_frac)
 
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(

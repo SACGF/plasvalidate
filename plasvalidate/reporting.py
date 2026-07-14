@@ -54,4 +54,8 @@ def add_download_urls(data: dict, sample_id: int) -> dict:
     for c in data.get("size_candidates", []):
         if c.get("size") is not None:
             c["url"] = f"/samples/{sample_id}/size/{c['size']}/report"
+    # tandem-repeat re-run: set the monomer (unit) size and re-run
+    t = data.get("tandem")
+    if t and t.get("unit"):
+        t["rerun_url"] = f"/samples/{sample_id}/rerun-size/{int(t['unit'])}"
     return data
