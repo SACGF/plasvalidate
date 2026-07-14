@@ -112,6 +112,11 @@ class PipelineConfig:
     align_min_identity: float = 0.9    # min matched-bases / alignment-length
     align_min_read_frac: float = 0.8   # min fraction of the read that aligns
     refine_use_all_reads: bool = True  # pile up ALL reads, not just the 0.8–1.5x full-length window
+    # The support pileup (base-support viewer / Sanger chromatogram) is DIAGNOSTIC, so it uses
+    # looser thresholds than the consensus gate above — more reads are included and read
+    # disagreements are visible (the consensus itself still uses the stricter align_* values).
+    support_min_identity: float = 0.7
+    support_min_read_frac: float = 0.4
 
     # -- reorient / variants (reference-based, optional) ------------------
     reorient_min_coverage: float = 0.5
@@ -179,6 +184,8 @@ class PipelineConfig:
             align_min_identity=getattr(args, "align_min_identity", 0.9),
             align_min_read_frac=getattr(args, "align_min_read_frac", 0.8),
             refine_use_all_reads=not getattr(args, "no_all_reads", False),
+            support_min_identity=getattr(args, "support_min_identity", 0.7),
+            support_min_read_frac=getattr(args, "support_min_read_frac", 0.4),
             reorient_min_coverage=args.reorient_min_coverage,
             qc_predict_size_warn=getattr(args, "qc_predict_size_warn", 0.30),
             qc_size_window_lo=getattr(args, "qc_size_window_lo", 0.8),

@@ -79,6 +79,11 @@ FIELDS: list[Field] = [
           "Min fraction of the read that must align for it to count (0–1)."),
     Field("refine_use_all_reads", "Use all reads for consensus", "bool",
           "Pile up ALL reads, not just the 0.8–1.5× full-length window."),
+    Field("support_min_identity", "Support view min identity", "float",
+          "Looser identity for the base-support viewer / Sanger chromatogram (0–1) so more "
+          "reads show and disagreements are visible; the consensus keeps the stricter value."),
+    Field("support_min_read_frac", "Support view min read fraction", "float",
+          "Looser read-fraction for the base-support viewer (0–1)."),
     # -- QC verdict thresholds (QC section) --------------------------------
     Field("qc_predict_size_warn", "Size-vs-prediction WARN", "float",
           "WARN when the assembly length differs from the read-length prediction by more "
