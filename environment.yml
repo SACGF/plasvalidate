@@ -55,4 +55,10 @@ dependencies:
       - psycopg2-binary>=2.9      # Postgres driver (deploy; SQLite needs nothing)
       - redis>=5.0                # Redis Python CLIENT (distinct from the server above)
       - rq>=1.16                  # task queue over Redis
-      - bcrypt>=4.0               # password hashing
+      # --- auth (pluggable backend, PLASVALIDATE_AUTH_BACKEND) ---
+      - bcrypt>=4.0               # password hashing (backend: local — testing/default)
+      - ldap3>=2.9                # directory bind (backend: ldap — deployment); pure-Python
+      # OAuth (backend: oauth — Google/GitHub, for the published service). Uncomment when
+      # the callback routes are added:
+      #   - authlib>=1.3
+      #   - httpx>=0.27
