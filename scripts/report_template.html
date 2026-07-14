@@ -133,6 +133,7 @@
   .rows{border:1px solid var(--line);border-radius:10px;overflow:hidden}
   .row{display:flex;justify-content:space-between;gap:16px;padding:10px 14px;font-size:13px}
   .row:nth-child(odd){background:#fafcfb}.row .k{color:var(--muted)}
+  .row .k.rk-tip{cursor:help;border-bottom:1px dotted var(--line-strong)}
   .row .v{font-weight:550;font-variant-numeric:tabular-nums;text-align:right}
   .pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink)}
   .pill.g{background:var(--pass-soft);color:var(--pass)}
@@ -465,14 +466,19 @@
       for(var p=s;p<e;p++){var d=DEP[p]||0,x=xx(p+0.5);
         if(d>0){ser.A.push([x,yf(Aa[p]/d)]);ser.C.push([x,yf(Cc[p]/d)]);ser.G.push([x,yf(Gg[p]/d)]);ser.T.push([x,yf(Tt[p]/d)]);}
         dpts.push([x,yd(d)]);}
-      // peaks + letters are coupled — wherever a peak shows its base letter shows too, shrunk
-      // to fit the column so they never overlap.
+      // chromatogram: 4 smoothed channel traces (one per base, Sanger-style) instead of a
+      // sharp bell per column — the smoothing rounds off the spikes. Letters are coupled to
+      // the peaks and shrink to fit the column so they never overlap.
       var lfs=Math.max(3,Math.min(12,pw/span*1.6));
-      for(var q=s;q<e;q++){var cx=xx(q+0.5),half=Math.max(pw/span*0.42,0.6);
-        [['A',Aa[q]],['C',Cc[q]],['G',Gg[q]],['T',Tt[q]]].forEach(function(bc){if(!bc[1])return;
-          var h=(bc[1]/maxDep)*(pk1-pk0),top=pk1-h;
-          o+='<path d="M'+(cx-half).toFixed(1)+' '+pk1+' Q'+cx.toFixed(1)+' '+(top-5).toFixed(1)+' '+(cx+half).toFixed(1)+' '+pk1+'" fill="'+svCol(bc[0])+'" opacity="0.5"/>';});
+      var ch={A:[],C:[],G:[],T:[]};
+      for(var q=s;q<e;q++){var cx=xx(q+0.5);
+        ch.A.push([cx,pk1-(Aa[q]/maxDep)*(pk1-pk0)]);ch.C.push([cx,pk1-(Cc[q]/maxDep)*(pk1-pk0)]);
+        ch.G.push([cx,pk1-(Gg[q]/maxDep)*(pk1-pk0)]);ch.T.push([cx,pk1-(Tt[q]/maxDep)*(pk1-pk0)]);
         o+='<text x="'+cx.toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="600" fill="'+svCol(SEQ[q])+'">'+esc(SEQ[q])+'</text>';}
+      ['A','C','G','T'].forEach(function(b){var pts=ch[b]; if(pts.length<2)return;
+        var d=svSmooth(pts,0.65);
+        o+='<path d="'+d+' L'+pts[pts.length-1][0].toFixed(1)+' '+pk1+' L'+pts[0][0].toFixed(1)+' '+pk1+' Z" fill="'+svCol(b)+'" opacity="0.28"/>';
+        o+='<path d="'+d+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1" opacity="0.75"/>';});
       if(dpts.length>1)o+='<path d="'+svSmooth(dpts,0.4)+'" fill="none" stroke="#B9C8C4" stroke-width="1"/>';
       ['A','C','G','T'].forEach(function(b){if(ser[b].length>1)o+='<path d="'+svSmooth(ser[b],0.4)+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1.4" opacity="0.9"/>';});
     } else {
@@ -640,10 +646,13 @@
         row('Predicted size',ss.predicted?n(ss.predicted)+' bp':'—')+
         row('Expected size',ss.expected?n(ss.expected)+' bp':'<span style="color:var(--muted)">not provided</span>')+
         row('Full-length reads in window',n(ss.reads_in_window)+' of '+n(ss.reads_out))+
-        row('Coverage available',ss.cov_available!=null?ss.cov_available.toFixed(0)+'× ('+n(ss.reads_in)+' passing reads)':'—')+
-        row('Coverage used / subsample',ss.cov_used!=null?ss.cov_used.toFixed(0)+'×':'—')+
+        row('Coverage available',ss.cov_available!=null?ss.cov_available.toFixed(0)+'× ('+n(ss.reads_in)+' passing reads)':'—',
+          'The maximum depth from all usable reads (total read bases ÷ plasmid size) — the ceiling, not a target.')+
+        row('Coverage used / subsample',ss.cov_used!=null?ss.cov_used.toFixed(0)+'×':'—',
+          'The fold-depth each independent subsample is downsampled to (the assembly target).')+
         (function(){var d=ss.cov_distinct,u=ss.cov_used;var lo=(d!=null&&u!=null&&d<2*u);
-          return row('Distinct coverage (all subsamples)',d!=null?('<span style="'+(lo?'color:var(--warn);font-weight:600':'')+'">'+d.toFixed(0)+'×'+(lo?' — reads reused':'')+'</span>'+(ss.unique_reads!=null?' <span style="color:var(--muted)">('+n(ss.unique_reads)+' distinct reads)</span>':'')):'—');})()+
+          return row('Distinct coverage (all subsamples)',d!=null?('<span style="'+(lo?'color:var(--warn);font-weight:600':'')+'">'+d.toFixed(0)+'×'+(lo?' — reads reused':'')+'</span>'+(ss.unique_reads!=null?' <span style="color:var(--muted)">('+n(ss.unique_reads)+' distinct reads)</span>':'')):'—',
+            'Depth of the UNION of reads across all subsamples — the honest independent-support ceiling. If it barely exceeds the per-subsample figure, the subsamples reused the same reads.');})()+
         row('Subsamples',(ss.subsamples||'—')+' × '+(ss.coverage?ss.coverage.toFixed(0):'—')+'× (independent draws, overlapping)')+
         row('Reads per subsample',esc(ss.reads_per_sub||'—'))+
       '</div></div>'):waiting('waiting for subsampling','Subsampling')]);
@@ -670,7 +679,8 @@
         row('Mean agreement',rf.mean_agreement!=null?(rf.mean_agreement*100).toFixed(1)+'%':'—')+
         row('Lowest agreement',rf.min_agreement!=null?(rf.min_agreement*100).toFixed(1)+'%':'—')+
         row('Base changes',n(rf.subs)+' sub · +'+n(rf.inserted_bp)+' ins · −'+n(rf.deleted_bp)+' del bp')+
-        row('Seam trimmed / depth',n(rf.trimmed)+' bp · '+(rf.mean_depth!=null?rf.mean_depth.toFixed(0)+'×':'—'))+
+        row('Average coverage',rf.mean_depth!=null?rf.mean_depth.toFixed(0)+'× across the consensus':'—')+
+        row('Seam trimmed',n(rf.trimmed)+' bp')+
       '</div></div>'):waiting('waiting for read consensus','Read-anchored consensus')]);
     // sequence verification — ONLY when a reference was supplied (variants ran); omitted otherwise.
     var vf=D.verification||{};
@@ -746,7 +756,7 @@
   };
 
   function stat(lab,big,foot,ok){return '<div class="stat"><div class="lab">'+esc(lab)+'</div><div class="big num'+(ok?' ok':'')+'">'+big+'</div>'+(foot?'<div class="foot'+(ok?' ok':'')+'">'+esc(foot)+'</div>':'<div class="foot"></div>')+'</div>';}
-  function row(k,v){return '<div class="row"><span class="k">'+esc(k)+'</span><span class="v">'+v+'</span></div>';}
+  function row(k,v,tip){return '<div class="row"><span class="k'+(tip?' rk-tip':'')+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(k)+'</span><span class="v">'+v+'</span></div>';}
 
   // hover a feature table row -> spotlight its arc+label, dim the rest so
   // overlapping labels become readable
