@@ -377,3 +377,44 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .rt-row input:checked ~ .rt-sw{background:var(--accent)}
 .rt-row input:checked ~ .rt-sw::after{transform:translateX(18px)}
 .rt-row input:focus-visible ~ .rt-sw{box-shadow:0 0 0 3px var(--soft)}
+
+/* =========================================================================
+   Mobile / small screens
+   ========================================================================= */
+@media (max-width:680px){
+  .wrap{padding:16px 12px}
+
+  /* top nav: wrap instead of overflowing; email drops to its own line */
+  .topnav{flex-wrap:wrap;gap:6px 12px;padding:9px 14px}
+  .topnav .brand{font-size:14px}
+  .topnav .navsp{display:none}
+  .topnav .who{order:9;width:100%;font-size:11px;opacity:.85}
+  .nav-link{font-size:12.5px}
+
+  /* page + run headers wrap */
+  .head{flex-wrap:wrap;gap:8px 10px}
+  .head h1{font-size:19px}
+  .runhead{flex-wrap:wrap;gap:6px 10px}
+  .runhead h2{font-size:15px}
+
+  /* bulk toolbar: not sticky on phones (avoids overlap with the wrapped nav) */
+  .toolbar{position:static;padding:10px}
+  .toolbar .tin{width:100%}
+  .toolbar .tin.sm{width:100%}
+
+  /* wide tables scroll inside their own box, never the whole page */
+  table.tbl{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap}
+
+  .card{padding:22px 18px}
+  .guide{max-width:100%}
+  .cfghead{flex-wrap:wrap}
+  .cfghead .cfgname{min-width:0;width:100%}
+  .rsum{grid-template-columns:1fr 1fr}
+  .rescfg{gap:18px}
+}
+
+/* very narrow: single-column run summary */
+@media (max-width:420px){
+  .rsum{grid-template-columns:1fr}
+  .nav-link{font-size:12px}
+}
