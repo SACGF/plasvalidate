@@ -94,8 +94,9 @@ class Configuration(Base):
     ``validation_engine.PipelineConfig`` fields); everything else falls back to the
     engine defaults at run time. ``default_approx_size`` supplies an expected plasmid
     size for samples that don't carry their own (e.g. a '7 kb plasmids' config), which
-    then anchors reconcile instead of relying on the read-length prediction. Exactly
-    one row has ``is_default = True`` and is applied to any unassigned sample.
+    then anchors reconcile instead of relying on the read-length prediction. Configs are
+    per-user (``owner_id``); a sample with no config uses the engine's hardcoded default
+    (there is no editable default row — see ``configs.py``).
     """
 
     __tablename__ = "configuration"

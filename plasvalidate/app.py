@@ -310,26 +310,21 @@ def logout(request: Request):
 # operator
 # --------------------------------------------------------------------------- #
 @app.get("/dashboard", response_class=HTMLResponse)
-def dashboard(request: Request, owner: str = "", op=Depends(auth.current_user),
+def dashboard(request: Request, op=Depends(auth.current_user),
               db: Session = Depends(get_session)):
+    # A normal user sees only their own runs; a superuser sees everyone's.
     q = (select(models.Run).where(models.Run.is_archived.is_(False))
          .order_by(models.Run.created_at.desc()))
-    # A normal user sees only their own runs; a superuser sees everyone's and can filter by owner.
-    owner_id = None
-    if op.is_superuser:
-        owner_id = int(owner) if owner.strip().isdigit() else None
-        if owner_id is not None:
-            q = q.where(models.Run.owner_id == owner_id)
-    else:
+    if not op.is_superuser:
         q = q.where(models.Run.owner_id == op.id)
     runs = db.scalars(q).all()
     clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
-    owners = db.scalars(select(models.User).order_by(models.User.email)).all() if op.is_superuser else []
     return templates.TemplateResponse(
         request, "dashboard.html",
-        {"user": op, "runs": runs, "clients": clients, "configs": configs_mod.list_configs(db),
+        {"user": op, "runs": runs, "clients": clients,
+         "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
          "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs},
-         "owners": owners, "owner_id": owner_id, "resources": settings.resources},
+         "resources": settings.resources},
     )
 
 
@@ -343,7 +338,7 @@ def archive_page(request: Request, op=Depends(auth.current_user), db: Session = 
     clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
     return templates.TemplateResponse(
         request, "archive.html",
-        {"user": op, "runs": runs, "clients": clients, "configs": configs_mod.list_configs(db),
+        {"user": op, "runs": runs, "clients": clients, "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
          "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs}},
     )
 
@@ -568,7 +563,7 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db:
     return templates.TemplateResponse(
         request, "run_detail.html",
         {"user": op, "run": run, "clients": clients,
-         "configs": configs_mod.list_configs(db),
+         "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
          "proc": {run.id: _fmt_dur(_run_processing_seconds(run))}, "error": None},
     )
 
@@ -798,6 +793,8 @@ def bulk_config_route(
 ):
     _owned_run(db, run_id, op)
     cid = int(configuration_id) if configuration_id.strip() else None
+    if cid is not None and not configs_mod.owns_config(db, cid, op):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
     configs_mod.bulk_set_config(db, sample_ids, cid)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
@@ -818,6 +815,8 @@ def set_sample_config(
     """
     _owned_sample(db, sample_id, op)
     cid = int(configuration_id) if configuration_id.strip() else None
+    if cid is not None and not configs_mod.owns_config(db, cid, op):
+        return JSONResponse({"ok": False, "error": "configuration not found"}, status_code=404)
     if rerun.strip():
         sample = db.get(models.Sample, sample_id)
         if sample is None:
@@ -953,41 +952,49 @@ def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: b
                   error: str | None = None, status_code: int = 200):
     return templates.TemplateResponse(
         request, "configurations.html",
-        {"user": op, "configs": configs_mod.list_configs(db),
+        {"user": op, "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
          "fields": configs_mod.FIELDS, "sections": configs_mod.SECTIONS,
          "overrides_of": configs_mod.overrides_of,
-         "selected": selected, "is_new": is_new,
+         # the built-in default is rendered read-only from the engine's hardcoded values
+         "default_values": configs_mod.engine_defaults(), "default_name": configs_mod.DEFAULT_NAME,
+         "selected": selected, "is_new": is_new, "show_default": (not is_new and selected is None),
          "prefill": prefill or {}, "prefill_approx": prefill_approx, "error": error},
         status_code=status_code,
     )
 
 
+def _owned_config(db: Session, config_id: int, user: models.User) -> models.Configuration:
+    """Fetch a config and 404 unless *user* owns it (or is a superuser)."""
+    cfg = db.get(models.Configuration, config_id)
+    if cfg is None or not (user.is_superuser or cfg.owner_id == user.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
+    return cfg
+
+
 @app.get("/configurations", response_class=HTMLResponse)
-def configurations_page(request: Request, op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
-    return _configs_view(request, op, db, selected=configs_mod.get_default(db))
+def configurations_page(request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    return _configs_view(request, op, db)          # selected=None → shows the read-only default
 
 
 @app.get("/configurations/new", response_class=HTMLResponse)
-def configurations_new(request: Request, op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
-    prefill, approx = configs_mod.default_prefill(db)     # new config clones the Default
+def configurations_new(request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    prefill, approx = configs_mod.default_prefill(db)     # new config clones the built-in default
     return _configs_view(request, op, db, is_new=True, prefill=prefill, prefill_approx=approx)
 
 
 @app.get("/configurations/{config_id:int}", response_class=HTMLResponse)
 def configurations_view(config_id: int, request: Request,
-                        op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
-    sel = db.get(models.Configuration, config_id)
-    if sel is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
+                        op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    sel = _owned_config(db, config_id, op)
     return _configs_view(request, op, db, selected=sel)
 
 
 @app.post("/configurations")
-async def create_configuration(request: Request, op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
+async def create_configuration(request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
     form = await request.form()
     overrides, approx = _config_form_values(form)
     try:
-        cfg = configs_mod.create_config(db, form.get("name", ""), overrides, approx, form.get("notes"))
+        cfg = configs_mod.create_config(db, op.id, form.get("name", ""), overrides, approx, form.get("notes"))
     except ValueError as exc:
         return _configs_view(request, op, db, is_new=True, prefill=overrides,
                              prefill_approx=approx, error=str(exc), status_code=400)
@@ -996,7 +1003,8 @@ async def create_configuration(request: Request, op=Depends(auth.require_superus
 
 @app.post("/configurations/{config_id}")
 async def update_configuration(config_id: int, request: Request,
-                               op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
+                               op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    _owned_config(db, config_id, op)
     form = await request.form()
     overrides, approx = _config_form_values(form)
     try:
@@ -1010,7 +1018,8 @@ async def update_configuration(config_id: int, request: Request,
 
 @app.post("/configurations/{config_id}/delete")
 def delete_configuration(config_id: int, request: Request,
-                         op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
+                         op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    _owned_config(db, config_id, op)
     try:
         configs_mod.delete_config(db, config_id)
     except ValueError as exc:
