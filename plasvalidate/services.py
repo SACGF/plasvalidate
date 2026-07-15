@@ -287,12 +287,14 @@ def run_samples(db: Session, run_id: int, sample_ids: list[int] | None = None) -
     return _launch(db, run_id, _select_samples(db, run_id, sample_ids), force=False)
 
 
-def requeue_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
+def requeue_samples(db: Session, run_id: int, sample_ids: list[int], *, archive: bool = True) -> int:
     """Force re-run the SELECTED samples — retry errors, or re-run after changing
     config. Running jobs are left alone; everything else is reset and re-queued.
 
-    Before the reset overwrites results, the whole run is snapshotted into a read-only
-    archive (so the prior outcome + deliverables are preserved and browsable)."""
+    With ``archive`` (the default, used by the bulk Requeue button) the whole run is
+    snapshotted into a read-only archive first. Inline single-sample re-runs (editing a
+    size/config, a tandem or size re-run) pass ``archive=False`` — the old result is just
+    discarded, not snapshotted, so these routine corrections don't clutter the archive."""
     if not sample_ids:
         return 0
     run = db.get(models.Run, run_id)
@@ -300,7 +302,7 @@ def requeue_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
         raise ValueError("run not found")
     if run.is_archived:
         raise ValueError("this run is archived (read-only) — it can't be re-run")
-    if _has_results(run):
+    if archive and _has_results(run):
         archive_run(db, run)
     return _launch(db, run_id, _select_samples(db, run_id, sample_ids), force=True)
 

@@ -550,6 +550,16 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
         except Exception:
             log.warning("candidate deliverables bake failed for %s size %s", barcode, size)
 
+    # Marker so the live report knows a multi-size fan-out is in progress: while these
+    # per-size assemblies run, the baseline subtree may look stuck (its dominant size may
+    # not assemble), so the report shows "validating N sizes — still running" instead of a
+    # frozen spinner. Removed when the fan-out finishes.
+    marker = base_subtree / "_multisize.json"
+    try:
+        marker.write_text(json.dumps({"n": len(candidates), "sizes": candidates}), encoding="utf-8")
+    except OSError:
+        pass
+
     runs = [(candidates[0], baseline[1], baseline[2])]   # dominant = baseline (already ran)
     bake_candidate(candidates[0], baseline[1])
     for size in candidates[1:]:
@@ -559,6 +569,8 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
         r = pl.run_barcode(barcode, raw_dir, sub, config, force_size=size)
         runs.append((size, sub, r))
         bake_candidate(size, sub)
+
+    marker.unlink(missing_ok=True)          # fan-out done — clear the "still running" flag
 
     runs.sort(key=lambda it: _size_run_score(it[1], barcode, it[2]), reverse=True)
     best_size, best_sub, best_r = runs[0]

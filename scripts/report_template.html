@@ -112,7 +112,7 @@
   .wf-bar{position:absolute;top:0;height:11px;border-radius:3px;min-width:2px}
   .wf-dur{width:58px;text-align:right;font-size:10.5px;color:var(--ink);font-variant-numeric:tabular-nums}
 
-  .meta{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border-bottom:1px solid var(--line)}
+  .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--line);border-bottom:1px solid var(--line)}
   .meta .cell{background:var(--panel);padding:13px 16px}
   .meta .k{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
   .meta .v{font-size:13.5px;font-weight:550;font-variant-numeric:tabular-nums}
@@ -540,20 +540,33 @@
     }
     // header
     var v=D.verdict||{}, chip;
-    if(D.error){
+    // A multi-size fan-out still running takes precedence over the baseline size's outcome:
+    // a failed dominant size must not read as "failed" while the other sizes are still going.
+    var msRun=!!D.multisize_running && !D._done;
+    if(msRun){ chip='<span class="chip run"><span class="sp"></span>Processing</span>'; }
+    else if(D.error){
       chip='<span class="chip fail"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>Error</span>';}
     else if(v.ready){var cls=v.status==='PASS'?'':(v.status==='WARN'?'warn':'fail');
       var gl=v.status==='PASS'?'<path d="M20 6 9 17l-5-5"/>':(v.status==='WARN'?'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>':'<circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/>');
       chip='<span class="chip '+cls+'"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+gl+'</svg>'+v.status+'</span>';}
     else chip='<span class="chip run"><span class="sp"></span>Processing</span>';
-    var errBanner=D.error?('<div class="errbanner"><b>Pipeline error — the run stopped before finishing.</b> The sections below show how far it got.<pre>'+esc(D.error)+'</pre></div>'):'';
+    var errBanner=(D.error&&!msRun)?('<div class="errbanner"><b>Pipeline error — the run stopped before finishing.</b> The sections below show how far it got.<pre>'+esc(D.error)+'</pre></div>'):'';
     var nchk=(D.checks&&D.checks.items)?D.checks.items.length:0;
     var passchk=(D.checks&&D.checks.items)?D.checks.items.filter(function(i){return i[2]===true||i[2]==='pass';}).length:0;
     html+='<header class="head"><div class="head-top"><div class="brand"><span class="dot"></span> PlasValidate <small>· Nanopore clone validation</small></div><span class="tag">'+esc(s.barcode||'')+'</span></div>'+
       '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report</div><h1>'+esc(s.alias||s.barcode||'—')+'</h1>'+
       '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads — results will populate below as each step completes.')+'</p></div>'+
-      '<div class="verdict">'+chip+'<span class="sub">'+(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress'))+'</span></div></div></header>';
+      '<div class="verdict">'+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress')))+'</span></div></div></header>';
     html+=errBanner;
+    // multi-size fan-out still running — several read-length peaks, no expected size, so the
+    // pipeline is validating each candidate size. Shown instead of the baseline's frozen
+    // spinner so a stuck-looking dominant size doesn't read as a failure.
+    if(msRun){
+      var msN=D.multisize_running.n||0;
+      html+='<div class="candbanner"><b><span class="sp"></span> Multiple possible sizes — still running.</b> '+
+        'No expected size was given and the read-length peaks pointed to '+(msN>1?msN+' candidate plasmid sizes':'several candidate plasmid sizes')+
+        ', so the pipeline is validating each one. The best result will appear here once the reports finish.</div>';
+    }
     // tandem-repeat flag — the assembly is k identical copies of one unit (a concatemer);
     // offer a one-click re-run at the monomer (unit) size to recover the single copy.
     var tan=D.tandem;
@@ -624,14 +637,21 @@
       html+='<div class="steps"><h3>Pipeline progress</h3><div class="stepgrid">'+st+'</div>'+tot+
         (wf?'<div class="waterfall" id="pv-waterfall" style="display:none">'+wf+'</div>':'')+'</div>';}
     // meta
+    var vd=D.verdict||{};
+    var vtxt=vd.ready?(vd.status||'—'):'In progress';
+    var vcol=vd.status==='PASS'?'#1E8A5A':vd.status==='WARN'?'#B7791F':vd.status==='FAIL'?'#C0392B':'#5C6E6B';
     html+='<div class="meta">'+
-      '<div class="cell"><div class="k">Client</div><div class="v">'+esc(s.client||'—')+'</div></div>'+
+      '<div class="cell"><div class="k">Sample</div><div class="v">'+esc(s.alias||s.barcode||'—')+'</div></div>'+
       '<div class="cell"><div class="k">Barcode</div><div class="v">'+esc(s.barcode||'—')+'</div></div>'+
+      '<div class="cell"><div class="k">QC verdict</div><div class="v" style="color:'+vcol+';font-weight:700">'+esc(vtxt)+'</div></div>'+
       '<div class="cell"><div class="k">Expected size</div><div class="v">'+(s.expected_size?n(s.expected_size)+' bp':'—')+'</div></div>'+
       '<div class="cell"><div class="k">Run</div><div class="v">'+esc(s.run||'—')+'</div></div></div>';
-    // glance
+    // which report sections to render (display follows the config selection; a stage may
+    // have run for another section's sake yet still be hidden here)
+    var SEC=D.sections||{read_qc:true,assembly:true,annotation:true,base_support:true};
+    // glance (assembly summary metrics)
     var g=D.glance||{};
-    if(g.ready){
+    if(SEC.assembly){ if(g.ready){
       var ratio=(g.length&&g.expected)?((g.length/g.expected-1)*100):null;
       html+='<div class="glance">'+
         stat('Assembled length',n(g.length)+' <small>bp</small>',ratio!=null?(ratio>=0?'+':'')+ratio.toFixed(1)+'% vs expected':'',ratio!=null&&Math.abs(ratio)<=20)+
@@ -640,12 +660,12 @@
         stat('Expected size',g.expected?n(g.expected)+' <small>bp</small>':'—','')+
         stat('Read quality','Q'+(g.mean_q?g.mean_q.toFixed(1):'—'),'mean')+
         stat('Features',g.features_n!=null?n(g.features_n):'—','')+'</div>';
-    } else html+='<div style="padding:22px 34px 4px">'+waiting('assembling — summary metrics pending','Assembly')+'</div>';
+    } else html+='<div style="padding:22px 34px 4px">'+waiting('assembling — summary metrics pending','Assembly')+'</div>'; }
     // Build sections into an array so numbers stay contiguous when one is omitted.
     var secs=[];
     // reads
     var rd=D.reads||{};
-    secs.push(['Sequencing summary','basecalled reads, after quality filter', rd.ready?
+    if(SEC.read_qc) secs.push(['Sequencing summary','basecalled reads, after quality filter', rd.ready?
       ('<div class="grid2">'+histSVG(rd)+'<div class="rows">'+
         row('Reads passing filter',n(rd.reads_out)+' / '+n(rd.reads_in)+(rd.frac_kept?'  ('+(rd.frac_kept*100).toFixed(1)+'%)':''))+
         row('Mean read quality','Q'+(rd.mean_q?rd.mean_q.toFixed(1):'—'))+
@@ -655,7 +675,7 @@
       '</div></div>'):waiting('waiting for read QC','Read QC')]);
     // subsampling — full-length window, coverage, predicted vs expected
     var ss=D.subsampling||{};
-    secs.push(['Subsampling','coverage-targeted draw from the full-length reads', ss.ready?
+    if(SEC.assembly) secs.push(['Subsampling','coverage-targeted draw from the full-length reads', ss.ready?
       ('<div class="grid2">'+histSVG(rd,ss.band,true)+'<div class="rows">'+
         row('Predicted size',ss.predicted?n(ss.predicted)+' bp':'—')+
         row('Expected size',ss.expected?n(ss.expected)+' bp':'<span style="color:var(--muted)">not provided</span>')+
@@ -672,7 +692,7 @@
       '</div></div>'):waiting('waiting for subsampling','Subsampling')]);
     // assembly
     var a=D.assembly||{};
-    secs.push(['Assembly &amp; consensus','de novo Flye assemblies · reconciled to a consensus', a.ready?
+    if(SEC.assembly) secs.push(['Assembly &amp; consensus','de novo Flye assemblies · reconciled to a consensus', a.ready?
       ('<div class="grid2"><div class="rows">'+
         row('Assembler','Flye (nano-hq)')+row('Length agreement',esc(a.agreement||'—'))+
         row('Consensus polishing','Medaka · r1041 sup v5')+
@@ -686,7 +706,7 @@
     var grew=(rf.draft_length!=null&&rf.length!=null)?(rf.length-rf.draft_length):null;
     var lenStr=(rf.draft_length!=null?n(rf.draft_length):'—')+' → '+(rf.length!=null?n(rf.length):'—')+' bp'+
       (grew!=null&&grew!==0?' <span style="color:'+(grew>0?'var(--accent-ink)':'var(--warn)')+'">('+(grew>0?'grew '+n(grew):'shrank '+n(-grew))+' bp)</span>':'');
-    secs.push(['Read-anchored consensus','the reconciled draft realigned against every full-length read, majority-called with indels (can grow/shrink) — polished by Medaka next', rf.ready?
+    if(SEC.assembly) secs.push(['Read-anchored consensus','the reconciled draft realigned against every full-length read, majority-called with indels (can grow/shrink) — polished by Medaka next', rf.ready?
       ('<div class="grid2">'+agreementSVG(rf)+'<div class="rows">'+
         row('Consensus length',lenStr)+
         row('Reads realigned',n(rf.reads_used)+' of '+n(rf.reads_in_window)+' in window')+
@@ -705,19 +725,26 @@
         row('Substitutions (SNP)',n(vf.snp))+row('Insertions',n(vf.ins))+row('Deletions',n(vf.del))+
         '</div><div style="align-self:center"><div class="verify '+(nvar===0?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+(nvar===0?'var(--pass)':'var(--warn)')+'">'+(nvar===0?'Meets acceptance criteria':nvar+' difference(s) from design')+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+(nvar===0?'Identical to the expected reference across its full length.':'Review the variant report for details.')+'</p></div></div></div></div>']);
     }
-    // plasmid map
+    // plasmid map + annotation (annotation section)
     if(D.map&&D.map.features)D.map.features.forEach(function(f,i){f._i=i;});
-    var mapBody;
-    if(D.map&&D.map.ready){
-      // circular map · then the per-base read-support viewer · then the feature table
-      mapBody='<div style="max-width:460px;margin:0 auto 22px">'+mapSVG(D.map)+'</div>'+supportViewer(D)+'<div style="overflow-x:auto">'+ftable(D.map)+'</div>';
-    } else if(D.map&&D.map.done){
-      // annotation finished but found nothing — a clear "no genes" state, not a spinner
-      mapBody='<div class="nogenes"><b>No genes annotated.</b> pLannotate found no recognisable features in the recovered sequence — it is likely not a valid plasmid (a mis-assembly, or not a plasmid at all). See the QC checklist.</div>'+supportViewer(D);
-    } else {
-      mapBody=waiting('waiting for annotation','Annotation');
+    if(SEC.annotation){
+      var mapBody;
+      if(D.map&&D.map.ready){
+        // circular map · then the feature table
+        mapBody='<div style="max-width:460px;margin:0 auto 22px">'+mapSVG(D.map)+'</div><div style="overflow-x:auto">'+ftable(D.map)+'</div>';
+      } else if(D.map&&D.map.done){
+        // annotation finished but found nothing — a clear "no genes" state, not a spinner
+        mapBody='<div class="nogenes"><b>No genes annotated.</b> pLannotate found no recognisable features in the recovered sequence — it is likely not a valid plasmid (a mis-assembly, or not a plasmid at all). See the QC checklist.</div>';
+      } else {
+        mapBody=waiting('waiting for annotation','Annotation');
+      }
+      secs.push(['Plasmid map &amp; annotation','pLannotate · SnapGene · hover a row to locate it on the map', mapBody]);
     }
-    secs.push(['Plasmid map &amp; annotation','pLannotate · SnapGene · hover a row to locate it on the map', mapBody]);
+    // base-support viewer (base-support section) — its own panel, independent of annotation
+    if(SEC.base_support){
+      secs.push(['Base support','per-base read support across the recovered sequence',
+        (D.support&&D.support.ready)?('<div style="overflow-x:auto">'+supportViewer(D)+'</div>'):waiting('waiting for base support','Base support')]);
+    }
     // qc checklist
     var ck=D.checks||{};
     secs.push(['QC checklist', vf.has_reference?'automated — assembly quality + sequence identity':'automated — assembly quality (sequence checks need a reference)',

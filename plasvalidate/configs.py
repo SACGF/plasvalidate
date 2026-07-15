@@ -36,7 +36,7 @@ class Field:
 
 
 # Config screen sections, in display order.
-SECTIONS = ["Pipeline", "QC"]
+SECTIONS = ["Report", "Pipeline", "QC"]
 
 
 # The curated knobs a configuration may override. ``key`` matches a
@@ -44,6 +44,23 @@ SECTIONS = ["Pipeline", "QC"]
 # Configuration column, handled separately) — so unknown/future keys (e.g. an
 # assembler choice before the engine supports it) are stored but ignored on merge.
 FIELDS: list[Field] = [
+    # -- Report sections (Report section) — what the report includes for this run --------
+    # A section that's OFF is hidden and its stage is skipped, unless another selected
+    # section needs it (Annotation/Base-support force the assembly to run, just hidden).
+    Field("report_read_qc", "Read QC", "bool",
+          "Read-level QC panel: read counts, quality, length distribution and coverage. "
+          "Always computed (it's the cheap foundation) — this only shows/hides the panel.",
+          section="Report"),
+    Field("report_assembly", "Assembly & plasmid map", "bool",
+          "The recovered plasmid: assembled length, topology, circular map. Turning this off "
+          "skips assembly entirely UNLESS annotation or base-support is on (they need it).",
+          section="Report"),
+    Field("report_annotation", "Annotation (features)", "bool",
+          "pLannotate feature detection + the feature table. Off skips the (slow) annotation "
+          "step; the assembly still runs if anything else needs it.", section="Report"),
+    Field("report_base_support", "Base-support viewer", "bool",
+          "The Sanger-style per-base read-support / chromatogram viewer. Off skips the support "
+          "pileup step.", section="Report"),
     Field("assembler", "Assembler", "choice",
           "Assembly backend. Flye is the default; others are added in a later step.",
           choices=("flye",)),

@@ -259,6 +259,23 @@ def _stage_times(run_dir: Path):
     return times, total, start
 
 
+def _report_sections(run_dir: Path) -> dict:
+    """Which report sections to SHOW, read from qc_config.json (written by the pipeline).
+    Defaults all-on so older runs without the keys render in full."""
+    import json
+    src = {"report_read_qc": True, "report_assembly": True,
+           "report_annotation": True, "report_base_support": True}
+    try:
+        cfg = json.loads((run_dir / "qc_config.json").read_text(encoding="utf-8"))
+        for k in src:
+            if k in cfg:
+                src[k] = bool(cfg[k])
+    except (OSError, ValueError):
+        pass
+    return {"read_qc": src["report_read_qc"], "assembly": src["report_assembly"],
+            "annotation": src["report_annotation"], "base_support": src["report_base_support"]}
+
+
 def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:
     run_dir = Path(run_dir)
     entries = load_sample_sheet(sample_sheet) if sample_sheet else []
@@ -315,6 +332,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         "progress": progress,
         "elapsed": total_elapsed,
         "timeline": _read_timeline(run_dir),   # fine-grained step waterfall (if captured)
+        "sections": _report_sections(run_dir), # which report panels to render
     }
 
     # ---- verdict ----

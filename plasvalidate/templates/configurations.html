@@ -34,7 +34,18 @@
     {% for sec in (sections or ['Pipeline']) %}
       {% set secfields = fields | selectattr('section', 'equalto', sec) | list %}
       {% if secfields %}
-        <div class="cfgsec">{{ sec }}{% if sec == 'QC' %} <span class="hint" style="font-weight:400">— pass / warn / fail thresholds</span>{% endif %}</div>
+        <div class="cfgsec">{{ sec }}{% if sec == 'QC' %} <span class="hint" style="font-weight:400">— pass / warn / fail thresholds</span>{% elif sec == 'Report' %} <span class="hint" style="font-weight:400">— what this run's report includes; off = hidden and its stage skipped where nothing else needs it</span>{% endif %}</div>
+        {% if sec == 'Report' %}
+        <div class="report-toggles">
+          {% for f in secfields %}
+          <label class="rt-row">
+            <span class="rt-txt"><span class="rt-name">{{ f.label }}</span><span class="rt-help">{{ f.help }}</span></span>
+            <input type="checkbox" name="{{ f.key }}" {{ 'checked' if ov.get(f.key, True) else '' }}>
+            <span class="rt-sw"></span>
+          </label>
+          {% endfor %}
+        </div>
+        {% else %}
         <div class="cfggrid">
           {% if sec == 'Pipeline' %}
           <label class="cfgf">
@@ -44,6 +55,7 @@
           {% endif %}
           {% for f in secfields %}{{ field_input(f, ov) }}{% endfor %}
         </div>
+        {% endif %}
       {% endif %}
     {% endfor %}
     <label class="cfgf wide" style="margin-top:12px"><span>Notes</span>

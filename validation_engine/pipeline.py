@@ -80,6 +80,12 @@ def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
         "target_coverage": config.target_coverage,   # consensus-depth floor for QC
         "refine_min_agreement": config.refine_min_agreement,
         "qc_disable_tandem_fail": config.qc_disable_tandem_fail,
+        # which report sections to SHOW (display follows selection; a section can be hidden
+        # even though its stage ran because another section needed it).
+        "report_read_qc": config.report_read_qc,
+        "report_assembly": config.report_assembly,
+        "report_annotation": config.report_annotation,
+        "report_base_support": config.report_base_support,
     }
     try:
         (subtree / "qc_config.json").write_text(json.dumps(payload), encoding="utf-8")
@@ -194,7 +200,7 @@ def run_barcode(
             # -- subsample → assemble → deconcat → reconcile (ADAPTIVE unit) -------
             # Coupled stages; adaptive.py emits its own per-subsample child spans
             # (draw, each Flye, each de-concat, reconcile) under this "assemble" span.
-            if STAGES.index(start) <= STAGES.index("reconcile"):
+            if STAGES.index(start) <= STAGES.index("reconcile") and config.assembly_needed:
                 with timing.span("assemble"):
                     adaptive.run_adaptive(
                         barcode, subtree, config,
@@ -209,7 +215,7 @@ def run_barcode(
             # per-base majority WITH INDELS as the read-anchored consensus, so the plasmid
             # can grow/shrink to what the reads support (then the circular seam is re-trimmed
             # inside the step). Medaka polishes this read-anchored consensus next.
-            if active("refine"):
+            if active("refine") and config.assembly_needed:
                 with timing.span("refine"):
                     refine_step.run(
                         d("reconcile"), d("trim"), d("refine"), d("predict"),
@@ -229,7 +235,7 @@ def run_barcode(
             )
 
             # -- polish (Medaka) --------------------------------------------------
-            if active("polish"):
+            if active("polish") and config.assembly_needed:
                 with timing.span("polish"):
                     polish_step.run(
                         polish_input, d("trim"), d("polish"),
@@ -256,7 +262,7 @@ def run_barcode(
             )
 
             # -- annotate (pLannotate) --------------------------------------------
-            if active("annotate"):
+            if active("annotate") and config.report_annotation:
                 with timing.span("annotate"):
                     annotate_step.run(
                         final_dir, d("annotate"),
@@ -276,7 +282,7 @@ def run_barcode(
             # Per-final-position A/C/G/T read counts + depth, in the SAME coordinates as the
             # published sequence/map/annotations, so the report's base-support viewer can
             # overlay letters, per-column support, and features on one axis.
-            if active("support"):
+            if active("support") and config.report_base_support:
                 with timing.span("support"):
                     support_step.run(final_dir, d("trim"), d("support"),
                                      min_mapq=config.align_min_mapq,
