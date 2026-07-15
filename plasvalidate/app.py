@@ -306,6 +306,22 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=302)
 
 
+@app.get("/register", response_class=HTMLResponse)
+def register_form(request: Request, user=Depends(auth.optional_user)):
+    if user is not None:
+        return RedirectResponse("/dashboard", status_code=302)
+    return templates.TemplateResponse(request, "register.html", {"error": None, "registered": False})
+
+
+@app.post("/register", response_class=HTMLResponse)
+def register(request: Request, email: str = Form(""), password: str = Form("")):
+    """Placeholder self-registration for the hosted review build. Self-serve accounts aren't
+    open yet — accounts are provisioned by an admin (`plasvalidate createuser`) — so this
+    acknowledges the request without creating a user. Wire real sign-up here later."""
+    log.info("register interest: %s", (email or "").strip().lower()[:120])
+    return templates.TemplateResponse(request, "register.html", {"error": None, "registered": True})
+
+
 # --------------------------------------------------------------------------- #
 # operator
 # --------------------------------------------------------------------------- #

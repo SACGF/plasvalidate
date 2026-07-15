@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PlasValidate — create account</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="login-body">
+  <div class="login-split">
+    <section class="hero">
+      <div class="hero-inner">
+        <div class="brand-lg"><span class="dot"></span> PlasValidate</div>
+        <h1 class="hero-h">Start validating in minutes.</h1>
+        <p class="hero-sub">Upload your Oxford Nanopore reads and get a client-ready validation report —
+          de novo assembly, an auditable QC verdict, and read-level base support, with nothing to install.</p>
+        <ul class="hero-feats">
+          <li>Your uploads and results stay private to your account</li>
+          <li>Reference-free — no expected sequence required</li>
+          <li>Free while PlasValidate is in review</li>
+        </ul>
+      </div>
+
+      <svg class="hero-art" viewBox="0 0 400 400" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <circle cx="200" cy="200" r="172" stroke="#ffffff1f" stroke-width="1"/>
+        <circle cx="200" cy="200" r="116" stroke="#ffffff3a" stroke-width="7" stroke-dasharray="1.5 10" fill="none"/>
+        <circle cx="200" cy="200" r="140" stroke="#ffffff33" stroke-width="10" fill="none"/>
+        <circle cx="200" cy="200" r="140" pathLength="100" stroke="#9FE1CB" stroke-width="16"
+                stroke-linecap="round" stroke-dasharray="20 80" fill="none" transform="rotate(-92 200 200)"/>
+        <circle cx="200" cy="200" r="140" pathLength="100" stroke="#FAC775" stroke-width="16"
+                stroke-linecap="round" stroke-dasharray="12 88" fill="none" transform="rotate(6 200 200)"/>
+        <circle cx="200" cy="200" r="140" pathLength="100" stroke="#F0997B" stroke-width="16"
+                stroke-linecap="round" stroke-dasharray="15 85" fill="none" transform="rotate(122 200 200)"/>
+        <circle cx="200" cy="200" r="140" pathLength="100" stroke="#ffffffcc" stroke-width="16"
+                stroke-linecap="round" stroke-dasharray="7 93" fill="none" transform="rotate(214 200 200)"/>
+        <circle cx="200" cy="200" r="47" fill="#ffffff" fill-opacity="0.12"/>
+        <circle cx="200" cy="200" r="47" stroke="#ffffff66" stroke-width="1.5"/>
+        <path d="M181 200 l13 13 l25 -28" stroke="#fff" stroke-width="6.5"
+              stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      </svg>
+    </section>
+
+    <section class="signin">
+      <div class="signin-card">
+        <h2>Create your free account</h2>
+        <p class="signin-sub">Free while PlasValidate is in review.</p>
+        {% if registered %}
+          <div class="auth-ok">Thanks — you're on the list! Registration is opening soon; we'll email you
+            as soon as your workspace is ready.</div>
+        {% endif %}
+        {% if error %}<div class="err">{{ error }}</div>{% endif %}
+        <form method="post" action="/register">
+          <label>Work email
+            <input name="email" type="email" autocomplete="email" required autofocus>
+          </label>
+          <label>Password
+            <input name="password" type="password" autocomplete="new-password" minlength="8" required>
+          </label>
+          <button type="submit" class="signin-btn">Create account →</button>
+        </form>
+        <div class="auth-alt">Already have an account? <a href="/login">Sign in</a></div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>
