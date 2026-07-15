@@ -1,10 +1,10 @@
 """PlasValidate FastAPI application.
 
 Routes are grouped by actor:
-  * public   — login / logout, health, resource split.
-  * operator — register runs, assign barcodes to clients, monitor every job.
-  * client   — view/download only their own samples' reports.
-  * shared   — the report view + report-data + gated downloads (access-checked).
+  * public   - login / logout, health, resource split.
+  * operator - register runs, assign barcodes to clients, monitor every job.
+  * client   - view/download only their own samples' reports.
+  * shared   - the report view + report-data + gated downloads (access-checked).
 
 The report itself is rendered by the engine's data-driven generator (reused via
 ``plasvalidate.reporting``): a live-polling shell while a job runs, a baked
@@ -64,11 +64,11 @@ templates = Jinja2Templates(directory=str(_HERE / "templates"))
 def _startup() -> None:
     settings.ensure_dirs()
     init_db()
-    log.info("PlasValidate — %s", settings.resources.summary())
+    log.info("PlasValidate - %s", settings.resources.summary())
     for w in settings.resources.warnings:
         log.warning("resources: %s", w)
     if settings.secret_is_ephemeral:
-        log.warning("session secret is ephemeral (couldn't persist a key) — logins won't "
+        log.warning("session secret is ephemeral (couldn't persist a key) - logins won't "
                     "survive a restart; set PLASVALIDATE_SECRET_KEY or fix data-dir perms")
 
 
@@ -197,7 +197,7 @@ def _fmt_dur(seconds: float | None) -> str:
 def _run_processing_seconds(run: models.Run) -> float:
     """Total time spent processing this run's samples = sum of per-sample durations
     (finished jobs' full duration + any running job's time so far). With parallel
-    workers this exceeds wall-clock — it's cumulative compute, as asked."""
+    workers this exceeds wall-clock - it's cumulative compute, as asked."""
     total = 0.0
     for s in run.samples:
         j = s.job
@@ -312,6 +312,16 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=302)
 
 
+@app.get("/guide", response_class=HTMLResponse)
+def guide_page(request: Request, user=Depends(auth.optional_user)):
+    return templates.TemplateResponse(request, "guide.html", {"user": user})
+
+
+@app.get("/contact", response_class=HTMLResponse)
+def contact_page(request: Request, user=Depends(auth.optional_user)):
+    return templates.TemplateResponse(request, "contact.html", {"user": user})
+
+
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -386,21 +396,6 @@ def dashboard(request: Request, op=Depends(auth.current_user),
     )
 
 
-@app.get("/archive", response_class=HTMLResponse)
-def archive_page(request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
-    q = (select(models.Run).where(models.Run.is_archived.is_(True))
-         .order_by(models.Run.archived_at.desc()))
-    if not op.is_superuser:          # a user sees only their own archived runs
-        q = q.where(models.Run.owner_id == op.id)
-    runs = db.scalars(q).all()
-    clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
-    return templates.TemplateResponse(
-        request, "archive.html",
-        {"user": op, "runs": runs, "clients": clients, "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
-         "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs}},
-    )
-
-
 @app.get("/runs/new", response_class=HTMLResponse)
 def new_run_form(request: Request, op=Depends(auth.current_user)):
     return templates.TemplateResponse(request, "new_run.html", {"request": request, "user": op, "error": None})
@@ -451,11 +446,11 @@ class _UploadRejected(Exception):
 # Stop accepting uploads once the data volume passes this fraction full, so processing +
 # deliverables always have headroom (tunable). At/above it, new uploads are refused.
 _MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_MAX_DISK_PCT", "75"))
-# Max total raw upload per run (per upload session). Raw is transient — deleted once the run
-# finishes — so the limit is per-run, not a per-user store quota.
+# Max total raw upload per run (per upload session). Raw is transient - deleted once the run
+# finishes - so the limit is per-run, not a per-user store quota.
 MAX_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_RUN_GB", "20")) * 1024**3
 # Upload compression is ADAPTIVE: store raw as-is (fast, no CPU) while there's room, and
-# start gzipping on arrival once the volume passes this fraction full — trading speed for
+# start gzipping on arrival once the volume passes this fraction full - trading speed for
 # space only when space starts to matter (uploads still stop entirely at _MAX_DISK_PCT).
 # Force it always-on with PLASVALIDATE_COMPRESS_UPLOADS=1.
 _COMPRESS_ABOVE_PCT = int(os.environ.get("PLASVALIDATE_COMPRESS_ABOVE_PCT", "50"))
@@ -488,7 +483,7 @@ def _dir_size(path: Path) -> int:
 
 
 def _session_bytes(session_dir: Path) -> int:
-    """Running total of what's been uploaded into this session — O(1), read from a small
+    """Running total of what's been uploaded into this session - O(1), read from a small
     counter so we never os.walk the (growing, network-mounted) session dir per file. Falls
     back to a one-time walk if the counter is missing (e.g. an in-flight legacy session)."""
     counter = session_dir / ".uploaded_bytes"
@@ -546,7 +541,7 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
                      require_first: bytes | None = None) -> int:
     """Stream an UploadFile to *dest* in chunks; returns the number of *source* bytes read.
 
-    By default uploads are stored AS-IS (no compression) for maximum upload speed — with
+    By default uploads are stored AS-IS (no compression) for maximum upload speed - with
     ample disk, on-the-fly gzip only wastes CPU and throttles the transfer. ``compress``
     (opt-in) gzips a plain FASTQ at a fast level. ``input_gz`` says the SOURCE is gzip, so
     the FASTQ first-byte check decompresses to read the real first base; a plain source is
@@ -575,7 +570,7 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
                     if fb != require_first:
                         rejected = _UploadRejected(
                             status.HTTP_400_BAD_REQUEST,
-                            f"not a valid FASTQ — each file must start with "
+                            f"not a valid FASTQ - each file must start with "
                             f"'{require_first.decode()}'")
                         break
             out.write(chunk)
@@ -612,7 +607,7 @@ def create_upload_session(op=Depends(auth.current_user)):
     if _storage_full():
         raise HTTPException(
             status.HTTP_507_INSUFFICIENT_STORAGE,
-            f"Uploads are paused — the server is at its {_MAX_DISK_PCT}% storage limit. "
+            f"Uploads are paused - the server is at its {_MAX_DISK_PCT}% storage limit. "
             "Please try again once space frees up.")
     settings.ensure_user_dirs(op.id)
     token = uuid.uuid4().hex
@@ -640,7 +635,7 @@ async def upload_run_file(
     if remaining <= 0:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            f"upload paused — the server is at its {_MAX_DISK_PCT}% storage limit, or this run "
+            f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit, or this run "
             "hit the 20 GB cap. Try again once space frees up.")
     # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
     # flat folder of FASTQs is treated as a SINGLE barcode ("barcode01").
@@ -697,7 +692,7 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
 def create_example_run(op=Depends(auth.current_user), db: Session = Depends(get_session)):
     """Generate a run from the bundled example data (one real ONT plasmid barcode). The
     example is COPIED into a fresh upload session, so it behaves exactly like a normal
-    upload — draft → configure → submit, raw removed after the run — and the bundled copy
+    upload - draft → configure → submit, raw removed after the run - and the bundled copy
     is never touched."""
     import shutil
     src = _HERE / "example_data" / "fastq_pass"
@@ -742,7 +737,7 @@ def submit_run_route(run_id: int, request: Request, op=Depends(auth.current_user
         n = services.submit_run(db, run_id)
     except ValueError as exc:
         return _run_detail_error(request, op, db, run_id, str(exc))
-    log.info("run %s submitted — queued %d sample(s)", run_id, n)
+    log.info("run %s submitted - queued %d sample(s)", run_id, n)
     return RedirectResponse(f"/runs/{run_id}", status_code=302)
 
 
@@ -779,7 +774,7 @@ def api_jobs(op=Depends(auth.current_user), db: Session = Depends(get_session)):
 
 
 def _system_usage() -> dict:
-    """Best-effort host CPU / RAM / storage usage — no extra deps (Linux ``/proc`` +
+    """Best-effort host CPU / RAM / storage usage - no extra deps (Linux ``/proc`` +
     ``os.getloadavg`` + ``shutil.disk_usage``). Any field the platform can't provide is
     returned as None so the UI just shows a dash."""
     import shutil
@@ -907,7 +902,10 @@ def clear_batch(
     db: Session = Depends(get_session),
 ):
     _owned_run(db, run_id, op)
-    services.clear_samples(db, run_id, sample_ids)
+    # "Clear" now deletes the selected samples (cancelling any queued job first) — raw is
+    # gone after a run, so an un-queued sample can't be re-run in place anyway.
+    n = services.delete_samples(db, run_id, sample_ids)
+    log.info("run %s: cleared (deleted) %d sample(s)", run_id, n)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
 
@@ -933,36 +931,12 @@ def delete_run(run_id: int, op=Depends(auth.current_user), db: Session = Depends
     return RedirectResponse("/dashboard", status_code=302)
 
 
-@app.post("/runs/{run_id}/archive")
-def archive_run_route(run_id: int, op=Depends(auth.current_user),
-                      return_to: str = Form(""), db: Session = Depends(get_session)):
-    """Archive instead of delete: hide the run from the active dashboard but keep all its
-    data (it moves to the read-only Archive). The alternative to a permanent delete."""
-    _owned_run(db, run_id, op)
-    services.soft_archive_run(db, run_id)
-    log.info("archived run %s", run_id)
-    return RedirectResponse(_safe_next(return_to, "/dashboard"), status_code=302)
-
-
-@app.post("/archive/delete")
-def delete_archived_runs(
-    op=Depends(auth.current_user),
-    run_ids: list[int] = Form(default=[]),
-    db: Session = Depends(get_session),
-):
-    """Bulk-delete selected archived runs (archive multi-select). Guarded to archived runs
-    only, and to runs the caller owns (a superuser may delete any), so a stray or foreign id
-    can never delete someone else's run or a live one."""
-    owned = [rid for rid in run_ids if auth.owns_run(db.get(models.Run, rid), op)]
-    n = services.delete_runs(db, owned, archived_only=True)
-    log.info("archive: deleted %d run(s)", n)
-    return RedirectResponse("/archive", status_code=302)
 
 
 @app.post("/samples/{sample_id}/force-kill")
 def force_kill_sample_route(sample_id: int, op=Depends(auth.current_user),
                             db: Session = Depends(get_session)):
-    """Force-kill one sample's pipeline run (per barcode). AJAX — the console poll picks
+    """Force-kill one sample's pipeline run (per barcode). AJAX - the console poll picks
     up the new status."""
     _owned_sample(db, sample_id, op)
     try:
@@ -999,7 +973,7 @@ def bulk_size_route(
     db: Session = Depends(get_session),
 ):
     run = _owned_run(db, run_id, op)
-    if all.strip():                       # "Apply to all" — every sample in the run
+    if all.strip():                       # "Apply to all" - every sample in the run
         sample_ids = [s.id for s in run.samples]
     raw = approx_size.strip()
     if raw:
@@ -1024,7 +998,7 @@ def bulk_config_route(
     db: Session = Depends(get_session),
 ):
     run = _owned_run(db, run_id, op)
-    if all.strip():                       # "Apply to all" — every sample in the run
+    if all.strip():                       # "Apply to all" - every sample in the run
         sample_ids = [s.id for s in run.samples]
     cid = int(configuration_id) if configuration_id.strip() else None
     if cid is not None and not configs_mod.owns_config(db, cid, op):
@@ -1074,11 +1048,11 @@ def _rerun_after_edit(db: Session, sample: models.Sample) -> JSONResponse | None
     if not jobs.queue_available():
         return JSONResponse({"ok": False, "error": "job queue (Redis) not reachable"}, status_code=400)
     # Raw reads are deleted once a run finishes, so an in-place re-run has nothing to work
-    # from — the operator must upload again to re-run at a new size/config.
+    # from - the operator must upload again to re-run at a new size/config.
     raw = Path(sample.run.raw_path) / sample.barcode
     if not (raw.is_dir() and any(raw.iterdir())):
         return JSONResponse(
-            {"ok": False, "error": "the raw reads were removed after this run finished — "
+            {"ok": False, "error": "the raw reads were removed after this run finished - "
              "upload the sample again to re-run it at a new size or configuration"},
             status_code=400)
     try:
@@ -1115,7 +1089,7 @@ def set_sample_approx_route(
 ):
     """Inline expected-size edit. The client only sends this for a not-yet-run sample, or
     for an already-run one when the operator confirmed a rerun (so a declined prompt never
-    reaches here — the size is left unchanged, as asked)."""
+    reaches here - the size is left unchanged, as asked)."""
     sample = _owned_sample(db, sample_id, op)
     if sample.run.is_archived:
         return JSONResponse({"ok": False, "error": "run is archived (read-only)"}, status_code=400)
@@ -1139,7 +1113,7 @@ def set_sample_approx_route(
 @app.post("/samples/{sample_id}/rerun-size/{size}")
 def rerun_sample_at_size(sample_id: int, size: int, op=Depends(auth.current_user),
                          db: Session = Depends(get_session)):
-    """Re-queue a sample at a corrected expected size — used by the tandem-repeat 'Re-run at
+    """Re-queue a sample at a corrected expected size - used by the tandem-repeat 'Re-run at
     ~N bp' button, which sets the monomer (unit) size so the re-run recovers the single copy."""
     sample = _owned_sample(db, sample_id, op)
     if sample.run.is_archived:
@@ -1173,7 +1147,7 @@ def download_example_samplesheet(op=Depends(auth.current_user)):
 
 
 # --------------------------------------------------------------------------- #
-# configurations (operator) — named pipeline settings assignable to samples
+# configurations (operator) - named pipeline settings assignable to samples
 # --------------------------------------------------------------------------- #
 def _config_form_values(form) -> tuple[dict, int | None]:
     """Parse the config form: {field_key: value} overrides + default_approx_size."""
@@ -1294,7 +1268,7 @@ async def upload_reference_set(request: Request, op=Depends(auth.current_user),
     form = await request.form()
 
     async def _concat(field):
-        """Read every file uploaded under *field* and concatenate their text — so a set
+        """Read every file uploaded under *field* and concatenate their text - so a set
         can be assembled from several separate FASTA files (each header = one reference)."""
         parts = []
         for f in form.getlist(field):
@@ -1399,7 +1373,7 @@ _REF_STEPS = ["Locate assembly", "Align to references", "Score & pick best match
 
 def _ref_live_shell(sample_id: int, validation_id: int, alias: str, barcode: str,
                     status_: str, error: str | None) -> str:
-    """A live-updating shell shown while a validation runs — a stepper (like the main
+    """A live-updating shell shown while a validation runs - a stepper (like the main
     report) that polls status and loads the finished report when it's done."""
     data_url = f"/samples/{sample_id}/reference-validation/{validation_id}/report-data"
     steps = "".join(f'<div class="rs-step" data-i="{i}"><i class="rs-node"></i>'
@@ -1453,7 +1427,7 @@ if('{escape(status_)}'!=='done'&&'{escape(status_)}'!=='error')poll();
 @app.get("/samples/{sample_id}/reference-validation/{validation_id}/report", response_class=HTMLResponse)
 def ref_validation_report(sample_id: int, validation_id: int, op=Depends(auth.current_user),
                           db: Session = Depends(get_session)):
-    """The reference-validation report — a live stepper while it runs, the baked
+    """The reference-validation report - a live stepper while it runs, the baked
     self-contained report once done (rebuilt from stored metrics if the file is missing)."""
     sample = _owned_sample(db, sample_id, op)
     v = db.get(models.RefValidation, validation_id)
@@ -1473,14 +1447,14 @@ def ref_validation_report(sample_id: int, validation_id: int, op=Depends(auth.cu
 
 def _ref_report_html(sample: models.Sample, v: "models.RefValidation") -> str:
     """The self-contained reference-validation report HTML (the baked file if present, else
-    rebuilt from the stored metrics). No portal nav — safe to download and open offline."""
+    rebuilt from the stored metrics). No portal nav - safe to download and open offline."""
     if v.report_path and Path(v.report_path).exists():
         return Path(v.report_path).read_text(encoding="utf-8")
     from . import refreport
     ref = v.reference
     return refreport.build_ref_report({
         "sample_alias": sample.alias, "sample_barcode": sample.barcode,
-        "reference_name": ref.name if ref else "—", "verdict": v.verdict,
+        "reference_name": ref.name if ref else "-", "verdict": v.verdict,
         "set_name": v.ref_set.name if v.ref_set else None,
         "identity": v.identity, "assembly_len": None,
         "reference_len": ref.full_length if ref else None,
@@ -1540,7 +1514,7 @@ def assign(
 # --------------------------------------------------------------------------- #
 @app.get("/portal", response_class=HTMLResponse)
 def portal(request: Request, user=Depends(auth.current_user)):
-    # Single flat role now — the dashboard IS everyone's view (scoped to their own runs).
+    # Single flat role now - the dashboard IS everyone's view (scoped to their own runs).
     return RedirectResponse("/dashboard", status_code=302)
 
 
@@ -1570,7 +1544,7 @@ def _deliverables_dir(sample: models.Sample) -> Path | None:
     Prefer the job's recorded ``deliverables_path``, but fall back to the deterministic
     ``deliverables/run<id>/<barcode>`` location. The DB column can be empty (a job that
     wasn't re-committed after a requeue, or an older row) while the FASTA/GBK are sitting
-    on disk — without this fallback the export silently ships a report-only zip.
+    on disk - without this fallback the export silently ships a report-only zip.
     """
     job = sample.job
     if job and job.deliverables_path:
@@ -1594,7 +1568,7 @@ def _inject_report_nav(html: str, sample: models.Sample, user: models.User,
     sid = sample.id
     name = escape(sample.alias or sample.barcode) + (f" · {size:,} bp" if size is not None else "")
     if size is not None:
-        # Export just THIS candidate size — its own deliverables bundle, not the sample's
+        # Export just THIS candidate size - its own deliverables bundle, not the sample's
         # chosen-plasmid bundle.
         actions = f'<a href="/samples/{sid}/size/{size}/export">Export</a>'
     else:
@@ -1676,7 +1650,7 @@ def size_candidate_report(sample_id: int, size: int, user=Depends(auth.current_u
 @app.get("/samples/{sample_id}/size/{size}/export")
 def size_candidate_export(sample_id: int, size: int, user=Depends(auth.current_user),
                           db: Session = Depends(get_session)):
-    """Export ONE candidate size on its own — its report + that size's deliverables
+    """Export ONE candidate size on its own - its report + that size's deliverables
     (FASTA, GenBank, map, CSV, VCF) as a zip. Not the sample's chosen-plasmid bundle."""
     sample = _sample_or_404(db, sample_id)
     auth.authorize_sample(sample, user)
@@ -1734,7 +1708,7 @@ def export_bundle(sample_id: int, user=Depends(auth.current_user), db: Session =
 @app.get("/runs/{run_id}/export")
 def export_run_bundle(run_id: int, op=Depends(auth.current_user),
                       db: Session = Depends(get_session)):
-    """Export every finished sample in a run — each sample's report + deliverables — as one zip,
+    """Export every finished sample in a run - each sample's report + deliverables - as one zip,
     one folder per sample."""
     run = _owned_run(db, run_id, op)
     buf = io.BytesIO()
@@ -1778,7 +1752,7 @@ def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = D
             data = reporting.extract(subtree, sample.barcode, sheet)
             reporting.add_download_urls(data, sample.id)
             # Multi-size fan-out in progress: tell the live report so it shows "validating N
-            # sizes — still running" instead of the baseline subtree's frozen spinner.
+            # sizes - still running" instead of the baseline subtree's frozen spinner.
             ms = subtree / "_multisize.json"
             if job and job.status == models.JOB_RUNNING and ms.exists():
                 try:
@@ -1811,7 +1785,7 @@ def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = D
 
 
 def _alias_stem(s: models.Sample) -> str:
-    """Deliverable filename stem — MUST match the engine's ``sanitize_alias`` (spaces →
+    """Deliverable filename stem - MUST match the engine's ``sanitize_alias`` (spaces →
     underscores), which is how the files were written; otherwise edited aliases 404."""
     return (s.alias or s.barcode or "sample").strip().replace(" ", "_")
 

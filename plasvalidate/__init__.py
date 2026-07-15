@@ -1,4 +1,4 @@
-"""PlasValidate — the per-client plasmid clone-validation portal.
+"""PlasValidate - the per-client plasmid clone-validation portal.
 
 The web/product layer on top of the ``validation_engine`` pipeline: operators
 upload a sequencing run, the portal fans each barcode out to pipeline workers as an

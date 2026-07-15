@@ -11,12 +11,12 @@
 
 {% set has_refs = sets and sets|map(attribute='references')|map('length')|sum > 0 %}
 {% if not has_refs %}
-  <div class="card"><p class="hint" style="margin:0">No references yet — add some in the <a href="/references">reference library</a>.</p></div>
+  <div class="card"><p class="hint" style="margin:0">No references yet - add some in the <a href="/references">reference library</a>.</p></div>
 {% else %}
 <form method="post" action="/samples/{{ sample.id }}/validate" class="card">
   <label style="margin-bottom:16px">Reference set
     <select name="set_id" required style="margin-top:6px">
-      <option value="">— pick a reference set —</option>
+      <option value="">- pick a reference set -</option>
       {% for s in sets %}
         {% if s.references %}<option value="{{ s.id }}">{{ s.name }} · {{ s.references|length }} reference(s)</option>{% endif %}
       {% endfor %}
@@ -24,7 +24,7 @@
   </label>
   <button type="submit">Run reference validation</button>
   <p class="hint">Aligns this sample's assembly (circular-aware) to <b>every reference in the set</b> and reports the
-    <b>best match</b> — so if you don't know which of several plasmids this clone is, one run identifies it and scores
+    <b>best match</b> - so if you don't know which of several plasmids this clone is, one run identifies it and scores
     all the others. Records identity, variants, insert QC + a base-for-base MSA. Needs the pipeline run to have finished.</p>
 </form>
 {% endif %}

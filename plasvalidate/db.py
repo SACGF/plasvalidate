@@ -52,7 +52,7 @@ def _ensure_columns() -> None:
     break an older SQLite/Postgres DB. This adds the handful of additive columns.
 
     Must be idempotent AND race-safe: several web workers run this at startup at
-    once, so the ``ALTER`` is wrapped — a concurrent worker (or a prior run) having
+    once, so the ``ALTER`` is wrapped - a concurrent worker (or a prior run) having
     already added the column is fine, not fatal.
     """
     from sqlalchemy import inspect, text
@@ -94,14 +94,14 @@ def _ensure_columns() -> None:
                 with engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {coltype}"))
             except (OperationalError, ProgrammingError):
-                # already added by another worker / a previous run — harmless.
+                # already added by another worker / a previous run - harmless.
                 pass
 
 
 def _backfill_run_tokens() -> None:
     """Give any pre-existing run a public token (the column is added NULL by ALTER).
 
-    Idempotent and safe under concurrent workers — only fills rows still missing one.
+    Idempotent and safe under concurrent workers - only fills rows still missing one.
     """
     from sqlalchemy import inspect, text
     from sqlalchemy.exc import OperationalError, ProgrammingError

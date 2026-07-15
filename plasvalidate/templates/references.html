@@ -7,7 +7,7 @@
   <a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>
 </div>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
-<p class="hint" style="margin-top:0">A reusable, global library of expected sequences. Upload a set — you can select <b>several FASTA files at once</b> and they're concatenated into one set (each header becomes a reference). Then validate a finished sample against the set (best-match) from its report. Sequence names come from each FASTA header.</p>
+<p class="hint" style="margin-top:0">A reusable, global library of expected sequences. Upload a set - you can select <b>several FASTA files at once</b> and they're concatenated into one set (each header becomes a reference). Then validate a finished sample against the set (best-match) from its report. Sequence names come from each FASTA header.</p>
 
 <div class="card cfgcard">
   <div class="cfghead"><b>New reference set</b></div>
@@ -25,7 +25,7 @@
 
 <h2 class="lh">Sets <span class="lh-c">{{ sets|length }}</span></h2>
 {% if not sets %}
-  <p class="hint">No reference sets yet — upload one above.</p>
+  <p class="hint">No reference sets yet - upload one above.</p>
 {% endif %}
 {% for s in sets %}
   <div class="card cfgcard">
@@ -44,9 +44,9 @@
       {% for r in s.references %}
         <tr>
           <td class="al">{{ r.name }}</td>
-          <td class="ln mono">{{ '{:,}'.format(r.full_length) if r.full_length else '—' }}</td>
-          <td class="ln mono">{{ '{:,}'.format(r.insert_length) if r.insert_length else '—' }}</td>
-          <td class="bc">{{ 'yes' if r.primers_path else '—' }}</td>
+          <td class="ln mono">{{ '{:,}'.format(r.full_length) if r.full_length else '-' }}</td>
+          <td class="ln mono">{{ '{:,}'.format(r.insert_length) if r.insert_length else '-' }}</td>
+          <td class="bc">{{ 'yes' if r.primers_path else '-' }}</td>
         </tr>
       {% endfor %}
       </tbody>

@@ -15,11 +15,11 @@ from html import escape
 
 
 def _n(v) -> str:
-    return "—" if v is None else f"{int(v):,}"
+    return "-" if v is None else f"{int(v):,}"
 
 
 def _pct(v) -> str:
-    return "—" if v is None else f"{float(v):.2f}%"
+    return "-" if v is None else f"{float(v):.2f}%"
 
 
 def _norm(detail, flat) -> dict:
@@ -72,7 +72,7 @@ def _checklist(F, ref_len, len_tol_bp) -> tuple[str, int]:
 
 def _variants_table(variants) -> str:
     if not variants:
-        return '<div class="note ok">No variants — the assembly matches the reference base for base.</div>'
+        return '<div class="note ok">No variants - the assembly matches the reference base for base.</div>'
     rows = ""
     for v in variants[:400]:
         kind = v.get("kind", "")
@@ -80,7 +80,7 @@ def _variants_table(variants) -> str:
         ref = (ref[:14] + "…") if len(ref) > 15 else ref
         alt = (alt[:14] + "…") if len(alt) > 15 else alt
         rows += (f'<tr><td class="mono">{_n(v.get("pos"))}</td><td><span class="vk vk-{kind.lower()}">{escape(kind)}</span></td>'
-                 f'<td class="mono">{escape(ref or "—")}</td><td class="mono">{escape(alt or "—")}</td>'
+                 f'<td class="mono">{escape(ref or "-")}</td><td class="mono">{escape(alt or "-")}</td>'
                  f'<td class="mono">{_n(v.get("len", 1))}</td></tr>')
     more = "" if len(variants) <= 400 else f'<div class="note">…and {len(variants) - 400:,} more.</div>'
     return ('<table class="vt"><thead><tr><th>Position</th><th>Type</th><th>Reference</th>'
@@ -121,7 +121,7 @@ def _candidates_table(cands) -> str:
     for c in cands:
         cls = ' class="best"' if c.get("is_best") else ""
         star = ' ★' if c.get("is_best") else ""
-        rows += (f'<tr{cls}><td class="fname">{escape(c.get("name", "—"))}{star}</td>'
+        rows += (f'<tr{cls}><td class="fname">{escape(c.get("name", "-"))}{star}</td>'
                  f'<td class="mono r">{_pct(c.get("identity"))}</td>'
                  f'<td class="mono r">{_n(c.get("snps"))}</td><td class="mono r">{_n(c.get("indel_bp"))}</td>'
                  f'<td class="mono r">{_n(c.get("unaligned_bp"))}</td><td class="mono r">{_n(c.get("redundancy_bp"))}</td></tr>')
@@ -133,7 +133,7 @@ def _candidates_table(cands) -> str:
 def _inserts_table(inserts) -> str:
     if not inserts:
         return '<div class="note">No insert sequences in this reference set.</div>'
-    rows = "".join(f'<tr><td class="fname">{escape(i.get("name", "—"))}</td>'
+    rows = "".join(f'<tr><td class="fname">{escape(i.get("name", "-"))}</td>'
                    f'<td class="mono r">{_n(i.get("length"))} bp</td></tr>' for i in inserts)
     return ('<table class="vt"><thead><tr><th>Insert</th><th class="r">Length</th></tr></thead><tbody>'
             + rows + '</tbody></table>')
@@ -145,8 +145,8 @@ def _sec(num, title, body, hint="") -> str:
 
 
 def build_ref_report(ctx: dict) -> str:
-    alias = ctx.get("sample_alias") or ctx.get("sample_barcode") or "—"
-    ref_name = ctx.get("reference_name") or "—"
+    alias = ctx.get("sample_alias") or ctx.get("sample_barcode") or "-"
+    ref_name = ctx.get("reference_name") or "-"
     set_name = ctx.get("set_name")
     verdict = ctx.get("verdict") or ""
     created = ctx.get("created_at") or ""
@@ -182,7 +182,7 @@ def build_ref_report(ctx: dict) -> str:
                  else f"against <b>{escape(ref_name)}</b>")
     sec("Comparison metrics", '<div class="grid">' + stats + '</div>', "circular-aware alignment")
     if len(cands) > 1:
-        sec("Reference set — candidate ranking", _candidates_table(cands),
+        sec("Reference set - candidate ranking", _candidates_table(cands),
             f"best of {len(cands)} references, by identity")
     sec("Full construct QC",
         f'<div class="qcline">{n_pass} / 5 checks passed</div>' + checks)
@@ -195,7 +195,7 @@ def build_ref_report(ctx: dict) -> str:
                    + _stat("Insert length", _n(I["ref"]) + " <small>bp</small>", "")
                    + _stat("Insert substitutions", _n(I["snp"]), "", (I["snp"] or 0) == 0)
                    + _stat("Insert indels", _n(I["indel"]) + " <small>bp</small>", "", (I["indel"] or 0) == 0))
-        sec(f"Insert QC{(' — ' + escape(insert_name)) if insert_name else ''}",
+        sec(f"Insert QC{(' - ' + escape(insert_name)) if insert_name else ''}",
             '<div class="grid">' + i_stats + f'</div><div class="qcline" style="margin-top:14px">{i_pass} / 5 checks passed</div>' + i_checks)
         sec("Insert variants", _variants_table(I["variants"]))
         sec("Insert alignment (MSA)", _msa_block(I["msa"], "Ref", "Asm"), "insert reference vs assembly, base for base")

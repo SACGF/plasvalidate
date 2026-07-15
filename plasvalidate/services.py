@@ -1,4 +1,4 @@
-"""Service functions — the operations the routes call, kept out of the view layer.
+"""Service functions - the operations the routes call, kept out of the view layer.
 
 Registering a run is where the project's core mapping happens: a ``fastq_pass`` +
 sample sheet become Run/Sample/Job rows, each barcode bound to a client (from the
@@ -129,7 +129,7 @@ def _generate_sheet(fastq_pass: Path, barcodes: list[str], dest: Path) -> Path:
 
 def samplesheet_csv(run: models.Run) -> str:
     """Serialise a run's current samples (barcode, alias, approx_size, client, config)
-    to CSV text — reflects any inline edits, ready to re-upload."""
+    to CSV text - reflects any inline edits, ready to re-upload."""
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(SHEET_COLUMNS)
@@ -191,7 +191,7 @@ def register_run(
     db.add(run)
     db.flush()
 
-    # Create the rows but DON'T run yet — the operator configures (client, approx
+    # Create the rows but DON'T run yet - the operator configures (client, approx
     # size) and then runs selected/all from the run page. Registration therefore
     # needs no broker; only running does.
     n = 0
@@ -250,7 +250,7 @@ def _launch(db: Session, run_id: int, samples, *, force: bool) -> int:
     """
     if not jobs.queue_available():
         raise ValueError(
-            f"job queue (Redis) is not reachable at {settings.redis_url} — "
+            f"job queue (Redis) is not reachable at {settings.redis_url} - "
             "start redis-server (or set REDIS_URL)"
         )
     queued = []
@@ -287,21 +287,17 @@ def run_samples(db: Session, run_id: int, sample_ids: list[int] | None = None) -
     return _launch(db, run_id, _select_samples(db, run_id, sample_ids), force=False)
 
 
-def requeue_samples(db: Session, run_id: int, sample_ids: list[int], *, archive: bool = True) -> int:
-    """Force re-run the SELECTED samples — retry errors, or re-run after changing
-    config. Running jobs are left alone; everything else is reset and re-queued.
-
-    With ``archive`` (the default, used by the bulk Requeue button) the whole run is
-    snapshotted into a read-only archive first. Inline single-sample re-runs (editing a
-    size/config, a tandem or size re-run) pass ``archive=False`` — the old result is just
-    discarded, not snapshotted, so these routine corrections don't clutter the archive."""
+def requeue_samples(db: Session, run_id: int, sample_ids: list[int], *, archive: bool = False) -> int:
+    """Force re-run the SELECTED samples. Running jobs are left alone; everything else is
+    reset and re-queued. (Archiving is retired - the archive feature was removed once raw
+    input stopped being retained, so ``archive`` is a no-op left for signature stability.)"""
     if not sample_ids:
         return 0
     run = db.get(models.Run, run_id)
     if run is None:
         raise ValueError("run not found")
     if run.is_archived:
-        raise ValueError("this run is archived (read-only) — it can't be re-run")
+        raise ValueError("this run is archived (read-only) - it can't be re-run")
     if archive and _has_results(run):
         archive_run(db, run)
     return _launch(db, run_id, _select_samples(db, run_id, sample_ids), force=True)
@@ -366,7 +362,7 @@ def archive_run(db: Session, run: models.Run) -> models.Run:
 
 
 def set_sample_alias(db: Session, sample_id: int, alias: str) -> models.Sample:
-    """Rename a sample (label only). Blank is ignored — a sample always keeps a name."""
+    """Rename a sample (label only). Blank is ignored - a sample always keeps a name."""
     s = db.get(models.Sample, sample_id)
     if s is None:
         raise ValueError("sample not found")
@@ -421,7 +417,7 @@ def force_kill_sample(db: Session, sample_id: int) -> str:
 def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     """Un-queue the SELECTED samples that haven't produced a report: cancel any queued
     job and reset it to pending. Left untouched: RUNNING jobs (a worker can't be safely
-    interrupted) and DONE jobs — clearing a finished report back to pending would throw
+    interrupted) and DONE jobs - clearing a finished report back to pending would throw
     the result away; use Requeue to re-run it or Delete to remove it."""
     if not sample_ids:
         return 0
@@ -463,7 +459,7 @@ def _remove_output_dirs(owner_id: "int | None", run_id: int, barcode: str | None
 def _upload_session_root(raw_path: str, owner_id: "int | None") -> Path | None:
     """The ``session-<token>`` dir under the owner's per-user uploads dir that a run's
     ``raw_path`` lives in, or None if the path is a server-side location registered in
-    place (which we must never delete — it isn't ours)."""
+    place (which we must never delete - it isn't ours)."""
     raw = (raw_path or "").strip()
     if not raw or owner_id is None:
         return None
@@ -483,7 +479,7 @@ def _upload_session_root(raw_path: str, owner_id: "int | None") -> Path | None:
 def _maybe_remove_uploads(db: Session, run: models.Run) -> None:
     """Delete a run's uploaded raw reads once NO run still references them.
 
-    Only ever removes a ``session-*`` dir under the owner's per-user uploads dir — never a
+    Only ever removes a ``session-*`` dir under the owner's per-user uploads dir - never a
     server path registered in place. Archives share their parent's ``raw_path``, so we skip
     while any OTHER run row still points at the same uploads (the last one out wins)."""
     root = _upload_session_root(run.raw_path, run.owner_id)
@@ -581,7 +577,7 @@ def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
         db.delete(s)
         n += 1
     db.commit()
-    # If that removed the last sample, the run is now empty — drop it too.
+    # If that removed the last sample, the run is now empty - drop it too.
     if run is not None:
         db.refresh(run)
         if not run.samples:
@@ -630,7 +626,7 @@ def submit_run(db: Session, run_id: int) -> int:
 
 
 def purge_expired_runs(retention_days: int = 7) -> int:
-    """Delete runs whose results are older than the retention window — we keep deliverables
+    """Delete runs whose results are older than the retention window - we keep deliverables
     for ``retention_days`` after the run finishes, then remove the run + its deliverables +
     any leftover uploads. Also sweeps abandoned DRAFT runs (never submitted). Best-effort."""
     from .db import SessionLocal
@@ -642,7 +638,7 @@ def purge_expired_runs(retention_days: int = 7) -> int:
         cutoff = now - dt.timedelta(days=retention_days)
         draft_cutoff = now - dt.timedelta(hours=12)      # abandoned, unsubmitted uploads
         for run in db.scalars(select(models.Run)).all():
-            if not run.samples:                 # empty run (no samples) — nothing to keep
+            if not run.samples:                 # empty run (no samples) - nothing to keep
                 delete_run(db, run.id)
                 removed += 1
                 continue
@@ -669,7 +665,7 @@ def purge_expired_runs(retention_days: int = 7) -> int:
 
 
 def purge_stale_inputs() -> int:
-    """Delete raw uploads for runs that have finished — we don't retain raw input. Catches
+    """Delete raw uploads for runs that have finished - we don't retain raw input. Catches
     per-barcode deletes that didn't fire AND older runs from before this retention policy.
     Best-effort; runs off the watchdog."""
     from .db import SessionLocal
@@ -680,7 +676,7 @@ def purge_stale_inputs() -> int:
     try:
         for run in db.scalars(select(models.Run).where(models.Run.submitted.is_(True))).all():
             if any((s.job.status if s.job else models.JOB_PENDING) in active for s in run.samples):
-                continue                       # still processing — keep its reads
+                continue                       # still processing - keep its reads
             root = _upload_session_root(run.raw_path)     # None for a server-registered path
             if root is not None and root.exists():
                 shutil.rmtree(root, ignore_errors=True)
@@ -697,7 +693,7 @@ def purge_stale_inputs() -> int:
 
 def delete_runs(db: Session, run_ids: list[int], *, archived_only: bool = False) -> int:
     """Delete several runs at once (for the archive's bulk-delete). With
-    ``archived_only`` set, silently skip any run that isn't archived — a guard so the
+    ``archived_only`` set, silently skip any run that isn't archived - a guard so the
     archive's multi-delete can never take out a live run."""
     n = 0
     for rid in run_ids:

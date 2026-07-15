@@ -34,7 +34,7 @@
     {% for sec in (sections or ['Pipeline']) %}
       {% set secfields = fields | selectattr('section', 'equalto', sec) | list %}
       {% if secfields %}
-        <div class="cfgsec">{{ sec }}{% if sec == 'QC' %} <span class="hint" style="font-weight:400">— pass / warn / fail thresholds</span>{% elif sec == 'Report' %} <span class="hint" style="font-weight:400">— what this run's report includes; off = hidden and its stage skipped where nothing else needs it</span>{% endif %}</div>
+        <div class="cfgsec">{{ sec }}{% if sec == 'QC' %} <span class="hint" style="font-weight:400">- pass / warn / fail thresholds</span>{% elif sec == 'Report' %} <span class="hint" style="font-weight:400">- what this run's report includes; off = hidden and its stage skipped where nothing else needs it</span>{% endif %}</div>
         {% if sec == 'Report' %}
         <div class="report-toggles">
           {% for f in secfields %}
@@ -49,7 +49,7 @@
         <div class="cfggrid">
           {% if sec == 'Pipeline' %}
           <label class="cfgf">
-            <span>Default approx size (bp){{ info("Expected plasmid size for samples with none of their own — anchors reconcile instead of the read-length prediction.") }}</span>
+            <span>Default approx size (bp){{ info("Expected plasmid size for samples with none of their own - anchors reconcile instead of the read-length prediction.") }}</span>
             <input name="default_approx_size" value="{{ approx if approx else '' }}"
                    placeholder="predict" inputmode="numeric"></label>
           {% endif %}
@@ -71,7 +71,7 @@
       <span class="pl pass">default</span>
     </div>
     <p class="hint" style="margin:0 0 14px">Applied to any sample you don't assign a configuration to. This is the engine's
-      hardcoded default — <b>not editable</b>. Create your own configuration to customise the pipeline.</p>
+      hardcoded default - <b>not editable</b>. Create your own configuration to customise the pipeline.</p>
     {% for sec in (sections or ['Pipeline']) %}
       {% set secfields = fields | selectattr('section', 'equalto', sec) | list %}
       {% if secfields %}
@@ -79,7 +79,7 @@
         <div class="cfggrid">
           {% for f in secfields %}
             <div class="cfgf"><span>{{ f.label }}</span>
-              <div class="mono" style="padding:6px 0;color:var(--muted)">{{ vals.get(f.key) if vals.get(f.key) is not none else '—' }}</div></div>
+              <div class="mono" style="padding:6px 0;color:var(--muted)">{{ vals.get(f.key) if vals.get(f.key) is not none else '-' }}</div></div>
           {% endfor %}
         </div>
       {% endif %}

@@ -10,7 +10,7 @@
   <a href="/samples/{{ sample.id }}/report" target="_blank">main report</a></div>
 
 {% if not validations %}
-  <div class="card"><p class="hint" style="margin:0">No validations yet — <a href="/samples/{{ sample.id }}/validate">run one against a reference</a>.</p></div>
+  <div class="card"><p class="hint" style="margin:0">No validations yet - <a href="/samples/{{ sample.id }}/validate">run one against a reference</a>.</p></div>
 {% else %}
 <div class="card">
   <table class="tbl">
@@ -21,7 +21,7 @@
     <tbody>
     {% for v in validations %}
       <tr>
-        <td class="al">{{ v.reference.name if v.reference else (v.ref_set.name if v.ref_set else '—') }}
+        <td class="al">{{ v.reference.name if v.reference else (v.ref_set.name if v.ref_set else '-') }}
           {%- if v.ref_set %}<div class="bc sub">{{ v.ref_set.name }}{% if v.n_candidates and v.n_candidates > 1 %} · best of {{ v.n_candidates }}{% endif %}</div>{% endif %}</td>
         <td>
           {%- if v.status == 'done' -%}<span class="pl pass">done</span>
@@ -29,11 +29,11 @@
           {%- elif v.status == 'running' -%}<span class="pl run"><span class="sp-ring"></span>running</span>
           {%- else -%}<span class="pl pend">{{ v.status }}</span>{%- endif -%}
         </td>
-        <td class="ln mono">{{ '%.2f%%'|format(v.identity) if v.identity is not none else '—' }}</td>
-        <td class="ln mono">{{ v.n_snp if v.n_snp is not none else '—' }}</td>
-        <td class="ln mono">{{ v.indel_bp if v.indel_bp is not none else '—' }}</td>
-        <td>{% if v.verdict %}<span class="pl {{ 'pass' if v.verdict=='PASS' else ('warn' if v.verdict=='WARN' else 'fail') }}">{{ v.verdict }}</span>{% else %}—{% endif %}</td>
-        <td><span class="dl">{% if v.status == 'done' %}<a href="/samples/{{ sample.id }}/reference-validation/{{ v.id }}/report" target="_blank">View</a>{% else %}<span class="bc">—</span>{% endif %}</span></td>
+        <td class="ln mono">{{ '%.2f%%'|format(v.identity) if v.identity is not none else '-' }}</td>
+        <td class="ln mono">{{ v.n_snp if v.n_snp is not none else '-' }}</td>
+        <td class="ln mono">{{ v.indel_bp if v.indel_bp is not none else '-' }}</td>
+        <td>{% if v.verdict %}<span class="pl {{ 'pass' if v.verdict=='PASS' else ('warn' if v.verdict=='WARN' else 'fail') }}">{{ v.verdict }}</span>{% else %}-{% endif %}</td>
+        <td><span class="dl">{% if v.status == 'done' %}<a href="/samples/{{ sample.id }}/reference-validation/{{ v.id }}/report" target="_blank">View</a>{% else %}<span class="bc">-</span>{% endif %}</span></td>
       </tr>
     {% endfor %}
     </tbody>

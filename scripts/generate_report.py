@@ -101,11 +101,11 @@ _STAGES = [
     ("08b_refine", "Read consensus", "refine"), ("09_polish", "Polish", "polish"),
     ("11_annotate", "Annotate", "annotate"),
 ]
-# Variants is no longer a pipeline stage in the stepper — base-level comparison to a
+# Variants is no longer a pipeline stage in the stepper - base-level comparison to a
 # reference is now the on-demand Reference-validation report, not part of the main run.
 
 # File whose mtime marks each stage's completion (for per-stage timing AND for the
-# stepper's done/active state — so the stepper never runs ahead of the section data,
+# stepper's done/active state - so the stepper never runs ahead of the section data,
 # which both key off these same summary files).
 _STAGE_MARKERS = [
     ("concat", "01_concat"), ("trim", "03_trim/stats.tsv"),
@@ -119,7 +119,7 @@ _STAGE_MARKERS = [
     ("variants", "12_variants/variant_summary.tsv"),
 ]
 
-# Rough relative cost of each stage — used only to estimate a completion ETA from
+# Rough relative cost of each stage - used only to estimate a completion ETA from
 # the fraction of (weighted) stages finished. Assembly/polish/annotate dominate.
 _STAGE_WEIGHTS = {
     "concat": 0.03, "trim": 0.05, "predict": 0.02, "subsample": 0.06,
@@ -171,7 +171,7 @@ def _read_base_support(run_dir: Path, barcode: str):
     """Full-resolution per-base read support against the FINAL sequence (from the support
     step): the consensus letters plus, at every position, the depth and the A/C/G/T read
     counts. Returned as compact parallel arrays so the report's base-support viewer can draw
-    the sequence, the per-column support/peaks, and the depth in one coordinate system —
+    the sequence, the per-column support/peaks, and the depth in one coordinate system -
     baked into the report so it works offline. Empty when the step hasn't run."""
     path = run_dir / "13_support" / f"{barcode}.base_support.tsv"
     if not path.exists():
@@ -294,7 +294,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
 
     predicted = _to_int(predict["predicted_size"]) if predict else None
     read_est = _to_int(predict.get("read_estimate")) if predict else None
-    # ``approx`` is the OPERATOR's expected size (None when they chose "predict") — the only
+    # ``approx`` is the OPERATOR's expected size (None when they chose "predict") - the only
     # thing shown as "Expected size". ``expected`` (approx or predicted) is an INTERNAL
     # value used only to centre the full-length window; it must never be displayed as the
     # expected size, or "predict" would look like a set size.
@@ -316,7 +316,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         if done:
             done_keys.add(tkey)
         progress.append({"label": label, "done": done, "seconds": times.get(tkey)})
-    # "done done" = every required stage finished (Variants is optional — only runs
+    # "done done" = every required stage finished (Variants is optional - only runs
     # with a reference). Gates deliverables so they don't appear before annotation.
     # Variants is optional; Read consensus (refine) is implied by Annotate finishing after
     # it, so excluding it here keeps older runs (no refine stage) from stalling the report.
@@ -336,7 +336,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     }
 
     # ---- verdict ----
-    # Show the verdict once the run has finished its required stages (all_done) — not only
+    # Show the verdict once the run has finished its required stages (all_done) - not only
     # when it assembled, so a FAIL (e.g. reads don't support the expected size, or no
     # assembly) still surfaces its verdict + reasons instead of reading "in progress".
     if rec is not None and (assembled or all_done):
@@ -367,7 +367,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         data["reads"] = {"ready": False}
 
     # subsampling: the full-length window, centred on the MIDPOINT of the predicted and
-    # expected (operator approx) sizes — or just predicted when no approx — and spanning
+    # expected (operator approx) sizes - or just predicted when no approx - and spanning
     # -20% to +50% of that centre (asymmetric: extra headroom for multimer/over-length
     # reads). ``expected`` = approx or predicted, so the midpoint collapses to predicted
     # when no approx was given.
@@ -383,7 +383,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "coverage": _to_float(sub.get("achieved_coverage")),
             # coverage available = total depth of ALL passing reads; coverage used = the
             # per-subsample target depth actually drawn (each subsample is an independent
-            # draw, so they overlap — N subsamples don't need N x reads_per_sub reads).
+            # draw, so they overlap - N subsamples don't need N x reads_per_sub reads).
             "cov_available": _to_float(sub.get("available_coverage")),
             "cov_used": _to_float(sub.get("achieved_coverage")),
             "cov_distinct": _to_float(sub.get("unique_coverage")),
@@ -481,7 +481,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
 
     if rec is not None and (assembled or all_done):
         # Each check's state is "pass" (green), "warn" (yellow) or "fail" (red). Reason-keyed
-        # rows take their severity from WHICH list the tripping reason is in — a soft warning
+        # rows take their severity from WHICH list the tripping reason is in - a soft warning
         # (e.g. assembly differs from the read-length prediction, which isn't authoritative
         # when no expected size was given) shows yellow, not a red cross.
         fails = getattr(rec, "failures", None) or []
@@ -517,7 +517,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
              "pass" if rec.features else "fail"],
         ]
-        # Assembly length vs the read-length prediction — a soft WARN (yellow), especially when
+        # Assembly length vs the read-length prediction - a soft WARN (yellow), especially when
         # no expected size was given so the prediction isn't authoritative.
         if predicted and length:
             items.append(["Size matches read prediction",
@@ -556,7 +556,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         data["checks"] = {"ready": False}
 
     # ---- deliverables ---- only once the whole pipeline is done (files are the
-    # published, alias-named artifacts — they don't exist until annotation finishes).
+    # published, alias-named artifacts - they don't exist until annotation finishes).
     if assembled and all_done:
         files = [
             {"ext": "FASTA", "name": f"{stem}.final.fasta", "desc": f"polished sequence · {length:,} bp"},

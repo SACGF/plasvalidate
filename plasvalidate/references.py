@@ -1,11 +1,11 @@
-"""Reference library (#4) — a reusable, global store of expected sequences.
+"""Reference library (#4) - a reusable, global store of expected sequences.
 
 An operator uploads a **reference set** (a multi-FASTA of full constructs, optionally a
 matching insert FASTA + a primers TSV). Sequences are written to disk under
 ``settings.references_dir/<set id>/``; the DB holds names, paths and cached lengths.
 A finished sample can then be validated against any reference (operator picks it).
 
-This module is import-safe in the web process — no aligner deps; the pairwise
+This module is import-safe in the web process - no aligner deps; the pairwise
 comparison itself runs in the worker (``jobs.run_reference_validation``) which lazily
 imports the engine's mappy-based ``benchmark``.
 """
@@ -155,7 +155,7 @@ def start_validation(db: Session, sample_id: int, reference_id: int) -> "models.
 
 
 def start_set_validation(db: Session, sample_id: int, set_id: int) -> "models.RefValidation":
-    """Queue a validation of a sample against a whole reference SET — the worker scores
+    """Queue a validation of a sample against a whole reference SET - the worker scores
     the assembly against every reference in the set and reports the best match."""
     from . import jobs
     rs = db.get(models.ReferenceSet, set_id)
@@ -178,7 +178,7 @@ def start_set_validation(db: Session, sample_id: int, set_id: int) -> "models.Re
 
 
 def assembly_path(sample: "models.Sample") -> Path | None:
-    """The sample's final assembly FASTA — persistent deliverable first, scratch fallback."""
+    """The sample's final assembly FASTA - persistent deliverable first, scratch fallback."""
     job = sample.job
     if job is None:
         return None

@@ -52,6 +52,20 @@ button.ghost.danger:hover{background:var(--fail-soft);color:var(--fail)}
 
 .err{background:var(--fail-soft);color:var(--fail);padding:9px 12px;border-radius:9px;
   font-size:13px;margin-bottom:14px}
+/* user guide + contact pages */
+.guide{max-width:760px}
+.guide .card{margin-bottom:14px}
+.guide .gh{font-size:16px;margin:24px 2px 10px;letter-spacing:-.01em}
+.guide .gsteps{margin:0;padding-left:20px}
+.guide .gsteps li{margin-bottom:11px;line-height:1.55}
+.guide .gsteps li:last-child{margin-bottom:0}
+.guide .gbul{margin:0;padding-left:18px;list-style:disc}
+.guide .gbul li{margin-bottom:9px;line-height:1.55}
+.guide .gbul li:last-child{margin-bottom:0}
+/* footer links on the standalone auth pages */
+.auth-foot{margin-top:18px;font-size:12.5px;color:var(--muted);text-align:center}
+.auth-foot a{color:var(--muted)}.auth-foot a:hover{color:var(--accent)}
+
 /* "try the example" card on the register page */
 .exrun{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .exrun-txt{flex:1;min-width:240px}
@@ -78,7 +92,7 @@ button.ghost.danger:hover{background:var(--fail-soft);color:var(--fail)}
 .al{font-weight:550}.bc{color:var(--muted);font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
 .bc.sub{font-size:11.5px;margin-top:2px}
 
-/* inline per-row configuration dropdown — custom chevron, no native arrow */
+/* inline per-row configuration dropdown - custom chevron, no native arrow */
 select.rowcfg,.toolbar select{
   appearance:none;-webkit-appearance:none;-moz-appearance:none;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235C6E6B' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
@@ -217,7 +231,7 @@ tr:hover .editbtn{opacity:.65}
 .up-bar > span{display:block;height:100%;width:0;background:var(--accent);transition:width .2s ease}
 .up-stat{font-size:12.5px;color:var(--muted)}
 
-/* workers page — live system-usage gauges */
+/* workers page - live system-usage gauges */
 .usage{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:0 2px 6px}
 .gauge{background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px 17px;
   box-shadow:0 1px 2px #0b201c0a}
@@ -241,7 +255,7 @@ tr:hover .editbtn{opacity:.65}
 .lh{font-size:15px;margin:22px 2px 8px;letter-spacing:-.01em}
 .lh-c{color:var(--muted);font-weight:400;font-size:12px;margin-left:4px}
 
-/* configurations screen — master (list) + detail */
+/* configurations screen - master (list) + detail */
 .cfg-layout{display:grid;grid-template-columns:232px 1fr;gap:18px;align-items:start}
 .cfg-list{display:flex;flex-direction:column;gap:5px;position:sticky;top:70px}
 .cfg-item{display:flex;align-items:center;gap:8px;padding:9px 12px;border:1px solid var(--line);
@@ -271,7 +285,7 @@ tr:hover .editbtn{opacity:.65}
 .cfgf.bool{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--ink);align-self:end;padding-bottom:8px}
 .cfgf.bool input{width:15px;height:15px;margin:0;accent-color:var(--accent)}
 .cfgf.wide{max-width:520px}
-/* info hover — explains each config setting */
+/* info hover - explains each config setting */
 i.info{font-style:normal;position:relative;display:inline-flex;align-items:center;justify-content:center;
   width:14px;height:14px;margin-left:5px;border-radius:50%;border:1px solid var(--line);color:var(--muted);
   font-size:9px;font-weight:700;cursor:help;vertical-align:middle;user-select:none;flex-shrink:0}
@@ -285,7 +299,7 @@ i.info::before{content:"";position:absolute;left:50%;top:calc(100% + 3px);transf
 i.info:hover::after,i.info:hover::before{opacity:1;visibility:visible}
 
 /* =========================================================================
-   Auth pages (login + register) — shared hero split
+   Auth pages (login + register) - shared hero split
    ========================================================================= */
 .login-body{min-height:100vh;background:var(--bg)}
 .login-split{display:grid;grid-template-columns:1.15fr .85fr;min-height:100vh}
@@ -328,7 +342,7 @@ i.info:hover::after,i.info:hover::before{opacity:1;visibility:visible}
 }
 
 /* =========================================================================
-   Micro-polish — smoother interactions, consistent with the hero
+   Micro-polish - smoother interactions, consistent with the hero
    ========================================================================= */
 button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,.rtoggle{
   transition:background-color .14s ease,border-color .14s ease,color .14s ease,box-shadow .14s ease}
