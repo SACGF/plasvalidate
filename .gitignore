@@ -47,3 +47,6 @@ Thumbs.db
 # ---- Secrets / local config ----
 .env
 *.local
+
+# Keep bundled example data (excepted from the *.fastq.gz rule)
+!plasvalidate/example_data/**

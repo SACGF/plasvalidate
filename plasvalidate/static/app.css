@@ -52,6 +52,11 @@ button.ghost.danger:hover{background:var(--fail-soft);color:var(--fail)}
 
 .err{background:var(--fail-soft);color:var(--fail);padding:9px 12px;border-radius:9px;
   font-size:13px;margin-bottom:14px}
+/* "try the example" card on the register page */
+.exrun{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.exrun-txt{flex:1;min-width:240px}
+.exrun form{flex-shrink:0}
+
 /* configure-run banner (pre-submit draft) */
 .cfgbanner{background:var(--soft);border:1px solid #bfe0d9;color:var(--ink);border-radius:12px;
   padding:13px 16px;margin-bottom:16px;font-size:13px;line-height:1.55}

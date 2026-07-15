@@ -693,6 +693,29 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
     return JSONResponse({"ok": True, "run_id": run.id})
 
 
+@app.post("/runs/example")
+def create_example_run(op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Generate a run from the bundled example data (one real ONT plasmid barcode). The
+    example is COPIED into a fresh upload session, so it behaves exactly like a normal
+    upload — draft → configure → submit, raw removed after the run — and the bundled copy
+    is never touched."""
+    import shutil
+    src = _HERE / "example_data" / "fastq_pass"
+    if not src.is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "example data isn't bundled with this install")
+    settings.ensure_user_dirs(op.id)
+    base = settings.user_uploads_dir(op.id) / f"session-{uuid.uuid4().hex}"
+    (base / "fastq_pass").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, base / "fastq_pass", dirs_exist_ok=True)
+    try:
+        run, _n = services.register_run(db, name="Example plasmid run", raw_path=str(base),
+                                        sample_sheet=None, owner=op)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    log.info("example run %s created for uid %s", run.id, op.id)
+    return RedirectResponse(f"/runs/{run.id}", status_code=302)
+
+
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
 def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
     run = _owned_run(db, run_id, op)
