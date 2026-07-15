@@ -228,14 +228,32 @@ def _stage_root(run_dir: Path, barcode: str) -> Path:
     return run_dir
 
 
+def _deliverable_dir(run_dir: Path, barcode: str) -> Path | None:
+    """The packaged-deliverable folder for a barcode, if this is a delivered run.
+
+    The packaged (customer-facing) layout drops the numbered stage dirs and ships one
+    folder per barcode named ``<barcode>_<barcode>/`` holding ``<barcode>.final.fasta``,
+    ``<barcode>.annotations.csv``, ``<barcode>.annotations.gbk`` and the HTML report —
+    e.g. what ``FBC24981_all_validations.zip`` unpacks to. Returns the folder if it
+    carries this barcode's final FASTA, else None.
+    """
+    cand = run_dir / f"{barcode}_{barcode}"
+    if (cand / f"{barcode}.final.fasta").exists():
+        return cand
+    return None
+
+
 def _find_our_final(run_dir: Path, barcode: str) -> Path | None:
-    """Our most-processed sequence: prefer reorient, else polish."""
+    """Our most-processed sequence: prefer reorient, else polish, else delivered FASTA."""
     root = _stage_root(run_dir, barcode)
     for sub in ("10_reorient", "09_polish"):
         for suffix in _FASTA_SUFFIXES:
             cand = root / sub / f"{barcode}{suffix}"
             if cand.exists():
                 return cand
+    deliv = _deliverable_dir(run_dir, barcode)
+    if deliv is not None:
+        return deliv / f"{barcode}.final.fasta"
     return None
 
 
@@ -247,9 +265,14 @@ def _find_epi_final(epi_dir: Path, alias: str) -> Path | None:
 def _count_our_features(run_dir: Path, barcode: str) -> int | None:
     csv_path = _stage_root(run_dir, barcode) / "11_annotate" / f"{barcode}_pLann.csv"
     if not csv_path.exists():
+        deliv = _deliverable_dir(run_dir, barcode)
+        csv_path = deliv / f"{barcode}.annotations.csv" if deliv else csv_path
+    if not csv_path.exists():
         return None
-    with open(csv_path, encoding="utf-8") as fh:
-        return max(0, sum(1 for _ in fh) - 1)  # minus header
+    # Parse as CSV, not raw lines: annotation rows carry quoted fields with embedded
+    # commas (and can span lines), so a line-count would over- or under-count.
+    with open(csv_path, newline="", encoding="utf-8") as fh:
+        return max(0, sum(1 for _ in csv.reader(fh)) - 1)  # minus header
 
 
 def _count_epi_features(epi_dir: Path, alias: str) -> int | None:
@@ -265,6 +288,18 @@ def _our_circular(run_dir: Path, barcode: str) -> str:
     per-barcode so it works for both the merged and per-barcode-subtree layouts."""
     path = _stage_root(run_dir, barcode) / "08_reconcile" / "reconcile_summary.tsv"
     if not path.exists():
+        # Delivered runs have no reconcile_summary; topology lives in the GenBank
+        # LOCUS line (e.g. "... DNA circular SYN ...").
+        deliv = _deliverable_dir(run_dir, barcode)
+        if deliv is not None:
+            gbk = deliv / f"{barcode}.annotations.gbk"
+            if gbk.exists():
+                with open(gbk, encoding="utf-8") as fh:
+                    locus = fh.readline().lower()
+                if "circular" in locus:
+                    return "yes"
+                if "linear" in locus:
+                    return "no"
         return ""
     with open(path, encoding="utf-8") as fh:
         for row in csv.DictReader(fh, delimiter="\t"):
