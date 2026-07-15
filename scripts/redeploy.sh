@@ -65,6 +65,7 @@ update_code() {
 
 start_service() {
   say "Starting service ($SERVICE)"
+  sudo systemctl daemon-reload          # pick up any unit / drop-in / EnvironmentFile edits
   sudo systemctl start "$SERVICE"
   sleep 2
   sudo systemctl --no-pager --full status "$SERVICE" | sed -n '1,12p' || true
