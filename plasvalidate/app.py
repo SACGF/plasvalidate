@@ -37,7 +37,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
-from .config import settings
+from .config import USER_QUOTA_BYTES, settings
 from .db import get_session, init_db
 
 log = logging.getLogger("plasvalidate")
@@ -231,6 +231,17 @@ def _sample_or_404(db: Session, sample_id: int) -> models.Sample:
     return sample
 
 
+def _owned_run(db: Session, run_id: int, user: models.User) -> models.Run:
+    """Fetch a run and 404 unless *user* owns it (or is a superuser). The one gate every
+    run-scoped route goes through."""
+    return auth.authorize_run(db.get(models.Run, run_id), user)
+
+
+def _owned_sample(db: Session, sample_id: int, user: models.User) -> models.Sample:
+    """Fetch a sample and 404 unless *user* owns its run (or is a superuser)."""
+    return auth.authorize_sample(db.get(models.Sample, sample_id), user)
+
+
 # --------------------------------------------------------------------------- #
 # public
 # --------------------------------------------------------------------------- #
@@ -248,7 +259,7 @@ def api_resources() -> dict:
 def index(request: Request, user=Depends(auth.optional_user)):
     if user is None:
         return RedirectResponse("/login", status_code=302)
-    return RedirectResponse("/dashboard" if user.is_operator else "/portal", status_code=302)
+    return RedirectResponse("/dashboard", status_code=302)
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -299,18 +310,21 @@ def logout(request: Request):
 # operator
 # --------------------------------------------------------------------------- #
 @app.get("/dashboard", response_class=HTMLResponse)
-def dashboard(request: Request, owner: str = "", op=Depends(auth.require_operator),
+def dashboard(request: Request, owner: str = "", op=Depends(auth.current_user),
               db: Session = Depends(get_session)):
     q = (select(models.Run).where(models.Run.is_archived.is_(False))
          .order_by(models.Run.created_at.desc()))
-    owner_id = int(owner) if owner.strip().isdigit() else None
-    if owner_id is not None:
-        q = q.where(models.Run.operator_id == owner_id)
+    # A normal user sees only their own runs; a superuser sees everyone's and can filter by owner.
+    owner_id = None
+    if op.is_superuser:
+        owner_id = int(owner) if owner.strip().isdigit() else None
+        if owner_id is not None:
+            q = q.where(models.Run.owner_id == owner_id)
+    else:
+        q = q.where(models.Run.owner_id == op.id)
     runs = db.scalars(q).all()
     clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
-    owners = db.scalars(
-        select(models.User).where(models.User.role == models.ROLE_OPERATOR)
-        .order_by(models.User.email)).all()
+    owners = db.scalars(select(models.User).order_by(models.User.email)).all() if op.is_superuser else []
     return templates.TemplateResponse(
         request, "dashboard.html",
         {"user": op, "runs": runs, "clients": clients, "configs": configs_mod.list_configs(db),
@@ -320,10 +334,12 @@ def dashboard(request: Request, owner: str = "", op=Depends(auth.require_operato
 
 
 @app.get("/archive", response_class=HTMLResponse)
-def archive_page(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
-    runs = db.scalars(
-        select(models.Run).where(models.Run.is_archived.is_(True))
-        .order_by(models.Run.archived_at.desc())).all()
+def archive_page(request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    q = (select(models.Run).where(models.Run.is_archived.is_(True))
+         .order_by(models.Run.archived_at.desc()))
+    if not op.is_superuser:          # a user sees only their own archived runs
+        q = q.where(models.Run.owner_id == op.id)
+    runs = db.scalars(q).all()
     clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
     return templates.TemplateResponse(
         request, "archive.html",
@@ -333,15 +349,15 @@ def archive_page(request: Request, op=Depends(auth.require_operator), db: Sessio
 
 
 @app.get("/runs/new", response_class=HTMLResponse)
-def new_run_form(request: Request, op=Depends(auth.require_operator)):
+def new_run_form(request: Request, op=Depends(auth.current_user)):
     return templates.TemplateResponse(request, "new_run.html", {"request": request, "user": op, "error": None})
 
 
 @app.post("/runs")
 def create_run(
     request: Request,
-    op=Depends(auth.require_operator),
-    name: str = Form(""),
+    op=Depends(auth.require_superuser),      # registering an arbitrary SERVER path is a
+    name: str = Form(""),                    # superuser action; normal users upload instead
     raw_path: str = Form(...),
     sample_sheet: str = Form(""),
     db: Session = Depends(get_session),
@@ -349,7 +365,7 @@ def create_run(
     try:
         run, n = services.register_run(
             db, name=name, raw_path=raw_path.strip(),
-            sample_sheet=sample_sheet.strip() or None, operator=op,
+            sample_sheet=sample_sheet.strip() or None, owner=op,
         )
     except (FileNotFoundError, ValueError) as exc:
         return templates.TemplateResponse(
@@ -370,59 +386,132 @@ _FASTQ_RE = re.compile(r"\.(fastq|fq)(\.gz)?$", re.IGNORECASE)
 _UPLOAD_CHUNK = 1 << 20      # 1 MiB
 
 
-def _upload_session_dir(token: str) -> Path:
+class _UploadRejected(Exception):
+    """Raised mid-stream to reject an upload (bad content or over quota). The partial file
+    is removed and the route turns this into an HTTP error."""
+
+    def __init__(self, status_code: int, detail: str):
+        self.status_code = status_code
+        self.detail = detail
+
+
+# Never let uploads fill the server disk completely — always keep this much free.
+_DISK_SAFETY_MARGIN = 1 * 1024**3   # 1 GB
+
+
+def _upload_cap(user: models.User) -> int:
+    """Max bytes this user may still upload right now. A superuser has NO per-user quota,
+    but nobody may fill the server disk — so the cap is always bounded by free disk space
+    (minus a safety margin). A normal user is additionally capped by their 5 GB quota."""
+    import shutil
+    try:
+        free = shutil.disk_usage(settings.data_dir).free
+    except OSError:
+        free = 0
+    server_cap = max(0, free - _DISK_SAFETY_MARGIN)
+    if user.is_superuser:
+        return server_cap
+    return max(0, min(USER_QUOTA_BYTES - settings.user_usage_bytes(user.id), server_cap))
+
+
+def _upload_session_dir(uid: int, token: str) -> Path:
     if not _TOKEN_RE.match(token or ""):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad upload token")
-    return settings.uploads_dir / f"session-{token}"
+    return settings.user_uploads_dir(uid) / f"session-{token}"
 
 
-async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False) -> int:
+def _first_decoded_byte(decoder, chunk: bytes) -> bytes:
+    """First decompressed byte from a gzip stream so far (b'' if not enough data yet)."""
+    import zlib
+    try:
+        return decoder.decompress(chunk, 1)[:1]
+    except zlib.error:
+        return b""
+
+
+async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
+                     max_bytes: int | None = None, require_first: bytes | None = None) -> int:
     """Stream an UploadFile to *dest* in chunks; returns the number of *source* bytes read.
 
-    With ``compress`` the bytes are gzip-compressed on the fly at max level (9) as they
-    land — so an uncompressed FASTQ upload never touches disk in its bulky form. Storage
-    is at a premium, so we pay the CPU to keep raw reads small from the moment they arrive.
+    ``compress`` gzip-compresses on the fly at max level (9) so an uncompressed FASTQ never
+    touches disk bulky. ``max_bytes`` aborts (413) once that many source bytes arrive — the
+    per-user quota gate. ``require_first`` asserts the first *decoded* byte (e.g. b'@' for
+    FASTQ), transparently decompressing an already-gz upload to check. A rejected upload
+    removes its partial file.
     """
     import gzip
+    import zlib
     dest.parent.mkdir(parents=True, exist_ok=True)
     total = 0
+    first_ok = require_first is None
+    decoder = zlib.decompressobj(31) if (require_first is not None and not compress) else None
     raw = dest.open("wb")
     out = gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=9) if compress else raw
+    rejected: _UploadRejected | None = None
     try:
         while True:
             chunk = await upload.read(_UPLOAD_CHUNK)
             if not chunk:
                 break
+            if not first_ok:
+                fb = chunk[:1] if compress else _first_decoded_byte(decoder, chunk)
+                if fb:
+                    first_ok = True
+                    if fb != require_first:
+                        rejected = _UploadRejected(
+                            status.HTTP_400_BAD_REQUEST,
+                            f"not a valid FASTQ — each file must start with "
+                            f"'{require_first.decode()}'")
+                        break
             out.write(chunk)
             total += len(chunk)
+            if max_bytes is not None and total > max_bytes:
+                rejected = _UploadRejected(
+                    status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    "upload would exceed your available storage")
+                break
     finally:
         out.close()
         if compress:
             raw.close()
         await upload.close()
+    if rejected is not None:
+        dest.unlink(missing_ok=True)
+        raise rejected
     return total
 
 
 @app.post("/runs/upload")
-def create_upload_session(op=Depends(auth.require_operator)):
+def create_upload_session(op=Depends(auth.current_user)):
     """Start an upload session; returns the token the client uploads files into."""
+    settings.ensure_user_dirs(op.id)
     token = uuid.uuid4().hex
-    (settings.uploads_dir / f"session-{token}" / "fastq_pass").mkdir(parents=True, exist_ok=True)
+    (settings.user_uploads_dir(op.id) / f"session-{token}" / "fastq_pass").mkdir(
+        parents=True, exist_ok=True)
     return JSONResponse({"token": token})
 
 
 @app.post("/runs/upload/{token}/file")
 async def upload_run_file(
-    token: str, op=Depends(auth.require_operator),
+    token: str, op=Depends(auth.current_user),
     relpath: str = Form(...), file: UploadFile = File(...),
 ):
     """Receive one file of the picked folder, placed by its barcode. Non-FASTQ files and
-    paths without a barcodeNN/unclassified component are skipped (not an error)."""
-    base = _upload_session_dir(token)
+    paths without a barcodeNN/unclassified component are skipped (not an error). Enforces the
+    per-user quota and validates each file is really a FASTQ (starts with '@')."""
+    base = _upload_session_dir(op.id, token)
     if not (base / "fastq_pass").is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     if not _FASTQ_RE.search(file.filename or relpath or ""):
         return JSONResponse({"skipped": True})
+    # Cap this file to what the user may still upload: their 5 GB quota (superusers: no
+    # quota), and always bounded by free disk so uploads can't fill the server.
+    remaining = _upload_cap(op)
+    if remaining <= 0:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            "server storage is full" if op.is_superuser
+            else "you've reached your 5 GB storage quota (or the server is full)")
     # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
     # flat folder of FASTQs is treated as a SINGLE barcode ("barcode01").
     m = _BARCODE_RE.search(relpath or "")
@@ -433,32 +522,38 @@ async def upload_run_file(
     # at level 9 on the fly and stored with a .gz suffix. The pipeline reads .gz natively.
     already_gz = name.endswith(".gz")
     dest = base / "fastq_pass" / barcode / (name if already_gz else name + ".gz")
-    n = await _stream_to(file, dest, compress=not already_gz)
+    try:
+        n = await _stream_to(file, dest, compress=not already_gz,
+                             max_bytes=remaining, require_first=b"@")
+    except _UploadRejected as exc:
+        raise HTTPException(exc.status_code, exc.detail)
     return JSONResponse({"ok": True, "barcode": barcode, "bytes": n})
 
 
 @app.post("/runs/upload/{token}/sheet")
-async def upload_run_sheet(token: str, op=Depends(auth.require_operator), file: UploadFile = File(...)):
-    """Optional: attach a sample sheet to the upload session."""
-    base = _upload_session_dir(token)
+async def upload_run_sheet(token: str, op=Depends(auth.current_user), file: UploadFile = File(...)):
+    """Optional: attach a sample sheet to the upload session. Must be a .csv."""
+    base = _upload_session_dir(op.id, token)
     if not base.is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    if not (file.filename or "").lower().endswith(".csv"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "sample sheet must be a .csv file")
     await _stream_to(file, base / "sample_sheet.csv")
     return JSONResponse({"ok": True})
 
 
 @app.post("/runs/upload/{token}/finalize")
-def finalize_upload(token: str, op=Depends(auth.require_operator),
+def finalize_upload(token: str, op=Depends(auth.current_user),
                     name: str = Form(""), db: Session = Depends(get_session)):
-    """Register the uploaded folder as a run (same path as a server-path registration)."""
-    base = _upload_session_dir(token)
+    """Register the uploaded folder as a run owned by this user."""
+    base = _upload_session_dir(op.id, token)
     if not base.is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     sheet = base / "sample_sheet.csv"
     try:
         run, n = services.register_run(
             db, name=name, raw_path=str(base),
-            sample_sheet=str(sheet) if sheet.exists() else None, operator=op,
+            sample_sheet=str(sheet) if sheet.exists() else None, owner=op,
         )
     except (FileNotFoundError, ValueError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
@@ -467,10 +562,8 @@ def finalize_upload(token: str, op=Depends(auth.require_operator),
 
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
-def run_detail(run_id: int, request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
-    run = db.get(models.Run, run_id)
-    if run is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
+def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    run = _owned_run(db, run_id, op)
     clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
     return templates.TemplateResponse(
         request, "run_detail.html",
@@ -481,10 +574,11 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.require_operator),
 
 
 @app.get("/api/jobs")
-def api_jobs(op=Depends(auth.require_operator), db: Session = Depends(get_session)):
-    samples = db.scalars(
-        select(models.Sample).join(models.Run).where(models.Run.is_archived.is_(False))
-    ).all()
+def api_jobs(op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    q = (select(models.Sample).join(models.Run).where(models.Run.is_archived.is_(False)))
+    if not op.is_superuser:          # a user's console shows only their own samples
+        q = q.where(models.Run.owner_id == op.id)
+    samples = db.scalars(q).all()
     rows = [_job_row(s) for s in samples]
     eta = _augment_eta(rows, settings.resources.pipeline_workers)
     summary = {
@@ -499,14 +593,14 @@ def api_jobs(op=Depends(auth.require_operator), db: Session = Depends(get_sessio
 
 
 @app.get("/logs", response_class=HTMLResponse)
-def logs_page(request: Request, op=Depends(auth.require_operator)):
+def logs_page(request: Request, op=Depends(auth.require_superuser)):
     return templates.TemplateResponse(
         request, "logs.html", {"user": op, "resources": settings.resources},
     )
 
 
 @app.get("/api/logs")
-def api_logs(op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+def api_logs(op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
     samples = {s.id: s for s in db.scalars(select(models.Sample)).all()}
 
     def resolve(sid):
@@ -526,7 +620,7 @@ def api_logs(op=Depends(auth.require_operator), db: Session = Depends(get_sessio
 
 
 @app.post("/purge-queue")
-def purge_queue(op=Depends(auth.require_operator)):
+def purge_queue(op=Depends(auth.require_superuser)):
     removed = jobs.purge_queue()
     log.info("purged queue: %s", removed)
     return RedirectResponse("/logs", status_code=302)
@@ -546,14 +640,14 @@ def _run_detail_error(request: Request, op, db: Session, run_id: int, msg: str):
 def run_batch(
     run_id: int,
     request: Request,
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     run_all: str = Form(""),
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    run = db.get(models.Run, run_id)
-    if run is not None and run.is_archived:
+    run = _owned_run(db, run_id, op)
+    if run.is_archived:
         return _run_detail_error(request, op, db, run_id, "This run is archived (read-only).")
     try:
         n = services.run_samples(db, run_id, None if run_all else (sample_ids or None))
@@ -567,11 +661,12 @@ def run_batch(
 def requeue_batch(
     run_id: int,
     request: Request,
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
+    _owned_run(db, run_id, op)
     try:
         n = services.requeue_samples(db, run_id, sample_ids)
     except ValueError as exc:
@@ -583,11 +678,12 @@ def requeue_batch(
 @app.post("/runs/{run_id}/clear")
 def clear_batch(
     run_id: int,
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
+    _owned_run(db, run_id, op)
     services.clear_samples(db, run_id, sample_ids)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
@@ -595,41 +691,57 @@ def clear_batch(
 @app.post("/runs/{run_id}/delete-samples")
 def delete_samples_batch(
     run_id: int,
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
+    _owned_run(db, run_id, op)
     n = services.delete_samples(db, run_id, sample_ids)
     log.info("run %s: deleted %d sample(s)", run_id, n)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
 
 @app.post("/runs/{run_id}/delete")
-def delete_run(run_id: int, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+def delete_run(run_id: int, op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    _owned_run(db, run_id, op)
     services.delete_run(db, run_id)
     log.info("deleted run %s", run_id)
     return RedirectResponse("/dashboard", status_code=302)
 
 
+@app.post("/runs/{run_id}/archive")
+def archive_run_route(run_id: int, op=Depends(auth.current_user),
+                      return_to: str = Form(""), db: Session = Depends(get_session)):
+    """Archive instead of delete: hide the run from the active dashboard but keep all its
+    data (it moves to the read-only Archive). The alternative to a permanent delete."""
+    _owned_run(db, run_id, op)
+    services.soft_archive_run(db, run_id)
+    log.info("archived run %s", run_id)
+    return RedirectResponse(_safe_next(return_to, "/dashboard"), status_code=302)
+
+
 @app.post("/archive/delete")
 def delete_archived_runs(
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     run_ids: list[int] = Form(default=[]),
     db: Session = Depends(get_session),
 ):
-    """Bulk-delete selected archived runs (archive multi-select). Guarded to archived
-    runs only, so a stray id can never delete a live run."""
-    n = services.delete_runs(db, run_ids, archived_only=True)
+    """Bulk-delete selected archived runs (archive multi-select). Guarded to archived runs
+    only, and to runs the caller owns (a superuser may delete any), so a stray or foreign id
+    can never delete someone else's run or a live one."""
+    owned = [rid for rid in run_ids if auth.owns_run(db.get(models.Run, rid), op)]
+    n = services.delete_runs(db, owned, archived_only=True)
     log.info("archive: deleted %d run(s)", n)
     return RedirectResponse("/archive", status_code=302)
 
 
 @app.post("/samples/{sample_id}/force-kill")
-def force_kill_sample_route(sample_id: int, op=Depends(auth.require_operator),
+def force_kill_sample_route(sample_id: int, op=Depends(auth.current_user),
                             db: Session = Depends(get_session)):
     """Force-kill one sample's pipeline run (per barcode). AJAX — the console poll picks
     up the new status."""
+    _owned_sample(db, sample_id, op)
     try:
         outcome = services.force_kill_sample(db, sample_id)
     except ValueError as exc:
@@ -641,12 +753,13 @@ def force_kill_sample_route(sample_id: int, op=Depends(auth.require_operator),
 @app.post("/runs/{run_id}/bulk-assign")
 def bulk_assign_route(
     run_id: int,
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     client: str = Form(""),
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
+    _owned_run(db, run_id, op)
     services.bulk_assign(db, sample_ids, client)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
@@ -655,12 +768,13 @@ def bulk_assign_route(
 def bulk_size_route(
     run_id: int,
     request: Request,
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     approx_size: str = Form(""),
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
+    _owned_run(db, run_id, op)
     raw = approx_size.strip()
     if raw:
         try:
@@ -676,12 +790,13 @@ def bulk_size_route(
 @app.post("/runs/{run_id}/bulk-config")
 def bulk_config_route(
     run_id: int,
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     configuration_id: str = Form(""),
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
+    _owned_run(db, run_id, op)
     cid = int(configuration_id) if configuration_id.strip() else None
     configs_mod.bulk_set_config(db, sample_ids, cid)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
@@ -690,7 +805,7 @@ def bulk_config_route(
 @app.post("/samples/{sample_id}/set-config")
 def set_sample_config(
     sample_id: int,
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     configuration_id: str = Form(""),
     rerun: str = Form(""),
     db: Session = Depends(get_session),
@@ -701,6 +816,7 @@ def set_sample_config(
     confirmed) re-queues it under the new config. The queue is checked BEFORE saving so
     a failed rerun doesn't silently leave the sample on a config it hasn't run with.
     """
+    _owned_sample(db, sample_id, op)
     cid = int(configuration_id) if configuration_id.strip() else None
     if rerun.strip():
         sample = db.get(models.Sample, sample_id)
@@ -733,14 +849,12 @@ def _rerun_after_edit(db: Session, sample: models.Sample) -> JSONResponse | None
 
 @app.post("/samples/{sample_id}/set-alias")
 def set_sample_alias_route(
-    sample_id: int, op=Depends(auth.require_operator),
+    sample_id: int, op=Depends(auth.current_user),
     alias: str = Form(""), rerun: str = Form(""), db: Session = Depends(get_session),
 ):
     """Inline alias (label) edit. Always saved; if the sample has already run and the
     operator confirmed, it's also re-queued so the alias-named deliverables regenerate."""
-    sample = db.get(models.Sample, sample_id)
-    if sample is None:
-        return JSONResponse({"ok": False, "error": "sample not found"}, status_code=404)
+    sample = _owned_sample(db, sample_id, op)
     if sample.run.is_archived:
         return JSONResponse({"ok": False, "error": "run is archived (read-only)"}, status_code=400)
     services.set_sample_alias(db, sample_id, alias)
@@ -754,15 +868,13 @@ def set_sample_alias_route(
 
 @app.post("/samples/{sample_id}/set-approx")
 def set_sample_approx_route(
-    sample_id: int, op=Depends(auth.require_operator),
+    sample_id: int, op=Depends(auth.current_user),
     approx_size: str = Form(""), rerun: str = Form(""), db: Session = Depends(get_session),
 ):
     """Inline expected-size edit. The client only sends this for a not-yet-run sample, or
     for an already-run one when the operator confirmed a rerun (so a declined prompt never
     reaches here — the size is left unchanged, as asked)."""
-    sample = db.get(models.Sample, sample_id)
-    if sample is None:
-        return JSONResponse({"ok": False, "error": "sample not found"}, status_code=404)
+    sample = _owned_sample(db, sample_id, op)
     if sample.run.is_archived:
         return JSONResponse({"ok": False, "error": "run is archived (read-only)"}, status_code=400)
     raw = approx_size.strip()
@@ -783,13 +895,11 @@ def set_sample_approx_route(
 
 
 @app.post("/samples/{sample_id}/rerun-size/{size}")
-def rerun_sample_at_size(sample_id: int, size: int, op=Depends(auth.require_operator),
+def rerun_sample_at_size(sample_id: int, size: int, op=Depends(auth.current_user),
                          db: Session = Depends(get_session)):
     """Re-queue a sample at a corrected expected size — used by the tandem-repeat 'Re-run at
     ~N bp' button, which sets the monomer (unit) size so the re-run recovers the single copy."""
-    sample = db.get(models.Sample, sample_id)
-    if sample is None:
-        return JSONResponse({"ok": False, "error": "sample not found"}, status_code=404)
+    sample = _owned_sample(db, sample_id, op)
     if sample.run.is_archived:
         return JSONResponse({"ok": False, "error": "run is archived (read-only)"}, status_code=400)
     services.set_sample_approx(db, sample_id, int(size))
@@ -800,12 +910,10 @@ def rerun_sample_at_size(sample_id: int, size: int, op=Depends(auth.require_oper
 
 
 @app.get("/runs/{run_id}/samplesheet")
-def download_run_samplesheet(run_id: int, op=Depends(auth.require_operator),
+def download_run_samplesheet(run_id: int, op=Depends(auth.current_user),
                              db: Session = Depends(get_session)):
     """Download this run's sample sheet, reflecting current aliases/sizes/clients/configs."""
-    run = db.get(models.Run, run_id)
-    if run is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
+    run = _owned_run(db, run_id, op)
     fn = f"{_safe_filename(run.name)}_samplesheet.csv"
     return Response(
         services.samplesheet_csv(run), media_type="text/csv",
@@ -814,7 +922,7 @@ def download_run_samplesheet(run_id: int, op=Depends(auth.require_operator),
 
 
 @app.get("/samplesheet/example")
-def download_example_samplesheet(op=Depends(auth.require_operator)):
+def download_example_samplesheet(op=Depends(auth.current_user)):
     """Download a documented example sample sheet."""
     return Response(
         services.example_samplesheet_csv(), media_type="text/csv",
@@ -855,19 +963,19 @@ def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: b
 
 
 @app.get("/configurations", response_class=HTMLResponse)
-def configurations_page(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+def configurations_page(request: Request, op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
     return _configs_view(request, op, db, selected=configs_mod.get_default(db))
 
 
 @app.get("/configurations/new", response_class=HTMLResponse)
-def configurations_new(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+def configurations_new(request: Request, op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
     prefill, approx = configs_mod.default_prefill(db)     # new config clones the Default
     return _configs_view(request, op, db, is_new=True, prefill=prefill, prefill_approx=approx)
 
 
 @app.get("/configurations/{config_id:int}", response_class=HTMLResponse)
 def configurations_view(config_id: int, request: Request,
-                        op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+                        op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
     sel = db.get(models.Configuration, config_id)
     if sel is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
@@ -875,7 +983,7 @@ def configurations_view(config_id: int, request: Request,
 
 
 @app.post("/configurations")
-async def create_configuration(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+async def create_configuration(request: Request, op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
     form = await request.form()
     overrides, approx = _config_form_values(form)
     try:
@@ -888,7 +996,7 @@ async def create_configuration(request: Request, op=Depends(auth.require_operato
 
 @app.post("/configurations/{config_id}")
 async def update_configuration(config_id: int, request: Request,
-                               op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+                               op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
     form = await request.form()
     overrides, approx = _config_form_values(form)
     try:
@@ -902,7 +1010,7 @@ async def update_configuration(config_id: int, request: Request,
 
 @app.post("/configurations/{config_id}/delete")
 def delete_configuration(config_id: int, request: Request,
-                         op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+                         op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
     try:
         configs_mod.delete_config(db, config_id)
     except ValueError as exc:
@@ -917,18 +1025,19 @@ def delete_configuration(config_id: int, request: Request,
 def _refs_page(request: Request, op, db: Session, error: str | None = None, status_code: int = 200):
     return templates.TemplateResponse(
         request, "references.html",
-        {"user": op, "sets": references_mod.list_sets(db), "error": error},
+        {"user": op, "sets": references_mod.list_sets(db, op.id, all_users=op.is_superuser),
+         "error": error},
         status_code=status_code,
     )
 
 
 @app.get("/references", response_class=HTMLResponse)
-def references_page(request: Request, op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+def references_page(request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
     return _refs_page(request, op, db)
 
 
 @app.post("/references")
-async def upload_reference_set(request: Request, op=Depends(auth.require_operator),
+async def upload_reference_set(request: Request, op=Depends(auth.current_user),
                                db: Session = Depends(get_session)):
     form = await request.form()
 
@@ -948,7 +1057,7 @@ async def upload_reference_set(request: Request, op=Depends(auth.require_operato
     if not full_text:
         return _refs_page(request, op, db, "At least one full-reference FASTA file is required.", status_code=400)
     try:
-        references_mod.create_set(db, form.get("name", ""), form.get("notes"),
+        references_mod.create_set(db, op.id, form.get("name", ""), form.get("notes"),
                                   full_text, await _concat("insert_fasta"), await _concat("primers_tsv"))
     except ValueError as exc:
         return _refs_page(request, op, db, str(exc), status_code=400)
@@ -956,45 +1065,54 @@ async def upload_reference_set(request: Request, op=Depends(auth.require_operato
 
 
 @app.post("/references/{set_id}/delete")
-def delete_reference_set(set_id: int, op=Depends(auth.require_operator),
+def delete_reference_set(set_id: int, op=Depends(auth.current_user),
                          db: Session = Depends(get_session)):
+    rs = db.get(models.ReferenceSet, set_id)
+    if rs is not None and not (op.is_superuser or rs.owner_id == op.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")   # not yours
     references_mod.delete_set(db, set_id)
     return RedirectResponse("/references", status_code=302)
 
 
 @app.get("/samples/{sample_id}/validate", response_class=HTMLResponse)
-def validate_pick(sample_id: int, request: Request, op=Depends(auth.require_operator),
+def validate_pick(sample_id: int, request: Request, op=Depends(auth.current_user),
                   db: Session = Depends(get_session)):
-    sample = _sample_or_404(db, sample_id)
+    sample = _owned_sample(db, sample_id, op)
     return templates.TemplateResponse(
         request, "validate_pick.html",
-        {"user": op, "sample": sample, "sets": references_mod.list_sets(db), "error": None},
+        {"user": op, "sample": sample,
+         "sets": references_mod.list_sets(db, op.id, all_users=op.is_superuser), "error": None},
     )
 
 
 @app.post("/samples/{sample_id}/validate")
-def validate_run(sample_id: int, request: Request, op=Depends(auth.require_operator),
+def validate_run(sample_id: int, request: Request, op=Depends(auth.current_user),
                  set_id: str = Form(""), db: Session = Depends(get_session)):
-    sample = _sample_or_404(db, sample_id)
-    if not set_id.strip():
+    sample = _owned_sample(db, sample_id, op)
+
+    def _err(msg):
         return templates.TemplateResponse(
             request, "validate_pick.html",
-            {"user": op, "sample": sample, "sets": references_mod.list_sets(db),
-             "error": "Pick a reference set to validate against."}, status_code=400)
+            {"user": op, "sample": sample,
+             "sets": references_mod.list_sets(db, op.id, all_users=op.is_superuser), "error": msg},
+            status_code=400)
+
+    if not set_id.strip() or not set_id.strip().isdigit():
+        return _err("Pick a reference set to validate against.")
+    rs = db.get(models.ReferenceSet, int(set_id))
+    if rs is None or not (op.is_superuser or rs.owner_id == op.id):
+        return _err("Reference set not found.")          # not yours / doesn't exist
     try:
         references_mod.start_set_validation(db, sample_id, int(set_id))
     except ValueError as exc:
-        return templates.TemplateResponse(
-            request, "validate_pick.html",
-            {"user": op, "sample": sample, "sets": references_mod.list_sets(db),
-             "error": str(exc)}, status_code=400)
+        return _err(str(exc))
     return RedirectResponse(f"/samples/{sample_id}/reference-validation", status_code=302)
 
 
 @app.get("/samples/{sample_id}/reference-validation", response_class=HTMLResponse)
-def ref_validation_list(sample_id: int, request: Request, op=Depends(auth.require_operator),
+def ref_validation_list(sample_id: int, request: Request, op=Depends(auth.current_user),
                         db: Session = Depends(get_session)):
-    sample = _sample_or_404(db, sample_id)
+    sample = _owned_sample(db, sample_id, op)
     vals = (db.query(models.RefValidation).filter_by(sample_id=sample_id)
             .order_by(models.RefValidation.created_at.desc()).all())
     return templates.TemplateResponse(
@@ -1081,11 +1199,11 @@ if('{escape(status_)}'!=='done'&&'{escape(status_)}'!=='error')poll();
 
 
 @app.get("/samples/{sample_id}/reference-validation/{validation_id}/report", response_class=HTMLResponse)
-def ref_validation_report(sample_id: int, validation_id: int, op=Depends(auth.require_operator),
+def ref_validation_report(sample_id: int, validation_id: int, op=Depends(auth.current_user),
                           db: Session = Depends(get_session)):
     """The reference-validation report — a live stepper while it runs, the baked
     self-contained report once done (rebuilt from stored metrics if the file is missing)."""
-    sample = _sample_or_404(db, sample_id)
+    sample = _owned_sample(db, sample_id, op)
     v = db.get(models.RefValidation, validation_id)
     if v is None or v.sample_id != sample_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
@@ -1123,9 +1241,9 @@ def _ref_report_html(sample: models.Sample, v: "models.RefValidation") -> str:
 @app.get("/samples/{sample_id}/reference-validation/{validation_id}/report.html",
          response_class=HTMLResponse)
 def ref_validation_report_html(sample_id: int, validation_id: int,
-                               op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+                               op=Depends(auth.current_user), db: Session = Depends(get_session)):
     """Download the finished reference-validation report as a self-contained HTML file."""
-    sample = _sample_or_404(db, sample_id)
+    sample = _owned_sample(db, sample_id, op)
     v = db.get(models.RefValidation, validation_id)
     if v is None or v.sample_id != sample_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
@@ -1140,8 +1258,9 @@ def ref_validation_report_html(sample_id: int, validation_id: int,
 
 @app.get("/samples/{sample_id}/reference-validation/{validation_id}/report-data")
 def ref_validation_report_data(sample_id: int, validation_id: int,
-                               op=Depends(auth.require_operator), db: Session = Depends(get_session)):
+                               op=Depends(auth.current_user), db: Session = Depends(get_session)):
     """Live status for the validation report shell."""
+    _owned_sample(db, sample_id, op)
     v = db.get(models.RefValidation, validation_id)
     if v is None or v.sample_id != sample_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
@@ -1155,10 +1274,11 @@ def ref_validation_report_data(sample_id: int, validation_id: int,
 @app.post("/samples/{sample_id}/assign")
 def assign(
     sample_id: int,
-    op=Depends(auth.require_operator),
+    op=Depends(auth.current_user),
     client: str = Form(""),
     db: Session = Depends(get_session),
 ):
+    _owned_sample(db, sample_id, op)
     sample = services.assign_client(db, sample_id, client)
     return RedirectResponse(f"/runs/{sample.run_id}", status_code=302)
 
@@ -1167,27 +1287,19 @@ def assign(
 # client
 # --------------------------------------------------------------------------- #
 @app.get("/portal", response_class=HTMLResponse)
-def portal(request: Request, user=Depends(auth.current_user), db: Session = Depends(get_session)):
-    if user.is_operator:
-        return RedirectResponse("/dashboard", status_code=302)
-    samples = db.scalars(
-        select(models.Sample).where(models.Sample.client_id == user.client_id)
-    ).all() if user.client_id else []
-    return templates.TemplateResponse(
-        request, "portal.html", {"user": user, "rows": [_job_row(s) for s in samples]},
-    )
+def portal(request: Request, user=Depends(auth.current_user)):
+    # Single flat role now — the dashboard IS everyone's view (scoped to their own runs).
+    return RedirectResponse("/dashboard", status_code=302)
 
 
 @app.get("/api/my-jobs")
 def api_my_jobs(user=Depends(auth.current_user), db: Session = Depends(get_session)):
-    if user.is_operator:
+    if user.is_superuser:
         samples = db.scalars(select(models.Sample)).all()
-    elif user.client_id:
-        samples = db.scalars(
-            select(models.Sample).where(models.Sample.client_id == user.client_id)
-        ).all()
     else:
-        samples = []
+        samples = db.scalars(
+            select(models.Sample).join(models.Run).where(models.Run.owner_id == user.id)
+        ).all()
     rows = [_job_row(s) for s in samples]
     _augment_eta(rows, settings.resources.pipeline_workers)
     return JSONResponse({"rows": rows})
@@ -1213,7 +1325,7 @@ def _deliverables_dir(sample: models.Sample) -> Path | None:
         p = Path(job.deliverables_path)
         if p.is_dir():
             return p
-    p = settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode
+    p = settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}" / sample.barcode
     return p if p.is_dir() else None
 
 
@@ -1226,7 +1338,7 @@ def _inject_report_nav(html: str, sample: models.Sample, user: models.User,
     candidate size from the multi-size fan-out, so the export actions scope to THAT
     size (its own report) rather than the sample's chosen-plasmid bundle.
     """
-    back = "/dashboard" if user.is_operator else "/portal"
+    back = "/dashboard"
     sid = sample.id
     name = escape(sample.alias or sample.barcode) + (f" · {size:,} bp" if size is not None else "")
     if size is not None:
@@ -1302,8 +1414,8 @@ def size_candidate_report(sample_id: int, size: int, user=Depends(auth.current_u
     """One candidate size's own baked report (from the multi-size fan-out)."""
     sample = _sample_or_404(db, sample_id)
     auth.authorize_sample(sample, user)
-    path = (settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode
-            / f"size_{size}" / "report.html")
+    path = (settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}"
+            / sample.barcode / f"size_{size}" / "report.html")
     if not path.exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "size report not found")
     return HTMLResponse(_inject_report_nav(path.read_text(encoding="utf-8"), sample, user, size=size))
@@ -1316,7 +1428,8 @@ def size_candidate_export(sample_id: int, size: int, user=Depends(auth.current_u
     (FASTA, GenBank, map, CSV, VCF) as a zip. Not the sample's chosen-plasmid bundle."""
     sample = _sample_or_404(db, sample_id)
     auth.authorize_sample(sample, user)
-    sdir = (settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode / f"size_{size}")
+    sdir = (settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}"
+            / sample.barcode / f"size_{size}")
     if not sdir.is_dir() or not any(sdir.iterdir()):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "size export not found")
     stem = f"{_safe_filename(sample.alias or sample.barcode)}.{size}bp"
@@ -1367,13 +1480,11 @@ def export_bundle(sample_id: int, user=Depends(auth.current_user), db: Session =
 
 
 @app.get("/runs/{run_id}/export")
-def export_run_bundle(run_id: int, op=Depends(auth.require_operator),
+def export_run_bundle(run_id: int, op=Depends(auth.current_user),
                       db: Session = Depends(get_session)):
     """Export every finished sample in a run — each sample's report + deliverables — as one zip,
     one folder per sample."""
-    run = db.get(models.Run, run_id)
-    if run is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
+    run = _owned_run(db, run_id, op)
     buf = io.BytesIO()
     n = 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:

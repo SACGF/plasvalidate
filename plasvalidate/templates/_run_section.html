@@ -41,7 +41,7 @@
     <button type="button" class="rtoggle" data-run="{{ run.id }}" title="Expand / collapse" aria-label="Expand or collapse run">▸</button>
     <h2>{{ run.name }}</h2>
     <span class="rtok" title="run id">{{ run.token or run.id }}</span>
-    {% if run.operator %}<span class="rown" title="owner">{{ run.operator.email }}</span>{% endif %}
+    {% if run.owner %}<span class="rown" title="owner">{{ run.owner.email }}</span>{% endif %}
     {% if run.is_archived %}<span class="arch" title="archived {{ run.archived_at }}">Archived</span>{% endif %}
     <span class="runmeta">{{ run.samples|length }} sample(s) ·
       <span title="total time spent processing this run's samples">Σ <span id="runtime-{{ run.id }}">{{ proc_label }}</span></span></span>
@@ -49,6 +49,12 @@
     <a class="linkbtn" href="/runs/{{ run.id }}/samplesheet" title="Download this run's sample sheet (CSV)">Sample sheet ↓</a>
     <a class="linkbtn" href="/runs/{{ run.id }}/export" title="Download every finished sample's report + deliverables as one zip">Export all ↓</a>
     {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
+    {% if not readonly and not run.is_archived %}
+    <form method="post" action="/runs/{{ run.id }}/archive" style="display:inline;margin:0">
+      <input type="hidden" name="return_to" value="{{ request.url.path }}">
+      <button class="linkbtn" type="submit" title="Archive this run — hide it from the console but keep all its data (moves to the read-only Archive)">Archive</button>
+    </form>
+    {% endif %}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
           onsubmit="return confirm('Delete run “{{ run.name }}” and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
       <button class="linkbtn danger" type="submit">Delete{% if run.is_archived %} archive{% else %} run{% endif %}</button>

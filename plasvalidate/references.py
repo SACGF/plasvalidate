@@ -16,7 +16,6 @@ import re
 import shutil
 from pathlib import Path
 
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import models
@@ -62,10 +61,11 @@ def load_seq(path: Path | str | None) -> str:
 # --------------------------------------------------------------------------- #
 # reference-set CRUD
 # --------------------------------------------------------------------------- #
-def create_set(db: Session, name: str, notes: str | None, full_text: str,
+def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_text: str,
                insert_text: str | None = None, primers_text: str | None = None) -> "models.ReferenceSet":
-    """Create a reference set from an uploaded full-construct FASTA (required) plus an
-    optional insert FASTA (matched to full references by header name) and primers TSV."""
+    """Create a reference set OWNED by *owner_id* from an uploaded full-construct FASTA
+    (required) plus an optional insert FASTA (matched to full references by header name) and
+    primers TSV. Stored under the owner's per-user references dir."""
     name = (name or "").strip()
     if not name:
         raise ValueError("Reference set needs a name.")
@@ -74,15 +74,18 @@ def create_set(db: Session, name: str, notes: str | None, full_text: str,
         raise ValueError("The full-reference FASTA had no sequences.")
     inserts = dict(parse_fasta(insert_text)) if insert_text else {}
 
-    rs = models.ReferenceSet(name=name, notes=(notes or None))
-    db.add(rs)
-    try:
-        db.flush()                       # need rs.id for the on-disk layout
-    except IntegrityError:
-        db.rollback()
-        raise ValueError(f"A reference set named '{name}' already exists.")
+    # Names are unique PER USER now (not globally), so two users can each have "MyRefs".
+    dup = (db.query(models.ReferenceSet)
+           .filter(models.ReferenceSet.owner_id == owner_id, models.ReferenceSet.name == name)
+           .first())
+    if dup is not None:
+        raise ValueError(f"You already have a reference set named '{name}'.")
 
-    set_dir = settings.references_dir / str(rs.id)
+    rs = models.ReferenceSet(owner_id=owner_id, name=name, notes=(notes or None))
+    db.add(rs)
+    db.flush()                           # need rs.id for the on-disk layout
+
+    set_dir = settings.user_references_dir(owner_id) / str(rs.id)
     set_dir.mkdir(parents=True, exist_ok=True)
 
     primers_path = None
@@ -108,9 +111,14 @@ def create_set(db: Session, name: str, notes: str | None, full_text: str,
     return rs
 
 
-def list_sets(db: Session) -> list["models.ReferenceSet"]:
-    return (db.query(models.ReferenceSet)
-            .order_by(models.ReferenceSet.created_at.desc()).all())
+def list_sets(db: Session, owner_id: "int | None" = None,
+              all_users: bool = False) -> list["models.ReferenceSet"]:
+    """Reference sets visible to a user: their own (``owner_id``), or every set when
+    ``all_users`` (a superuser)."""
+    q = db.query(models.ReferenceSet)
+    if not all_users:
+        q = q.filter(models.ReferenceSet.owner_id == owner_id)
+    return q.order_by(models.ReferenceSet.created_at.desc()).all()
 
 
 def list_references(db: Session) -> list["models.Reference"]:
@@ -122,7 +130,7 @@ def delete_set(db: Session, set_id: int) -> None:
     rs = db.get(models.ReferenceSet, set_id)
     if rs is None:
         return
-    shutil.rmtree(settings.references_dir / str(rs.id), ignore_errors=True)
+    shutil.rmtree(settings.user_references_dir(rs.owner_id) / str(rs.id), ignore_errors=True)
     db.delete(rs)                        # cascades to references + their validations
     db.commit()
 

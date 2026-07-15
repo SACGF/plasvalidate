@@ -42,27 +42,19 @@ def cmd_initdb(args) -> int:
 def cmd_createuser(args) -> int:
     from .db import SessionLocal, init_db
     from . import auth, models
-    from .services import get_or_create_client
 
     init_db()
     db = SessionLocal()
     try:
-        client_id = None
-        if args.client:
-            client_id = get_or_create_client(db, args.client).id
-        elif args.role == models.ROLE_CLIENT:
-            print("error: a client user needs --client <name>", file=sys.stderr)
-            return 1
         user = models.User(
             email=args.email.strip().lower(),
-            role=args.role,
+            is_superuser=bool(args.superuser),
             password_hash=auth.hash_password(args.password),
-            client_id=client_id,
         )
         db.add(user)
         db.commit()
-        print(f"created {args.role} user: {user.email}"
-              + (f" (client: {args.client})" if args.client else ""))
+        kind = "superuser" if user.is_superuser else "user"
+        print(f"created {kind}: {user.email}  (uid {user.id})")
         return 0
     finally:
         db.close()
@@ -143,7 +135,11 @@ def cmd_worker(args) -> int:
     import redis
     from rq import Queue, Worker
 
-    url = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+    from .config import settings
+
+    # Use the SAME resolved URL as the web tier (respects REDIS_URL, defaults to the
+    # 127.0.0.1 loopback) — don't keep a second hardcoded "localhost" default here.
+    url = settings.redis_url
     conn = redis.from_url(url)
     worker = Worker([Queue("plasvalidate", connection=conn)], connection=conn)
     print(f"pipeline worker {worker.name} — queue 'plasvalidate' @ {url}")
@@ -166,11 +162,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("initdb", help="create database tables").set_defaults(func=cmd_initdb)
 
-    cu = sub.add_parser("createuser", help="create an operator or client user")
+    cu = sub.add_parser("createuser", help="create a user (add --superuser for admin access)")
     cu.add_argument("--email", required=True)
     cu.add_argument("--password", required=True)
-    cu.add_argument("--role", choices=["operator", "client"], default="operator")
-    cu.add_argument("--client", default=None, help="client name (required for a client user)")
+    cu.add_argument("--superuser", action="store_true",
+                    help="grant admin access (see/manage every user's runs) — the old 'operator'")
     cu.set_defaults(func=cmd_createuser)
 
     serve = sub.add_parser("serve", help="launch web tier + pipeline workers")

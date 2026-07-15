@@ -18,9 +18,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
 
 # --- lightweight string enums (kept as plain str for easy templating/JSON) ---
-ROLE_OPERATOR = "operator"
-ROLE_CLIENT = "client"
-
 JOB_PENDING = "pending"    # registered, not yet run
 JOB_QUEUED = "queued"      # enqueued, waiting for a worker
 JOB_RUNNING = "running"
@@ -38,6 +35,9 @@ def _short_token() -> str:
 
 
 class Client(Base):
+    """Optional label a user may tag their own samples with (e.g. an end customer). Purely
+    descriptive now — access control is by run owner, not by client."""
+
     __tablename__ = "client"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -46,24 +46,19 @@ class Client(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     samples: Mapped[list["Sample"]] = relationship(back_populates="client")
-    users: Mapped[list["User"]] = relationship(back_populates="client")
 
 
 class User(Base):
+    """A single flat role for everyone. ``is_superuser`` (the old 'operator') can see and
+    manage every user's runs; a normal user sees and manages only their own uploads."""
+
     __tablename__ = "user"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True)     # this is the per-user uid
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
-    role: Mapped[str] = mapped_column(String(20), default=ROLE_CLIENT)
     password_hash: Mapped[str] = mapped_column(String(255))
-    client_id: Mapped[Optional[int]] = mapped_column(ForeignKey("client.id"), default=None)
+    is_superuser: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-    client: Mapped[Optional["Client"]] = relationship(back_populates="users")
-
-    @property
-    def is_operator(self) -> bool:
-        return self.role == ROLE_OPERATOR
 
 
 class Run(Base):
@@ -74,7 +69,7 @@ class Run(Base):
     # is quotable ("run a1b2c3d4") without leaning on the autoincrement id.
     token: Mapped[str] = mapped_column(String(32), default=_short_token, index=True)
     name: Mapped[str] = mapped_column(String(300))
-    operator_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None)
+    owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None, index=True)
     raw_path: Mapped[str] = mapped_column(Text)                         # fastq_pass on persistent disk
     sample_sheet_path: Mapped[Optional[str]] = mapped_column(Text, default=None)
     status: Mapped[str] = mapped_column(String(20), default="registered")
@@ -86,7 +81,7 @@ class Run(Base):
     archived_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
-    operator: Mapped[Optional["User"]] = relationship()
+    owner: Mapped[Optional["User"]] = relationship()
     samples: Mapped[list["Sample"]] = relationship(
         back_populates="run", cascade="all, delete-orphan"
     )
@@ -106,8 +101,9 @@ class Configuration(Base):
     __tablename__ = "configuration"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(120), unique=True)
-    is_default: Mapped[bool] = mapped_column(default=False)
+    owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None, index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    is_default: Mapped[bool] = mapped_column(default=False)   # unused now (the default is built-in)
     settings_json: Mapped[str] = mapped_column(Text, default="{}")
     default_approx_size: Mapped[Optional[int]] = mapped_column(default=None)
     notes: Mapped[Optional[str]] = mapped_column(Text, default=None)
@@ -176,7 +172,8 @@ class ReferenceSet(Base):
     __tablename__ = "reference_set"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(200), unique=True)
+    owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None, index=True)
+    name: Mapped[str] = mapped_column(String(200))
     notes: Mapped[Optional[str]] = mapped_column(Text, default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 

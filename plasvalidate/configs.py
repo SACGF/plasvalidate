@@ -166,32 +166,46 @@ def resolve_approx_size(sample: "models.Sample", config: "models.Configuration |
 # CRUD
 # --------------------------------------------------------------------------- #
 def get_default(db: Session) -> "models.Configuration | None":
-    return db.query(models.Configuration).filter_by(is_default=True).first()
+    """There is no editable default any more — the default is the engine's hardcoded
+    ``PipelineConfig`` (see :func:`engine_defaults`), applied to any sample without an
+    assigned config. Always None."""
+    return None
 
 
-def list_configs(db: Session) -> list["models.Configuration"]:
-    return (db.query(models.Configuration)
-            .order_by(models.Configuration.is_default.desc(), models.Configuration.name)
-            .all())
+def owns_config(db: Session, config_id: "int | None", user: "models.User") -> bool:
+    """True if *user* may edit/delete config *config_id* (its owner, or a superuser)."""
+    if not config_id:
+        return False
+    cfg = db.get(models.Configuration, config_id)
+    return cfg is not None and (user.is_superuser or cfg.owner_id == user.id)
 
 
-def get_by_name(db: Session, name: str) -> "models.Configuration | None":
-    """Look up a configuration by name (case-insensitive), for sample-sheet imports.
+def list_configs(db: Session, owner_id: "int | None" = None,
+                 all_users: bool = False) -> list["models.Configuration"]:
+    """A user's own configurations (or everyone's, for a superuser). The built-in default
+    is NOT a row — it's rendered separately as read-only."""
+    q = db.query(models.Configuration)
+    if not all_users:
+        q = q.filter(models.Configuration.owner_id == owner_id)
+    return q.order_by(models.Configuration.name).all()
 
-    'default'/'' resolves to the editable Default so a sheet can say ``config=Default``.
-    """
+
+def get_by_name(db: Session, name: str, owner_id: "int | None" = None) -> "models.Configuration | None":
+    """Look up one of *owner_id*'s configurations by name (case-insensitive), for sample-sheet
+    imports. 'default'/'' resolves to None → the built-in engine default."""
     name = (name or "").strip()
     if not name or name.lower() == DEFAULT_NAME.lower():
-        return get_default(db)
+        return None
     from sqlalchemy import func
     return (db.query(models.Configuration)
-            .filter(func.lower(models.Configuration.name) == name.lower()).first())
+            .filter(models.Configuration.owner_id == owner_id,
+                    func.lower(models.Configuration.name) == name.lower()).first())
 
 
 def config_name_for_sample(sample: "models.Sample") -> str:
-    """The config name to write into a downloaded sample sheet (blank → Default)."""
+    """The config name to write into a downloaded sample sheet (blank → built-in default)."""
     cfg = sample.configuration
-    return "" if (cfg is None or cfg.is_default) else cfg.name
+    return "" if cfg is None else cfg.name
 
 
 def engine_defaults() -> dict:
@@ -210,30 +224,14 @@ def engine_defaults() -> dict:
 
 
 def ensure_default() -> None:
-    """Create the editable Default configuration once (race-safe), populated with the
-    engine's full default values; backfill an older empty Default in place."""
-    db = SessionLocal()
-    try:
-        d = get_default(db)
-        if d is None:
-            db.add(models.Configuration(name=DEFAULT_NAME, is_default=True,
-                                        settings_json=json.dumps(engine_defaults())))
-            db.commit()
-        elif not overrides_of(d):          # older empty default → fill it in
-            d.settings_json = json.dumps(engine_defaults())
-            db.commit()
-    except IntegrityError:
-        db.rollback()          # another worker seeded it first — fine.
-    finally:
-        db.close()
+    """No-op. The default configuration is the engine's hardcoded ``PipelineConfig`` — not
+    a DB row — so there is nothing to seed. Kept so ``init_db`` can call it unconditionally."""
+    return None
 
 
 def default_prefill(db: Session) -> tuple[dict, "int | None"]:
-    """Starting values for a NEW config = a clone of the current Default."""
-    d = get_default(db)
-    if d is None:
-        return engine_defaults(), None
-    return (overrides_of(d) or engine_defaults()), d.default_approx_size
+    """Starting values for a NEW config = a clone of the built-in engine default."""
+    return engine_defaults(), None
 
 
 def _clean_overrides(raw: dict) -> str:
@@ -245,21 +243,25 @@ def _clean_overrides(raw: dict) -> str:
     return json.dumps(out)
 
 
-def create_config(db: Session, name: str, overrides: dict,
+def create_config(db: Session, owner_id: int, name: str, overrides: dict,
                   default_approx_size: int | None, notes: str | None) -> "models.Configuration":
+    from sqlalchemy import func
     name = (name or "").strip()
     if not name:
         raise ValueError("Configuration needs a name.")
+    if name.lower() == DEFAULT_NAME.lower():
+        raise ValueError("'Default' is reserved for the built-in configuration.")
+    dup = (db.query(models.Configuration)
+           .filter(models.Configuration.owner_id == owner_id,
+                   func.lower(models.Configuration.name) == name.lower()).first())
+    if dup is not None:
+        raise ValueError(f"You already have a configuration named '{name}'.")
     cfg = models.Configuration(
-        name=name, is_default=False, settings_json=_clean_overrides(overrides),
+        owner_id=owner_id, name=name, settings_json=_clean_overrides(overrides),
         default_approx_size=default_approx_size, notes=(notes or None),
     )
     db.add(cfg)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise ValueError(f"A configuration named '{name}' already exists.")
+    db.commit()
     return cfg
 
 

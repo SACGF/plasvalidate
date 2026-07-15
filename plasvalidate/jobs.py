@@ -170,7 +170,7 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     from validation_engine import export as export_mod
     from . import reporting
 
-    deliv = settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode
+    deliv = settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}" / sample.barcode
     deliv.mkdir(parents=True, exist_ok=True)
 
     # alias-named final.fasta + annotations (.gbk/.csv/.plasmid_map.html)
@@ -205,7 +205,7 @@ def _flush_partial_report(sample: "models.Sample", error_msg: str) -> Path | Non
 
     job = sample.job
     subtree = Path(job.subtree_path) if (job and job.subtree_path) else None
-    deliv = settings.deliverables_dir / f"run{sample.run_id}" / sample.barcode
+    deliv = settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}" / sample.barcode
     deliv.mkdir(parents=True, exist_ok=True)
 
     data = {"sample": {"barcode": sample.barcode, "alias": sample.alias},
@@ -525,7 +525,7 @@ def _write_size_candidates(best_sub: Path, barcode: str, runs: list, chosen: int
 
 
 def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run_id, sheet,
-                         baseline, alias="") -> tuple:
+                         baseline, alias="", owner_id=None) -> tuple:
     """Run the whole pipeline once per candidate size (the dominant one is the already-done
     *baseline*), persist each size's OWN full deliverables + report, and return
     ``(best_subtree, best_result)`` — best by circularity, then consensus agreement, then
@@ -536,7 +536,7 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
 
     def bake_candidate(size, sub):
         try:
-            sd = settings.deliverables_dir / f"run{run_id}" / barcode / f"size_{size}"
+            sd = settings.user_deliverables_dir(owner_id) / f"run{run_id}" / barcode / f"size_{size}"
             sd.mkdir(parents=True, exist_ok=True)
             # Full deliverables for THIS size (alias-named FASTA/GenBank/map/CSV, + VCF if a
             # reference ran), so a single candidate size can be exported on its own — scratch
@@ -616,7 +616,7 @@ def run_sample_job(sample_id: int) -> str:
             return "skipped"
 
         subtree = settings.scratch_dir / f"run{run.id}" / sample.barcode
-        deliv_dir = settings.deliverables_dir / f"run{run.id}" / sample.barcode
+        deliv_dir = settings.user_deliverables_dir(run.owner_id) / f"run{run.id}" / sample.barcode
         # Fresh start: wipe any stale scratch intermediates AND old deliverables from a
         # prior run of this barcode, so a re-run never mixes new results with old files.
         # (A requeue archives the old deliverables into a separate run dir first, so this
@@ -683,7 +683,8 @@ def run_sample_job(sample_id: int) -> str:
             if len(candidates) > 1:
                 eff_subtree, result = _run_candidate_sizes(
                     sample.barcode, raw_dir, subtree, config, candidates, run.id, sheet,
-                    baseline=(candidates[0], subtree, result), alias=sample.alias or "")
+                    baseline=(candidates[0], subtree, result), alias=sample.alias or "",
+                    owner_id=run.owner_id)
 
         # QC verdict for this sample (on the chosen run).
         verdict = None
@@ -845,8 +846,9 @@ def run_reference_validation(validation_id: int) -> str:
                             for ref in refs if ref.insert_length],
             }
             html = refreport.build_ref_report(ctx)
-            settings.refval_dir.mkdir(parents=True, exist_ok=True)
-            out = settings.refval_dir / f"{v.id}.html"
+            _owner = v.sample.run.owner_id
+            settings.user_refval_dir(_owner).mkdir(parents=True, exist_ok=True)
+            out = settings.user_refval_dir(_owner) / f"{v.id}.html"
             out.write_text(html, encoding="utf-8")
             v.report_path = str(out)
         except Exception as exc:
