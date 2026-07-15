@@ -5,17 +5,63 @@
 <div class="head">
   <h1>{{ run.name }}</h1>
   <span class="sp"></span>
-  <a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>
+  {% if configure %}
+    <a class="nav-link" href="/dashboard" style="color:var(--muted)" onclick="return pvLeave(event)">Discard &amp; leave</a>
+  {% else %}
+    <a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>
+  {% endif %}
 </div>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
+
+{% if configure %}
+<div class="cfgbanner">
+  <b>Configure this run before submitting.</b> Set an expected size (blank = predicted) and a
+  configuration per sample, or apply one to all. When you submit, every sample is queued and
+  processing starts. <b>Raw reads are deleted once the run finishes</b> — a re-run means
+  uploading again — so set everything here first. Leaving this page discards the upload.
+</div>
+{% endif %}
 
 <datalist id="clients">
   {% for c in clients %}<option value="{{ c.name }}">{% endfor %}
 </datalist>
 
-{{ run_section(run, clients, request, configs, proc[run.id]) }}
+{{ run_section(run, clients, request, configs, proc[run.id], configure=configure) }}
 
-<div class="hint">Tick samples, then <b>assign a client</b>, <b>set an expected size</b> (blank = the engine predicts it), <b>set a config</b> (<a href="/configurations">manage →</a>), or <b>run</b> them. “Run all” ignores the selection.</div>
+{% if not configure %}
+<div class="hint">Results are kept for 7 days, then removed. To re-run at a different size or
+  configuration, upload the reads again.</div>
+{% endif %}
 {% endblock %}
 
-{% block script %}<script src="/static/console.js"></script>{% endblock %}
+{% block script %}<script src="/static/console.js"></script>
+{% if configure %}
+<script>
+(function () {
+  var runId = {{ run.id }};
+  var leaving = false;   // set when submitting or explicitly discarding — suppresses the guard
+
+  // Don't warn/discard when the operator actually submits the run.
+  document.addEventListener('submit', function (e) {
+    var b = e.submitter;
+    if (b && /\/submit$/.test(b.getAttribute('formaction') || '')) leaving = true;
+  }, true);
+
+  // Browser tab-close / refresh: ask "are you sure?" (abandoned drafts are swept server-side).
+  window.addEventListener('beforeunload', function (e) {
+    if (leaving) return;
+    e.preventDefault(); e.returnValue = '';
+  });
+
+  // Explicit in-app leave (the "Discard & leave" link): delete the draft, then go.
+  window.pvLeave = function (ev) {
+    if (ev) ev.preventDefault();
+    if (!confirm('Discard this upload and leave? The reads will be deleted and you will need to upload again.')) return false;
+    leaving = true;
+    fetch('/runs/' + runId + '/discard', { method: 'POST' })
+      .finally(function () { location.href = '/dashboard'; });
+    return false;
+  };
+})();
+</script>
+{% endif %}{% endblock %}

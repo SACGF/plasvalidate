@@ -73,6 +73,7 @@ def _ensure_columns() -> None:
             ("archived_of", "INTEGER"),
             ("archived_at", "DATETIME"),
             ("owner_id", "INTEGER"),
+            ("submitted", "BOOLEAN DEFAULT 1"),   # any pre-existing run counts as submitted
         ],
         "ref_validation": [
             ("set_id", "INTEGER"),

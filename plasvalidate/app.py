@@ -38,7 +38,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
-from .config import USER_QUOTA_BYTES, settings
+from .config import settings
 from .db import get_session, init_db
 
 log = logging.getLogger("plasvalidate")
@@ -73,6 +73,8 @@ def _startup() -> None:
 
 
 _MONITOR_INTERVAL = int(os.environ.get("PLASVALIDATE_MONITOR_INTERVAL", "60"))
+# Keep a finished run's deliverables this many days, then auto-delete the run.
+_RETENTION_DAYS = int(os.environ.get("PLASVALIDATE_RETENTION_DAYS", "7"))
 
 
 @app.on_event("startup")
@@ -85,8 +87,11 @@ async def _start_watchdog() -> None:
             try:
                 if jobs.try_monitor_lock(_MONITOR_INTERVAL - 5):
                     await asyncio.to_thread(jobs.reap_stalled_jobs)
-                    # storage hygiene: drop upload sessions abandoned before finalize
+                    # storage hygiene: drop upload sessions abandoned before finalize,
+                    # and delete runs past the retention window (or abandoned drafts).
                     await asyncio.to_thread(services.purge_orphan_uploads)
+                    await asyncio.to_thread(services.purge_stale_inputs)      # raw of finished runs
+                    await asyncio.to_thread(services.purge_expired_runs, _RETENTION_DAYS)
             except Exception:
                 log.exception("watchdog tick failed")
 
@@ -363,8 +368,10 @@ def register(request: Request, email: str = Form(""), password: str = Form(""),
 @app.get("/dashboard", response_class=HTMLResponse)
 def dashboard(request: Request, op=Depends(auth.current_user),
               db: Session = Depends(get_session)):
-    # A normal user sees only their own runs; a superuser sees everyone's.
-    q = (select(models.Run).where(models.Run.is_archived.is_(False))
+    # A normal user sees only their own runs; a superuser sees everyone's. Drafts (not yet
+    # submitted from the configure screen) are hidden until submitted.
+    q = (select(models.Run)
+         .where(models.Run.is_archived.is_(False), models.Run.submitted.is_(True))
          .order_by(models.Run.created_at.desc()))
     if not op.is_superuser:
         q = q.where(models.Run.owner_id == op.id)
@@ -441,23 +448,42 @@ class _UploadRejected(Exception):
         self.detail = detail
 
 
-# Never let uploads fill the server disk completely — always keep this much free.
-_DISK_SAFETY_MARGIN = 1 * 1024**3   # 1 GB
+# Stop accepting uploads once the data volume passes this fraction full, so processing +
+# deliverables always have headroom (tunable). At/above it, new uploads are refused.
+_MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_MAX_DISK_PCT", "75"))
+# Max total raw upload per run (per upload session). Raw is transient — deleted once the run
+# finishes — so the limit is per-run, not a per-user store quota.
+MAX_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_RUN_GB", "20")) * 1024**3
 
 
-def _upload_cap(user: models.User) -> int:
-    """Max bytes this user may still upload right now. A superuser has NO per-user quota,
-    but nobody may fill the server disk — so the cap is always bounded by free disk space
-    (minus a safety margin). A normal user is additionally capped by their 5 GB quota."""
+def _dir_size(path: Path) -> int:
+    total = 0
+    try:
+        for dp, _dn, files in os.walk(path):
+            for f in files:
+                try:
+                    total += (Path(dp) / f).stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def _upload_cap(session_dir: Path) -> int:
+    """Max bytes still uploadable into this run's session: the 20 GB per-run limit minus
+    what's already in the session, and bounded so the data volume never passes the usage
+    ceiling (default 75%). Once the volume is at/above the ceiling, this returns 0 and new
+    uploads are refused."""
     import shutil
     try:
-        free = shutil.disk_usage(settings.data_dir).free
+        du = shutil.disk_usage(settings.data_dir)
     except OSError:
-        free = 0
-    server_cap = max(0, free - _DISK_SAFETY_MARGIN)
-    if user.is_superuser:
-        return server_cap
-    return max(0, min(USER_QUOTA_BYTES - settings.user_usage_bytes(user.id), server_cap))
+        return 0
+    ceiling = int(du.total * _MAX_DISK_PCT / 100)     # bytes the volume may be filled to
+    disk_headroom = max(0, ceiling - du.used)
+    run_cap = max(0, MAX_RUN_BYTES - _dir_size(session_dir))
+    return min(run_cap, disk_headroom)
 
 
 def _upload_session_dir(uid: int, token: str) -> Path:
@@ -527,9 +553,24 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
     return total
 
 
+def _storage_full() -> bool:
+    """True once the data volume is at/above the upload ceiling (default 75%)."""
+    import shutil
+    try:
+        du = shutil.disk_usage(settings.data_dir)
+    except OSError:
+        return False
+    return du.used >= du.total * _MAX_DISK_PCT / 100
+
+
 @app.post("/runs/upload")
 def create_upload_session(op=Depends(auth.current_user)):
     """Start an upload session; returns the token the client uploads files into."""
+    if _storage_full():
+        raise HTTPException(
+            status.HTTP_507_INSUFFICIENT_STORAGE,
+            f"Uploads are paused — the server is at its {_MAX_DISK_PCT}% storage limit. "
+            "Please try again once space frees up.")
     settings.ensure_user_dirs(op.id)
     token = uuid.uuid4().hex
     (settings.user_uploads_dir(op.id) / f"session-{token}" / "fastq_pass").mkdir(
@@ -550,14 +591,14 @@ async def upload_run_file(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     if not _FASTQ_RE.search(file.filename or relpath or ""):
         return JSONResponse({"skipped": True})
-    # Cap this file to what the user may still upload: their 5 GB quota (superusers: no
-    # quota), and always bounded by free disk so uploads can't fill the server.
-    remaining = _upload_cap(op)
+    # Cap this file to what's left of the 20 GB per-run limit, and stop entirely once the
+    # server volume is at/above the storage ceiling (75%).
+    remaining = _upload_cap(base)
     if remaining <= 0:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            "server storage is full" if op.is_superuser
-            else "you've reached your 5 GB storage quota (or the server is full)")
+            f"upload paused — the server is at its {_MAX_DISK_PCT}% storage limit, or this run "
+            "hit the 20 GB cap. Try again once space frees up.")
     # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
     # flat folder of FASTQs is treated as a SINGLE barcode ("barcode01").
     m = _BARCODE_RE.search(relpath or "")
@@ -614,9 +655,40 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db:
     return templates.TemplateResponse(
         request, "run_detail.html",
         {"user": op, "run": run, "clients": clients,
+         # a draft (unsubmitted) run renders as the configure screen: set sizes/configs,
+         # apply-to-all, then Submit; leaving without submitting discards it.
+         "configure": (not run.submitted and not run.is_archived),
          "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
          "proc": {run.id: _fmt_dur(_run_processing_seconds(run))}, "error": None},
     )
+
+
+@app.post("/runs/{run_id}/submit")
+def submit_run_route(run_id: int, request: Request, op=Depends(auth.current_user),
+                     return_to: str = Form(""), db: Session = Depends(get_session)):
+    """Submit a draft run from the configure screen: mark submitted + queue all samples."""
+    run = _owned_run(db, run_id, op)
+    if run.submitted:
+        return RedirectResponse(f"/runs/{run_id}", status_code=302)
+    try:
+        n = services.submit_run(db, run_id)
+    except ValueError as exc:
+        return _run_detail_error(request, op, db, run_id, str(exc))
+    log.info("run %s submitted — queued %d sample(s)", run_id, n)
+    return RedirectResponse(f"/runs/{run_id}", status_code=302)
+
+
+@app.post("/runs/{run_id}/discard")
+def discard_run_route(run_id: int, op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Discard a draft run (operator left the configure screen). Deletes the run + its raw
+    upload. A submitted run is never discarded this way. Called via sendBeacon on unload, so
+    it returns 204 and never redirects."""
+    run = db.get(models.Run, run_id)
+    if run is not None and not run.is_archived and not run.submitted \
+            and (op.is_superuser or run.owner_id == op.id):
+        services.delete_run(db, run_id)
+        log.info("discarded draft run %s", run_id)
+    return Response(status_code=204)
 
 
 @app.get("/api/jobs")
@@ -854,10 +926,13 @@ def bulk_size_route(
     op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     approx_size: str = Form(""),
+    all: str = Form(""),
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    _owned_run(db, run_id, op)
+    run = _owned_run(db, run_id, op)
+    if all.strip():                       # "Apply to all" — every sample in the run
+        sample_ids = [s.id for s in run.samples]
     raw = approx_size.strip()
     if raw:
         try:
@@ -876,10 +951,13 @@ def bulk_config_route(
     op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     configuration_id: str = Form(""),
+    all: str = Form(""),
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    _owned_run(db, run_id, op)
+    run = _owned_run(db, run_id, op)
+    if all.strip():                       # "Apply to all" — every sample in the run
+        sample_ids = [s.id for s in run.samples]
     cid = int(configuration_id) if configuration_id.strip() else None
     if cid is not None and not configs_mod.owns_config(db, cid, op):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
@@ -927,8 +1005,16 @@ def _rerun_after_edit(db: Session, sample: models.Sample) -> JSONResponse | None
     Returns an error JSONResponse, or None on success."""
     if not jobs.queue_available():
         return JSONResponse({"ok": False, "error": "job queue (Redis) not reachable"}, status_code=400)
+    # Raw reads are deleted once a run finishes, so an in-place re-run has nothing to work
+    # from — the operator must upload again to re-run at a new size/config.
+    raw = Path(sample.run.raw_path) / sample.barcode
+    if not (raw.is_dir() and any(raw.iterdir())):
+        return JSONResponse(
+            {"ok": False, "error": "the raw reads were removed after this run finished — "
+             "upload the sample again to re-run it at a new size or configuration"},
+            status_code=400)
     try:
-        # inline edit (size/config/tandem/size re-run): discard the old result, don't archive it
+        # inline edit: discard the old result, don't archive it
         services.requeue_samples(db, sample.run_id, [sample.id], archive=False)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
