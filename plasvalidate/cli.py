@@ -1,7 +1,7 @@
 """PlasValidate operator CLI — set up and launch the portal.
 
     python -m plasvalidate initdb
-    python -m plasvalidate createuser --email you@lab.org --password ... --role operator
+    python -m plasvalidate createuser --email you@lab.org --password ... --superuser
     python -m plasvalidate serve                 # gunicorn web tier + RQ pipeline workers
     python -m plasvalidate dev                    # single-process uvicorn (local testing)
     python -m plasvalidate worker                 # one RQ pipeline worker (manual scaling)

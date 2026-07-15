@@ -52,6 +52,10 @@ button.ghost.danger:hover{background:var(--fail-soft);color:var(--fail)}
 
 .err{background:var(--fail-soft);color:var(--fail);padding:9px 12px;border-radius:9px;
   font-size:13px;margin-bottom:14px}
+/* configure-run banner (pre-submit draft) */
+.cfgbanner{background:var(--soft);border:1px solid #bfe0d9;color:var(--ink);border-radius:12px;
+  padding:13px 16px;margin-bottom:16px;font-size:13px;line-height:1.55}
+.cfgbanner b{color:var(--accent-dark)}
 .hint{margin-top:16px;font-size:12px;color:var(--muted)}
 .sumbar{font-size:13.5px;color:var(--muted);margin-bottom:16px}
 .sumbar b{color:var(--ink)}.sumbar .run{color:var(--accent);font-weight:600}

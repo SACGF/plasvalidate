@@ -141,6 +141,19 @@ def _gzip_input_reads(raw_dir: Path) -> None:
         f.unlink()
 
 
+def _delete_raw_reads(raw_dir: Path) -> None:
+    """Delete a barcode's raw UPLOADED reads once its run has finished — we don't retain raw
+    input (a re-run means re-uploading). Only ever removes reads inside one of our upload
+    ``session-<token>`` dirs, never a server path an operator registered in place."""
+    try:
+        rp = Path(raw_dir).resolve()
+    except OSError:
+        return
+    if not any(part.startswith("session-") for part in rp.parts):
+        return                      # not our upload — leave it untouched
+    shutil.rmtree(raw_dir, ignore_errors=True)
+
+
 def _reap_scratch(subtree: Path) -> None:
     """Delete a finished barcode's scratch tree — plus any multi-size candidate siblings
     (``{barcode}__size{N}``) — now that its deliverables and baked report are safely on
@@ -690,6 +703,7 @@ def run_sample_job(sample_id: int) -> str:
         # run the whole pipeline once per candidate and keep the best (circular > consensus
         # agreement > gene count). Each candidate also gets its own baked report.
         eff_subtree = subtree
+        did_multisize = False
         if not approx_size:
             candidates = _candidate_sizes(subtree, sample.barcode)
             if len(candidates) > 1:
@@ -697,6 +711,25 @@ def run_sample_job(sample_id: int) -> str:
                     sample.barcode, raw_dir, subtree, config, candidates, run.id, sheet,
                     baseline=(candidates[0], subtree, result), alias=sample.alias or "",
                     owner_id=run.owner_id)
+                did_multisize = True
+
+        # Tandem auto-recovery: if the chosen assembly is a k-copy tandem (concatemer), run
+        # the MONOMER size too — right now, while the reads are still here — and present both
+        # reports (monomer picked as primary, tandem shown as an alternative). We don't retain
+        # reads for a later manual re-run; we always do the re-run inline.
+        if (not did_multisize and result.produced and result.length
+                and not config.qc_disable_tandem_fail):
+            copies = _tandem_copies_of(eff_subtree, sample.barcode)
+            if copies >= 2:
+                monomer = max(1, round(result.length / copies))
+                if abs(monomer - result.length) > max(30, 0.005 * result.length):
+                    log.info("%s: %s bp is a %d× tandem — auto-running monomer ~%s bp",
+                             sample.barcode, result.length, copies, monomer)
+                    eff_subtree, result = _run_candidate_sizes(
+                        sample.barcode, raw_dir, subtree, config,
+                        [result.length, monomer], run.id, sheet,
+                        baseline=(result.length, subtree, result),
+                        alias=sample.alias or "", owner_id=run.owner_id)
 
         # QC verdict for this sample (on the chosen run).
         verdict = None
@@ -715,13 +748,10 @@ def run_sample_job(sample_id: int) -> str:
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()
 
-        # Report is ready (job marked done + committed above). ONLY NOW compress the
-        # persistent raw reads to reclaim disk — post-hoc, so gzipping never held up the
-        # report. Best-effort: a failure here must not fail the (already-done) job.
-        try:
-            _gzip_input_reads(raw_dir)
-        except Exception:
-            log.warning("post-run input compression failed for %s (non-fatal)", sample.barcode)
+        # Report is ready (job marked done + committed above). We do NOT retain raw input:
+        # delete this barcode's uploaded reads now that its deliverables are on disk. A re-run
+        # means re-uploading. (Guarded to our upload sessions — never a server-registered path.)
+        _delete_raw_reads(raw_dir)
         # Scratch is transient RAM: with deliverables + the baked report on disk, drop the
         # barcode's intermediate tree (and any multi-size candidate siblings) so it doesn't
         # accumulate in tmpfs. (The failure path reaps too, after baking its partial report.)
@@ -750,6 +780,12 @@ def run_sample_job(sample_id: int) -> str:
         # a full scratch tree behind (in RAM, or on the volume if scratch is redirected).
         if subtree is not None:
             _reap_scratch(subtree)
+        # Raw input isn't retained even on failure — a re-run means re-uploading.
+        try:
+            if sample is not None and sample.run and sample.run.raw_path:
+                _delete_raw_reads(Path(sample.run.raw_path) / sample.barcode)
+        except Exception:
+            pass
         return "error"
     finally:
         db.close()

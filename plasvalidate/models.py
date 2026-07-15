@@ -73,6 +73,11 @@ class Run(Base):
     raw_path: Mapped[str] = mapped_column(Text)                         # fastq_pass on persistent disk
     sample_sheet_path: Mapped[Optional[str]] = mapped_column(Text, default=None)
     status: Mapped[str] = mapped_column(String(20), default="registered")
+    # A run is a DRAFT until the operator submits it from the configure screen. Drafts are
+    # hidden from the console and discarded if the operator leaves without submitting; only
+    # on submit is it queued and shown. (Raw input is deleted once a run finishes — a re-run
+    # means re-uploading — so all configuration happens on the pre-submit configure screen.)
+    submitted: Mapped[bool] = mapped_column(default=False, index=True)
     # Archive bookkeeping: a requeue snapshots the run into a read-only copy first.
     # ``is_archived`` marks the frozen copy; ``archived_of`` points back at the live run
     # it was snapshotted from; ``archived_at`` stamps when.

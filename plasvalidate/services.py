@@ -613,6 +613,79 @@ def soft_archive_run(db: Session, run_id: int) -> bool:
     return True
 
 
+def submit_run(db: Session, run_id: int) -> int:
+    """Submit a DRAFT run from the configure screen: mark it submitted (so it appears on the
+    console) and queue all its samples. Returns the number queued."""
+    run = db.get(models.Run, run_id)
+    if run is None:
+        raise ValueError("run not found")
+    run.submitted = True
+    db.commit()
+    return run_samples(db, run_id, None)          # queue every sample
+
+
+def purge_expired_runs(retention_days: int = 7) -> int:
+    """Delete runs whose results are older than the retention window — we keep deliverables
+    for ``retention_days`` after the run finishes, then remove the run + its deliverables +
+    any leftover uploads. Also sweeps abandoned DRAFT runs (never submitted). Best-effort."""
+    from .db import SessionLocal
+
+    db = SessionLocal()
+    removed = 0
+    try:
+        now = dt.datetime.now(dt.timezone.utc)
+        cutoff = now - dt.timedelta(days=retention_days)
+        draft_cutoff = now - dt.timedelta(hours=12)      # abandoned, unsubmitted uploads
+        for run in db.scalars(select(models.Run)).all():
+            fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
+            last = max(fins) if fins else run.created_at
+            if last is not None and last.tzinfo is None:
+                last = last.replace(tzinfo=dt.timezone.utc)     # SQLite stores naive
+            created = run.created_at
+            if created is not None and created.tzinfo is None:
+                created = created.replace(tzinfo=dt.timezone.utc)
+            expired = last is not None and last < cutoff
+            abandoned = (not run.submitted) and created is not None and created < draft_cutoff
+            if expired or abandoned:
+                delete_run(db, run.id)
+                removed += 1
+        if removed:
+            log.info("retention: purged %d run(s) (past %dd or abandoned draft)", removed, retention_days)
+        return removed
+    except Exception:
+        log.exception("retention purge failed")
+        return 0
+    finally:
+        db.close()
+
+
+def purge_stale_inputs() -> int:
+    """Delete raw uploads for runs that have finished — we don't retain raw input. Catches
+    per-barcode deletes that didn't fire AND older runs from before this retention policy.
+    Best-effort; runs off the watchdog."""
+    from .db import SessionLocal
+
+    active = {models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING}
+    db = SessionLocal()
+    removed = 0
+    try:
+        for run in db.scalars(select(models.Run).where(models.Run.submitted.is_(True))).all():
+            if any((s.job.status if s.job else models.JOB_PENDING) in active for s in run.samples):
+                continue                       # still processing — keep its reads
+            root = _upload_session_root(run.raw_path)     # None for a server-registered path
+            if root is not None and root.exists():
+                shutil.rmtree(root, ignore_errors=True)
+                removed += 1
+        if removed:
+            log.info("removed stale raw input for %d finished run(s)", removed)
+        return removed
+    except Exception:
+        log.exception("stale-input purge failed")
+        return 0
+    finally:
+        db.close()
+
+
 def delete_runs(db: Session, run_ids: list[int], *, archived_only: bool = False) -> int:
     """Delete several runs at once (for the archive's bulk-delete). With
     ``archived_only`` set, silently skip any run that isn't archived — a guard so the
