@@ -19,7 +19,7 @@
 {%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
-{% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False, configure=False) %}
+{% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False, configure=False, expires=None) %}
 {%- set ns = namespace(pass=0, warn=0, fail=0, running=0, queued=0, pending=0, done=0, err=0, lensum=0, lencount=0) -%}
 {%- for s in run.samples -%}
   {%- set j = s.job -%}{%- set stt = j.status if j else 'pending' -%}
@@ -47,6 +47,7 @@
     <span class="sp"></span>
     <a class="linkbtn" href="/runs/{{ run.id }}/samplesheet" title="Download this run's sample sheet (CSV)">Sample sheet ↓</a>
     <a class="linkbtn" href="/runs/{{ run.id }}/export" title="Download every finished sample's report + deliverables as one zip">Export all ↓</a>
+    {% if expires %}<span class="rk-clock" data-expires="{{ expires }}" title="Working out time left...">🕒</span>{% endif %}
     {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
           onsubmit="return confirm('Delete run “{{ run.name }}” and all {{ run.samples|length }} sample(s)? This cannot be undone.')">

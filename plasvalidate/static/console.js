@@ -44,6 +44,37 @@ function sizeCell(r) {
   return r.length ? (r.length.toLocaleString() + ' bp') : '-';
 }
 
+// ---- retention clock: time left before a run's results are auto-deleted ----
+function fmtLeftShort(ms) {
+  if (ms <= 0) return 'expiring';
+  var d = Math.floor(ms / 86400000), h = Math.floor((ms % 86400000) / 3600000),
+      m = Math.floor((ms % 3600000) / 60000);
+  if (d >= 1) return d + 'd';
+  if (h >= 1) return h + 'h';
+  if (m >= 1) return m + 'm';
+  return '<1m';
+}
+function fmtLeftLong(ms) {
+  if (ms <= 0) return 'now';
+  var d = Math.floor(ms / 86400000), h = Math.floor((ms % 86400000) / 3600000),
+      m = Math.floor((ms % 3600000) / 60000);
+  if (d >= 1) return d + ' day' + (d > 1 ? 's' : '') + (h ? ' ' + h + 'h' : '');
+  if (h >= 1) return h + ' hour' + (h > 1 ? 's' : '') + (m ? ' ' + m + 'm' : '');
+  return Math.max(1, m) + ' minute' + (m !== 1 ? 's' : '');
+}
+function updateClocks() {
+  document.querySelectorAll('.rk-clock[data-expires]').forEach(function (el) {
+    var dl = Date.parse(el.getAttribute('data-expires'));
+    if (isNaN(dl)) return;
+    var left = dl - Date.now();
+    el.textContent = '🕒 ' + fmtLeftShort(left);
+    el.title = left <= 0
+      ? 'These results are being removed now.'
+      : 'Results are deleted in ' + fmtLeftLong(left) + ' - download to keep them.';
+    el.classList.toggle('soon', left > 0 && left < 86400000);   // under a day
+  });
+}
+
 function timeCell(r) {
   if (r.status === 'done') return fmtDur(r.elapsed);
   if (r.status === 'running') {
@@ -130,6 +161,17 @@ function applyRows(rows) {
     if (donut) drawDonut(donut, rs);
   });
   reapplySorts();   // keep an active column sort correct as statuses/sizes/times change
+
+  // On the console, drop any run section whose run no longer exists in the poll (it was
+  // reaped by retention or deleted) so it disappears without a manual refresh.
+  if (document.getElementById('sum')) {
+    var seen = {};
+    rows.forEach(function (r) { seen[r.run_id] = 1; });
+    document.querySelectorAll('.runsec').forEach(function (sec) {
+      if (!seen[sec.id.replace('runsec-', '')]) sec.remove();
+    });
+  }
+  updateClocks();
 }
 
 // expand / collapse a run section (chevron in the header)
@@ -409,5 +451,6 @@ document.addEventListener('click', function (e) {
   }
 });
 
-initDonuts();   // initial paint (also the only draw on the archive page, which doesn't poll)
+initDonuts();   // initial paint
+updateClocks(); setInterval(updateClocks, 60000);   // retention countdown, refreshed each minute
 poll();
