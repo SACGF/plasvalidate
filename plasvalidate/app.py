@@ -470,6 +470,29 @@ def _dir_size(path: Path) -> int:
     return total
 
 
+def _session_bytes(session_dir: Path) -> int:
+    """Running total of what's been uploaded into this session — O(1), read from a small
+    counter so we never os.walk the (growing, network-mounted) session dir per file. Falls
+    back to a one-time walk if the counter is missing (e.g. an in-flight legacy session)."""
+    counter = session_dir / ".uploaded_bytes"
+    try:
+        return int(counter.read_text())
+    except (OSError, ValueError):
+        return _dir_size(session_dir)
+
+
+def _add_session_bytes(session_dir: Path, n: int) -> None:
+    counter = session_dir / ".uploaded_bytes"
+    try:
+        cur = int(counter.read_text())
+    except (OSError, ValueError):
+        cur = 0
+    try:
+        counter.write_text(str(cur + max(0, n)))
+    except OSError:
+        pass
+
+
 def _upload_cap(session_dir: Path) -> int:
     """Max bytes still uploadable into this run's session: the 20 GB per-run limit minus
     what's already in the session, and bounded so the data volume never passes the usage
@@ -482,7 +505,7 @@ def _upload_cap(session_dir: Path) -> int:
         return 0
     ceiling = int(du.total * _MAX_DISK_PCT / 100)     # bytes the volume may be filled to
     disk_headroom = max(0, ceiling - du.used)
-    run_cap = max(0, MAX_RUN_BYTES - _dir_size(session_dir))
+    run_cap = max(0, MAX_RUN_BYTES - _session_bytes(session_dir))
     return min(run_cap, disk_headroom)
 
 
@@ -505,11 +528,12 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
                      max_bytes: int | None = None, require_first: bytes | None = None) -> int:
     """Stream an UploadFile to *dest* in chunks; returns the number of *source* bytes read.
 
-    ``compress`` gzip-compresses on the fly at max level (9) so an uncompressed FASTQ never
-    touches disk bulky. ``max_bytes`` aborts (413) once that many source bytes arrive — the
-    per-user quota gate. ``require_first`` asserts the first *decoded* byte (e.g. b'@' for
-    FASTQ), transparently decompressing an already-gz upload to check. A rejected upload
-    removes its partial file.
+    ``compress`` gzip-compresses an uncompressed FASTQ on the fly at a FAST level (1) so it
+    doesn't touch disk bulky, without throttling the upload to compression speed (level 9 is
+    ~5x slower for a few % smaller — not worth it for raw that's deleted after the run).
+    ``max_bytes`` aborts (413) once that many source bytes arrive. ``require_first`` asserts
+    the first *decoded* byte (e.g. b'@' for FASTQ), transparently decompressing an already-gz
+    upload to check. A rejected upload removes its partial file.
     """
     import gzip
     import zlib
@@ -518,7 +542,7 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
     first_ok = require_first is None
     decoder = zlib.decompressobj(31) if (require_first is not None and not compress) else None
     raw = dest.open("wb")
-    out = gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=9) if compress else raw
+    out = gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1) if compress else raw
     rejected: _UploadRejected | None = None
     try:
         while True:
@@ -614,6 +638,7 @@ async def upload_run_file(
                              max_bytes=remaining, require_first=b"@")
     except _UploadRejected as exc:
         raise HTTPException(exc.status_code, exc.detail)
+    _add_session_bytes(base, n)          # keep the running total O(1) for the next file's cap
     return JSONResponse({"ok": True, "barcode": barcode, "bytes": n})
 
 
