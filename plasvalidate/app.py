@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import io
+import json
 import logging
 import os
 import re
@@ -637,6 +638,42 @@ def api_jobs(op=Depends(auth.current_user), db: Session = Depends(get_session)):
     return JSONResponse({"rows": rows, "summary": summary})
 
 
+def _system_usage() -> dict:
+    """Best-effort host CPU / RAM / storage usage — no extra deps (Linux ``/proc`` +
+    ``os.getloadavg`` + ``shutil.disk_usage``). Any field the platform can't provide is
+    returned as None so the UI just shows a dash."""
+    import shutil
+    out: dict = {"cpu": None, "ram": None, "storage": None}
+    try:
+        load1, load5, load15 = os.getloadavg()
+        cores = os.cpu_count() or 1
+        out["cpu"] = {"load1": round(load1, 2), "load5": round(load5, 2),
+                      "load15": round(load15, 2), "cores": cores,
+                      "pct": max(0, min(100, round(load1 / cores * 100)))}
+    except (OSError, AttributeError):
+        pass
+    try:
+        info: dict = {}
+        with open("/proc/meminfo", encoding="utf-8") as fh:
+            for line in fh:
+                k, _, v = line.partition(":")
+                info[k.strip()] = int(v.strip().split()[0]) * 1024   # kB → bytes
+        total = info.get("MemTotal", 0)
+        avail = info.get("MemAvailable", info.get("MemFree", 0))
+        if total:
+            out["ram"] = {"total": total, "used": total - avail, "avail": avail,
+                          "pct": round((total - avail) / total * 100)}
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        du = shutil.disk_usage(settings.data_dir)
+        out["storage"] = {"total": du.total, "used": du.used, "free": du.free,
+                          "pct": round(du.used / du.total * 100) if du.total else 0}
+    except OSError:
+        pass
+    return out
+
+
 @app.get("/logs", response_class=HTMLResponse)
 def logs_page(request: Request, op=Depends(auth.require_superuser)):
     return templates.TemplateResponse(
@@ -661,6 +698,7 @@ def api_logs(op=Depends(auth.require_superuser), db: Session = Depends(get_sessi
 
     data = jobs.system_status(resolve)
     data["resources"] = settings.resources.as_dict()
+    data["usage"] = _system_usage()
     return JSONResponse(data)
 
 
@@ -876,7 +914,7 @@ def set_sample_config(
                 {"ok": False, "error": "job queue (Redis) not reachable"}, status_code=400)
         configs_mod.bulk_set_config(db, [sample_id], cid)
         try:
-            services.requeue_samples(db, sample.run_id, [sample_id])
+            services.requeue_samples(db, sample.run_id, [sample_id], archive=False)
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
         return JSONResponse({"ok": True, "rerun": True})
@@ -890,7 +928,8 @@ def _rerun_after_edit(db: Session, sample: models.Sample) -> JSONResponse | None
     if not jobs.queue_available():
         return JSONResponse({"ok": False, "error": "job queue (Redis) not reachable"}, status_code=400)
     try:
-        services.requeue_samples(db, sample.run_id, [sample.id])
+        # inline edit (size/config/tandem/size re-run): discard the old result, don't archive it
+        services.requeue_samples(db, sample.run_id, [sample.id], archive=False)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     return None
@@ -1584,6 +1623,15 @@ def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = D
         try:
             data = reporting.extract(subtree, sample.barcode, sheet)
             reporting.add_download_urls(data, sample.id)
+            # Multi-size fan-out in progress: tell the live report so it shows "validating N
+            # sizes — still running" instead of the baseline subtree's frozen spinner.
+            ms = subtree / "_multisize.json"
+            if job and job.status == models.JOB_RUNNING and ms.exists():
+                try:
+                    n_ms = int(json.loads(ms.read_text(encoding="utf-8")).get("n") or 0)
+                except Exception:
+                    n_ms = 0
+                data["multisize_running"] = {"n": n_ms}
             # Override the report's self-contained ETA guess with the SAME method the
             # dashboard uses (avg finished-job duration − time elapsed), so the live
             # report and the dashboard always show the same number. No finished job to

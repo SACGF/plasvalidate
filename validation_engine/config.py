@@ -140,6 +140,21 @@ class PipelineConfig:
     # toggle lets a genuinely repeated design pass instead of failing.
     qc_disable_tandem_fail: bool = False
 
+    # -- Report sections: which parts of the report to produce/show. A section that's OFF
+    # is hidden AND its pipeline stage is skipped — UNLESS another selected section needs it
+    # (e.g. Annotation ON forces assembly to run even with Assembly OFF; it just isn't shown).
+    # Read-QC is always produced (it's the cheap foundation); its toggle only hides the panel.
+    report_read_qc: bool = True
+    report_assembly: bool = True
+    report_annotation: bool = True
+    report_base_support: bool = True
+
+    @property
+    def assembly_needed(self) -> bool:
+        """Whether the assembly (+ polish) must run: any section that depends on the
+        recovered sequence is selected."""
+        return bool(self.report_assembly or self.report_annotation or self.report_base_support)
+
     @classmethod
     def from_args(cls, args: Any) -> "PipelineConfig":
         """Build a config from an ``auto`` argparse namespace.
@@ -192,4 +207,8 @@ class PipelineConfig:
             qc_size_window_hi=getattr(args, "qc_size_window_hi", 1.5),
             qc_min_agree_columns=getattr(args, "qc_min_agree_columns", 0.9),
             qc_disable_tandem_fail=getattr(args, "qc_disable_tandem_fail", False),
+            report_read_qc=getattr(args, "report_read_qc", True),
+            report_assembly=getattr(args, "report_assembly", True),
+            report_annotation=getattr(args, "report_annotation", True),
+            report_base_support=getattr(args, "report_base_support", True),
         )

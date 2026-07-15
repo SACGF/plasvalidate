@@ -16,7 +16,40 @@ function stat(n, label) {
   return '<span class="stat"><b>' + n + '</b>' + label + '</span>';
 }
 
+function fmtBytes(b) {
+  if (b == null) return '—';
+  var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return (b < 10 && i > 0 ? b.toFixed(1) : Math.round(b)) + ' ' + u[i];
+}
+
+function gauge(key, val, sub, pct) {
+  var v = document.getElementById('u-' + key + '-v');
+  var b = document.getElementById('u-' + key + '-b');
+  var s = document.getElementById('u-' + key + '-s');
+  if (v) v.textContent = val;
+  if (s) s.textContent = sub || '';
+  if (b) {
+    var p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+    b.style.width = p + '%';
+    b.className = p >= 90 ? 'hot' : (p >= 75 ? 'warm' : '');
+  }
+}
+
+function renderUsage(u) {
+  u = u || {};
+  var cpu = u.cpu, ram = u.ram, sto = u.storage;
+  gauge('cpu', cpu ? cpu.pct + '%' : '—',
+    cpu ? ('load ' + cpu.load1 + ' / ' + cpu.cores + ' cores') : 'unavailable', cpu && cpu.pct);
+  gauge('ram', ram ? ram.pct + '%' : '—',
+    ram ? (fmtBytes(ram.used) + ' / ' + fmtBytes(ram.total)) : 'unavailable', ram && ram.pct);
+  gauge('sto', sto ? sto.pct + '%' : '—',
+    sto ? (fmtBytes(sto.used) + ' / ' + fmtBytes(sto.total) + ' · ' + fmtBytes(sto.free) + ' free') : 'unavailable',
+    sto && sto.pct);
+}
+
 function render(d) {
+  renderUsage(d.usage);                 // host stats are independent of the RQ queue state
   var err = document.getElementById('err');
   if (!d.ok) {
     err.style.display = 'block';

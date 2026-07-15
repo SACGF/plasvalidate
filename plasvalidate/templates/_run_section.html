@@ -89,25 +89,13 @@
     {% if not readonly %}
     <div class="toolbar">
       <label class="sel"><input type="checkbox" class="selall"> <span class="selcount">Select all</span></label>
-      <span class="tdiv"></span>
-      <input name="client" list="clients" class="tin" placeholder="client name">
-      <button class="ghost" formaction="/runs/{{ run.id }}/bulk-assign">Assign → selected</button>
-      <span class="tdiv"></span>
-      <input name="approx_size" class="tin sm" inputmode="numeric" placeholder="predict">
-      <button class="ghost" formaction="/runs/{{ run.id }}/bulk-size">Set size → selected</button>
-      <span class="tdiv"></span>
-      <select name="configuration_id" class="tin">
-        <option value="">— default config —</option>
-        {% for c in configs if not c.is_default %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
-      </select>
-      <button class="ghost" formaction="/runs/{{ run.id }}/bulk-config">Set config → selected</button>
       <span class="sp"></span>
-      <button class="ghost" formaction="/runs/{{ run.id }}/requeue" title="Reset & re-run the selected samples (retry errors, or re-run after a config change). The current results are archived first.">Requeue</button>
-      <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear (un-queue) the selected samples? Finished reports and running jobs are left untouched.')" title="Cancel & reset the selected pending/queued samples. Finished reports (use Requeue/Delete) and running jobs are left alone.">Clear</button>
+      <button class="ghost" formaction="/runs/{{ run.id }}/requeue" title="Reset & re-run the selected samples (retry errors, or re-run after editing a size/config).">Requeue</button>
+      <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear (un-queue) the selected samples? Finished reports and running jobs are left untouched.')" title="Cancel & reset the selected pending/queued samples. Finished reports and running jobs are left alone.">Clear</button>
       <button class="ghost danger" formaction="/runs/{{ run.id }}/delete-samples" onclick="return confirm('Delete the selected samples and their data? This cannot be undone.')" title="Delete the selected samples">Delete</button>
       <span class="tdiv"></span>
       <button formaction="/runs/{{ run.id }}/run">Run selected</button>
-      <button formaction="/runs/{{ run.id }}/run" name="run_all" value="1">Run all →</button>
+      <button class="btn" formaction="/runs/{{ run.id }}/run" name="run_all" value="1">Run all →</button>
     </div>
     {% endif %}
     <table class="tbl">
