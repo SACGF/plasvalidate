@@ -306,20 +306,54 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=302)
 
 
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _register_view(request: Request, error: str | None = None, email: str = "",
+                   status_code: int = 200):
+    return templates.TemplateResponse(
+        request, "register.html", {"error": error, "email": email}, status_code=status_code)
+
+
 @app.get("/register", response_class=HTMLResponse)
 def register_form(request: Request, user=Depends(auth.optional_user)):
     if user is not None:
         return RedirectResponse("/dashboard", status_code=302)
-    return templates.TemplateResponse(request, "register.html", {"error": None, "registered": False})
+    return _register_view(request)
 
 
 @app.post("/register", response_class=HTMLResponse)
-def register(request: Request, email: str = Form(""), password: str = Form("")):
-    """Placeholder self-registration for the hosted review build. Self-serve accounts aren't
-    open yet — accounts are provisioned by an admin (`plasvalidate createuser`) — so this
-    acknowledges the request without creating a user. Wire real sign-up here later."""
-    log.info("register interest: %s", (email or "").strip().lower()[:120])
-    return templates.TemplateResponse(request, "register.html", {"error": None, "registered": True})
+def register(request: Request, email: str = Form(""), password: str = Form(""),
+             confirm: str = Form(""), db: Session = Depends(get_session)):
+    """Self-service account creation (local backend). Creates a normal, non-superuser
+    account and signs the person straight in."""
+    from sqlalchemy.exc import IntegrityError
+
+    if settings.auth_backend != "local":
+        return _register_view(request,
+            "Self-registration isn't available on this deployment.", status_code=400)
+    email = (email or "").strip().lower()
+    if not _EMAIL_RE.match(email):
+        return _register_view(request, "Enter a valid email address.", email, 400)
+    if len(password) < 8:
+        return _register_view(request, "Password must be at least 8 characters.", email, 400)
+    if password != confirm:
+        return _register_view(request, "The two passwords don't match.", email, 400)
+    if db.scalar(select(models.User).where(models.User.email == email)) is not None:
+        return _register_view(request, "An account with that email already exists.", email, 400)
+
+    user = models.User(email=email, password_hash=auth.hash_password(password), is_superuser=False)
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:                    # lost a race on the unique email
+        db.rollback()
+        return _register_view(request, "An account with that email already exists.", email, 400)
+
+    log.info("registered new user %s (uid %s)", user.email, user.id)
+    request.session.clear()
+    auth.login_session(request, user)         # sign them straight in
+    return RedirectResponse("/dashboard", status_code=302)
 
 
 # --------------------------------------------------------------------------- #

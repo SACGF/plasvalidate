@@ -44,17 +44,16 @@
       <div class="signin-card">
         <h2>Create your free account</h2>
         <p class="signin-sub">Free while PlasValidate is in review.</p>
-        {% if registered %}
-          <div class="auth-ok">Thanks — you're on the list! Registration is opening soon; we'll email you
-            as soon as your workspace is ready.</div>
-        {% endif %}
         {% if error %}<div class="err">{{ error }}</div>{% endif %}
         <form method="post" action="/register">
           <label>Work email
-            <input name="email" type="email" autocomplete="email" required autofocus>
+            <input name="email" type="email" autocomplete="email" value="{{ email or '' }}" required autofocus>
           </label>
           <label>Password
             <input name="password" type="password" autocomplete="new-password" minlength="8" required>
+          </label>
+          <label>Confirm password
+            <input name="confirm" type="password" autocomplete="new-password" minlength="8" required>
           </label>
           <button type="submit" class="signin-btn">Create account →</button>
         </form>
