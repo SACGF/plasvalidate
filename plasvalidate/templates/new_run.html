@@ -34,6 +34,17 @@
   <button id="up-go" type="button" style="margin-top:8px">Upload &amp; register →</button>
 </div>
 
+<div class="card exrun" style="max-width:640px;margin-top:16px">
+  <div class="exrun-txt">
+    <b>No data handy? Try the example.</b>
+    <p class="hint" style="margin:4px 0 0">A real Oxford Nanopore plasmid sample (one barcode, ~3,400 reads) —
+      generates a run you can configure and submit straight away, no upload needed.</p>
+  </div>
+  <form method="post" action="/runs/example" style="margin:0">
+    <button type="submit" class="ghost">Generate example run →</button>
+  </form>
+</div>
+
 {% if user.is_superuser %}
 <details class="card" style="max-width:640px;margin-top:16px">
   <summary style="cursor:pointer;font-weight:600">Advanced: register from a server path (admin)</summary>
