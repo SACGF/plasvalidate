@@ -111,6 +111,7 @@ def choose_consensus(
     predicted: int | None = None,
     expected: int | None = None,
     anchor_tol: float = 0.03,
+    tight_anchor_tol: float = 0.015,
     fragment_floor: float = 0.6,
     collapse_tol: float = 0.06,
 ):
@@ -122,20 +123,33 @@ def choose_consensus(
         discard clusters that can't be the real molecule — **fragments** (median below
         ``fragment_floor`` of the design size) and **collapsed tandem multimers** (median
         ×2/3/4 lands on an anchor while the median itself does not, the signature of Flye
-        squashing a repeat array, e.g. 2494×3≈7365). Whatever survives is then scored by
-        how many anchors it is concordant with — ``expected`` (the operator's design size)
-        counts double, ``predicted`` (read-length estimate) single — with ties broken by
-        support, then **closeness to the nearest anchor**, then length. This lets a lone
-        correct-sized assembly beat a big cluster of collapses (the dominant benchmark
-        failure) even when neither is inside the tight ``anchor_tol`` gate. If filtering
-        would eliminate every cluster it is skipped (never leaves nothing to choose).
+        squashing a repeat array, e.g. 2494×3≈7365). Whatever survives is ranked by:
+
+          1. ``anchor_score`` — how many anchors it is within ``anchor_tol`` (loose, 3%) of;
+             ``expected`` (operator design size) counts double, ``predicted`` (read-length
+             estimate) single.
+          2. ``tight_hits`` — how many anchors it is within ``tight_anchor_tol`` (1.5%) of.
+             This is the key that lets an assembly sitting *right on* the intrinsic
+             read-length prediction beat a **larger but slightly-shorter** cluster, WITHOUT
+             any operator size: dimer-halving and consensus noise scatter mis-assemblies
+             1.5–3% short of true, so they clear the loose gate and out-number the one exact
+             monomer — but only the exact one clears the tight gate. Proximity-to-prediction
+             therefore outranks raw vote count. (Directly recovers the benchmark's bc23/bc24
+             cases, where Flye produced the correct length but a 2–3-vote short cluster
+             out-voted it.)
+          3. ``len`` (support) — among equally-proximate clusters, more votes win.
+          4. closeness to the nearest anchor, then length.
+
         ``size_ok`` is False when the chosen cluster matches *no* anchor within
         ``anchor_tol`` (→ caller flags ``size_conflict`` — honest even for a near miss).
       * **Unanchored** fallback: the largest cluster, ties toward the longer construct.
 
     The representative prefers a **direct monomer** (``copies == 1``) over a
     de-concatenated dimer (whose halved length carries ±100 bp noise), then a circular
-    contig, then the one nearest the consensus length.
+    contig, then the one nearest the cluster median. (The read-length ``predicted`` anchor
+    is deliberately NOT used to pick the member: it runs ~1% below true length, precise
+    enough to choose the right *cluster* but not the right *member* — anchoring member
+    choice to it biases the emitted length short.)
     """
     valid = [s for s in subs if s.length]
     if not valid:
@@ -152,14 +166,21 @@ def choose_consensus(
         m = med(cl)
         return min(abs(m - a) / a for a in anchors) if anchors else 0.0
 
-    def anchor_score(cl: list[SubAssembly]) -> int:
+    def _score(cl: list[SubAssembly], tol: float) -> int:
+        """Anchor concordance within *tol*: expected (authoritative) ×2, predicted ×1."""
         m = med(cl)
         s = 0
-        if expected and abs(m - expected) / expected <= anchor_tol:
-            s += 2                                   # design size is authoritative
-        if predicted and abs(m - predicted) / predicted <= anchor_tol:
-            s += 1                                   # read-length corroboration
+        if expected and abs(m - expected) / expected <= tol:
+            s += 2
+        if predicted and abs(m - predicted) / predicted <= tol:
+            s += 1
         return s
+
+    def anchor_score(cl: list[SubAssembly]) -> int:
+        return _score(cl, anchor_tol)            # loose gate (3%)
+
+    def tight_hits(cl: list[SubAssembly]) -> int:
+        return _score(cl, tight_anchor_tol)      # tight gate (1.5%): proximity > votes
 
     def is_collapse(cl: list[SubAssembly]) -> bool:
         """Median is a 1/2, 1/3 or 1/4 sub-multiple of a design anchor (repeat collapse),
@@ -174,7 +195,8 @@ def choose_consensus(
         floor = fragment_floor * basis
         eligible = [cl for cl in clusters if med(cl) >= floor and not is_collapse(cl)]
         candidates = eligible or clusters        # never eliminate every option
-        best = max(candidates, key=lambda cl: (anchor_score(cl), len(cl), -dist(cl), med(cl)))
+        best = max(candidates, key=lambda cl:
+                   (anchor_score(cl), tight_hits(cl), len(cl), -dist(cl), med(cl)))
         size_ok = anchor_score(best) > 0
     else:
         best = max(clusters, key=lambda cl: (len(cl), med(cl)))
