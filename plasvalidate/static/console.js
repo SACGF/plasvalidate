@@ -29,6 +29,7 @@ function delivCell(r) {
     h += '<a href="/samples/' + r.sample_id + '/download/gbk">GBK</a>';
     h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate</a>';
   }
+  if (r.expires) h += '<span class="rk-clock" data-expires="' + escAttr(r.expires) + '"></span>';
   return h + '</span>';
 }
 

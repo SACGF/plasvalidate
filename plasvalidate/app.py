@@ -173,6 +173,7 @@ def _job_row(sample: models.Sample) -> dict:
         "eta": None,
         "viewable": bool(job and job.is_viewable),
         "error": job.error if job else None,
+        "expires": _run_expiry_iso(sample.run),   # when this run's results auto-delete
     }
 
 
