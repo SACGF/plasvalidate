@@ -1,4 +1,4 @@
-"""Report rendering — reuse the engine's data-driven report generator.
+"""Report rendering - reuse the engine's data-driven report generator.
 
 The standalone ``scripts/generate_report.py`` already turns a pipeline output dir
 into the report DATA and renders the self-contained HTML (``report_template.html``).

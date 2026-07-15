@@ -1,4 +1,4 @@
-"""Named pipeline configurations — create, edit, assign to samples, and merge.
+"""Named pipeline configurations - create, edit, assign to samples, and merge.
 
 A ``Configuration`` row stores only the knobs it overrides (as JSON); at run time the
 worker merges those over the engine's ``PipelineConfig`` defaults. One row is the
@@ -41,15 +41,15 @@ SECTIONS = ["Report", "Pipeline", "QC"]
 
 # The curated knobs a configuration may override. ``key`` matches a
 # ``validation_engine.PipelineConfig`` field EXCEPT ``default_approx_size`` (a
-# Configuration column, handled separately) — so unknown/future keys (e.g. an
+# Configuration column, handled separately) - so unknown/future keys (e.g. an
 # assembler choice before the engine supports it) are stored but ignored on merge.
 FIELDS: list[Field] = [
-    # -- Report sections (Report section) — what the report includes for this run --------
+    # -- Report sections (Report section) - what the report includes for this run --------
     # A section that's OFF is hidden and its stage is skipped, unless another selected
     # section needs it (Annotation/Base-support force the assembly to run, just hidden).
     Field("report_read_qc", "Read QC", "bool",
           "Read-level QC panel: read counts, quality, length distribution and coverage. "
-          "Always computed (it's the cheap foundation) — this only shows/hides the panel.",
+          "Always computed (it's the cheap foundation) - this only shows/hides the panel.",
           section="Report"),
     Field("report_assembly", "Assembly & plasmid map", "bool",
           "The recovered plasmid: assembled length, topology, circular map. Turning this off "
@@ -69,7 +69,7 @@ FIELDS: list[Field] = [
     Field("subsamples", "Subsamples per batch", "int",
           "How many independent subsamples to assemble per adaptive round."),
     Field("max_subsamples", "Max subsamples", "int",
-          "Adaptive cap — stop drawing once this many are assembled."),
+          "Adaptive cap - stop drawing once this many are assembled."),
     Field("min_quality", "Min read quality (Q)", "float",
           "Reads below this mean quality are filtered before assembly."),
     Field("reconcile_tolerance", "Reconcile tolerance", "float",
@@ -111,7 +111,7 @@ FIELDS: list[Field] = [
           "FAIL when the assembly length is above expected_size × this.", section="QC"),
     Field("qc_min_agree_columns", "Min agreeing columns", "float",
           "FAIL when fewer than this fraction of consensus columns clear the agreement "
-          "floor (0–1) — the reads don't broadly support the consensus.", section="QC"),
+          "floor (0–1) - the reads don't broadly support the consensus.", section="QC"),
     Field("qc_disable_tandem_fail", "Disable tandem-repeat FAIL", "bool",
           "When on, don't FAIL an assembly that is a tandem repeat (k identical copies of one "
           "unit / a concatemer). Leave off to flag them.", section="QC"),
@@ -183,7 +183,7 @@ def resolve_approx_size(sample: "models.Sample", config: "models.Configuration |
 # CRUD
 # --------------------------------------------------------------------------- #
 def get_default(db: Session) -> "models.Configuration | None":
-    """There is no editable default any more — the default is the engine's hardcoded
+    """There is no editable default any more - the default is the engine's hardcoded
     ``PipelineConfig`` (see :func:`engine_defaults`), applied to any sample without an
     assigned config. Always None."""
     return None
@@ -200,7 +200,7 @@ def owns_config(db: Session, config_id: "int | None", user: "models.User") -> bo
 def list_configs(db: Session, owner_id: "int | None" = None,
                  all_users: bool = False) -> list["models.Configuration"]:
     """A user's own configurations (or everyone's, for a superuser). The built-in default
-    is NOT a row — it's rendered separately as read-only."""
+    is NOT a row - it's rendered separately as read-only."""
     q = db.query(models.Configuration)
     if not all_users:
         q = q.filter(models.Configuration.owner_id == owner_id)
@@ -241,8 +241,8 @@ def engine_defaults() -> dict:
 
 
 def ensure_default() -> None:
-    """No-op. The default configuration is the engine's hardcoded ``PipelineConfig`` — not
-    a DB row — so there is nothing to seed. Kept so ``init_db`` can call it unconditionally."""
+    """No-op. The default configuration is the engine's hardcoded ``PipelineConfig`` - not
+    a DB row - so there is nothing to seed. Kept so ``init_db`` can call it unconditionally."""
     return None
 
 

@@ -1,4 +1,4 @@
-/* Workers & queue log page — polls /api/logs (RQ introspection). */
+/* Workers & queue log page - polls /api/logs (RQ introspection). */
 
 function esc(s) {
   return (s == null ? '' : String(s)).replace(/[&<>"]/g, function (m) {
@@ -7,7 +7,7 @@ function esc(s) {
 }
 
 function sampleLabel(x) {
-  if (!x) return '<span class="bc">—</span>';
+  if (!x) return '<span class="bc">-</span>';
   if (x.alias) return esc(x.alias) + ' <span class="bc">(' + esc(x.barcode) + ', run #' + x.run_id + ')</span>';
   return '<span class="bc">sample ' + (x.sample_id != null ? x.sample_id : '?') + '</span>';
 }
@@ -17,7 +17,7 @@ function stat(n, label) {
 }
 
 function fmtBytes(b) {
-  if (b == null) return '—';
+  if (b == null) return '-';
   var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
   while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
   return (b < 10 && i > 0 ? b.toFixed(1) : Math.round(b)) + ' ' + u[i];
@@ -39,11 +39,11 @@ function gauge(key, val, sub, pct) {
 function renderUsage(u) {
   u = u || {};
   var cpu = u.cpu, ram = u.ram, sto = u.storage;
-  gauge('cpu', cpu ? cpu.pct + '%' : '—',
+  gauge('cpu', cpu ? cpu.pct + '%' : '-',
     cpu ? ('load ' + cpu.load1 + ' / ' + cpu.cores + ' cores') : 'unavailable', cpu && cpu.pct);
-  gauge('ram', ram ? ram.pct + '%' : '—',
+  gauge('ram', ram ? ram.pct + '%' : '-',
     ram ? (fmtBytes(ram.used) + ' / ' + fmtBytes(ram.total)) : 'unavailable', ram && ram.pct);
-  gauge('sto', sto ? sto.pct + '%' : '—',
+  gauge('sto', sto ? sto.pct + '%' : '-',
     sto ? (fmtBytes(sto.used) + ' / ' + fmtBytes(sto.total) + ' · ' + fmtBytes(sto.free) + ' free') : 'unavailable',
     sto && sto.pct);
 }
@@ -66,7 +66,7 @@ function render(d) {
     var busy = w.state === 'busy';
     return '<tr><td class="mono">' + esc(w.name) + '</td>' +
       '<td><span class="pl ' + (busy ? 'run' : 'pend') + '">' + (busy ? '<span class="sp-ring"></span>Busy' : 'Idle') + '</span></td>' +
-      '<td>' + (w.current ? sampleLabel(w.current) : '<span class="bc">—</span>') + '</td>' +
+      '<td>' + (w.current ? sampleLabel(w.current) : '<span class="bc">-</span>') + '</td>' +
       '<td class="ln">' + w.successful + '</td><td class="ln">' + w.failed + '</td></tr>';
   }).join('') : '<tr><td colspan="5" class="hint">No workers connected. Start them with <code>plasvalidate serve</code> or <code>plasvalidate worker</code>.</td></tr>';
 

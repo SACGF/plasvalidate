@@ -1,17 +1,17 @@
-"""Authentication + access control — the per-client isolation the product exists for.
+"""Authentication + access control - the per-client isolation the product exists for.
 
 Two roles: ``operator`` (sees/manages everything) and ``client`` (sees only their
 own samples). Sessions are signed cookies (Starlette ``SessionMiddleware``);
 passwords are bcrypt-hashed. The key rule lives in :func:`authorize_sample`.
 
-**Pluggable auth backend.** Everything downstream of login — the session, the role
-checks, the per-client authorization — only ever sees a local :class:`models.User`,
+**Pluggable auth backend.** Everything downstream of login - the session, the role
+checks, the per-client authorization - only ever sees a local :class:`models.User`,
 so it's backend-agnostic. Swapping *how* a user proves who they are therefore touches
 exactly one seam, :func:`authenticate`, selected by ``PLASVALIDATE_AUTH_BACKEND``:
 
-* ``local`` — email + bcrypt hash in our DB (testing / default).
-* ``ldap``  — bind against an org directory, find-or-create a mirror User (deployment).
-* ``oauth`` — Google/GitHub redirect flow (publish); adds its own callback routes.
+* ``local`` - email + bcrypt hash in our DB (testing / default).
+* ``ldap``  - bind against an org directory, find-or-create a mirror User (deployment).
+* ``oauth`` - Google/GitHub redirect flow (publish); adds its own callback routes.
 """
 
 from __future__ import annotations
@@ -32,12 +32,12 @@ from .db import get_session
 log = logging.getLogger("plasvalidate")
 
 # A throwaway hash we verify against when the email doesn't exist, so a failed login
-# takes ~the same time whether or not the account is real — closing the timing side
+# takes ~the same time whether or not the account is real - closing the timing side
 # channel that would otherwise reveal which emails are registered.
 _DUMMY_HASH = bcrypt.hashpw(b"timing-equalizer", bcrypt.gensalt()).decode("utf-8")
 
 # --------------------------------------------------------------------------- #
-# Login rate limiting — brute-force throttle, shared across gunicorn workers via
+# Login rate limiting - brute-force throttle, shared across gunicorn workers via
 # Redis (in-process counters wouldn't be seen by sibling workers). Counts FAILED
 # attempts per client IP and per account within a rolling window; a success resets
 # them so an honest typo-then-success never locks anyone out.
@@ -54,12 +54,12 @@ def _login_keys(ip: str, email: str) -> tuple[str, str]:
 def login_blocked(ip: str, email: str) -> bool:
     """True if this IP or account has reached the failed-login limit in the window.
 
-    Fails OPEN (returns False) if Redis is unreachable — a broker outage shouldn't lock
+    Fails OPEN (returns False) if Redis is unreachable - a broker outage shouldn't lock
     everyone out, and the queue being down is surfaced elsewhere."""
     try:
         vals = _login_redis.mget(*_login_keys(ip, email))
     except Exception:
-        log.warning("login rate-limit check skipped — Redis unreachable")
+        log.warning("login rate-limit check skipped - Redis unreachable")
         return False
     for v in vals:
         try:
@@ -179,7 +179,7 @@ def require_superuser(user: models.User = Depends(current_user)) -> models.User:
 
 
 def owns_run(run: "models.Run | None", user: models.User) -> bool:
-    """True if *user* may see/act on *run* — its owner, or any superuser."""
+    """True if *user* may see/act on *run* - its owner, or any superuser."""
     return run is not None and (user.is_superuser or run.owner_id == user.id)
 
 
@@ -194,7 +194,7 @@ def authorize_run(run: "models.Run | None", user: models.User) -> "models.Run":
 
 def authorize_sample(sample: "models.Sample | None", user: models.User) -> "models.Sample":
     """Return *sample* if *user* owns the run it belongs to (or is a superuser), else 404.
-    Access is by RUN OWNER now — a user sees only what they uploaded."""
+    Access is by RUN OWNER now - a user sees only what they uploaded."""
     if sample is None or not owns_run(sample.run, user):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return sample

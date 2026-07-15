@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Contact · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Contact</h1>
+  <span class="sp"></span>
+  {% if user %}<a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>{% endif %}
+</div>
+
+<div class="guide">
+  <div class="card">
+    <p style="margin:0 0 16px">Questions about PlasValidate, feedback, or a result you'd like a second look
+      at? We'd love to hear from you.</p>
+    <a class="btn" href="mailto:hello@plasvalidate.com">Email hello@plasvalidate.com</a>
+    <p class="hint" style="margin:16px 0 0">Or copy the address: <span class="mono">hello@plasvalidate.com</span></p>
+  </div>
+
+  <div class="card">
+    <p class="hint" style="margin:0">New to PlasValidate? The <a href="/guide">user guide</a> walks through
+      uploading, configuring, submitting a run, and reading the report.</p>
+  </div>
+</div>
+{% endblock %}

@@ -1,4 +1,4 @@
-"""PlasValidate operator CLI — set up and launch the portal.
+"""PlasValidate operator CLI - set up and launch the portal.
 
     python -m plasvalidate initdb
     python -m plasvalidate createuser --email you@lab.org --password ... --superuser
@@ -70,17 +70,17 @@ def _resources_from_args(args):
 def cmd_serve(args) -> int:
     res = _resources_from_args(args)
     _apply_env(res)
-    print("PlasValidate —", res.summary())
+    print("PlasValidate -", res.summary())
     for w in res.warnings:
         print("  warning:", w)
 
-    # Start Redis if it isn't already running (local broker only) — the pipeline
+    # Start Redis if it isn't already running (local broker only) - the pipeline
     # workers can't queue anything without it.
     from . import jobs
     if jobs.ensure_redis():
         print("  redis: reachable")
     else:
-        print("  warning: Redis unavailable — jobs can't be queued until it's started.")
+        print("  warning: Redis unavailable - jobs can't be queued until it's started.")
 
     # Prepare the schema ONCE before spawning workers, so N web workers don't race
     # on create_all / migrations at startup.
@@ -122,7 +122,7 @@ def cmd_serve(args) -> int:
 def cmd_dev(args) -> int:
     res = _resources_from_args(args)
     _apply_env(res)
-    print("PlasValidate (dev) —", res.summary())
+    print("PlasValidate (dev) -", res.summary())
     from . import jobs
     jobs.ensure_redis()
     import uvicorn
@@ -138,11 +138,11 @@ def cmd_worker(args) -> int:
     from .config import settings
 
     # Use the SAME resolved URL as the web tier (respects REDIS_URL, defaults to the
-    # 127.0.0.1 loopback) — don't keep a second hardcoded "localhost" default here.
+    # 127.0.0.1 loopback) - don't keep a second hardcoded "localhost" default here.
     url = settings.redis_url
     conn = redis.from_url(url)
     worker = Worker([Queue("plasvalidate", connection=conn)], connection=conn)
-    print(f"pipeline worker {worker.name} — queue 'plasvalidate' @ {url}")
+    print(f"pipeline worker {worker.name} - queue 'plasvalidate' @ {url}")
     worker.work(with_scheduler=False)
     return 0
 
@@ -166,7 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
     cu.add_argument("--email", required=True)
     cu.add_argument("--password", required=True)
     cu.add_argument("--superuser", action="store_true",
-                    help="grant admin access (see/manage every user's runs) — the old 'operator'")
+                    help="grant admin access (see/manage every user's runs) - the old 'operator'")
     cu.set_defaults(func=cmd_createuser)
 
     serve = sub.add_parser("serve", help="launch web tier + pipeline workers")

@@ -1,8 +1,8 @@
 """Job queue (RQ/Redis) + the per-barcode worker task.
 
 Enqueuing a sample pushes one job onto Redis; a pipeline worker pops it and runs
-``validation_engine.pipeline.run_barcode`` for that single barcode — isolated in a
-tmpfs scratch subtree — then flushes the small deliverables to persistent disk and
+``validation_engine.pipeline.run_barcode`` for that single barcode - isolated in a
+tmpfs scratch subtree - then flushes the small deliverables to persistent disk and
 writes the outcome back to the ``job`` row. This is the same per-barcode unit the
 CLI ``run-barcode`` uses, now driven by the queue.
 """
@@ -34,7 +34,7 @@ queue = Queue("plasvalidate", connection=_redis)
 JOB_TIMEOUT = int(os.environ.get("PLASVALIDATE_JOB_TIMEOUT", "7200"))
 
 # Watchdog: a RUNNING job with no scratch-subtree file activity for this long is
-# considered hung — it's force-stopped and marked errored. A RUNNING job whose RQ job
+# considered hung - it's force-stopped and marked errored. A RUNNING job whose RQ job
 # has vanished (worker crashed/lost) is errored after a short grace instead.
 STALL_TIMEOUT = int(os.environ.get("PLASVALIDATE_STALL_TIMEOUT", str(15 * 60)))
 LOST_GRACE = int(os.environ.get("PLASVALIDATE_LOST_GRACE", "90"))
@@ -52,7 +52,7 @@ def ensure_redis(timeout: float = 6.0) -> bool:
     """Make sure Redis is reachable; if it's down and the broker is LOCAL, start
     ``redis-server`` (detached, no on-disk persistence) and wait for it to come up.
 
-    Returns True if Redis is reachable afterwards. Only auto-starts a *local* broker —
+    Returns True if Redis is reachable afterwards. Only auto-starts a *local* broker -
     a remote REDIS_URL is left alone (start it there). No-op if already up.
     """
     if queue_available():
@@ -60,17 +60,17 @@ def ensure_redis(timeout: float = 6.0) -> bool:
 
     host = (urlparse(settings.redis_url).hostname or "localhost").lower()
     if host not in ("localhost", "127.0.0.1", "::1", ""):
-        log.warning("Redis not reachable at %s — it's not local, start it there.", settings.redis_url)
+        log.warning("Redis not reachable at %s - it's not local, start it there.", settings.redis_url)
         return False
 
     exe = shutil.which("redis-server")
     if not exe:
-        log.warning("Redis not running and 'redis-server' is not on PATH — install it "
+        log.warning("Redis not running and 'redis-server' is not on PATH - install it "
                     "(e.g. `sudo apt install redis-server`) or start it manually.")
         return False
 
     port = urlparse(settings.redis_url).port or 6379
-    log.info("Redis not running — starting redis-server on port %d", port)
+    log.info("Redis not running - starting redis-server on port %d", port)
     try:
         subprocess.Popen(
             [exe, "--port", str(port), "--save", "", "--appendonly", "no"],
@@ -142,7 +142,7 @@ def _gzip_input_reads(raw_dir: Path) -> None:
 
 
 def _delete_raw_reads(raw_dir: Path) -> None:
-    """Delete a barcode's raw UPLOADED reads once its run has finished — we don't retain raw
+    """Delete a barcode's raw UPLOADED reads once its run has finished - we don't retain raw
     input (a re-run means re-uploading). Only ever removes reads inside one of our upload
     ``session-<token>`` dirs, never a server path an operator registered in place."""
     try:
@@ -150,16 +150,16 @@ def _delete_raw_reads(raw_dir: Path) -> None:
     except OSError:
         return
     if not any(part.startswith("session-") for part in rp.parts):
-        return                      # not our upload — leave it untouched
+        return                      # not our upload - leave it untouched
     shutil.rmtree(raw_dir, ignore_errors=True)
 
 
 def _reap_scratch(subtree: Path) -> None:
-    """Delete a finished barcode's scratch tree — plus any multi-size candidate siblings
-    (``{barcode}__size{N}``) — now that its deliverables and baked report are safely on
+    """Delete a finished barcode's scratch tree - plus any multi-size candidate siblings
+    (``{barcode}__size{N}``) - now that its deliverables and baked report are safely on
     persistent disk. Scratch is transient tmpfs/RAM working space: a completed job serves
     the baked static report, so nothing reads the subtree afterwards, and holding it just
-    accumulates RAM (one full intermediate tree per barcode). Best-effort and never raises —
+    accumulates RAM (one full intermediate tree per barcode). Best-effort and never raises -
     a leftover tree is harmless (it's wiped at the start of the next run of the barcode).
     NOT called on failure: a failed run keeps its scratch for the partial-report bake."""
     try:
@@ -284,7 +284,7 @@ def system_status(resolve=None) -> dict:
 
     try:
         _redis.ping()
-    except Exception as exc:  # broker down — the page shows this instead of erroring
+    except Exception as exc:  # broker down - the page shows this instead of erroring
         return {"ok": False, "error": f"Redis not reachable: {exc}"}
 
     resolve = resolve or (lambda sid: {"sample_id": sid})
@@ -343,7 +343,7 @@ def system_status(resolve=None) -> dict:
 
 def _stop_rq_job(rq_id: str | None) -> None:
     """Force-stop a RUNNING RQ job (kills its work-horse, i.e. the Flye/Medaka process
-    tree), then delete it. Best-effort — no-op if already gone or the broker is down."""
+    tree), then delete it. Best-effort - no-op if already gone or the broker is down."""
     if not rq_id:
         return
     try:
@@ -355,7 +355,7 @@ def _stop_rq_job(rq_id: str | None) -> None:
 
 
 def _subtree_last_activity(subtree_path: str | None) -> float | None:
-    """Newest file mtime (epoch) anywhere in the scratch subtree — the pipeline writes
+    """Newest file mtime (epoch) anywhere in the scratch subtree - the pipeline writes
     stage/tool files as it works, so a frozen mtime means no progress."""
     if not subtree_path:
         return None
@@ -375,7 +375,7 @@ def _subtree_last_activity(subtree_path: str | None) -> float | None:
 
 
 def _active_rq_ids() -> set:
-    """RQ job ids currently started or queued — used to spot a RUNNING db job whose RQ
+    """RQ job ids currently started or queued - used to spot a RUNNING db job whose RQ
     job has vanished (its worker crashed). Empty set if the broker is unreachable."""
     try:
         from rq.registry import StartedJobRegistry
@@ -408,10 +408,10 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
             reason = None
             if last is not None and now - last > stall_seconds:
                 mins = int((now - last) / 60)
-                reason = f"stalled — no pipeline activity for {mins} min (auto-reaped)"
+                reason = f"stalled - no pipeline activity for {mins} min (auto-reaped)"
             elif (broker_up and job.rq_id and job.rq_id not in active
                   and started is not None and now - started > LOST_GRACE):
-                reason = "worker lost communication — job vanished from the queue (auto-reaped)"
+                reason = "worker lost communication - job vanished from the queue (auto-reaped)"
             if reason:
                 _stop_rq_job(job.rq_id)
                 job.status = models.JOB_ERROR
@@ -442,7 +442,7 @@ def try_monitor_lock(ttl: int) -> bool:
 def _write_sample_sheet(sample: "models.Sample", dest: Path, approx: int | None) -> Path:
     """Write a one-row sample sheet from the sample's CURRENT DB values (alias + resolved
     expected size + client). QC and the report read expected size from a sheet, so using
-    this fresh sheet — not the run's static uploaded one — makes console edits (e.g.
+    this fresh sheet - not the run's static uploaded one - makes console edits (e.g.
     clearing the size to 'predict') actually take effect for the run's QC + report."""
     import csv
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -501,7 +501,7 @@ def _tandem_copies_of(sub: Path, barcode: str) -> int:
 
 def _size_run_score(sub: Path, barcode: str, result) -> tuple:
     """Rank a candidate-size run: produced > NOT a tandem repeat > circular > agreement > genes.
-    A tandem (k copies of one unit — a concatemer) is demoted below any real single-copy
+    A tandem (k copies of one unit - a concatemer) is demoted below any real single-copy
     plasmid, so the monomer is chosen as the primary result and the tandem is only an
     alternative."""
     not_tandem = 1 if _tandem_copies_of(sub, barcode) < 2 else 0
@@ -513,7 +513,7 @@ def _size_run_score(sub: Path, barcode: str, result) -> tuple:
 def _same_plasmid(a, b) -> bool:
     """Two candidate-size runs recovered the SAME molecule: same circularity and a final
     length within tolerance (a few bp of polishing/subsampling jitter). Different predicted
-    peaks routinely converge on one real plasmid — so we don't want to list them as
+    peaks routinely converge on one real plasmid - so we don't want to list them as
     alternatives."""
     if bool(getattr(a, "produced", False)) != bool(getattr(b, "produced", False)):
         return False
@@ -541,7 +541,7 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
                          baseline, alias="", owner_id=None) -> tuple:
     """Run the whole pipeline once per candidate size (the dominant one is the already-done
     *baseline*), persist each size's OWN full deliverables + report, and return
-    ``(best_subtree, best_result)`` — best by circularity, then consensus agreement, then
+    ``(best_subtree, best_result)`` - best by circularity, then consensus agreement, then
     gene count."""
     from validation_engine import export as export_mod
     from validation_engine import pipeline as pl
@@ -552,7 +552,7 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
             sd = settings.user_deliverables_dir(owner_id) / f"run{run_id}" / barcode / f"size_{size}"
             sd.mkdir(parents=True, exist_ok=True)
             # Full deliverables for THIS size (alias-named FASTA/GenBank/map/CSV, + VCF if a
-            # reference ran), so a single candidate size can be exported on its own — scratch
+            # reference ran), so a single candidate size can be exported on its own - scratch
             # is reaped after the run, so we must capture them now, while ``sub`` still exists.
             export_mod.export_barcode(sub, barcode, alias, sd)
             vcf = sub / "12_variants" / f"{barcode}.vcf"
@@ -565,7 +565,7 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
 
     # Marker so the live report knows a multi-size fan-out is in progress: while these
     # per-size assemblies run, the baseline subtree may look stuck (its dominant size may
-    # not assemble), so the report shows "validating N sizes — still running" instead of a
+    # not assemble), so the report shows "validating N sizes - still running" instead of a
     # frozen spinner. Removed when the fan-out finishes.
     marker = base_subtree / "_multisize.json"
     try:
@@ -583,7 +583,7 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
         runs.append((size, sub, r))
         bake_candidate(size, sub)
 
-    marker.unlink(missing_ok=True)          # fan-out done — clear the "still running" flag
+    marker.unlink(missing_ok=True)          # fan-out done - clear the "still running" flag
 
     runs.sort(key=lambda it: _size_run_score(it[1], barcode, it[2]), reverse=True)
     best_size, best_sub, best_r = runs[0]
@@ -591,7 +591,7 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
     # Collapse candidates that recovered the SAME plasmid: keep the best-scoring run of each
     # distinct molecule (runs are best-first, so the first of each group is its best). When
     # several predicted peaks all converge on one plasmid, there's nothing to choose between
-    # — only write the alternatives table (and show the "multiple sizes" banner) if genuinely
+    # - only write the alternatives table (and show the "multiple sizes" banner) if genuinely
     # different plasmids remain; otherwise it renders as a single confident result.
     distinct: list = []
     for item in runs:
@@ -612,7 +612,7 @@ def run_sample_job(sample_id: int) -> str:
 
     Runs in a pipeline worker process. Opens its own DB session, drives
     ``run_barcode`` into the tmpfs scratch subtree, flushes deliverables, and
-    updates the ``job`` row. Never raises out of the worker — failures are recorded
+    updates the ``job`` row. Never raises out of the worker - failures are recorded
     on the job.
     """
     from sqlalchemy.orm import Session
@@ -645,7 +645,7 @@ def run_sample_job(sample_id: int) -> str:
         # Fresh start: wipe any stale scratch intermediates AND old deliverables from a
         # prior run of this barcode, so a re-run never mixes new results with old files.
         # (A requeue archives the old deliverables into a separate run dir first, so this
-        # only removes the live copy — the archive is untouched.)
+        # only removes the live copy - the archive is untouched.)
         shutil.rmtree(subtree, ignore_errors=True)
         shutil.rmtree(deliv_dir, ignore_errors=True)
         subtree.mkdir(parents=True, exist_ok=True)
@@ -653,7 +653,7 @@ def run_sample_job(sample_id: int) -> str:
 
         # Keep EVERY intermediate in RAM. Flye (--out-dir) and Medaka (-o) already write
         # into the scratch subtree, but tools they shell out to (samtools sort, etc.) fall
-        # back to $TMPDIR — which defaults to the system /tmp on disk. Pin the temp dir to
+        # back to $TMPDIR - which defaults to the system /tmp on disk. Pin the temp dir to
         # a subdir of the tmpfs subtree so nothing spills to disk; it's reaped with the
         # subtree. RQ forks a child per job on POSIX, so this env write is per-job scoped.
         tmp_dir = subtree / "_tmp"
@@ -714,7 +714,7 @@ def run_sample_job(sample_id: int) -> str:
                 did_multisize = True
 
         # Tandem auto-recovery: if the chosen assembly is a k-copy tandem (concatemer), run
-        # the MONOMER size too — right now, while the reads are still here — and present both
+        # the MONOMER size too - right now, while the reads are still here - and present both
         # reports (monomer picked as primary, tandem shown as an alternative). We don't retain
         # reads for a later manual re-run; we always do the re-run inline.
         if (not did_multisize and result.produced and result.length
@@ -723,7 +723,7 @@ def run_sample_job(sample_id: int) -> str:
             if copies >= 2:
                 monomer = max(1, round(result.length / copies))
                 if abs(monomer - result.length) > max(30, 0.005 * result.length):
-                    log.info("%s: %s bp is a %d× tandem — auto-running monomer ~%s bp",
+                    log.info("%s: %s bp is a %d× tandem - auto-running monomer ~%s bp",
                              sample.barcode, result.length, copies, monomer)
                     eff_subtree, result = _run_candidate_sizes(
                         sample.barcode, raw_dir, subtree, config,
@@ -750,7 +750,7 @@ def run_sample_job(sample_id: int) -> str:
 
         # Report is ready (job marked done + committed above). We do NOT retain raw input:
         # delete this barcode's uploaded reads now that its deliverables are on disk. A re-run
-        # means re-uploading. (Guarded to our upload sessions — never a server-registered path.)
+        # means re-uploading. (Guarded to our upload sessions - never a server-registered path.)
         _delete_raw_reads(raw_dir)
         # Scratch is transient RAM: with deliverables + the baked report on disk, drop the
         # barcode's intermediate tree (and any multi-size candidate siblings) so it doesn't
@@ -766,7 +766,7 @@ def run_sample_job(sample_id: int) -> str:
             job.error = f"{type(exc).__name__}: {exc}"
             job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
             # Bake a partial report of how far it got + the error, so the operator can
-            # open it and diagnose the failure (best-effort — never mask the original).
+            # open it and diagnose the failure (best-effort - never mask the original).
             try:
                 deliv = _flush_partial_report(sample, job.error)
                 if deliv is not None:
@@ -776,11 +776,11 @@ def run_sample_job(sample_id: int) -> str:
             db.commit()
         log.exception("job failed for sample %s", sample_id)
         # The partial report is now baked to persistent disk, so the intermediate tree is
-        # no longer needed even on failure. Storage is tight — reap it rather than leaving
+        # no longer needed even on failure. Storage is tight - reap it rather than leaving
         # a full scratch tree behind (in RAM, or on the volume if scratch is redirected).
         if subtree is not None:
             _reap_scratch(subtree)
-        # Raw input isn't retained even on failure — a re-run means re-uploading.
+        # Raw input isn't retained even on failure - a re-run means re-uploading.
         try:
             if sample is not None and sample.run and sample.run.raw_path:
                 _delete_raw_reads(Path(sample.run.raw_path) / sample.barcode)
@@ -794,7 +794,7 @@ def run_sample_job(sample_id: int) -> str:
 def run_reference_validation(validation_id: int) -> str:
     """RQ task: validate one finished sample's assembly against one reference.
 
-    Foundation stub — computes the pairwise metrics (circular-aware identity, SNPs,
+    Foundation stub - computes the pairwise metrics (circular-aware identity, SNPs,
     indel bp) using the engine's ``benchmark.compare_sequences`` and records them; the
     rich EPI2ME-style MSA + QC HTML report is a later pass. Never raises out of the
     worker; failures are recorded on the RefValidation row.

@@ -5,10 +5,10 @@ are geared to local-first single-machine use; point the env vars elsewhere for a
 cloud/Postgres deployment without touching code.
 
 Storage split (see build-instructions.md):
-  * ``scratch_dir``      — tmpfs (RAM): per-barcode pipeline intermediates. Defaults to
+  * ``scratch_dir``      - tmpfs (RAM): per-barcode pipeline intermediates. Defaults to
                            ``/dev/shm/plasvalidate`` when that tmpfs is present (Linux),
                            else a ``data_dir`` subdir. Reaped per barcode when its run ends.
-  * ``data_dir``         — persistent disk: uploads + deliverables (durable).
+  * ``data_dir``         - persistent disk: uploads + deliverables (durable).
 """
 
 from __future__ import annotations
@@ -33,8 +33,8 @@ def _env(name: str, default: str) -> str:
 
 
 def _default_scratch(data_dir: Path) -> Path:
-    """Prefer tmpfs (RAM) for the pipeline's throwaway intermediates — ``/dev/shm`` on Linux
-    — so scratch I/O never touches disk. Fall back to a ``data_dir`` subdir where /dev/shm is
+    """Prefer tmpfs (RAM) for the pipeline's throwaway intermediates - ``/dev/shm`` on Linux
+    - so scratch I/O never touches disk. Fall back to a ``data_dir`` subdir where /dev/shm is
     absent or unwritable (Windows/macOS dev boxes, restricted containers)."""
     shm = Path("/dev/shm")
     try:
@@ -53,7 +53,7 @@ def _load_or_create_secret(data_dir: Path) -> tuple[str, bool]:
     (``O_CREAT|O_EXCL``) so that concurrent gunicorn workers on a first-ever start all
     converge on the SAME key instead of each generating its own (which would reject each
     other's cookies). Falls back to a per-process random key (``ephemeral=True``) only if
-    the file can't be read or written — e.g. a read-only filesystem.
+    the file can't be read or written - e.g. a read-only filesystem.
     """
     key_file = data_dir / ".secret_key"
 
@@ -75,7 +75,7 @@ def _load_or_create_secret(data_dir: Path) -> tuple[str, bool]:
                 fh.write(secret)
             return secret, False
         except FileExistsError:
-            # Another worker won the race and is writing it — read theirs.
+            # Another worker won the race and is writing it - read theirs.
             for _ in range(100):
                 val = _read()
                 if val:
@@ -96,7 +96,7 @@ class Settings:
     secret_key: str
     resources: Resources
     secret_is_ephemeral: bool
-    auth_backend: str         # "local" (default) | "ldap" | "oauth" — the pluggable auth seam
+    auth_backend: str         # "local" (default) | "ldap" | "oauth" - the pluggable auth seam
     session_https_only: bool  # mark the session cookie Secure (set True behind HTTPS in deploy)
 
     # Persistent storage is now namespaced PER USER: data_dir/user/<uid>/{uploads,
@@ -128,7 +128,7 @@ class Settings:
             d.mkdir(parents=True, exist_ok=True)
 
     def user_usage_bytes(self, uid: int) -> int:
-        """Total persistent bytes a user occupies (their whole per-user tree) — the number
+        """Total persistent bytes a user occupies (their whole per-user tree) - the number
         the 5 GB quota is measured against."""
         root = self.user_root(uid)
         total = 0

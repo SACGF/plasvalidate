@@ -1,4 +1,4 @@
-/* PlasValidate operator console — live status without wiping the batch controls.
+/* PlasValidate operator console - live status without wiping the batch controls.
    The run sections are server-rendered (checkboxes + inputs are real form state);
    polling only rewrites each row's status + deliverables cells by id. */
 
@@ -22,7 +22,7 @@ function pill(r) {
 }
 
 function delivCell(r) {
-  if (!r.viewable) return '<span class="bc">—</span>';
+  if (!r.viewable) return '<span class="bc">-</span>';
   var h = '<span class="dl"><a href="/samples/' + r.sample_id + '/report" target="_blank">Report</a>';
   if (r.status === 'done') {
     h += '<a href="/samples/' + r.sample_id + '/download/fasta">FASTA</a>';
@@ -33,7 +33,7 @@ function delivCell(r) {
 }
 
 function fmtDur(s) {
-  if (s == null) return '—';
+  if (s == null) return '-';
   s = Math.round(s);
   if (s >= 3600) return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
   var m = Math.floor(s / 60), sec = s % 60;
@@ -41,7 +41,7 @@ function fmtDur(s) {
 }
 
 function sizeCell(r) {
-  return r.length ? (r.length.toLocaleString() + ' bp') : '—';
+  return r.length ? (r.length.toLocaleString() + ' bp') : '-';
 }
 
 function timeCell(r) {
@@ -51,7 +51,7 @@ function timeCell(r) {
     if (r.eta != null) t += '<div class="eta">~' + fmtDur(r.eta) + ' left</div>';
     return t;
   }
-  return '—';
+  return '-';
 }
 
 // segmented progress donut (done/running/queued/pending/error) for a run's summary cell
@@ -120,7 +120,7 @@ function applyRows(rows) {
     var rs = stats[rid];
     var set = function (id, v) { var e = document.getElementById(id); if (e) e.textContent = v; };
     set('rsum-total-' + rid, rs.total);
-    set('rsum-avg-' + rid, rs.lencount ? Math.round(rs.lensum / rs.lencount).toLocaleString() + ' bp' : '—');
+    set('rsum-avg-' + rid, rs.lencount ? Math.round(rs.lensum / rs.lencount).toLocaleString() + ' bp' : '-');
     set('leg-done-' + rid, rs.done); set('leg-run-' + rid, rs.running); set('leg-q-' + rid, rs.queued);
     set('leg-p-' + rid, rs.pending); set('leg-err-' + rid, rs.error);
     var qc = document.getElementById('rsum-qc-' + rid);
@@ -140,7 +140,7 @@ document.addEventListener('click', function (e) {
   if (sec) sec.classList.toggle('collapsed');
 });
 
-// error popup — click an "Error" pill to read the failure message
+// error popup - click an "Error" pill to read the failure message
 function showErrModal(title, text) {
   var ov = document.getElementById('pv-modal');
   if (!ov) {
@@ -175,7 +175,7 @@ document.addEventListener('click', function (e) {
 
 // ---- sortable columns (per run table) ------------------------------------
 function _parseDur(s) {
-  if (!s || s.indexOf('—') >= 0) return null;
+  if (!s || s.indexOf('-') >= 0) return null;
   var h = /(\d+)\s*h/.exec(s), m = /(\d+)\s*m/.exec(s), sec = /(\d+)\s*s/.exec(s);
   if (!h && !m && !sec) return null;
   return (h ? +h[1] * 3600 : 0) + (m ? +m[1] * 60 : 0) + (sec ? +sec[1] : 0);

@@ -16,7 +16,7 @@
 {% macro deliv_cell(s) %}
 {%- if s.job and s.job.is_viewable -%}
 <span class="dl"><a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a><a href="/samples/{{ s.id }}/export">Export</a>{% if not readonly %}<a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}{% endif %}</span>
-{%- else -%}<span class="bc">—</span>{%- endif -%}
+{%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
 {% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False, configure=False) %}
@@ -42,26 +42,19 @@
     <h2>{{ run.name }}</h2>
     <span class="rtok" title="run id">{{ run.token or run.id }}</span>
     {% if run.owner %}<span class="rown" title="owner">{{ run.owner.email }}</span>{% endif %}
-    {% if run.is_archived %}<span class="arch" title="archived {{ run.archived_at }}">Archived</span>{% endif %}
     <span class="runmeta">{{ run.samples|length }} sample(s) ·
       <span title="total time spent processing this run's samples">Σ <span id="runtime-{{ run.id }}">{{ proc_label }}</span></span></span>
     <span class="sp"></span>
     <a class="linkbtn" href="/runs/{{ run.id }}/samplesheet" title="Download this run's sample sheet (CSV)">Sample sheet ↓</a>
     <a class="linkbtn" href="/runs/{{ run.id }}/export" title="Download every finished sample's report + deliverables as one zip">Export all ↓</a>
     {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
-    {% if not readonly and not run.is_archived %}
-    <form method="post" action="/runs/{{ run.id }}/archive" style="display:inline;margin:0">
-      <input type="hidden" name="return_to" value="{{ request.url.path }}">
-      <button class="linkbtn" type="submit" title="Archive this run — hide it from the console but keep all its data (moves to the read-only Archive)">Archive</button>
-    </form>
-    {% endif %}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
           onsubmit="return confirm('Delete run “{{ run.name }}” and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
       <button class="linkbtn danger" type="submit">Delete{% if run.is_archived %} archive{% else %} run{% endif %}</button>
     </form>
   </div>
 
-  {# minimised summary — shown when the section is collapsed #}
+  {# minimised summary - shown when the section is collapsed #}
   <div class="rsum">
     <div class="rcell"><div class="rk">Samples</div><div class="rv" id="rsum-total-{{ run.id }}">{{ run.samples|length }}</div></div>
     <div class="rcell"><div class="rk">QC</div>
@@ -69,7 +62,7 @@
         <span class="qp">{{ ns.pass }} ✓</span> <span class="qw">{{ ns.warn }} ⚠</span> <span class="qf">{{ ns.fail }} ✗</span>
       </div></div>
     <div class="rcell"><div class="rk">Avg recovered</div>
-      <div class="rv" id="rsum-avg-{{ run.id }}">{% if avg %}{{ '{:,}'.format(avg) }} bp{% else %}—{% endif %}</div></div>
+      <div class="rv" id="rsum-avg-{{ run.id }}">{% if avg %}{{ '{:,}'.format(avg) }} bp{% else %}-{% endif %}</div></div>
     <div class="rcell rdcell">
       <svg class="rdonut" id="donut-{{ run.id }}" viewBox="0 0 44 44" width="50" height="50"
            data-done="{{ ns.done }}" data-running="{{ ns.running }}" data-queued="{{ ns.queued }}"
@@ -104,8 +97,7 @@
       <button class="btn" formaction="/runs/{{ run.id }}/submit" data-submit title="Queue every sample and start processing">Submit to queue →</button>
       {% else %}
       <span class="sp"></span>
-      <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear (un-queue) the selected samples? Finished reports and running jobs are left untouched.')" title="Cancel & reset the selected pending/queued samples. Finished reports and running jobs are left alone.">Clear</button>
-      <button class="ghost danger" formaction="/runs/{{ run.id }}/delete-samples" onclick="return confirm('Delete the selected samples and their data? This cannot be undone.')" title="Delete the selected samples">Delete</button>
+      <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Delete the selected sample(s)? This removes them and any reports, and cannot be undone.')" title="Delete the selected samples (cancels them if still queued)">Clear selected</button>
       {% endif %}
     </div>
     {% endif %}
@@ -128,13 +120,13 @@
             <div class="bc sub">{{ s.barcode }}</div>
           </td>
           <td>
-            {% if readonly %}
-              <span class="bc">{{ s.configuration.name if s.configuration and not s.configuration.is_default else 'Default' }}</span>
-            {% else %}
+            {% if configure %}
             <select class="rowcfg {{ 'assigned' if s.configuration_id else '' }}" data-sample="{{ s.id }}" data-prev="{{ s.configuration_id or '' }}" title="pipeline configuration for this sample">
               <option value="">Default</option>
-              {% for c in configs if not c.is_default %}<option value="{{ c.id }}" {{ 'selected' if s.configuration_id == c.id else '' }}>{{ c.name }}</option>{% endfor %}
+              {% for c in configs %}<option value="{{ c.id }}" {{ 'selected' if s.configuration_id == c.id else '' }}>{{ c.name }}</option>{% endfor %}
             </select>
+            {% else %}
+              <span class="bc">{{ s.configuration.name if s.configuration else 'Default' }}</span>
             {% endif %}
           </td>
           <td class="ln mono">
@@ -142,9 +134,9 @@
               <span class="ev">{% if s.approx_size %}{{ '{:,}'.format(s.approx_size) }}{% else %}<span class="predict">predict</span>{% endif %}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit expected size">✎</button>{% endif %}
             </span>
           </td>
-          <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% else %}—{% endif %}</td>
+          <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% else %}-{% endif %}</td>
           <td id="status-{{ s.id }}">{{ status_pill(job, st) }}{% if not readonly and st in ['running','queued'] %}<button type="button" class="killbtn" data-sample="{{ s.id }}" title="Force-kill this pipeline run">✕</button>{% endif %}</td>
-          <td class="mono time" id="time-{{ s.id }}">—</td>
+          <td class="mono time" id="time-{{ s.id }}">-</td>
           <td id="deliv-{{ s.id }}">{{ deliv_cell(s) }}</td>
         </tr>
       {% endfor %}

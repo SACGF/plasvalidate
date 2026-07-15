@@ -1,4 +1,4 @@
-"""Database models — the system of record for runs, samples, clients, and jobs.
+"""Database models - the system of record for runs, samples, clients, and jobs.
 
 Relationships mirror the real workflow:
   Run 1─* Sample *─1 Client        (a run holds many barcodes; each maps to a client)
@@ -36,7 +36,7 @@ def _short_token() -> str:
 
 class Client(Base):
     """Optional label a user may tag their own samples with (e.g. an end customer). Purely
-    descriptive now — access control is by run owner, not by client."""
+    descriptive now - access control is by run owner, not by client."""
 
     __tablename__ = "client"
 
@@ -75,8 +75,8 @@ class Run(Base):
     status: Mapped[str] = mapped_column(String(20), default="registered")
     # A run is a DRAFT until the operator submits it from the configure screen. Drafts are
     # hidden from the console and discarded if the operator leaves without submitting; only
-    # on submit is it queued and shown. (Raw input is deleted once a run finishes — a re-run
-    # means re-uploading — so all configuration happens on the pre-submit configure screen.)
+    # on submit is it queued and shown. (Raw input is deleted once a run finishes - a re-run
+    # means re-uploading - so all configuration happens on the pre-submit configure screen.)
     submitted: Mapped[bool] = mapped_column(default=False, index=True)
     # Archive bookkeeping: a requeue snapshots the run into a read-only copy first.
     # ``is_archived`` marks the frozen copy; ``archived_of`` points back at the live run
@@ -101,7 +101,7 @@ class Configuration(Base):
     size for samples that don't carry their own (e.g. a '7 kb plasmids' config), which
     then anchors reconcile instead of relying on the read-length prediction. Configs are
     per-user (``owner_id``); a sample with no config uses the engine's hardcoded default
-    (there is no editable default row — see ``configs.py``).
+    (there is no editable default row - see ``configs.py``).
     """
 
     __tablename__ = "configuration"
@@ -169,7 +169,7 @@ class Job(Base):
 
 # --- reference library + on-demand reference validation (#4) ---------------
 class ReferenceSet(Base):
-    """A named upload of expected references — the reusable global library.
+    """A named upload of expected references - the reusable global library.
 
     Sequences live on disk under ``settings.references_dir/<set id>/`` (files, not the
     DB); each ``Reference`` row holds the paths + cached lengths.
@@ -254,7 +254,7 @@ class RefValidation(Base):
 
 
 class RefCandidate(Base):
-    """One reference's score within a set validation — so a 5-plasmid set logs the
+    """One reference's score within a set validation - so a 5-plasmid set logs the
     identity/variants of every candidate, not just the winner."""
 
     __tablename__ = "ref_candidate"

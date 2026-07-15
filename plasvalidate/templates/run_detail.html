@@ -17,8 +17,8 @@
 <div class="cfgbanner">
   <b>Configure this run before submitting.</b> Set an expected size (blank = predicted) and a
   configuration per sample, or apply one to all. When you submit, every sample is queued and
-  processing starts. <b>Raw reads are deleted once the run finishes</b> — a re-run means
-  uploading again — so set everything here first. Leaving this page discards the upload.
+  processing starts. <b>Raw reads are deleted once the run finishes</b> - a re-run means
+  uploading again - so set everything here first. Leaving this page discards the upload.
 </div>
 {% endif %}
 
@@ -39,7 +39,7 @@
 <script>
 (function () {
   var runId = {{ run.id }};
-  var leaving = false;   // set when submitting or explicitly discarding — suppresses the guard
+  var leaving = false;   // set when submitting or explicitly discarding - suppresses the guard
 
   // Don't warn/discard when the operator actually submits the run.
   document.addEventListener('submit', function (e) {

@@ -4,7 +4,7 @@
 <div class="head"><h1>Register a run</h1><span class="sp"></span><a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a></div>
 
 <div class="card" style="max-width:640px">
-  <p class="hint" style="margin:0 0 18px">Pick the <code>fastq_pass</code> folder from this device — its files upload straight to
+  <p class="hint" style="margin:0 0 18px">Pick the <code>fastq_pass</code> folder from this device - its files upload straight to
     the server (multi-GB is fine; each file streams one at a time). Every <code>barcodeNN</code> in the folder becomes a job;
     a flat folder of FASTQs with no barcode sub-folders is treated as a <b>single barcode</b>.
     Add a sample sheet to name/route them (<a href="/samplesheet/example">example ↓</a>); without one, aliases default to the barcode.</p>
@@ -22,7 +22,7 @@
     <div class="up-list" id="up-list" style="display:none"></div>
   </div>
 
-  <label style="margin-top:14px">Sample sheet <span class="hint">(optional — barcode, alias, approx_size, client, config)</span>
+  <label style="margin-top:14px">Sample sheet <span class="hint">(optional - barcode, alias, approx_size, client, config)</span>
     <input id="sheet-file" type="file" accept=".csv,text/csv">
   </label>
 
@@ -37,7 +37,7 @@
 <div class="card exrun" style="max-width:640px;margin-top:16px">
   <div class="exrun-txt">
     <b>No data handy? Try the example.</b>
-    <p class="hint" style="margin:4px 0 0">A real Oxford Nanopore plasmid sample (one barcode, ~3,400 reads) —
+    <p class="hint" style="margin:4px 0 0">A real Oxford Nanopore plasmid sample (one barcode, ~3,400 reads) -
       generates a run you can configure and submit straight away, no upload needed.</p>
   </div>
   <form method="post" action="/runs/example" style="margin:0">
@@ -169,7 +169,7 @@
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
         if (!res.ok || !res.d.ok) throw new Error(res.d.error || 'registration failed');
-        fill.style.width = '100%'; statusEl.textContent = 'Done — opening run…';
+        fill.style.width = '100%'; statusEl.textContent = 'Done - opening run…';
         window.location = '/runs/' + res.d.run_id;
       })
       .catch(function (e) {

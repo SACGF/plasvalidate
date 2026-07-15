@@ -29,9 +29,9 @@ function render(d){
   tb.innerHTML = d.rows.map(function(r){
     var report = r.viewable
       ? '<a href="/samples/'+r.sample_id+'/report" target="_blank">View report →</a>'
-      : '<span class="bc">—</span>';
+      : '<span class="bc">-</span>';
     return '<tr><td class="al">'+esc(r.alias)+'</td>'+
-      '<td class="ln">'+(r.length?r.length.toLocaleString()+' bp':'—')+'</td>'+
+      '<td class="ln">'+(r.length?r.length.toLocaleString()+' bp':'-')+'</td>'+
       '<td>'+pill(r)+'</td><td>'+report+'</td></tr>';
   }).join('') || '<tr><td colspan="4" class="hint">No samples assigned yet.</td></tr>';
 }

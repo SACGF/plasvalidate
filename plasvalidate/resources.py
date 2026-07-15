@@ -1,4 +1,4 @@
-"""Core allocation — split the machine between the web tier and the pipeline.
+"""Core allocation - split the machine between the web tier and the pipeline.
 
 Model (see docs/webapp/build-instructions.md)::
 
@@ -9,7 +9,7 @@ Model (see docs/webapp/build-instructions.md)::
 
 The pipeline is CPU-bound (Flye/Medaka) and barcodes are independent, so the
 default gives one pipeline worker per free core with a single external-tool thread
-each — maximum barcode concurrency for a batch. Trade concurrency for per-barcode
+each - maximum barcode concurrency for a batch. Trade concurrency for per-barcode
 speed by raising ``pipeline_threads`` (workers are reduced to keep the invariant).
 
 Both the web launcher and the worker launcher read one :class:`Resources` so the
@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 
 def detect_cores() -> int:
-    """Cores available to *this* process — cgroup/affinity-aware inside containers."""
+    """Cores available to *this* process - cgroup/affinity-aware inside containers."""
     try:
         # Correct under Linux cgroups / taskset; not present on Windows/macOS.
         return len(os.sched_getaffinity(0))  # type: ignore[attr-defined]

@@ -12,13 +12,17 @@
     <span class="sp"></span>
     {% if user %}
       <a class="nav-link" href="/dashboard">Console</a>
-      <a class="nav-link" href="/archive">Archive</a>
       <a class="nav-link" href="/references">References</a>
       <a class="nav-link" href="/configurations">Configs</a>
       {% if user.is_superuser %}<a class="nav-link" href="/logs">Workers</a>{% endif %}
+      <a class="nav-link" href="/guide">Guide</a>
       <span class="navsp"></span>
       <span class="who">{{ user.email }}{% if user.is_superuser %} <span class="adminbadge">admin</span>{% endif %}</span>
       <a class="nav-link signout" href="/logout">Sign out</a>
+    {% else %}
+      <a class="nav-link" href="/guide">Guide</a>
+      <a class="nav-link" href="/contact">Contact</a>
+      <a class="nav-link" href="/login">Sign in</a>
     {% endif %}
   </nav>
   <main class="wrap">
