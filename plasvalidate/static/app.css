@@ -252,3 +252,61 @@ i.info::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 
 i.info::before{content:"";position:absolute;left:50%;top:calc(100% + 3px);transform:translateX(-50%) rotate(45deg);
   width:9px;height:9px;background:var(--ink);opacity:0;visibility:hidden;transition:opacity .12s ease;z-index:60}
 i.info:hover::after,i.info:hover::before{opacity:1;visibility:visible}
+
+/* =========================================================================
+   Auth pages (login + register) — shared hero split
+   ========================================================================= */
+.login-body{min-height:100vh;background:var(--bg)}
+.login-split{display:grid;grid-template-columns:1.15fr .85fr;min-height:100vh}
+.hero{position:relative;overflow:hidden;color:#fff;display:flex;flex-direction:column;justify-content:center;
+  padding:64px clamp(36px,6vw,84px);
+  background:radial-gradient(120% 120% at 15% 0%, #0e8074 0%, var(--accent) 45%, var(--accent-dark) 100%)}
+.hero-inner{position:relative;z-index:2;max-width:540px}
+.brand-lg{display:inline-flex;align-items:center;gap:11px;font-weight:600;font-size:18px}
+.brand-lg .dot{width:11px;height:11px;border-radius:4px;background:#fff;box-shadow:0 0 0 4px #ffffff2e}
+.hero-h{font-size:clamp(30px,3.6vw,44px);line-height:1.08;letter-spacing:-.022em;margin:28px 0 18px;font-weight:640;color:#fff}
+.hero-sub{font-size:16px;line-height:1.62;color:#ffffffdd;margin:0 0 30px;max-width:470px}
+.hero-feats{list-style:none;padding:0;margin:0;display:grid;gap:13px}
+.hero-feats li{position:relative;padding-left:32px;font-size:14.5px;color:#ffffffea;line-height:1.45}
+.hero-feats li::before{content:"✓";position:absolute;left:0;top:1px;width:21px;height:21px;border-radius:7px;
+  background:#ffffff26;color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center}
+.hero-art{position:absolute;right:-70px;bottom:-70px;width:min(460px,46vw);height:auto;opacity:.92;z-index:1;pointer-events:none}
+.signin{display:flex;align-items:center;justify-content:center;padding:40px 28px}
+.signin-card{width:100%;max-width:390px}
+.signin-card h2{font-size:23px;margin:0 0 6px;letter-spacing:-.01em}
+.signin-sub{color:var(--muted);font-size:13.5px;margin:0 0 24px}
+.signin form label{font-weight:500;color:var(--ink);margin-bottom:16px}
+.signin form input{margin-top:7px;padding:11px 13px}
+.signin-btn{width:100%;padding:12px;font-size:14.5px;margin-top:8px}
+.signin-btn:hover{box-shadow:0 8px 20px -8px #0b6e64aa}
+.signin-hint{margin-top:18px;font-size:12.5px;color:var(--muted);text-align:center}
+/* secondary CTA + cross-links between sign in / register */
+.auth-ghostbtn{display:block;width:100%;margin-top:12px;padding:11px;text-align:center;border:1px solid var(--line);
+  border-radius:9px;background:#fff;color:var(--accent);font-weight:600;font-size:14px}
+.auth-ghostbtn:hover{border-color:var(--accent);background:var(--soft);text-decoration:none}
+.auth-alt{margin-top:20px;padding-top:18px;border-top:1px solid var(--line);font-size:13px;color:var(--muted);text-align:center}
+.auth-alt a{font-weight:600}
+.auth-ok{background:var(--pass-soft);color:var(--pass);border:1px solid #bfe3cd;padding:11px 13px;border-radius:10px;
+  font-size:13px;margin-bottom:16px}
+@media (max-width:880px){
+  .login-split{grid-template-columns:1fr}
+  .hero{padding:46px 30px 120px}
+  .hero-h{margin-top:20px}
+  .hero-art{width:300px;right:-50px;bottom:-50px;opacity:.5}
+  .signin{padding:34px 22px 56px}
+}
+
+/* =========================================================================
+   Micro-polish — smoother interactions, consistent with the hero
+   ========================================================================= */
+button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,.rtoggle{
+  transition:background-color .14s ease,border-color .14s ease,color .14s ease,box-shadow .14s ease}
+.btn{transition:background-color .14s ease,box-shadow .16s ease,transform .16s ease}
+.btn:hover{box-shadow:0 6px 18px -8px #0b6e6466;transform:translateY(-1px)}
+.btn:active{transform:translateY(0)}
+.card{transition:box-shadow .2s ease}
+/* page header hierarchy */
+.head h1{font-weight:600}
+/* generic empty-state helper */
+.empty{text-align:center;padding:34px 20px;color:var(--muted)}
+.empty b{display:block;color:var(--ink);font-size:15px;font-weight:600;margin-bottom:5px}

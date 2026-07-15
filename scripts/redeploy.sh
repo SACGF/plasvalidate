@@ -78,10 +78,6 @@ main() {
   update_code
   start_service
   say "Done."
-  echo "    If assemblies still say 'flye not found', the systemd unit is missing the conda"
-  echo "    env on its PATH — add to /etc/systemd/system/${SERVICE}.service under [Service]:"
-  echo "      Environment=PATH=/home/ubuntu/miniforge3/envs/plasvalidate/bin:/usr/local/bin:/usr/bin:/bin"
-  echo "    then: sudo systemctl daemon-reload && ./scripts/redeploy.sh"
 }
 
 main "$@"
