@@ -581,6 +581,11 @@ def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
         db.delete(s)
         n += 1
     db.commit()
+    # If that removed the last sample, the run is now empty — drop it too.
+    if run is not None:
+        db.refresh(run)
+        if not run.samples:
+            delete_run(db, run_id)
     return n
 
 
@@ -637,6 +642,10 @@ def purge_expired_runs(retention_days: int = 7) -> int:
         cutoff = now - dt.timedelta(days=retention_days)
         draft_cutoff = now - dt.timedelta(hours=12)      # abandoned, unsubmitted uploads
         for run in db.scalars(select(models.Run)).all():
+            if not run.samples:                 # empty run (no samples) — nothing to keep
+                delete_run(db, run.id)
+                removed += 1
+                continue
             fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
             last = max(fins) if fins else run.created_at
             if last is not None and last.tzinfo is None:
