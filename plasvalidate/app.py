@@ -454,6 +454,23 @@ _MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_MAX_DISK_PCT", "75"))
 # Max total raw upload per run (per upload session). Raw is transient — deleted once the run
 # finishes — so the limit is per-run, not a per-user store quota.
 MAX_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_RUN_GB", "20")) * 1024**3
+# Upload compression is ADAPTIVE: store raw as-is (fast, no CPU) while there's room, and
+# start gzipping on arrival once the volume passes this fraction full — trading speed for
+# space only when space starts to matter (uploads still stop entirely at _MAX_DISK_PCT).
+# Force it always-on with PLASVALIDATE_COMPRESS_UPLOADS=1.
+_COMPRESS_ABOVE_PCT = int(os.environ.get("PLASVALIDATE_COMPRESS_ABOVE_PCT", "50"))
+_COMPRESS_UPLOADS = os.environ.get("PLASVALIDATE_COMPRESS_UPLOADS", "").strip().lower() in (
+    "1", "true", "yes", "on")
+
+
+def _disk_pct() -> float:
+    """Current data-volume usage as a percentage (0 if it can't be read)."""
+    import shutil
+    try:
+        du = shutil.disk_usage(settings.data_dir)
+        return du.used / du.total * 100 if du.total else 0.0
+    except OSError:
+        return 0.0
 
 
 def _dir_size(path: Path) -> int:
@@ -525,22 +542,24 @@ def _first_decoded_byte(decoder, chunk: bytes) -> bytes:
 
 
 async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
-                     max_bytes: int | None = None, require_first: bytes | None = None) -> int:
+                     input_gz: bool = False, max_bytes: int | None = None,
+                     require_first: bytes | None = None) -> int:
     """Stream an UploadFile to *dest* in chunks; returns the number of *source* bytes read.
 
-    ``compress`` gzip-compresses an uncompressed FASTQ on the fly at a FAST level (1) so it
-    doesn't touch disk bulky, without throttling the upload to compression speed (level 9 is
-    ~5x slower for a few % smaller — not worth it for raw that's deleted after the run).
-    ``max_bytes`` aborts (413) once that many source bytes arrive. ``require_first`` asserts
-    the first *decoded* byte (e.g. b'@' for FASTQ), transparently decompressing an already-gz
-    upload to check. A rejected upload removes its partial file.
+    By default uploads are stored AS-IS (no compression) for maximum upload speed — with
+    ample disk, on-the-fly gzip only wastes CPU and throttles the transfer. ``compress``
+    (opt-in) gzips a plain FASTQ at a fast level. ``input_gz`` says the SOURCE is gzip, so
+    the FASTQ first-byte check decompresses to read the real first base; a plain source is
+    checked directly. ``max_bytes`` aborts (413) past that many source bytes. A rejected
+    upload removes its partial file.
     """
     import gzip
     import zlib
     dest.parent.mkdir(parents=True, exist_ok=True)
     total = 0
     first_ok = require_first is None
-    decoder = zlib.decompressobj(31) if (require_first is not None and not compress) else None
+    # Decode only when the SOURCE is gzip; a plain source is validated on its raw first byte.
+    decoder = zlib.decompressobj(31) if (require_first is not None and input_gz) else None
     raw = dest.open("wb")
     out = gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1) if compress else raw
     rejected: _UploadRejected | None = None
@@ -550,7 +569,7 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
             if not chunk:
                 break
             if not first_ok:
-                fb = chunk[:1] if compress else _first_decoded_byte(decoder, chunk)
+                fb = _first_decoded_byte(decoder, chunk) if decoder is not None else chunk[:1]
                 if fb:
                     first_ok = True
                     if fb != require_first:
@@ -628,13 +647,14 @@ async def upload_run_file(
     m = _BARCODE_RE.search(relpath or "")
     barcode = m.group(1).lower() if m else "barcode01"
     name = Path(file.filename or "reads").name
-    # Heavily compress on arrival: an already-gzipped upload (the ONT norm) is stored as-is
-    # (re-gzipping compressed data wastes CPU for ~nothing); a plain .fastq/.fq is gzipped
-    # at level 9 on the fly and stored with a .gz suffix. The pipeline reads .gz natively.
+    # Store uploads AS-IS for speed while the volume has room; once it passes the compress
+    # threshold (default 50%), gzip plain FASTQ on arrival to slow the fill. Already-gzipped
+    # uploads are never recompressed. The pipeline reads both plain and .gz natively.
     already_gz = name.endswith(".gz")
-    dest = base / "fastq_pass" / barcode / (name if already_gz else name + ".gz")
+    compress = (not already_gz) and (_COMPRESS_UPLOADS or _disk_pct() >= _COMPRESS_ABOVE_PCT)
+    dest = base / "fastq_pass" / barcode / (name + ".gz" if compress else name)
     try:
-        n = await _stream_to(file, dest, compress=not already_gz,
+        n = await _stream_to(file, dest, compress=compress, input_gz=already_gz,
                              max_bytes=remaining, require_first=b"@")
     except _UploadRejected as exc:
         raise HTTPException(exc.status_code, exc.detail)
