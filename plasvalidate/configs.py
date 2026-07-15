@@ -270,8 +270,11 @@ def update_config(db: Session, config_id: int, *, name: str | None, overrides: d
     cfg = db.get(models.Configuration, config_id)
     if cfg is None:
         raise ValueError("Configuration not found.")
-    if name and not cfg.is_default:          # the default keeps its name
-        cfg.name = name.strip()
+    if name:
+        nm = name.strip()
+        if nm.lower() == DEFAULT_NAME.lower():
+            raise ValueError("'Default' is reserved for the built-in configuration.")
+        cfg.name = nm
     cfg.settings_json = _clean_overrides(overrides)
     cfg.default_approx_size = default_approx_size
     cfg.notes = (notes or None)

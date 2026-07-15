@@ -66,6 +66,7 @@ def _ensure_columns() -> None:
         "sample": [("configuration_id", "INTEGER")],
         "user": [("is_superuser", "BOOLEAN DEFAULT 0")],
         "reference_set": [("owner_id", "INTEGER")],
+        "configuration": [("owner_id", "INTEGER")],
         "run": [
             ("token", "VARCHAR(32)"),
             ("is_archived", "BOOLEAN DEFAULT 0"),

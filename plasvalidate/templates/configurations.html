@@ -19,20 +19,16 @@
   {% endif %}
 {% endmacro %}
 
+{# Editable form for one of the user's OWN configs (or a new one). #}
 {% macro config_detail(cfg, ov, approx) %}
   <form method="post" action="{{ ('/configurations/' ~ cfg.id) if cfg else '/configurations' }}" class="card cfgcard">
     <div class="cfghead">
-      {% if cfg and cfg.is_default %}
-        <input name="name" value="{{ cfg.name }}" class="cfgname" readonly title="the default can't be renamed">
-        <span class="hint" style="margin:0">base config — applied to any unassigned sample; new configs clone it</span>
-      {% else %}
-        <input name="name" value="{{ cfg.name if cfg else '' }}" class="cfgname" placeholder="e.g. 7kbp-plasmids" required>
-      {% endif %}
+      <input name="name" value="{{ cfg.name if cfg else '' }}" class="cfgname" placeholder="e.g. 7kbp-plasmids" required>
       <span class="sp"></span>
       <button type="submit">{{ 'Save changes' if cfg else 'Create' }}</button>
-      {% if cfg and not cfg.is_default %}
+      {% if cfg %}
         <button type="submit" class="linkbtn danger" formaction="/configurations/{{ cfg.id }}/delete"
-                formnovalidate onclick="return confirm('Delete configuration “{{ cfg.name }}”? Samples using it fall back to the default.')">Delete</button>
+                formnovalidate onclick="return confirm('Delete configuration “{{ cfg.name }}”? Samples using it fall back to the built-in default.')">Delete</button>
       {% endif %}
     </div>
     {% for sec in (sections or ['Pipeline']) %}
@@ -55,6 +51,30 @@
   </form>
 {% endmacro %}
 
+{# Read-only view of the built-in default = the engine's hardcoded values. Not editable. #}
+{% macro default_detail(vals) %}
+  <div class="card cfgcard">
+    <div class="cfghead">
+      <span class="cfgname" style="font-weight:600">{{ default_name }} <span class="hint" style="font-weight:400">(built-in)</span></span>
+      <span class="pl pass">default</span>
+    </div>
+    <p class="hint" style="margin:0 0 14px">Applied to any sample you don't assign a configuration to. This is the engine's
+      hardcoded default — <b>not editable</b>. Create your own configuration to customise the pipeline.</p>
+    {% for sec in (sections or ['Pipeline']) %}
+      {% set secfields = fields | selectattr('section', 'equalto', sec) | list %}
+      {% if secfields %}
+        <div class="cfgsec">{{ sec }}</div>
+        <div class="cfggrid">
+          {% for f in secfields %}
+            <div class="cfgf"><span>{{ f.label }}</span>
+              <div class="mono" style="padding:6px 0;color:var(--muted)">{{ vals.get(f.key) if vals.get(f.key) is not none else '—' }}</div></div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endfor %}
+  </div>
+{% endmacro %}
+
 {% block content %}
 <div class="head">
   <h1>Pipeline configurations</h1>
@@ -65,10 +85,13 @@
 
 <div class="cfg-layout">
   <aside class="cfg-list">
+    <a class="cfg-item {{ 'on' if show_default else '' }}" href="/configurations">
+      <span class="cfg-item-name">{{ default_name }}</span>
+      <span class="pl pass">default</span>
+    </a>
     {% for c in configs %}
       <a class="cfg-item {{ 'on' if selected and selected.id == c.id else '' }}" href="/configurations/{{ c.id }}">
         <span class="cfg-item-name">{{ c.name }}</span>
-        {% if c.is_default %}<span class="pl pass">default</span>{% endif %}
       </a>
     {% endfor %}
     <a class="cfg-add {{ 'on' if is_new else '' }}" href="/configurations/new">+ New configuration</a>
@@ -80,7 +103,7 @@
     {% elif selected %}
       {{ config_detail(selected, overrides_of(selected), selected.default_approx_size) }}
     {% else %}
-      <div class="card"><p class="hint" style="margin:0">Pick a configuration on the left, or create a new one.</p></div>
+      {{ default_detail(default_values) }}
     {% endif %}
   </div>
 </div>

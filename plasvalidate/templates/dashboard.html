@@ -9,17 +9,6 @@
 </div>
 <div class="sumbar" id="sum">Loading…</div>
 
-{% if owners %}
-<form class="filterbar" method="get" action="/dashboard">
-  <label style="margin:0">Owner</label>
-  <select name="owner" onchange="this.form.submit()">
-    <option value="">All owners</option>
-    {% for o in owners %}<option value="{{ o.id }}" {{ 'selected' if owner_id == o.id else '' }}>{{ o.email }}</option>{% endfor %}
-  </select>
-  {% if owner_id %}<a class="nav-link" href="/dashboard" style="color:var(--muted)">clear</a>{% endif %}
-</form>
-{% endif %}
-
 <datalist id="clients">
   {% for c in clients %}<option value="{{ c.name }}">{% endfor %}
 </datalist>

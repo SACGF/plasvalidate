@@ -198,7 +198,7 @@ def register_run(
     for bc in barcodes:
         meta = sheet.get(bc, {})
         client = get_or_create_client(db, meta["client"]) if meta.get("client") else None
-        cfg = configs_mod.get_by_name(db, meta["config"]) if meta.get("config") else None
+        cfg = configs_mod.get_by_name(db, meta["config"], owner.id) if meta.get("config") else None
         sample = models.Sample(
             run_id=run.id,
             barcode=bc,
