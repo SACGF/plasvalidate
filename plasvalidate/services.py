@@ -160,7 +160,7 @@ def register_run(
     name: str,
     raw_path: str,
     sample_sheet: str | None,
-    operator: models.User,
+    owner: models.User,
 ) -> tuple[models.Run, int]:
     """Create a Run, its Sample+Job rows, enqueue each job. Returns (run, n_enqueued).
 
@@ -183,7 +183,7 @@ def register_run(
 
     run = models.Run(
         name=name or fastq_pass.parent.name or "run",
-        operator_id=operator.id,
+        owner_id=owner.id,
         raw_path=str(fastq_pass),
         sample_sheet_path=str(sample_sheet) if sample_sheet else None,
         status="registered",
@@ -216,7 +216,8 @@ def register_run(
     # downloadable, editable sheet. Stored under a stable per-run path.
     if not sample_sheet:
         gen = _generate_sheet(
-            fastq_pass, barcodes, settings.data_dir / "samplesheets" / f"{run.token}.csv")
+            fastq_pass, barcodes,
+            settings.user_samplesheets_dir(owner.id) / f"{run.token}.csv")
         run.sample_sheet_path = str(gen)
 
     db.commit()
@@ -309,8 +310,8 @@ def _has_results(run: models.Run) -> bool:
     return any(s.job and s.job.status == models.JOB_DONE for s in run.samples)
 
 
-def _deliverables_src(run_id: int, barcode: str) -> Path:
-    return settings.deliverables_dir / f"run{run_id}" / barcode
+def _deliverables_src(owner_id: int, run_id: int, barcode: str) -> Path:
+    return settings.user_deliverables_dir(owner_id) / f"run{run_id}" / barcode
 
 
 def archive_run(db: Session, run: models.Run) -> models.Run:
@@ -321,7 +322,7 @@ def archive_run(db: Session, run: models.Run) -> models.Run:
     archive = models.Run(
         token=models._short_token(),
         name=run.name,
-        operator_id=run.operator_id,
+        owner_id=run.owner_id,
         raw_path=run.raw_path,
         sample_sheet_path=run.sample_sheet_path,
         status="archived",
@@ -348,9 +349,9 @@ def archive_run(db: Session, run: models.Run) -> models.Run:
             circular=j.circular, agreement=j.agreement, stage=j.stage, worker=j.worker,
             error=j.error, started_at=j.started_at, finished_at=j.finished_at,
         )
-        src = _deliverables_src(run.id, s.barcode)
+        src = _deliverables_src(run.owner_id, run.id, s.barcode)
         if src.is_dir():
-            dst = _deliverables_src(archive.id, s.barcode)
+            dst = _deliverables_src(run.owner_id, archive.id, s.barcode)
             try:
                 shutil.copytree(src, dst, dirs_exist_ok=True)
                 a_j.deliverables_path = str(dst)
@@ -437,13 +438,16 @@ def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     return n
 
 
-def _remove_output_dirs(run_id: int, barcode: str | None = None) -> None:
+def _remove_output_dirs(owner_id: "int | None", run_id: int, barcode: str | None = None) -> None:
     """Best-effort delete of a run's (or one barcode's) scratch + deliverable dirs.
 
-    Paths are built from our own data/scratch roots + integer run id + barcode, so
-    there's no traversal risk.
-    """
-    for base in (settings.deliverables_dir, settings.scratch_dir):
+    Deliverables live under the OWNER's per-user tree; scratch is the global tmpfs root.
+    Paths are built from our own roots + integer run id + barcode, so there's no traversal
+    risk."""
+    bases = [settings.scratch_dir]
+    if owner_id is not None:
+        bases.append(settings.user_deliverables_dir(owner_id))
+    for base in bases:
         target = base / f"run{run_id}"
         if barcode:
             target = target / barcode
@@ -454,20 +458,20 @@ def _remove_output_dirs(run_id: int, barcode: str | None = None) -> None:
             pass
 
 
-def _upload_session_root(raw_path: str) -> Path | None:
-    """The ``session-<token>`` dir under ``uploads_dir`` that a run's ``raw_path`` lives
-    in, or None if the path is a server-side location the operator registered in place
-    (which we must never delete — it isn't ours)."""
+def _upload_session_root(raw_path: str, owner_id: "int | None") -> Path | None:
+    """The ``session-<token>`` dir under the owner's per-user uploads dir that a run's
+    ``raw_path`` lives in, or None if the path is a server-side location registered in
+    place (which we must never delete — it isn't ours)."""
     raw = (raw_path or "").strip()
-    if not raw:
+    if not raw or owner_id is None:
         return None
-    up = settings.uploads_dir.resolve()
+    up = settings.user_uploads_dir(owner_id).resolve()
     try:
         rawr = Path(raw).resolve()
     except OSError:
         return None
     if rawr != up and up not in rawr.parents:
-        return None                      # not under our uploads dir → not ours to delete
+        return None                      # not under this user's uploads dir → not ours
     node = rawr
     while node.parent != up and node.parent != node:
         node = node.parent
@@ -477,10 +481,10 @@ def _upload_session_root(raw_path: str) -> Path | None:
 def _maybe_remove_uploads(db: Session, run: models.Run) -> None:
     """Delete a run's uploaded raw reads once NO run still references them.
 
-    Only ever removes an operator-uploaded ``session-*`` dir under ``uploads_dir`` — never
-    a server path registered in place. Archives share their parent's ``raw_path``, so we
-    skip while any OTHER run row still points at the same uploads (the last one out wins)."""
-    root = _upload_session_root(run.raw_path)
+    Only ever removes a ``session-*`` dir under the owner's per-user uploads dir — never a
+    server path registered in place. Archives share their parent's ``raw_path``, so we skip
+    while any OTHER run row still points at the same uploads (the last one out wins)."""
+    root = _upload_session_root(run.raw_path, run.owner_id)
     if root is None:
         return
     still_used = db.scalars(
@@ -516,8 +520,8 @@ def purge_orphan_uploads(min_age_seconds: int = 6 * 3600) -> int:
     touched). Best-effort; runs off the watchdog. Returns how many were removed."""
     from .db import SessionLocal
 
-    up = settings.uploads_dir
-    if not up.is_dir():
+    users_root = settings.data_dir / "user"
+    if not users_root.is_dir():
         return 0
     db = SessionLocal()
     removed = 0
@@ -533,18 +537,23 @@ def purge_orphan_uploads(min_age_seconds: int = 6 * 3600) -> int:
             referenced.add(str(r))
             referenced.update(str(a) for a in r.parents)
         now = time.time()
-        for child in up.iterdir():
-            if not child.is_dir() or not child.name.startswith("session-"):
+        # every user's uploads dir: data_dir/user/<uid>/uploads/session-*
+        for user_dir in users_root.iterdir():
+            up = user_dir / "uploads"
+            if not up.is_dir():
                 continue
-            if str(child.resolve()) in referenced:
-                continue
-            try:
-                if now - _tree_mtime(child) < min_age_seconds:
+            for child in up.iterdir():
+                if not child.is_dir() or not child.name.startswith("session-"):
                     continue
-            except OSError:
-                continue
-            shutil.rmtree(child, ignore_errors=True)
-            removed += 1
+                if str(child.resolve()) in referenced:
+                    continue
+                try:
+                    if now - _tree_mtime(child) < min_age_seconds:
+                        continue
+                except OSError:
+                    continue
+                shutil.rmtree(child, ignore_errors=True)
+                removed += 1
         if removed:
             log.info("purged %d orphan upload session(s)", removed)
         return removed
@@ -560,11 +569,13 @@ def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     and drop the rows (the Job cascades)."""
     if not sample_ids:
         return 0
+    run = db.get(models.Run, run_id)
+    owner_id = run.owner_id if run is not None else None
     n = 0
     for s in _select_samples(db, run_id, sample_ids):
         if s.job and s.job.rq_id:
             jobs.cancel_job(s.job.rq_id)
-        _remove_output_dirs(run_id, s.barcode)
+        _remove_output_dirs(owner_id, run_id, s.barcode)
         db.delete(s)
         n += 1
     db.commit()
@@ -580,9 +591,22 @@ def delete_run(db: Session, run_id: int) -> bool:
     for s in run.samples:
         if s.job and s.job.rq_id:
             jobs.cancel_job(s.job.rq_id)
-    _remove_output_dirs(run_id)
+    _remove_output_dirs(run.owner_id, run_id)
     _maybe_remove_uploads(db, run)          # drop the raw uploads if no run still needs them
     db.delete(run)
+    db.commit()
+    return True
+
+
+def soft_archive_run(db: Session, run_id: int) -> bool:
+    """User-initiated 'archive instead of delete': mark a live run archived so it drops off
+    the active dashboard and becomes read-only in the Archive, but keep all its data. Unlike
+    ``archive_run`` (a snapshot taken on requeue), this archives the run itself in place."""
+    run = db.get(models.Run, run_id)
+    if run is None or run.is_archived:
+        return False
+    run.is_archived = True
+    run.archived_at = dt.datetime.now(dt.timezone.utc)
     db.commit()
     return True
 

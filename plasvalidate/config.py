@@ -24,6 +24,9 @@ from .resources import Resources, plan
 
 log = logging.getLogger("plasvalidate")
 
+# Per-user persistent-storage quota. Configurable via env; defaults to 5 GB.
+USER_QUOTA_BYTES = int(os.environ.get("PLASVALIDATE_USER_QUOTA_BYTES", str(5 * 1024**3)))
+
 
 def _env(name: str, default: str) -> str:
     return os.environ.get(name, default)
@@ -96,27 +99,50 @@ class Settings:
     auth_backend: str         # "local" (default) | "ldap" | "oauth" — the pluggable auth seam
     session_https_only: bool  # mark the session cookie Secure (set True behind HTTPS in deploy)
 
-    @property
-    def uploads_dir(self) -> Path:
-        return self.data_dir / "uploads"
+    # Persistent storage is now namespaced PER USER: data_dir/user/<uid>/{uploads,
+    # deliverables, samplesheets, references, refvalidations}. A user only ever reads or
+    # writes under their own root, so isolation is enforced by path as well as by the DB
+    # ownership checks. Scratch stays global (transient tmpfs, reaped per run).
+    def user_root(self, uid: int) -> Path:
+        return self.data_dir / "user" / str(uid)
 
-    @property
-    def deliverables_dir(self) -> Path:
-        return self.data_dir / "deliverables"
+    def user_uploads_dir(self, uid: int) -> Path:
+        return self.user_root(uid) / "uploads"
 
-    @property
-    def references_dir(self) -> Path:
-        """Persistent store for the uploaded reference library (FASTAs + primers)."""
-        return self.data_dir / "references"
+    def user_deliverables_dir(self, uid: int) -> Path:
+        return self.user_root(uid) / "deliverables"
 
-    @property
-    def refval_dir(self) -> Path:
-        """Persistent store for baked reference-validation report HTML."""
-        return self.data_dir / "refvalidations"
+    def user_samplesheets_dir(self, uid: int) -> Path:
+        return self.user_root(uid) / "samplesheets"
+
+    def user_references_dir(self, uid: int) -> Path:
+        return self.user_root(uid) / "references"
+
+    def user_refval_dir(self, uid: int) -> Path:
+        return self.user_root(uid) / "refvalidations"
+
+    def ensure_user_dirs(self, uid: int) -> None:
+        for d in (self.user_uploads_dir(uid), self.user_deliverables_dir(uid),
+                  self.user_samplesheets_dir(uid), self.user_references_dir(uid),
+                  self.user_refval_dir(uid)):
+            d.mkdir(parents=True, exist_ok=True)
+
+    def user_usage_bytes(self, uid: int) -> int:
+        """Total persistent bytes a user occupies (their whole per-user tree) — the number
+        the 5 GB quota is measured against."""
+        root = self.user_root(uid)
+        total = 0
+        if root.exists():
+            for p in root.rglob("*"):
+                try:
+                    if p.is_file():
+                        total += p.stat().st_size
+                except OSError:
+                    continue
+        return total
 
     def ensure_dirs(self) -> None:
-        for d in (self.data_dir, self.scratch_dir, self.uploads_dir,
-                  self.deliverables_dir, self.references_dir, self.refval_dir):
+        for d in (self.data_dir, self.scratch_dir, self.data_dir / "user"):
             d.mkdir(parents=True, exist_ok=True)
 
 
@@ -133,7 +159,10 @@ def load_settings() -> Settings:
         secret, ephemeral = _load_or_create_secret(data_dir)
 
     database_url = _env("DATABASE_URL", f"sqlite:///{data_dir / 'plasvalidate.db'}")
-    redis_url = _env("REDIS_URL", "redis://localhost:6379/0")
+    # Default to the literal loopback IP, not the name "localhost": some minimal cloud
+    # images (seen on Nectar) don't resolve "localhost", which fails Redis connects with
+    # a getaddrinfo error. 127.0.0.1 sidesteps name resolution entirely.
+    redis_url = _env("REDIS_URL", "redis://127.0.0.1:6379/0")
 
     auth_backend = _env("PLASVALIDATE_AUTH_BACKEND", "local").strip().lower()
     # Mark the session cookie Secure so browsers only send it over HTTPS. Off by default

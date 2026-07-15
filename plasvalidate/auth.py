@@ -170,20 +170,31 @@ def optional_user(
     return db.get(models.User, uid) if uid else None
 
 
-def require_operator(user: models.User = Depends(current_user)) -> models.User:
-    if not user.is_operator:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "operator access required")
+def require_superuser(user: models.User = Depends(current_user)) -> models.User:
+    """Gate for global/admin routes (the old 'operator'): only a superuser may see or act
+    across every user's data."""
+    if not user.is_superuser:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "superuser access required")
     return user
 
 
-def authorize_sample(sample: models.Sample, user: models.User) -> None:
-    """Raise 404 unless *user* may see *sample*.
+def owns_run(run: "models.Run | None", user: models.User) -> bool:
+    """True if *user* may see/act on *run* — its owner, or any superuser."""
+    return run is not None and (user.is_superuser or run.owner_id == user.id)
 
-    Operators may see everything. Clients may see only samples assigned to their
-    client. We use 404 (not 403) so a client can't probe which sample ids exist.
-    """
-    if user.is_operator:
-        return
-    if sample.client_id is not None and sample.client_id == user.client_id:
-        return
-    raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+
+def authorize_run(run: "models.Run | None", user: models.User) -> "models.Run":
+    """Return *run* if *user* owns it (or is a superuser), else raise 404.
+
+    404 (not 403) so a user can't probe which run ids exist by guessing URLs."""
+    if not owns_run(run, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return run
+
+
+def authorize_sample(sample: "models.Sample | None", user: models.User) -> "models.Sample":
+    """Return *sample* if *user* owns the run it belongs to (or is a superuser), else 404.
+    Access is by RUN OWNER now — a user sees only what they uploaded."""
+    if sample is None or not owns_run(sample.run, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return sample

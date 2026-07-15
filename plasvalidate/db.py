@@ -64,11 +64,14 @@ def _ensure_columns() -> None:
     additive = {
         "job": [("rq_id", "VARCHAR(64)")],
         "sample": [("configuration_id", "INTEGER")],
+        "user": [("is_superuser", "BOOLEAN DEFAULT 0")],
+        "reference_set": [("owner_id", "INTEGER")],
         "run": [
             ("token", "VARCHAR(32)"),
             ("is_archived", "BOOLEAN DEFAULT 0"),
             ("archived_of", "INTEGER"),
             ("archived_at", "DATETIME"),
+            ("owner_id", "INTEGER"),
         ],
         "ref_validation": [
             ("set_id", "INTEGER"),

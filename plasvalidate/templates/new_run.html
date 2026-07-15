@@ -34,8 +34,9 @@
   <button id="up-go" type="button" style="margin-top:8px">Upload &amp; register →</button>
 </div>
 
+{% if user.is_superuser %}
 <details class="card" style="max-width:640px;margin-top:16px">
-  <summary style="cursor:pointer;font-weight:600">Advanced: register from a server path</summary>
+  <summary style="cursor:pointer;font-weight:600">Advanced: register from a server path (admin)</summary>
   <p class="hint" style="margin:8px 0 16px">When the <code>fastq_pass</code> already lives on this machine (no upload needed).</p>
   {% if error %}<div class="err">{{ error }}</div>{% endif %}
   <form method="post" action="/runs">
@@ -45,6 +46,7 @@
     <button type="submit">Register &amp; queue →</button>
   </form>
 </details>
+{% endif %}
 {% endblock %}
 
 {% block script %}
@@ -96,7 +98,12 @@
     fd.append('relpath', file.webkitRelativePath || file.name);
     fd.append('file', file, file.name);
     return fetch('/runs/upload/' + token + '/file', { method: 'POST', body: fd })
-      .then(function (r) { if (!r.ok) throw new Error('upload failed (' + r.status + ')'); return r.json(); });
+      .then(function (r) {
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) {
+          throw new Error((j && (j.detail || j.error)) || ('upload failed (' + r.status + ')'));
+        });
+        return r.json();
+      });
   }
 
   // small concurrency pool so a big run uploads a few parts at once without a stampede
