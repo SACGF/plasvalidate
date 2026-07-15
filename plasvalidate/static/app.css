@@ -171,6 +171,11 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .runhead .sp{flex:1}
 .predict{color:var(--muted);font-style:italic;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 
+/* retention clock in a run header (time left before results auto-delete) */
+.rk-clock{font-size:11.5px;color:var(--muted);cursor:help;white-space:nowrap;
+  border:1px solid var(--line);border-radius:999px;padding:1px 8px;user-select:none}
+.rk-clock.soon{color:var(--warn);border-color:var(--warn-soft);background:var(--warn-soft)}
+
 /* link-style button (Delete run in the section header) */
 .linkbtn{background:none;border:none;color:var(--accent);font:inherit;font-size:13px;padding:0;cursor:pointer}
 .linkbtn:hover{text-decoration:underline;background:none}

@@ -26,7 +26,7 @@
   {% for c in clients %}<option value="{{ c.name }}">{% endfor %}
 </datalist>
 
-{{ run_section(run, clients, request, configs, proc[run.id], configure=configure) }}
+{{ run_section(run, clients, request, configs, proc[run.id], configure=configure, expires=(expiry.get(run.id) if not configure else None)) }}
 
 {% if not configure %}
 <div class="hint">Results are kept for 7 days, then removed. To re-run at a different size or

@@ -206,6 +206,19 @@ def _run_processing_seconds(run: models.Run) -> float:
     return total
 
 
+def _run_expiry_iso(run: models.Run) -> str | None:
+    """When this run's results will be auto-deleted (ISO 8601), or None if there's nothing
+    to save yet. Retention runs from the newest finished sample, matching the reaper."""
+    import datetime as _dt
+    fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
+    if not fins:
+        return None
+    last = max(fins)
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=_dt.timezone.utc)
+    return (last + _dt.timedelta(days=_RETENTION_DAYS)).isoformat()
+
+
 def _augment_eta(rows: list[dict], workers: int) -> dict:
     """Fill per-running-job ETAs and compute a batch ETA from finished-job timings.
 
@@ -392,6 +405,7 @@ def dashboard(request: Request, op=Depends(auth.current_user),
         {"user": op, "runs": runs, "clients": clients,
          "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
          "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs},
+         "expiry": {r.id: _run_expiry_iso(r) for r in runs},
          "resources": settings.resources},
     )
 
@@ -722,7 +736,8 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db:
          # apply-to-all, then Submit; leaving without submitting discards it.
          "configure": (not run.submitted and not run.is_archived),
          "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
-         "proc": {run.id: _fmt_dur(_run_processing_seconds(run))}, "error": None},
+         "proc": {run.id: _fmt_dur(_run_processing_seconds(run))},
+         "expiry": {run.id: _run_expiry_iso(run)}, "error": None},
     )
 
 
