@@ -124,6 +124,11 @@ FIELDS: list[Field] = [
           "reads show and disagreements are visible; the consensus keeps the stricter value."),
     Field("support_min_read_frac", "Support view min read fraction", "float",
           "Looser read-fraction for the base-support viewer (0–1)."),
+    Field("canonical_rotation", "Canonical rotation (reference-free)", "bool",
+          "With no reference supplied, rotate each circular plasmid to a canonical start gene "
+          "(dnaapler: repA/dnaA/terL) so the emitted sequence has a deterministic start/strand "
+          "run-to-run. Ignored when a reference is given (it rotates to the reference instead). "
+          "On by default; a no-op if dnaapler isn't installed."),
     # -- QC verdict thresholds (QC section) --------------------------------
     Field("qc_predict_size_warn", "Size-vs-prediction WARN", "float",
           "WARN when the assembly length differs from the read-length prediction by more "

@@ -151,6 +151,11 @@ class PipelineConfig:
 
     # -- reorient / variants (reference-based, optional) ------------------
     reorient_min_coverage: float = 0.5
+    # Reference-free canonical rotation (Feature 05): when no --references is given, rotate
+    # each circular assembly to a canonical start with dnaapler (repA/dnaA/terL) so the output
+    # is deterministic run-to-run. Ignored when a reference is supplied (that path rotates to
+    # the reference instead). No-op passthrough if dnaapler isn't installed.
+    canonical_rotation: bool = True
 
     # -- QC verdict thresholds --------------------------------------------
     # WARN when the assembled length diverges from the READ-length prediction by more than
@@ -242,6 +247,7 @@ class PipelineConfig:
             support_min_identity=getattr(args, "support_min_identity", 0.7),
             support_min_read_frac=getattr(args, "support_min_read_frac", 0.4),
             reorient_min_coverage=args.reorient_min_coverage,
+            canonical_rotation=not getattr(args, "no_canonical_rotation", False),
             qc_predict_size_warn=getattr(args, "qc_predict_size_warn", 0.30),
             qc_size_window_lo=getattr(args, "qc_size_window_lo", 0.8),
             qc_size_window_hi=getattr(args, "qc_size_window_hi", 1.5),

@@ -33,6 +33,12 @@ dependencies:
                          # ships the bacterial methylation model used by --bacteria (Feature
                          # 02) and uses the non-bcftools consensus path (medaka_consensus).
   - plannotate>=1.2      # annotation (11_annotate)
+  # Reference-free canonical rotation (10_reorient, Feature 02/05): rotates each circular
+  # plasmid to a canonical start gene (repA/dnaA/terL) when no reference is given, so the
+  # emitted start/strand is deterministic run-to-run. Pulls mmseqs2 (its search backend);
+  # both are lightweight on a single small plasmid. Optional: the step passes the assembly
+  # through unchanged if dnaapler is absent.
+  - dnaapler>=0.8        # canonical rotation (10_reorient)
   - minimap2>=2.24       # alignment (mappy is its Python binding)
   # Let the solver pick a consistent samtools/bcftools/htslib set (exact-version pins
   # can demand a libdeflate that isn't in every channel snapshot). Only gsl is pinned:
