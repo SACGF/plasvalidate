@@ -97,6 +97,7 @@
       <button class="btn" formaction="/runs/{{ run.id }}/submit" data-submit title="Queue every sample and start processing">Submit to queue →</button>
       {% else %}
       <span class="sp"></span>
+      <button class="ghost" formaction="/runs/{{ run.id }}/requeue" onclick="return confirm('Re-run the selected sample(s)? Their current results are replaced. (Raw reads are kept 24h for this.)')" title="Reset and re-run the selected samples">Requeue</button>
       <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Delete the selected sample(s)? This removes them and any reports, and cannot be undone.')" title="Delete the selected samples (cancels them if still queued)">Clear selected</button>
       {% endif %}
     </div>
@@ -120,7 +121,7 @@
             <div class="bc sub">{{ s.barcode }}</div>
           </td>
           <td>
-            {% if configure %}
+            {% if not readonly %}
             <select class="rowcfg {{ 'assigned' if s.configuration_id else '' }}" data-sample="{{ s.id }}" data-prev="{{ s.configuration_id or '' }}" title="pipeline configuration for this sample">
               <option value="">Default</option>
               {% for c in configs %}<option value="{{ c.id }}" {{ 'selected' if s.configuration_id == c.id else '' }}>{{ c.name }}</option>{% endfor %}
