@@ -133,6 +133,16 @@ class PipelineConfig:
     # every read is the slow part and past a few hundred x the consensus is unchanged, so this
     # bounds refine runtime on high-read barcodes. 0 (or negative) = no cap (infinite).
     refine_max_coverage: float = 1000.0
+
+    # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------
+    # Detect a two-species prep from CO-SEGREGATING minority SNPs (the same reads carrying an
+    # alternate base across many positions) and emit a mixed/homogeneous verdict + population
+    # fraction, instead of silently averaging two plasmids into one confident-but-wrong consensus.
+    het_enabled: bool = True
+    het_purity: float = 0.90        # flag "mixed" when majority-species purity drops below this
+    het_min_variable: int = 3       # min co-segregating variable positions required to call mixed
+    het_minor_lo: float = 0.20      # a variable position's alternate base holds lo..hi of the reads
+    het_minor_hi: float = 0.50
     # The support pileup (base-support viewer / Sanger chromatogram) is DIAGNOSTIC, so it uses
     # looser thresholds than the consensus gate above — more reads are included and read
     # disagreements are visible (the consensus itself still uses the stricter align_* values).
@@ -224,6 +234,11 @@ class PipelineConfig:
             align_min_read_frac=getattr(args, "align_min_read_frac", 0.8),
             refine_use_all_reads=not getattr(args, "no_all_reads", False),
             refine_max_coverage=getattr(args, "refine_max_coverage", 1000.0),
+            het_enabled=not getattr(args, "no_heterogeneity", False),
+            het_purity=getattr(args, "het_purity", 0.90),
+            het_min_variable=getattr(args, "het_min_variable", 3),
+            het_minor_lo=getattr(args, "het_minor_lo", 0.20),
+            het_minor_hi=getattr(args, "het_minor_hi", 0.50),
             support_min_identity=getattr(args, "support_min_identity", 0.7),
             support_min_read_frac=getattr(args, "support_min_read_frac", 0.4),
             reorient_min_coverage=args.reorient_min_coverage,

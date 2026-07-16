@@ -110,6 +110,15 @@ FIELDS: list[Field] = [
           "Cap the read-anchored consensus at this fold-coverage of the draft (default 1000). "
           "Realigning every read is slow and past a few hundred × the consensus is unchanged, "
           "so this bounds runtime on high-read samples. 0 = no cap (use all reads)."),
+    Field("het_enabled", "Mixed-clone detection", "bool",
+          "Detect a two-species prep (co-segregating minority SNPs) and flag it as MIXED, "
+          "instead of averaging two plasmids into one confident-but-wrong consensus. On by default."),
+    Field("het_purity", "Mixed-clone purity threshold", "float",
+          "Flag a sample 'mixed' when the majority species' purity drops below this (default 0.90 "
+          "= a second population above ~10%)."),
+    Field("het_min_variable", "Mixed-clone min variable sites", "int",
+          "Minimum co-segregating variable positions required to call a sample mixed (default 3; "
+          "guards against a single SNP or noise)."),
     Field("support_min_identity", "Support view min identity", "float",
           "Looser identity for the base-support viewer / Sanger chromatogram (0–1) so more "
           "reads show and disagreements are visible; the consensus keeps the stricter value."),

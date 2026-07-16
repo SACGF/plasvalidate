@@ -34,6 +34,7 @@ from .config import PipelineConfig
 from .fastq import is_fastq
 from .steps import annotate as annotate_step
 from .steps import concat as concat_step
+from .steps import heterogeneity as heterogeneity_step
 from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
@@ -65,6 +66,7 @@ _DIRS = {
     "annotate": "11_annotate",
     "variants": "12_variants",
     "support": "13_support",
+    "heterogeneity": "14_heterogeneity",
 }
 
 
@@ -293,6 +295,32 @@ def run_barcode(
                                      min_read_frac=config.support_min_read_frac,
                                      threads=config.threads)
 
+            # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------
+            # Reuse the read alignment against the FINAL sequence to ask whether the minority
+            # disagreement CO-SEGREGATES (a second plasmid species) rather than being scattered
+            # basecall error, and emit a mixed/homogeneous verdict + population fraction.
+            if active("support") and config.het_enabled and config.assembly_needed:
+                with timing.span("heterogeneity"):
+                    hp = heterogeneity_step.HetParams(
+                        min_variable=config.het_min_variable,
+                        minor_lo=config.het_minor_lo, minor_hi=config.het_minor_hi,
+                        min_fraction=round(max(0.0, 1.0 - config.het_purity), 4),
+                        min_mapq=config.align_min_mapq,
+                        min_identity=config.support_min_identity,
+                        min_read_frac=config.support_min_read_frac,
+                    )
+                    peaks: dict = {}
+                    try:                              # multimodality = independent corroboration
+                        hists = predict_step.read_length_hist(
+                            d("trim") / predict_step.LENGTH_HIST_FILENAME)
+                        for _bc, h in hists.items():
+                            peaks[_bc] = max(1, len(predict_step.find_candidate_peaks(
+                                h, min_size=config.min_size)))
+                    except Exception:
+                        peaks = {}
+                    heterogeneity_step.run(final_dir, d("trim"), d("heterogeneity"),
+                                           params=hp, peaks_by_bc=peaks)
+
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(
             barcode=barcode, subtree=subtree, produced=produced,
@@ -339,6 +367,7 @@ _SUMMARY_FILES = [
     ("11_annotate", "annotation_summary.tsv"),
     ("12_variants", "variant_summary.tsv"),
     ("13_support", "support_summary.tsv"),
+    ("14_heterogeneity", "heterogeneity_summary.tsv"),
 ]
 
 # Known summary filenames (excluded when copying per-barcode artifacts).
