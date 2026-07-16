@@ -976,6 +976,9 @@ def run_batch(
     run = _owned_run(db, run_id, op)
     if run.is_archived:
         return _run_detail_error(request, op, db, run_id, "This run is archived (read-only).")
+    if not services.run_has_raw(run):
+        return _run_detail_error(request, op, db, run_id,
+            "the raw reads for this run have expired (kept 24h after a run) - upload again to run")
     try:
         n = services.run_samples(db, run_id, None if run_all else (sample_ids or None))
     except ValueError as exc:
@@ -1144,14 +1147,12 @@ def set_sample_config(
         sample = db.get(models.Sample, sample_id)
         if sample is None:
             return JSONResponse({"ok": False, "error": "sample not found"}, status_code=404)
-        if not jobs.queue_available():
-            return JSONResponse(
-                {"ok": False, "error": "job queue (Redis) not reachable"}, status_code=400)
         configs_mod.bulk_set_config(db, [sample_id], cid)
-        try:
-            services.requeue_samples(db, sample.run_id, [sample_id], archive=False)
-        except ValueError as exc:
-            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        # Guarded re-run: queue-check + raw-expiry check (shared with the alias/size edits), so
+        # a config change can't re-run a sample whose 24h raw window has passed.
+        err = _rerun_after_edit(db, sample)
+        if err is not None:
+            return err
         return JSONResponse({"ok": True, "rerun": True})
     configs_mod.bulk_set_config(db, [sample_id], cid)
     return JSONResponse({"ok": True})

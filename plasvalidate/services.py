@@ -668,14 +668,16 @@ def purge_expired_runs(retention_days: int = 7) -> int:
                 delete_run(db, run.id)
                 removed += 1
                 continue
-            # Spent shell: submitted, nothing running/queued, no finished results to keep, and
-            # the raw input is gone (the 24h reaper took it) - it can neither run nor be
-            # downloaded, so drop it. Covers a run whose samples were all cleared then expired.
+            # Spent shell: submitted, nothing running/queued, NO sample with a report to keep,
+            # and the raw input is gone (the 24h reaper took it) - it can neither run nor be
+            # viewed, so drop it. Covers a run whose samples were all cleared then expired.
+            # A run with ANY report (done OR errored - both are viewable) is KEPT until the 7-day
+            # deliverable retention; losing its raw only removes the ability to re-run it.
             active = any(
                 (s.job.status if s.job else models.JOB_PENDING) in
                 (models.JOB_QUEUED, models.JOB_RUNNING) for s in run.samples)
-            has_results = any(s.job and s.job.status == models.JOB_DONE for s in run.samples)
-            if run.submitted and not active and not has_results and not run_has_raw(run):
+            has_report = any(s.job and s.job.is_viewable for s in run.samples)
+            if run.submitted and not active and not has_report and not run_has_raw(run):
                 delete_run(db, run.id)
                 removed += 1
                 continue
