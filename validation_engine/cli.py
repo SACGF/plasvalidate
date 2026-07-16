@@ -233,6 +233,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip reorientation if the reference aligns to less than this "
              "fraction of its length (default: 0.5, like EPI2ME)",
     )
+    reorient_opt.add_argument(
+        "--no-canonical-rotation", dest="no_canonical_rotation", action="store_true",
+        help="with no --references, don't reference-free canonically rotate the assembly "
+             "with dnaapler (repA/dnaA/terL); leave it at its arbitrary start/strand.",
+    )
 
     predict_opt = argparse.ArgumentParser(add_help=False)
     predict_opt.add_argument(
@@ -1029,8 +1034,8 @@ def _print_reorient_summary(results, output: Path) -> None:
         length = "n/a" if r.length is None else f"{r.length:,}"
         print(f"{r.barcode:<14}{length:>10}{r.coverage:>9.0%}{r.status:>16}")
     print("-" * 50)
-    reoriented = sum(1 for r in results if r.status == "ok")
-    print(f"{reoriented} reoriented to reference; others passed through unchanged")
+    reoriented = sum(1 for r in results if r.status in ("ok", "canonical"))
+    print(f"{reoriented} reoriented; others passed through unchanged")
     print(f"reorient_summary.tsv -> {output / 'reorient_summary.tsv'}")
 
 
@@ -1038,12 +1043,18 @@ def cmd_reorient(args: argparse.Namespace) -> int:
     progress = None if args.no_progress else BarcodeProgress(
         verb_ing="Reorienting", verb_ed="Reoriented"
     )
-    results = reorient_step.run(
-        args.input, args.output, args.references,
-        processes=args.processes,
-        min_coverage=args.reorient_min_coverage,
-        progress=progress,
-    )
+    if args.references is None and not getattr(args, "no_canonical_rotation", False):
+        # No reference -> canonical rotation (dnaapler), the headline reference-free path.
+        results = reorient_step.run_canonical(
+            args.input, args.output, threads=args.processes, progress=progress,
+        )
+    else:
+        results = reorient_step.run(
+            args.input, args.output, args.references,
+            processes=args.processes,
+            min_coverage=args.reorient_min_coverage,
+            progress=progress,
+        )
     _print_reorient_summary(results, args.output)
     return 0
 

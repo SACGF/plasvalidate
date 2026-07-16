@@ -250,14 +250,24 @@ def run_barcode(
                         progress=None,
                     )
 
-            # -- reorient (rotate/strand to reference, optional) ------------------
-            if active("reorient") and references is not None:
-                with timing.span("reorient"):
-                    reorient_step.run(
-                        d("polish"), d("reorient"), references,
-                        processes=1, min_coverage=config.reorient_min_coverage,
-                        progress=None,
-                    )
+            # -- reorient (rotate/strand-normalise) -------------------------------
+            # With a reference: rotate to it (EPI2ME-style). Without one: reference-free
+            # canonical rotation via dnaapler (Feature 05) so the emitted start/strand is
+            # deterministic run-to-run. Both are pure rotations (no length change).
+            if active("reorient") and config.assembly_needed:
+                if references is not None:
+                    with timing.span("reorient"):
+                        reorient_step.run(
+                            d("polish"), d("reorient"), references,
+                            processes=1, min_coverage=config.reorient_min_coverage,
+                            progress=None,
+                        )
+                elif config.canonical_rotation:
+                    with timing.span("reorient"):
+                        reorient_step.run_canonical(
+                            d("polish"), d("reorient"), threads=config.threads,
+                            progress=None,
+                        )
 
             # most-processed sequence: reorient if it ran, else the Medaka polish.
             final_dir = (

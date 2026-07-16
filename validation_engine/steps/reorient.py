@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
+import shutil
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,7 +39,9 @@ class ReorientResult:
     output: Path | None
     length: int | None
     coverage: float
-    status: str          # "ok" | "no_reference" | "low_coverage" | "no_alignment" | "empty"
+    # reference-based: "ok" | "no_reference" | "low_coverage" | "no_alignment" | "empty"
+    # reference-free (dnaapler): "canonical" | "no_gene" | "dnaapler_failed" | "dnaapler_missing"
+    status: str
     seconds: float = 0.0
 
 
@@ -260,6 +264,160 @@ def run(
                 if progress is not None:
                     progress.complete(result.barcode, 0, result.seconds, done, total)
         results.sort(key=lambda r: r.barcode)
+
+    write_summary(output_dir / SUMMARY_FILENAME, results)
+    return results
+
+
+# --------------------------------------------------------------------------- #
+# Reference-free canonical rotation (dnaapler) — Feature 05
+#
+# With no reference, the reference-based path above passes the assembly through at
+# Flye's arbitrary linearisation point/strand, so the same input can emit a
+# differently-rotated sequence run to run. dnaapler `all` auto-detects the replicon
+# type and rotates to a canonical start gene (priority dnaA > repA > terL, plasmids
+# to repA on the forward strand), giving a deterministic, comparable orientation with
+# no operator input. It is a pure rotation + optional reverse-complement: no base is
+# added or removed, so the length is unchanged (benchmark unaffected).
+#
+# dnaapler is a subprocess: ``conda install -c bioconda dnaapler``. When it is absent,
+# fails, or finds no start gene, we keep the assembly's existing orientation rather
+# than fabricate or drop it — a canonical start is a nicety, not a validation gate.
+# --------------------------------------------------------------------------- #
+def _last_line(output: str) -> str:
+    lines = [ln.strip() for ln in (output or "").splitlines() if ln.strip()]
+    errors = [ln for ln in lines if "error" in ln.lower() or "traceback" in ln.lower()]
+    if errors:
+        return " | ".join(errors[-2:])
+    return lines[-1] if lines else "(no output)"
+
+
+def _run_dnaapler(fasta_path: Path, out_dir: Path, prefix: str, threads: int):
+    """Invoke ``dnaapler all``; return the CompletedProcess, or None if not installed."""
+    cmd = [
+        "dnaapler", "all",
+        "-i", str(fasta_path),
+        "-o", str(out_dir),
+        "-p", prefix,
+        "-t", str(max(1, threads)),
+        "-f",                       # overwrite the output dir (idempotent re-runs)
+    ]
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    except FileNotFoundError:
+        return None
+
+
+def _pick_reoriented(work_dir: Path, prefix: str) -> Path | None:
+    """dnaapler writes ``<prefix>_reoriented.fasta``; glob defensively across versions."""
+    for pattern in (
+        f"{prefix}_reoriented.fasta",
+        f"{prefix}*reoriented*.fa*",
+        "*_reoriented.fasta",
+        "*reoriented*.fa*",
+    ):
+        hits = sorted(work_dir.glob(pattern))
+        if hits:
+            return hits[0]
+    return None
+
+
+def canonical_rotate_barcode(
+    barcode: str,
+    draft_path: Path,
+    out_path: Path,
+    work_dir: Path,
+    *,
+    threads: int = 1,
+    runner=_run_dnaapler,
+    progress: "BarcodeProgress | None" = None,
+) -> ReorientResult:
+    """Rotate one barcode's assembly to a canonical start with dnaapler (no reference).
+
+    Always writes *out_path* (rotated on success, unchanged on any failure) so the
+    downstream stages read the same sequence they would have without this step.
+    """
+    if progress is not None:
+        progress.start(barcode, 0)
+    start = time.perf_counter()
+
+    assembly = _longest_seq(draft_path)
+    if not assembly:
+        elapsed = time.perf_counter() - start
+        if progress is not None:
+            progress.finish()
+        return ReorientResult(barcode, None, None, 0.0, "empty", elapsed)
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    proc = runner(draft_path, work_dir, barcode, threads)
+
+    if proc is None:
+        log.warning(
+            "%s: 'dnaapler' not found on PATH; leaving orientation unchanged "
+            "(conda install -c bioconda dnaapler)", barcode,
+        )
+        seq, status = assembly, "dnaapler_missing"
+    else:
+        reoriented = _pick_reoriented(work_dir, barcode)
+        if reoriented is not None:
+            seq = _longest_seq(reoriented) or assembly
+            status = "canonical"
+            if proc.returncode != 0:
+                log.info("%s: dnaapler exited %d but produced a reoriented FASTA",
+                         barcode, proc.returncode)
+        elif proc.returncode == 0:
+            # Ran cleanly but no start gene matched -> keep the current orientation.
+            log.info("%s: dnaapler found no start gene; leaving orientation unchanged", barcode)
+            seq, status = assembly, "no_gene"
+        else:
+            log.warning("%s: dnaapler failed (exit %d): %s",
+                        barcode, proc.returncode, _last_line(proc.stdout))
+            seq, status = assembly, "dnaapler_failed"
+
+    _write_fasta(out_path, barcode, seq)
+
+    # Tidy dnaapler's scratch (logs + intermediates) on success; keep it on failure
+    # so a broken run can be inspected.
+    if status == "canonical":
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    elapsed = time.perf_counter() - start
+    if progress is not None:
+        progress.finish()
+    return ReorientResult(barcode, out_path, len(seq), 0.0, status, elapsed)
+
+
+def run_canonical(
+    input_dir: Path,
+    output_dir: Path,
+    *,
+    threads: int = 1,
+    runner=_run_dnaapler,
+    progress: "BarcodeProgress | None" = None,
+) -> list[ReorientResult]:
+    """Canonically rotate every FASTA in *input_dir* with dnaapler (no reference)."""
+    input_dir = Path(input_dir)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    fastas = sorted(input_dir.glob("*.fasta"))
+    if not fastas:
+        # Nothing polished upstream (assembly failed) -> skip gracefully, like annotate.
+        log.warning("no FASTA to reorient in %s: skipping canonical rotation", input_dir)
+        write_summary(output_dir / SUMMARY_FILENAME, [])
+        return []
+
+    work_root = output_dir / "_dnaapler"
+    results: list[ReorientResult] = []
+    for fasta in fastas:
+        bc = fasta.stem
+        results.append(
+            canonical_rotate_barcode(
+                bc, fasta, output_dir / f"{bc}.fasta", work_root / bc,
+                threads=threads, runner=runner, progress=progress,
+            )
+        )
+    shutil.rmtree(work_root, ignore_errors=True)
 
     write_summary(output_dir / SUMMARY_FILENAME, results)
     return results
