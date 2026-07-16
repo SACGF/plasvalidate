@@ -249,8 +249,18 @@ def polish_barcode(
     polished_length: int | None = None
     trimmed_overlap = 0
     note = ""
+    # Medaka parallelises across contigs/regions, so a single small plasmid barely uses -t; the
+    # real lever for a one-contig polish is the ML/BLAS backend's intra-op thread count, set via
+    # these env vars. Together with -t (alignment) this lets polish actually use `threads`.
+    import os
+    env = os.environ.copy()
+    if threads and threads > 0:
+        for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+                    "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "TF_NUM_INTRAOP_THREADS"):
+            env[var] = str(threads)
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, env=env)
     except FileNotFoundError as exc:
         raise RuntimeError(
             f"'{shlex.split(medaka_cmd)[0]}' not found on PATH "
