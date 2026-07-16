@@ -664,31 +664,56 @@ def purge_expired_runs(retention_days: int = 7) -> int:
         db.close()
 
 
-def purge_stale_inputs() -> int:
-    """Delete raw uploads for runs that have finished - we don't retain raw input. Catches
-    per-barcode deletes that didn't fire AND older runs from before this retention policy.
-    Best-effort; runs off the watchdog."""
+def purge_expired_inputs(retention_hours: int = 24) -> int:
+    """Delete raw uploads for finished runs past the input-retention window. Raw is kept for
+    ``retention_hours`` after a run finishes so a sample can be requeued / re-run (new size or
+    config) without re-uploading; after that its reads go (deliverables are kept longer, see
+    purge_expired_runs). Runs with any active sample are skipped. Best-effort."""
     from .db import SessionLocal
 
     active = {models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING}
     db = SessionLocal()
     removed = 0
     try:
+        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=retention_hours)
         for run in db.scalars(select(models.Run).where(models.Run.submitted.is_(True))).all():
             if any((s.job.status if s.job else models.JOB_PENDING) in active for s in run.samples):
-                continue                       # still processing - keep its reads
-            root = _upload_session_root(run.raw_path)     # None for a server-registered path
+                continue                       # being run / requeued - keep its reads
+            fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
+            if not fins:
+                continue                       # nothing finished yet - keep
+            last = max(fins)
+            if last.tzinfo is None:            # SQLite stores naive
+                last = last.replace(tzinfo=dt.timezone.utc)
+            if last >= cutoff:
+                continue                       # still within the window - keep
+            root = _upload_session_root(run.raw_path, run.owner_id)   # None = server path
             if root is not None and root.exists():
                 shutil.rmtree(root, ignore_errors=True)
                 removed += 1
         if removed:
-            log.info("removed stale raw input for %d finished run(s)", removed)
+            log.info("removed raw input for %d run(s) past the %dh window", removed, retention_hours)
         return removed
     except Exception:
-        log.exception("stale-input purge failed")
+        log.exception("input-retention purge failed")
         return 0
     finally:
         db.close()
+
+
+def run_has_raw(run: "models.Run") -> bool:
+    """True if a run's raw reads are still present (so it can be requeued). False once the
+    24h input window has passed and the reads were reaped. Never raises."""
+    try:
+        fp = Path(run.raw_path)
+        if not fp.is_dir():
+            return False
+        for bc in fp.iterdir():                # any barcode dir with a fastq(.gz)?
+            if bc.is_dir() and any(bc.iterdir()):
+                return True
+    except (OSError, TypeError, ValueError):
+        return False
+    return False
 
 
 def delete_runs(db: Session, run_ids: list[int], *, archived_only: bool = False) -> int:

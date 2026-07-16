@@ -748,10 +748,13 @@ def run_sample_job(sample_id: int) -> str:
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()
 
-        # Report is ready (job marked done + committed above). We do NOT retain raw input:
-        # delete this barcode's uploaded reads now that its deliverables are on disk. A re-run
-        # means re-uploading. (Guarded to our upload sessions - never a server-registered path.)
-        _delete_raw_reads(raw_dir)
+        # Report is ready. Raw input is RETAINED (for ~24h, so the sample can be requeued /
+        # re-run with a new size or config without re-uploading), but compressed now that the
+        # first run is done, to reclaim space. Best-effort; never fails the (done) job.
+        try:
+            _gzip_input_reads(raw_dir)
+        except Exception:
+            log.warning("post-run input compression failed for %s (non-fatal)", sample.barcode)
         # Scratch is transient RAM: with deliverables + the baked report on disk, drop the
         # barcode's intermediate tree (and any multi-size candidate siblings) so it doesn't
         # accumulate in tmpfs. (The failure path reaps too, after baking its partial report.)
@@ -780,12 +783,7 @@ def run_sample_job(sample_id: int) -> str:
         # a full scratch tree behind (in RAM, or on the volume if scratch is redirected).
         if subtree is not None:
             _reap_scratch(subtree)
-        # Raw input isn't retained even on failure - a re-run means re-uploading.
-        try:
-            if sample is not None and sample.run and sample.run.raw_path:
-                _delete_raw_reads(Path(sample.run.raw_path) / sample.barcode)
-        except Exception:
-            pass
+        # Raw input is kept on failure too, so the operator can fix a size/config and requeue.
         return "error"
     finally:
         db.close()

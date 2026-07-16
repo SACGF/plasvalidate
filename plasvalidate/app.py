@@ -75,6 +75,8 @@ def _startup() -> None:
 _MONITOR_INTERVAL = int(os.environ.get("PLASVALIDATE_MONITOR_INTERVAL", "60"))
 # Keep a finished run's deliverables this many days, then auto-delete the run.
 _RETENTION_DAYS = int(os.environ.get("PLASVALIDATE_RETENTION_DAYS", "7"))
+# Keep raw input this many hours after a run finishes (so it can be requeued), then reap it.
+_INPUT_RETENTION_HOURS = int(os.environ.get("PLASVALIDATE_INPUT_RETENTION_HOURS", "24"))
 
 
 @app.on_event("startup")
@@ -90,7 +92,7 @@ async def _start_watchdog() -> None:
                     # storage hygiene: drop upload sessions abandoned before finalize,
                     # and delete runs past the retention window (or abandoned drafts).
                     await asyncio.to_thread(services.purge_orphan_uploads)
-                    await asyncio.to_thread(services.purge_stale_inputs)      # raw of finished runs
+                    await asyncio.to_thread(services.purge_expired_inputs, _INPUT_RETENTION_HOURS)
                     await asyncio.to_thread(services.purge_expired_runs, _RETENTION_DAYS)
             except Exception:
                 log.exception("watchdog tick failed")
@@ -900,7 +902,10 @@ def requeue_batch(
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    _owned_run(db, run_id, op)
+    run = _owned_run(db, run_id, op)
+    if not services.run_has_raw(run):
+        return _run_detail_error(request, op, db, run_id,
+            "the raw reads for this run have expired (kept 24h after a run) - upload again to re-run")
     try:
         n = services.requeue_samples(db, run_id, sample_ids)
     except ValueError as exc:
@@ -1068,8 +1073,8 @@ def _rerun_after_edit(db: Session, sample: models.Sample) -> JSONResponse | None
     raw = Path(sample.run.raw_path) / sample.barcode
     if not (raw.is_dir() and any(raw.iterdir())):
         return JSONResponse(
-            {"ok": False, "error": "the raw reads were removed after this run finished - "
-             "upload the sample again to re-run it at a new size or configuration"},
+            {"ok": False, "error": "the raw reads for this sample have expired (kept 24h after "
+             "a run) - upload it again to re-run at a new size or configuration"},
             status_code=400)
     try:
         # inline edit: discard the old result, don't archive it
