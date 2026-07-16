@@ -24,8 +24,14 @@ class SampleEntry:
 
 
 def sanitize_alias(alias: str) -> str:
-    """Filename-safe alias: EPI2ME replaces spaces with underscores (e.g. 'AA 1'->'AA_1')."""
-    return alias.strip().replace(" ", "_")
+    """Filename-safe alias: EPI2ME replaces spaces with underscores (e.g. 'AA 1'->'AA_1').
+
+    Path separators, NULs and ``..`` are also neutralised so a deliverable filename built from
+    the alias can never escape its output directory (defence in depth vs a crafted alias)."""
+    s = alias.strip().replace(" ", "_")
+    for bad in ("/", "\\", "\x00"):
+        s = s.replace(bad, "_")
+    return s.replace("..", "_")
 
 
 def load_sample_sheet(path: Path) -> list[SampleEntry]:

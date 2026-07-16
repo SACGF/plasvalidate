@@ -106,6 +106,10 @@ FIELDS: list[Field] = [
           "Min fraction of the read that must align for it to count (0–1)."),
     Field("refine_use_all_reads", "Use all reads for consensus", "bool",
           "Pile up ALL reads, not just the 0.8–1.5× full-length window."),
+    Field("refine_max_coverage", "Max consensus coverage (×)", "float",
+          "Cap the read-anchored consensus at this fold-coverage of the draft (default 1000). "
+          "Realigning every read is slow and past a few hundred × the consensus is unchanged, "
+          "so this bounds runtime on high-read samples. 0 = no cap (use all reads)."),
     Field("support_min_identity", "Support view min identity", "float",
           "Looser identity for the base-support viewer / Sanger chromatogram (0–1) so more "
           "reads show and disagreements are visible; the consensus keeps the stricter value."),

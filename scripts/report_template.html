@@ -604,10 +604,12 @@
         var rec=n(c.length)+'&nbsp;bp';
         var lbl=c.url?('<a href="'+esc(c.url)+'" target="_blank">'+rec+'</a>'):rec;
         var sub=(c.size!=null)?'<div class="candsub">predicted '+n(c.size)+'&nbsp;bp</div>':'';
+        // read-anchored consensus base changes for this recovered size
+        var chg='<div class="candsub">'+n(c.ins||0)+' ins · '+n(c.subs||0)+' sub · '+n(c.dels||0)+' del</div>';
         var ag=(c.agreement!=null?(c.agreement*100).toFixed(1)+'%':'-');
         var topo=(c.circular?'circular':'linear');
         if(c.tandem>=2)topo+=' · <span style="color:var(--warn);font-weight:600">tandem '+c.tandem+'×</span>';
-        return '<tr'+(c.chosen?' class="chosen"':'')+'><td>'+lbl+(c.chosen?' ✓':'')+sub+'</td>'+
+        return '<tr'+(c.chosen?' class="chosen"':'')+'><td>'+lbl+(c.chosen?' ✓':'')+sub+chg+'</td>'+
           '<td>'+topo+'</td>'+
           '<td class="num">'+ag+'</td><td class="num">'+n(c.features)+'</td></tr>';
       }).join('');

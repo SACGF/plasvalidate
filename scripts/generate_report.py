@@ -146,6 +146,9 @@ def _read_size_candidates(run_dir: Path):
                     "circular": r.get("circular") == "yes", "length": _to_int(r.get("length")),
                     "agreement": _to_float(r.get("agreement")), "features": _to_int(r.get("features")),
                     "chosen": r.get("chosen") == "yes", "tandem": _to_int(r.get("tandem")) or 1,
+                    # read-anchored consensus base changes for this size (0 if pre-column runs)
+                    "subs": _to_int(r.get("subs")) or 0, "ins": _to_int(r.get("ins")) or 0,
+                    "dels": _to_int(r.get("del")) or 0,
                 })
     return out
 

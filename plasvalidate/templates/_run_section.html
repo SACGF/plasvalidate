@@ -19,8 +19,8 @@
 {%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
-{% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False, configure=False, expires=None) %}
-{%- set ns = namespace(pass=0, warn=0, fail=0, running=0, queued=0, pending=0, done=0, err=0, lensum=0, lencount=0) -%}
+{% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False, configure=False, expires=None, input_expires=None) %}
+{%- set ns = namespace(pass=0, warn=0, fail=0, running=0, queued=0, pending=0, done=0, err=0, lensum=0, lencount=0, subsum=0, inssum=0, delsum=0, statcount=0) -%}
 {%- for s in run.samples -%}
   {%- set j = s.job -%}{%- set stt = j.status if j else 'pending' -%}
   {%- if stt == 'running' -%}{%- set ns.running = ns.running + 1 -%}
@@ -31,9 +31,13 @@
     {%- elif j.verdict == 'WARN' -%}{%- set ns.warn = ns.warn + 1 -%}
     {%- elif j.verdict == 'FAIL' -%}{%- set ns.fail = ns.fail + 1 -%}{%- endif -%}
     {%- if j.length -%}{%- set ns.lensum = ns.lensum + j.length -%}{%- set ns.lencount = ns.lencount + 1 -%}{%- endif -%}
+    {%- if j.refine_subs is not none -%}{%- set ns.subsum = ns.subsum + j.refine_subs -%}{%- set ns.inssum = ns.inssum + (j.refine_inserted_bp or 0) -%}{%- set ns.delsum = ns.delsum + (j.refine_deleted_bp or 0) -%}{%- set ns.statcount = ns.statcount + 1 -%}{%- endif -%}
   {%- else -%}{%- set ns.pending = ns.pending + 1 -%}{%- endif -%}
 {%- endfor -%}
 {%- set avg = (ns.lensum // ns.lencount) if ns.lencount else 0 -%}
+{%- set avgsub = (ns.subsum // ns.statcount) if ns.statcount else 0 -%}
+{%- set avgins = (ns.inssum // ns.statcount) if ns.statcount else 0 -%}
+{%- set avgdel = (ns.delsum // ns.statcount) if ns.statcount else 0 -%}
 <section class="runsec {{ '' if expanded else 'collapsed' }}" id="runsec-{{ run.id }}">
   <div class="runhead">
     {% if selectable %}<input type="checkbox" class="runcb" name="run_ids" value="{{ run.id }}" form="archdel"
@@ -62,7 +66,8 @@
         <span class="qp">{{ ns.pass }} ✓</span> <span class="qw">{{ ns.warn }} ⚠</span> <span class="qf">{{ ns.fail }} ✗</span>
       </div></div>
     <div class="rcell"><div class="rk">Avg recovered</div>
-      <div class="rv" id="rsum-avg-{{ run.id }}">{% if avg %}{{ '{:,}'.format(avg) }} bp{% else %}-{% endif %}</div></div>
+      <div class="rv" id="rsum-avg-{{ run.id }}">{% if avg %}{{ '{:,}'.format(avg) }} bp{% else %}-{% endif %}</div>
+      <div class="rsub" id="rsum-stats-{{ run.id }}">{% if ns.statcount %}{{ avgins }} ins · {{ avgsub }} sub · {{ avgdel }} del{% endif %}</div></div>
     <div class="rcell rdcell">
       <svg class="rdonut" id="donut-{{ run.id }}" viewBox="0 0 44 44" width="50" height="50"
            data-done="{{ ns.done }}" data-running="{{ ns.running }}" data-queued="{{ ns.queued }}"
@@ -98,7 +103,7 @@
       {% else %}
       <span class="sp"></span>
       <button class="ghost" formaction="/runs/{{ run.id }}/requeue" onclick="return confirm('Re-run the selected sample(s)? Their current results are replaced. (Raw reads are kept 24h for this.)')" title="Reset and re-run the selected samples">Requeue</button>
-      <button class="ghost danger" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Delete the selected sample(s)? This removes them and any reports, and cannot be undone.')" title="Delete the selected samples (cancels them if still queued)">Clear selected</button>
+      <button class="ghost" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear the selected sample(s)? Their results and reports are removed, but the samples stay in the run and can be re-run while the raw reads are kept (24h).')" title="Clear results but keep the samples (re-runnable while the raw is kept)">Clear selected</button>
       {% endif %}
     </div>
     {% endif %}
@@ -118,7 +123,7 @@
             <span class="editable" data-field="alias" data-sample="{{ s.id }}">
               <span class="ev">{{ s.alias }}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit alias">✎</button>{% endif %}
             </span>
-            <div class="bc sub">{{ s.barcode }}</div>
+            <div class="bc sub">{{ s.barcode }}{% if not readonly %} <span class="rk-clock inp" id="inpclk-{{ s.id }}" data-kind="input"{% if input_expires %} data-expires="{{ input_expires }}"{% endif %} title="Raw reads are kept 24h after the run for re-runs"></span>{% endif %}</div>
           </td>
           <td>
             {% if not readonly %}

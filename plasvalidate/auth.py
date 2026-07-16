@@ -159,6 +159,11 @@ def current_user(
     if user is None:
         request.session.clear()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session invalid")
+    # A ban takes effect on the banned user's next request (the row is re-read here), so an
+    # existing session is killed without a session store to purge.
+    if user.banned:
+        request.session.clear()
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "account suspended")
     return user
 
 
@@ -167,7 +172,11 @@ def optional_user(
 ) -> models.User | None:
     """Like :func:`current_user` but returns None instead of raising (for landing pages)."""
     uid = request.session.get("user_id")
-    return db.get(models.User, uid) if uid else None
+    user = db.get(models.User, uid) if uid else None
+    if user is not None and user.banned:
+        request.session.clear()
+        return None
+    return user
 
 
 def require_superuser(user: models.User = Depends(current_user)) -> models.User:

@@ -310,6 +310,15 @@ def build_parser() -> argparse.ArgumentParser:
              "regardless.",
     )
 
+    refine_opt = argparse.ArgumentParser(add_help=False)
+    refine_opt.add_argument(
+        "--refine-max-coverage", type=float, default=1000.0, metavar="X",
+        help="cap the read-anchored consensus (refine) pileup at this fold-coverage of the "
+             "draft (default: 1000). Realigning every read is the slow part and past a few "
+             "hundred x the consensus doesn't change, so this bounds refine runtime on "
+             "high-read barcodes. 0 (or negative) = no cap (use all reads).",
+    )
+
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # --- Step 1: concat ---------------------------------------------------
@@ -632,7 +641,7 @@ def build_parser() -> argparse.ArgumentParser:
         "run-barcode",
         parents=[comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
-                 reorient_opt],
+                 reorient_opt, refine_opt],
         help="run the whole pipeline for ONE named barcode into a flat output dir",
         description="Run every stage for a single barcode, isolated and "
                     "single-threaded (external-tool threads via --threads). This is "
@@ -665,7 +674,7 @@ def build_parser() -> argparse.ArgumentParser:
         "auto",
         parents=[prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
-                 reorient_opt],
+                 reorient_opt, refine_opt],
         help="run the whole pipeline on a run folder",
         description="Run all steps: concat -> filter -> trim -> predict -> "
                     "subsample -> assemble.",

@@ -224,6 +224,7 @@ def run_barcode(
                         min_mapq=config.align_min_mapq, min_identity=config.align_min_identity,
                         min_read_frac=config.align_min_read_frac,
                         use_all_reads=config.refine_use_all_reads,
+                        max_coverage=config.refine_max_coverage,
                     )
 
             # Medaka polishes the read-anchored consensus (or the raw reconcile draft if
