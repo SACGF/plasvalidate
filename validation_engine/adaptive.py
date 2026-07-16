@@ -73,6 +73,13 @@ def run_adaptive(
     ``predicted`` size are the two **size anchors**: assembly keeps drawing while the
     current majority is off-size, and reconcile prefers the cluster that matches them.
     """
+    if config.ensemble:
+        log.warning(
+            "%s: --ensemble is not yet implemented; running the standard adaptive path "
+            "with the on-failure fallback assembler (%s) only",
+            barcode, config.fallback_assembler,
+        )
+
     for d in (subsample_dir, assemble_dir, deconcat_dir, reconcile_dir):
         d.mkdir(parents=True, exist_ok=True)
 
@@ -184,6 +191,27 @@ def run_adaptive(
             subassemblies.append(sub)
             log.info("%s: hard-retry produced a %s bp assembly", barcode, sub.length)
             rec = _flush_and_reconcile()
+
+    # 6. Fallback assembler: Flye (even after the hard-retry) still couldn't produce an
+    #    on-size assembly (size_conflict) or produced nothing usable (failed) — try a
+    #    DIFFERENT assembler that circularises where Flye collapses (miniasm+minipolish),
+    #    feed its contig through the same de-concat -> reconcile path so the size anchor
+    #    can pick it. Fires only on failure, so the common Flye path is untouched and
+    #    fast; a missing fallback tool is a non-fatal no-op (rec stays as-is).
+    if (config.fallback_assembler and config.fallback_assembler != "none"
+            and rec.status in ("size_conflict", "failed")
+            and pool.status == "ok" and pool.outputs):
+        extra = _fallback_assembly(
+            barcode, in_path, config, predicted, min_coverage,
+            subsample_dir, assemble_dir, deconcat_dir, index_offset=pool_size * 2)
+        if extra is not None:
+            ares, dres, sub = extra
+            asm_results.append(ares)
+            dec_results.append(dres)
+            subassemblies.append(sub)
+            log.info("%s: fallback assembler (%s) produced a %s bp assembly",
+                     barcode, config.fallback_assembler, sub.length)
+            rec = _flush_and_reconcile()
     return rec
 
 
@@ -251,6 +279,46 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
     with timing.span("deconcat:retry:" + subname):
         dres = deconcat_step.deconcat_subassembly(
             subname, fasta, predicted, ares.circular, deconcat_dir,
+            size_tol=config.deconcat_tolerance, progress=None,
+        )
+    return ares, dres, SubAssembly(subname, dres.length_after, dres.circular,
+                                   getattr(dres, "copies", 1))
+
+
+def _fallback_assembly(barcode, in_path, config, predicted, min_coverage,
+                       subsample_dir, assemble_dir, deconcat_dir, *, index_offset):
+    """One high-coverage subsample assembled with the FALLBACK assembler (miniasm+
+    minipolish), then de-concatenated. Mirrors :func:`_hard_retry_assembly` but swaps
+    the assembler. Returns ``(AssembleResult, DeconcatResult, SubAssembly)`` or None if
+    nothing assembled (including the fallback tool being unavailable)."""
+    hi_cov = config.target_coverage * config.hard_retry_coverage
+    sres = subsample_step.subsample_barcode(
+        barcode, in_path, subsample_dir, predicted,
+        min_plasmid_size=config.min_plasmid_size,
+        target_coverage=hi_cov, min_coverage=min_coverage,
+        subsamples=1, seed=config.seed + 5003, index_offset=index_offset,
+        window_low=config.read_window_low, window_high=config.read_window_high,
+        # Same strong length bias as the hard-retry: a size_conflict/no-contig is very
+        # likely a large-repeat collapse, so front-load the repeat-spanning long reads.
+        length_bias=max(config.length_bias, config.hard_retry_length_bias),
+        compress=config.compress, progress=None,
+    )
+    if sres.status != "ok" or not sres.outputs:
+        return None
+    out_path = sres.outputs[0]
+    subname = _subname(out_path)
+    with timing.span("fallback:" + subname):
+        ares = assemble_step.assemble_barcode_fallback(
+            subname, out_path, assemble_dir, config.fallback_assembler,
+            threads=config.threads, predicted=predicted,
+            deconcat_reads=config.deconcat_reads,
+            deconcat_copy_tol=config.deconcat_read_copy_tol,
+        )
+    if ares is None or ares.output is None:
+        return None
+    with timing.span("deconcat:fallback:" + subname):
+        dres = deconcat_step.deconcat_subassembly(
+            subname, ares.output, predicted, ares.circular, deconcat_dir,
             size_tol=config.deconcat_tolerance, progress=None,
         )
     return ares, dres, SubAssembly(subname, dres.length_after, dres.circular,

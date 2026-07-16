@@ -178,6 +178,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="coverage multiple (of --target-coverage) for the hard-retry draw "
              "(default: 3.0).",
     )
+    reconcile_opt.add_argument(
+        "--fallback-assembler", default="miniasm", choices=["miniasm", "none"],
+        metavar="NAME",
+        help="assembler to retry a barcode with when Flye yields no on-size (or no) "
+             "assembly after the hard-retry: 'miniasm' (miniasm+minipolish, which "
+             "circularises where Flye collapses) or 'none' to disable (default: "
+             "miniasm). Fires only on failure, so the common Flye path is unchanged. "
+             "Needs miniasm + minipolish on PATH (conda install -c bioconda miniasm "
+             "minipolish); a missing tool is a non-fatal no-op.",
+    )
+    reconcile_opt.add_argument(
+        "--ensemble", action="store_true",
+        help="EXPERIMENTAL, NOT YET IMPLEMENTED: run the fallback assembler on every "
+             "barcode and reconcile across assemblers as well as subsamples "
+             "(Autocycler-style). Off by default; the on-failure fallback still applies.",
+    )
 
     polish_opt = argparse.ArgumentParser(add_help=False)
     polish_opt.add_argument(
