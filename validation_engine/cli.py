@@ -319,6 +319,24 @@ def build_parser() -> argparse.ArgumentParser:
              "high-read barcodes. 0 (or negative) = no cap (use all reads).",
     )
 
+    het_opt = argparse.ArgumentParser(add_help=False)
+    het_opt.add_argument(
+        "--no-heterogeneity", action="store_true",
+        help="disable the mixed-clone / heterogeneity verdict (on by default). It flags a prep "
+             "with two plasmid species from co-segregating minority SNPs, instead of averaging "
+             "them into one confident-but-wrong consensus.",
+    )
+    het_opt.add_argument(
+        "--het-purity", type=float, default=0.90, metavar="F",
+        help="flag a sample 'mixed' when the majority-species purity drops below this fraction "
+             "(default: 0.90 = a >=10%% second population).",
+    )
+    het_opt.add_argument(
+        "--het-min-variable", type=int, default=3, metavar="N",
+        help="minimum co-segregating variable positions required to call a sample mixed "
+             "(default: 3; guards against a single SNP or noise).",
+    )
+
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # --- Step 1: concat ---------------------------------------------------
@@ -641,7 +659,7 @@ def build_parser() -> argparse.ArgumentParser:
         "run-barcode",
         parents=[comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
-                 reorient_opt, refine_opt],
+                 reorient_opt, refine_opt, het_opt],
         help="run the whole pipeline for ONE named barcode into a flat output dir",
         description="Run every stage for a single barcode, isolated and "
                     "single-threaded (external-tool threads via --threads). This is "
@@ -674,7 +692,7 @@ def build_parser() -> argparse.ArgumentParser:
         "auto",
         parents=[prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
-                 reorient_opt, refine_opt],
+                 reorient_opt, refine_opt, het_opt],
         help="run the whole pipeline on a run folder",
         description="Run all steps: concat -> filter -> trim -> predict -> "
                     "subsample -> assemble.",

@@ -349,6 +349,19 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     _asm = ((recon.get("assembler") if recon else "") or "flye").lower()
     data["assembler"] = _ASM_LABEL.get(_asm, _asm or "Flye (nano-hq)")
 
+    # ---- heterogeneity / mixed-clone verdict (Feature 04) ----
+    het = _tsv_row(run_dir / "14_heterogeneity" / "heterogeneity_summary.tsv", barcode)
+    _het_mixed = bool(het and het.get("verdict") == "mixed")
+    _het_frac = _to_float(het.get("minority_fraction")) if het else None
+    data["heterogeneity"] = {
+        "mixed": _het_mixed,
+        "fraction": _het_frac,
+        "n_variable": _to_int(het.get("n_variable")) if het else None,
+        "n_peaks": _to_int(het.get("n_peaks")) if het else None,
+        "label": (f"mixed (~{(1 - _het_frac) * 100:.0f}% : {_het_frac * 100:.0f}%)"
+                  if (_het_mixed and _het_frac is not None) else ""),
+    }
+
     # ---- polish status ---- Medaka fail-loud: when polishing failed we still deliver the
     # un-polished read-anchored draft, but must say so (it isn't final-polished quality).
     _pstatus = polish.get("status") if polish else None
@@ -540,6 +553,14 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
              "pass" if rec.features else "fail"],
         ]
+        # Single clone (not mixed) - WARN (amber) when two plasmid populations co-segregate.
+        if het:
+            items.append([
+                "Single clone (not mixed)",
+                (data["heterogeneity"]["label"] or "two populations detected")
+                if _het_mixed else "one population",
+                "warn" if _het_mixed else "pass",
+            ])
         # Consensus polishing - WARN (amber) when Medaka failed and we shipped the un-polished
         # read-anchored draft instead (fail-loud); pass (green) when Medaka polished normally.
         if polish:

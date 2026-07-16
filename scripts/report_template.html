@@ -49,6 +49,8 @@
     border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.tanbanner b{color:var(--warn)}
   .polbanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
     border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.polbanner b{color:var(--warn)}
+  .mixbanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
+    border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.mixbanner b{color:var(--warn)}
   .tan-rerun{margin-left:6px;border:1px solid var(--warn);background:var(--warn);color:#fff;border-radius:7px;
     padding:5px 12px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}.tan-rerun:hover{opacity:.9}
   .candtbl{width:auto;min-width:360px;border-collapse:collapse;margin-top:10px;font-size:12.5px;background:#fff;border-radius:8px;overflow:hidden}
@@ -579,6 +581,13 @@
         '&nbsp;bp assembly is '+tan.copies+'× a ~'+n(tan.unit)+'&nbsp;bp unit (every feature appears '+tan.copies+
         '×) - almost certainly a concatemer / self-ligation, not a unique '+n(tan.length)+'&nbsp;bp plasmid. '+
         'Likely true size <b>~'+n(tan.unit)+'&nbsp;bp</b>. '+rr+'</div>';
+    }
+    // mixed clone - two plasmid populations co-segregate in the reads, so the single consensus
+    // averages them and is a faithful copy of NEITHER. The retraction-grade silent failure.
+    var het=D.heterogeneity;
+    if(het&&het.mixed){
+      html+='<div class="mixbanner"><b>⚠ Mixed clone - two plasmid populations.</b> The reads split into two co-segregating haplotypes ('+esc(het.label||'mixed')+')'+
+        (het.n_variable?(' across '+n(het.n_variable)+' positions'):'')+', so this single consensus <b>averages</b> them and is not a faithful copy of either. Re-streak a single colony and re-prep before trusting this sequence.</div>';
     }
     // polish failure - Medaka failed, so we delivered the un-polished read-anchored draft.
     // Say so loudly: the sequence may carry residual basecalling errors (fail-loud polish).
