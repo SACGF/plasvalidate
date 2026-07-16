@@ -26,7 +26,7 @@
   {% for c in clients %}<option value="{{ c.name }}">{% endfor %}
 </datalist>
 
-{{ run_section(run, clients, request, configs, proc[run.id], configure=configure, expires=(expiry.get(run.id) if not configure else None)) }}
+{{ run_section(run, clients, request, configs, proc[run.id], configure=configure, expires=(expiry.get(run.id) if not configure else None), input_expires=(input_expiry.get(run.id) if not configure else None)) }}
 
 {% if not configure %}
 <div class="hint">Results are kept for 7 days, then removed. To re-run at a different size or
@@ -41,11 +41,11 @@
   var runId = {{ run.id }};
   var leaving = false;   // set when submitting or explicitly discarding - suppresses the guard
 
-  // Don't warn/discard when the operator actually submits the run.
-  document.addEventListener('submit', function (e) {
-    var b = e.submitter;
-    if (b && /\/submit$/.test(b.getAttribute('formaction') || '')) leaving = true;
-  }, true);
+  // Any in-app form submission (submit, apply size/config to all, remove selected) is an
+  // intentional, server-persisted action that navigates back here - suppress the leave guard
+  // for it. Per-row config/alias/size edits use background fetch (no navigation), so they never
+  // trip the guard either. The guard then only fires on a genuine tab-close / refresh.
+  document.addEventListener('submit', function () { leaving = true; }, true);
 
   // Browser tab-close / refresh: ask "are you sure?" (abandoned drafts are swept server-side).
   window.addEventListener('beforeunload', function (e) {

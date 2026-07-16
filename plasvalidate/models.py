@@ -58,6 +58,9 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     is_superuser: Mapped[bool] = mapped_column(default=False)
+    banned: Mapped[bool] = mapped_column(default=False)    # reversible sign-in block (superuser-set)
+    last_login: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
+    last_ip: Mapped[Optional[str]] = mapped_column(String(64), default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -152,6 +155,10 @@ class Job(Base):
     length: Mapped[Optional[int]] = mapped_column(default=None)
     circular: Mapped[Optional[bool]] = mapped_column(default=None)
     agreement: Mapped[Optional[str]] = mapped_column(String(20), default=None)
+    # read-anchored consensus base changes (for the report + run-average of the 3 stats)
+    refine_subs: Mapped[Optional[int]] = mapped_column(default=None)
+    refine_inserted_bp: Mapped[Optional[int]] = mapped_column(default=None)
+    refine_deleted_bp: Mapped[Optional[int]] = mapped_column(default=None)
     stage: Mapped[Optional[str]] = mapped_column(String(40), default=None)     # furthest stage while running
     worker: Mapped[Optional[str]] = mapped_column(String(100), default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)   # RQ job id (for cancel)

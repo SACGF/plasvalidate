@@ -171,12 +171,17 @@ def _job_row(sample: models.Sample) -> dict:
         "verdict": job.verdict if job else None,
         "reason": job.verdict_reason if job else None,   # WARN/FAIL explanation for the pill tooltip
         "length": job.length if job else None,
+        # read-anchored consensus base changes (for the run-average of the 3 stats)
+        "subs": job.refine_subs if job else None,
+        "ins": job.refine_inserted_bp if job else None,
+        "del": job.refine_deleted_bp if job else None,
         "stage": stage,
         "elapsed": elapsed,
         "eta": None,
         "viewable": bool(job and job.is_viewable),
         "error": job.error if job else None,
         "expires": _run_expiry_iso(sample.run),   # when this run's results auto-delete
+        "input_expires": _input_expiry_iso(sample.run),  # when the 24h raw input is deleted
     }
 
 
@@ -223,6 +228,23 @@ def _run_expiry_iso(run: models.Run) -> str | None:
     return (last + _dt.timedelta(days=_RETENTION_DAYS)).isoformat()
 
 
+def _input_expiry_iso(run: models.Run) -> str | None:
+    """When this run's RAW INPUT (kept 24h after the run finishes) is deleted (ISO 8601), or
+    None if nothing has finished yet or a sample is still active - the reaper skips runs with an
+    active sample, so the 24h clock hasn't started. Matches ``purge_expired_inputs``."""
+    import datetime as _dt
+    active = {models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING}
+    if any((s.job.status if s.job else models.JOB_PENDING) in active for s in run.samples):
+        return None
+    fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
+    if not fins:
+        return None
+    last = max(fins)
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=_dt.timezone.utc)
+    return (last + _dt.timedelta(hours=_INPUT_RETENTION_HOURS)).isoformat()
+
+
 def _augment_eta(rows: list[dict], workers: int) -> dict:
     """Fill per-running-job ETAs and compute a batch ETA from finished-job timings.
 
@@ -263,6 +285,16 @@ def _owned_run(db: Session, run_id: int, user: models.User) -> models.Run:
 def _owned_sample(db: Session, sample_id: int, user: models.User) -> models.Sample:
     """Fetch a sample and 404 unless *user* owns its run (or is a superuser)."""
     return auth.authorize_sample(db.get(models.Sample, sample_id), user)
+
+
+def _scope_to_run(run: models.Run, sample_ids: list[int]) -> list[int]:
+    """Restrict caller-supplied sample_ids to samples that actually belong to *run*.
+
+    Owning a run doesn't authorize acting on another run's samples: the bulk-* routes take
+    a sample_ids list from the form, so without this a user could post their own run_id with
+    someone else's sample_ids (IDOR). Every bulk mutation funnels through here."""
+    owned = {s.id for s in run.samples}
+    return [sid for sid in sample_ids if sid in owned]
 
 
 # --------------------------------------------------------------------------- #
@@ -317,6 +349,16 @@ def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
     auth.reset_login_failures(ip, email)
+    if user.banned:
+        return templates.TemplateResponse(
+            request, "login.html",
+            {"error": "This account has been suspended. Contact an administrator.", "next": next},
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    # Record the sign-in (shown in the admin per-user view) before establishing the session.
+    user.last_login = models.dt.datetime.now(models.dt.timezone.utc)
+    user.last_ip = ip
+    db.commit()
     # Drop any pre-login session state before establishing the authenticated session.
     request.session.clear()
     auth.login_session(request, user)
@@ -410,6 +452,7 @@ def dashboard(request: Request, op=Depends(auth.current_user),
          "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
          "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs},
          "expiry": {r.id: _run_expiry_iso(r) for r in runs},
+         "input_expiry": {r.id: _input_expiry_iso(r) for r in runs},
          "resources": settings.resources},
     )
 
@@ -741,7 +784,8 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db:
          "configure": (not run.submitted and not run.is_archived),
          "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
          "proc": {run.id: _fmt_dur(_run_processing_seconds(run))},
-         "expiry": {run.id: _run_expiry_iso(run)}, "error": None},
+         "expiry": {run.id: _run_expiry_iso(run)},
+         "input_expiry": {run.id: _input_expiry_iso(run)}, "error": None},
     )
 
 
@@ -828,11 +872,57 @@ def _system_usage() -> dict:
     return out
 
 
+def _fmt_bytes(n) -> str:
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} PB"
+
+
+def _user_stats(db: Session) -> list[dict]:
+    """Per-user usage + activity for the admin Workers page (storage used, runs, stored
+    samples, last login/IP). Infrequent admin view, so per-user queries are fine."""
+    out: list[dict] = []
+    for u in db.scalars(select(models.User).order_by(models.User.email)).all():
+        runs = db.scalars(select(models.Run).where(models.Run.owner_id == u.id)).all()
+        samples = db.scalars(
+            select(models.Sample).join(models.Run).where(models.Run.owner_id == u.id)).all()
+        out.append({
+            "id": u.id, "email": u.email, "is_superuser": u.is_superuser, "banned": u.banned,
+            "last_login": u.last_login, "last_ip": u.last_ip, "created_at": u.created_at,
+            "runs": sum(1 for r in runs if r.submitted and not r.is_archived),
+            "samples": len(samples),
+            "stored": sum(1 for s in samples if s.job and s.job.status == models.JOB_DONE),
+            "storage": _fmt_bytes(settings.user_usage_bytes(u.id)),
+        })
+    return out
+
+
 @app.get("/logs", response_class=HTMLResponse)
-def logs_page(request: Request, op=Depends(auth.require_superuser)):
+def logs_page(request: Request, op=Depends(auth.require_superuser),
+              db: Session = Depends(get_session)):
     return templates.TemplateResponse(
-        request, "logs.html", {"user": op, "resources": settings.resources},
+        request, "logs.html",
+        {"user": op, "resources": settings.resources, "users": _user_stats(db)},
     )
+
+
+@app.post("/admin/users/{uid}/ban")
+def admin_ban_user(uid: int, op=Depends(auth.require_superuser),
+                   ban: str = Form(""), db: Session = Depends(get_session)):
+    """Reversibly suspend (or restore) a user. Banned users can't sign in and their live
+    session is dropped on their next request (see auth.current_user). Data is kept."""
+    u = db.get(models.User, uid)
+    if u is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "user not found")
+    if u.id == op.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "you can't suspend your own account")
+    u.banned = (ban == "1")
+    db.commit()
+    log.info("admin %s %s user %s", op.email, "suspended" if u.banned else "restored", u.email)
+    return RedirectResponse("/logs", status_code=302)
 
 
 @app.get("/api/logs")
@@ -924,10 +1014,10 @@ def clear_batch(
     db: Session = Depends(get_session),
 ):
     _owned_run(db, run_id, op)
-    # "Clear" now deletes the selected samples (cancelling any queued job first) — raw is
-    # gone after a run, so an un-queued sample can't be re-run in place anyway.
-    n = services.delete_samples(db, run_id, sample_ids)
-    log.info("run %s: cleared (deleted) %d sample(s)", run_id, n)
+    # "Clear" resets the selected samples' RESULTS but keeps the samples (re-runnable from the
+    # retained 24h raw). Actual removal is handled by the input-expiry + spent-run reaper.
+    n = services.clear_samples(db, run_id, sample_ids)
+    log.info("run %s: cleared results for %d sample(s)", run_id, n)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
 
@@ -978,7 +1068,8 @@ def bulk_assign_route(
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    _owned_run(db, run_id, op)
+    run = _owned_run(db, run_id, op)
+    sample_ids = _scope_to_run(run, sample_ids)   # never act on samples outside this run (IDOR guard)
     services.bulk_assign(db, sample_ids, client)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
@@ -997,6 +1088,7 @@ def bulk_size_route(
     run = _owned_run(db, run_id, op)
     if all.strip():                       # "Apply to all" - every sample in the run
         sample_ids = [s.id for s in run.samples]
+    sample_ids = _scope_to_run(run, sample_ids)   # never act on samples outside this run (IDOR guard)
     raw = approx_size.strip()
     if raw:
         try:
@@ -1022,6 +1114,7 @@ def bulk_config_route(
     run = _owned_run(db, run_id, op)
     if all.strip():                       # "Apply to all" - every sample in the run
         sample_ids = [s.id for s in run.samples]
+    sample_ids = _scope_to_run(run, sample_ids)   # never act on samples outside this run (IDOR guard)
     cid = int(configuration_id) if configuration_id.strip() else None
     if cid is not None and not configs_mod.owns_config(db, cid, op):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
@@ -1808,8 +1901,13 @@ def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = D
 
 def _alias_stem(s: models.Sample) -> str:
     """Deliverable filename stem - MUST match the engine's ``sanitize_alias`` (spaces →
-    underscores), which is how the files were written; otherwise edited aliases 404."""
-    return (s.alias or s.barcode or "sample").strip().replace(" ", "_")
+    underscores, path separators / '..' neutralised), which is how the files were written;
+    otherwise edited aliases 404. The separator stripping also stops a crafted alias from
+    traversing out of the deliverables dir when building a download path."""
+    stem = (s.alias or s.barcode or "sample").strip().replace(" ", "_")
+    for bad in ("/", "\\", "\x00"):
+        stem = stem.replace(bad, "_")
+    return stem.replace("..", "_")
 
 
 # Downloadable deliverables: key -> filename builder.

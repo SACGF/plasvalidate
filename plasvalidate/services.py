@@ -227,6 +227,8 @@ def register_run(
 def _reset_results(job: models.Job) -> None:
     """Wipe a job's outcome back to a clean pre-run state."""
     job.verdict = job.length = job.circular = job.agreement = None
+    job.verdict_reason = None
+    job.refine_subs = job.refine_inserted_bp = job.refine_deleted_bp = None
     job.error = None
     job.started_at = job.finished_at = None
     job.deliverables_path = job.subtree_path = None
@@ -585,6 +587,30 @@ def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     return n
 
 
+def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
+    """Clear the SELECTED samples' RESULTS but KEEP the samples (re-runnable from the retained
+    raw): cancel any queued/running job, drop their output dirs, and reset the job to a clean
+    pending state. The sample rows stay in the run; actual removal is left to the 24h raw
+    expiry + the empty/spent-run reaper (``purge_expired_runs``)."""
+    if not sample_ids:
+        return 0
+    run = db.get(models.Run, run_id)
+    owner_id = run.owner_id if run is not None else None
+    n = 0
+    for s in _select_samples(db, run_id, sample_ids):
+        job = s.job
+        if job is not None:
+            if job.rq_id:
+                jobs.cancel_job(job.rq_id)
+            _reset_results(job)
+            job.status = models.JOB_PENDING
+            job.rq_id = None
+        _remove_output_dirs(owner_id, run_id, s.barcode)
+        n += 1
+    db.commit()
+    return n
+
+
 def delete_run(db: Session, run_id: int) -> bool:
     """Delete a whole run: cancel its queued jobs, remove its outputs, drop it (its
     samples + jobs cascade). Any job still running will simply error out at the end."""
@@ -639,6 +665,17 @@ def purge_expired_runs(retention_days: int = 7) -> int:
         draft_cutoff = now - dt.timedelta(hours=12)      # abandoned, unsubmitted uploads
         for run in db.scalars(select(models.Run)).all():
             if not run.samples:                 # empty run (no samples) - nothing to keep
+                delete_run(db, run.id)
+                removed += 1
+                continue
+            # Spent shell: submitted, nothing running/queued, no finished results to keep, and
+            # the raw input is gone (the 24h reaper took it) - it can neither run nor be
+            # downloaded, so drop it. Covers a run whose samples were all cleared then expired.
+            active = any(
+                (s.job.status if s.job else models.JOB_PENDING) in
+                (models.JOB_QUEUED, models.JOB_RUNNING) for s in run.samples)
+            has_results = any(s.job and s.job.status == models.JOB_DONE for s in run.samples)
+            if run.submitted and not active and not has_results and not run_has_raw(run):
                 delete_run(db, run.id)
                 removed += 1
                 continue

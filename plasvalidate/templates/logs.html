@@ -48,6 +48,36 @@
 
 <h2 class="lh">Recently failed <span class="lh-c" id="fc"></span></h2>
 <table class="tbl"><tbody id="failed"></tbody></table>
+
+<h2 class="lh">Users <span class="lh-c">{{ users|length }}</span></h2>
+<table class="tbl">
+  <thead><tr><th>User</th><th style="text-align:right">Storage</th><th style="text-align:right">Runs</th>
+    <th style="text-align:right">Samples</th><th style="text-align:right">Stored</th>
+    <th>Last login</th><th>IP</th><th></th></tr></thead>
+  <tbody>
+  {% for u in users %}
+    <tr{% if u.banned %} class="banned-row"{% endif %}>
+      <td>{{ u.email }}{% if u.is_superuser %} <span class="adminbadge">admin</span>{% endif %}{% if u.banned %} <span class="banbadge">suspended</span>{% endif %}</td>
+      <td class="mono" style="text-align:right">{{ u.storage }}</td>
+      <td class="mono" style="text-align:right">{{ u.runs }}</td>
+      <td class="mono" style="text-align:right">{{ u.samples }}</td>
+      <td class="mono" style="text-align:right">{{ u.stored }}</td>
+      <td class="mono">{{ u.last_login.strftime('%Y-%m-%d %H:%M') if u.last_login else '—' }}</td>
+      <td class="mono">{{ u.last_ip or '—' }}</td>
+      <td style="text-align:right">
+        {% if u.id != user.id %}
+        <form method="post" action="/admin/users/{{ u.id }}/ban" style="margin:0">
+          <input type="hidden" name="ban" value="{{ '0' if u.banned else '1' }}">
+          <button class="ghost{{ '' if u.banned else ' danger' }}" type="submit"
+            onclick="return confirm('{{ 'Restore access for' if u.banned else 'Suspend' }} {{ u.email }}?{% if not u.banned %} They will be signed out and unable to sign in until restored. Their data is kept.{% endif %}')">
+            {{ 'Restore' if u.banned else 'Suspend' }}</button>
+        </form>
+        {% else %}<span class="hint">you</span>{% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
 {% endblock %}
 
 {% block script %}<script src="/static/logs.js"></script>{% endblock %}

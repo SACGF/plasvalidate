@@ -479,6 +479,25 @@ def _refine_mean_agreement(sub: Path, barcode: str) -> float:
     return 0.0
 
 
+def _refine_basechanges(sub: Path, barcode: str) -> tuple[int, int, int]:
+    """(subs, inserted_bp, deleted_bp) the read-anchored consensus made for this barcode,
+    from that run's refine summary. (0, 0, 0) if unavailable."""
+    import csv
+    p = sub / "08b_refine" / "refine_summary.tsv"
+    if not p.exists():
+        return (0, 0, 0)
+    with open(p, encoding="utf-8") as fh:
+        for row in csv.DictReader(fh, delimiter="\t"):
+            if row.get("barcode") == barcode:
+                def _i(k: str) -> int:
+                    try:
+                        return int(row.get(k) or 0)
+                    except ValueError:
+                        return 0
+                return (_i("subs"), _i("inserted_bp"), _i("deleted_bp"))
+    return (0, 0, 0)
+
+
 def _feature_count(sub: Path, barcode: str) -> int:
     p = sub / "11_annotate" / f"{barcode}_pLann.csv"
     if not p.exists():
@@ -529,12 +548,15 @@ def _write_size_candidates(best_sub: Path, barcode: str, runs: list, chosen: int
     """Record every candidate size + its result into the chosen run's subtree so the report
     can show the alternatives and which size was picked."""
     with open(best_sub / "size_candidates.tsv", "w", encoding="utf-8") as fh:
-        fh.write("size\tproduced\tcircular\tlength\tagreement\tfeatures\tchosen\ttandem\n")
+        fh.write("size\tproduced\tcircular\tlength\tagreement\tfeatures\tchosen\ttandem\t"
+                 "subs\tins\tdel\n")
         for size, sub, r in runs:
             tandem = _tandem_copies_of(sub, barcode) if r.produced else 1
+            subs, ins, dels = _refine_basechanges(sub, barcode) if r.produced else (0, 0, 0)
             fh.write(f"{size}\t{'yes' if r.produced else 'no'}\t{'yes' if r.circular else 'no'}\t"
                      f"{r.length or ''}\t{_refine_mean_agreement(sub, barcode):.4f}\t"
-                     f"{_feature_count(sub, barcode)}\t{'yes' if size == chosen else 'no'}\t{tandem}\n")
+                     f"{_feature_count(sub, barcode)}\t{'yes' if size == chosen else 'no'}\t{tandem}\t"
+                     f"{subs}\t{ins}\t{dels}\n")
 
 
 def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run_id, sheet,
@@ -750,6 +772,9 @@ def run_sample_job(sample_id: int) -> str:
         job.length = result.length
         job.circular = result.circular
         job.agreement = result.agreement or None
+        # read-anchored consensus base changes (from the chosen run's refine summary)
+        job.refine_subs, job.refine_inserted_bp, job.refine_deleted_bp = \
+            _refine_basechanges(eff_subtree, sample.barcode)
         job.deliverables_path = str(deliv)
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()

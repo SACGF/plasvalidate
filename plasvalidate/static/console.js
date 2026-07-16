@@ -71,11 +71,18 @@ function updateClocks() {
     var dl = Date.parse(el.getAttribute('data-expires'));
     if (isNaN(dl)) return;
     var left = dl - Date.now();
-    el.textContent = '🕒 ' + fmtLeftShort(left);
-    el.title = left <= 0
-      ? 'These results are being removed now.'
-      : 'Results are deleted in ' + fmtLeftLong(left) + ' - download to keep them.';
-    el.classList.toggle('soon', left > 0 && left < 86400000);   // under a day
+    var input = el.getAttribute('data-kind') === 'input';   // 24h raw-input clock vs 7d results clock
+    el.textContent = (input ? '⏳ ' : '🕒 ') + fmtLeftShort(left);
+    if (input) {
+      el.title = left <= 0
+        ? 'Raw reads are being removed now - re-run before they expire.'
+        : 'Raw reads (kept 24h for re-runs) are deleted in ' + fmtLeftLong(left) + '.';
+    } else {
+      el.title = left <= 0
+        ? 'These results are being removed now.'
+        : 'Results are deleted in ' + fmtLeftLong(left) + ' - download to keep them.';
+    }
+    el.classList.toggle('soon', left > 0 && left < (input ? 3600000 : 86400000));  // input: soon < 1h
   });
 }
 
@@ -130,10 +137,14 @@ function applyRows(rows) {
     if (sz) sz.textContent = sizeCell(r);
     var tm = document.getElementById('time-' + r.sample_id);
     if (tm) tm.innerHTML = timeCell(r);
+    // 24h raw-input expiry clock next to the barcode (updateClocks() renders it)
+    var ic = document.getElementById('inpclk-' + r.sample_id);
+    if (ic) { if (r.input_expires) ic.setAttribute('data-expires', r.input_expires); else ic.removeAttribute('data-expires'); }
     if (r.elapsed) runTotal[r.run_id] = (runTotal[r.run_id] || 0) + r.elapsed;
 
     var rs = stats[r.run_id] || (stats[r.run_id] =
-      { total: 0, done: 0, running: 0, queued: 0, pending: 0, error: 0, pass: 0, warn: 0, fail: 0, lensum: 0, lencount: 0 });
+      { total: 0, done: 0, running: 0, queued: 0, pending: 0, error: 0, pass: 0, warn: 0, fail: 0,
+        lensum: 0, lencount: 0, subsum: 0, inssum: 0, delsum: 0, statcount: 0 });
     rs.total++;
     if (r.status === 'running') rs.running++;
     else if (r.status === 'queued') rs.queued++;
@@ -142,6 +153,7 @@ function applyRows(rows) {
       rs.done++;
       if (r.verdict === 'PASS') rs.pass++; else if (r.verdict === 'WARN') rs.warn++; else if (r.verdict === 'FAIL') rs.fail++;
       if (r.length) { rs.lensum += r.length; rs.lencount++; }
+      if (r.subs != null) { rs.subsum += r.subs; rs.inssum += (r.ins || 0); rs.delsum += (r.del || 0); rs.statcount++; }
     } else rs.pending++;
   });
 
@@ -156,6 +168,8 @@ function applyRows(rows) {
     var set = function (id, v) { var e = document.getElementById(id); if (e) e.textContent = v; };
     set('rsum-total-' + rid, rs.total);
     set('rsum-avg-' + rid, rs.lencount ? Math.round(rs.lensum / rs.lencount).toLocaleString() + ' bp' : '-');
+    set('rsum-stats-' + rid, rs.statcount ? Math.round(rs.inssum / rs.statcount) + ' ins · ' +
+      Math.round(rs.subsum / rs.statcount) + ' sub · ' + Math.round(rs.delsum / rs.statcount) + ' del' : '');
     set('leg-done-' + rid, rs.done); set('leg-run-' + rid, rs.running); set('leg-q-' + rid, rs.queued);
     set('leg-p-' + rid, rs.pending); set('leg-err-' + rid, rs.error);
     var qc = document.getElementById('rsum-qc-' + rid);

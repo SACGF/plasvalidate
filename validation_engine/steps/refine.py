@@ -103,6 +103,7 @@ def refine_barcode(
     min_identity: float = 0.9,
     min_read_frac: float = 0.8,
     use_all_reads: bool = True,
+    max_coverage: float = 1000.0,
 ) -> RefineResult:
     """Realign the full-length-window reads to *draft_fasta*, majority-call with indels so
     the consensus can grow/shrink, re-trim the circular seam, and emit the agreement track.
@@ -139,6 +140,11 @@ def refine_barcode(
     dels = [0] * L                                 # reads deleting this position
     inserts: list[Counter | None] = [None] * L     # inserted seq (before this position)
     reads_in_window = reads_used = 0
+    # Cap the pileup at ~max_coverage x of the draft: realigning every read is the slow part,
+    # and past a few hundred x the consensus doesn't change - it just gets slower. 0/negative
+    # disables the cap (infinite). Reads are taken in file order until the depth budget is spent.
+    covered_bp = 0
+    cap_bp = max_coverage * L if (max_coverage and max_coverage > 0) else None
     for rec in iter_records(reads_path):
         if not use_all_reads and not (lo <= rec.length <= hi):
             continue
@@ -165,6 +171,7 @@ def refine_barcode(
         if best is None:
             continue
         reads_used += 1
+        covered_bp += best.q_en - best.q_st
         r, qi = best.r_st, best.q_st
         for length, op in best.cigar:
             if op == 0:                             # M
@@ -185,6 +192,8 @@ def refine_barcode(
                 for i in range(length):
                     dels[(r + i) % L] += 1
                 r += length
+        if cap_bp is not None and covered_bp >= cap_bp:
+            break            # depth budget spent; stop realigning (perf on high-read barcodes)
 
     refined: list[str] = []
     track: list[tuple[int, int, float | None]] = []
