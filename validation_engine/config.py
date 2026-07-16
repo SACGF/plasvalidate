@@ -92,6 +92,17 @@ class PipelineConfig:
     hard_retry: bool = True
     hard_retry_coverage: float = 3.0
 
+    # -- fallback / ensemble assembly (Feature 01) ------------------------
+    # When Flye (even after the hard-retry) yields no on-size assembly (size_conflict)
+    # or nothing usable, retry that barcode with a DIFFERENT assembler that circularises
+    # where Flye collapses. "miniasm" = miniasm+minipolish; "none" disables. Fires only
+    # on failure, so the common Flye path is unchanged.
+    fallback_assembler: str = "miniasm"
+    # Opt-in multi-assembler consensus: run the fallback on EVERY barcode and reconcile
+    # across assemblers as well as subsamples (Autocycler-style). WIRED but NOT YET
+    # IMPLEMENTED — off by default; the on-failure fallback above still applies.
+    ensemble: bool = False
+
     # -- polish (Medaka) --------------------------------------------------
     medaka_model: str | None = "r1041_e82_400bps_sup_v5.0.0"
     medaka_cmd: str = "medaka_consensus"
@@ -191,6 +202,8 @@ class PipelineConfig:
             anchor_confirm=getattr(args, "anchor_confirm", 3),
             hard_retry=not getattr(args, "no_hard_retry", False),
             hard_retry_coverage=getattr(args, "hard_retry_coverage", 3.0),
+            fallback_assembler=getattr(args, "fallback_assembler", "miniasm"),
+            ensemble=getattr(args, "ensemble", False),
             medaka_model=args.medaka_model,
             medaka_cmd=args.medaka_cmd,
             polish_max_overlap=args.polish_max_overlap,

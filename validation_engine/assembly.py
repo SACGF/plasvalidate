@@ -10,9 +10,12 @@ Flye instead.
 
 from __future__ import annotations
 
+import logging
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -95,6 +98,55 @@ def miniasm_assemble(
         contigs, seqs = parse_gfa(gfa)
     except subprocess.CalledProcessError:
         pass  # assembly failed for this barcode; caller sees empty contigs
+    finally:
+        try:
+            paf.unlink()
+        except OSError:
+            pass
+
+    return contigs, seqs
+
+
+def miniasm_minipolish_assemble(
+    reads_path: Path, workdir: Path, name: str, *, threads: int = 1
+) -> tuple[list[Contig], dict[str, str]]:
+    """Overlap-layout assembly (minimap2 -> miniasm) base-polished by minipolish/racon.
+
+    The lean **fallback** assembler for the adaptive pipeline (Feature 01): miniasm
+    circularises tandem-repeat plasmids where Flye collapses them, and minipolish
+    corrects the raw unitig sequence. Returns ``(contigs, seqs)``; **empty** if any
+    required tool is missing or assembly fails — the fallback is optional, so a missing
+    tool is non-fatal and the caller keeps the original Flye result. If minipolish alone
+    is unavailable the raw miniasm graph is used (Medaka polishes downstream regardless).
+    """
+    workdir.mkdir(parents=True, exist_ok=True)
+    paf = workdir / f"{name}.ovlp.paf"
+    gfa = workdir / f"{name}.gfa"
+    polished = workdir / f"{name}.polished.gfa"
+
+    contigs: list[Contig] = []
+    seqs: dict[str, str] = {}
+    try:
+        with open(paf, "wb") as pafout:
+            run_tool(["minimap2", "-x", "ava-ont", "-t", str(threads),
+                      str(reads_path), str(reads_path)], pafout)
+        with open(gfa, "w") as gfaout:
+            run_tool(["miniasm", "-f", str(reads_path), str(paf)], gfaout)
+        if gfa.stat().st_size == 0:
+            return [], {}          # no overlaps -> empty graph; nothing to polish
+        src = gfa
+        try:
+            with open(polished, "w") as polout:
+                run_tool(["minipolish", "-t", str(threads),
+                          str(reads_path), str(gfa)], polout)
+            if polished.stat().st_size > 0:
+                src = polished
+        except (RuntimeError, subprocess.CalledProcessError) as exc:
+            log.warning("%s: minipolish unavailable/failed (%s); using raw miniasm graph",
+                        name, exc)
+        contigs, seqs = parse_gfa(src)
+    except (RuntimeError, subprocess.CalledProcessError) as exc:
+        log.warning("%s: miniasm fallback assembly failed: %s", name, exc)
     finally:
         try:
             paf.unlink()

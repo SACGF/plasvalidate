@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..assembly import Contig
+from ..assembly import Contig, miniasm_minipolish_assemble, write_fasta
 from ..fastq import find_barcode_files
 from .readdeconcat import deconcatenate_fastq
 from .reconcile import base_barcode
@@ -146,6 +146,66 @@ def assemble_barcode(
     elapsed = time.perf_counter() - start
     if progress is not None:
         progress.finish()
+    return AssembleResult(barcode, output, contigs, elapsed, reads_deconcatenated)
+
+
+def assemble_barcode_fallback(
+    barcode: str,
+    reads_path: Path,
+    out_dir: Path,
+    assembler: str = "miniasm",
+    *,
+    threads: int = 1,
+    predicted: int | None = None,
+    deconcat_reads: bool = True,
+    deconcat_copy_tol: float = 0.15,
+    deconcat_min_identity: float = 0.8,
+) -> "AssembleResult | None":
+    """Assemble one subsample with a NON-Flye fallback assembler.
+
+    Currently only ``miniasm`` (miniasm + minipolish) is implemented. Returns an
+    :class:`AssembleResult` in the *same shape* as :func:`assemble_barcode` (so the
+    downstream de-concat -> reconcile path consumes it unchanged), or ``None`` if the
+    assembler is unknown/unavailable or produced no usable contig. Missing tools are
+    non-fatal: the caller keeps the original Flye result.
+    """
+    if assembler != "miniasm":
+        log.warning("%s: unknown fallback assembler %r; skipping", barcode, assembler)
+        return None
+
+    start = time.perf_counter()
+    bc_dir = out_dir / barcode
+    bc_dir.mkdir(parents=True, exist_ok=True)
+
+    # Same read-level de-concatenation Flye gets: collapse tandem-concatemeric reads
+    # to a single monomer before assembly so a few long tandem reads can't seed a
+    # multimer. (miniasm is overlap-layout, so this matters just as much as for Flye.)
+    asm_reads = reads_path
+    reads_deconcatenated = 0
+    if deconcat_reads and predicted:
+        dc_path = out_dir / f"{barcode}.fallback.deconcat.fastq"
+        _reads_in, reads_deconcatenated, bp_removed = deconcatenate_fastq(
+            reads_path, dc_path, predicted,
+            copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
+        )
+        if reads_deconcatenated:
+            log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp) [fallback]",
+                     barcode, reads_deconcatenated, bp_removed)
+            asm_reads = dc_path
+        else:
+            dc_path.unlink(missing_ok=True)
+
+    contigs, seqs = miniasm_minipolish_assemble(
+        asm_reads, bc_dir, barcode, threads=threads,
+    )
+
+    fasta = bc_dir / "assembly.fasta"
+    output = None
+    if contigs and any(seqs.values()):
+        write_fasta(fasta, seqs)
+        output = fasta if fasta.exists() else None
+
+    elapsed = time.perf_counter() - start
     return AssembleResult(barcode, output, contigs, elapsed, reads_deconcatenated)
 
 

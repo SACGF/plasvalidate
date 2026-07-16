@@ -23,6 +23,12 @@ dependencies:
 
   # --- pipeline: external bioinformatics tools (called via subprocess) ---
   - flye>=2.9            # assembler (06_assemble)
+  # Fallback assembler (Feature 01): retried only when Flye fails to yield an on-size
+  # (or any) assembly. miniasm circularises tandem-repeat plasmids where Flye collapses;
+  # minipolish (wraps racon) base-polishes its raw unitigs. All lightweight C tools.
+  - miniasm>=0.3         # overlap-layout fallback assembler
+  - minipolish>=0.1.3    # polishes the miniasm graph
+  - racon>=1.4           # base-level polisher used by minipolish
   - medaka>=1.11         # consensus polishing (09_polish); pulls tensorflow/pytorch
   - plannotate>=1.2      # annotation (11_annotate)
   - minimap2>=2.24       # alignment (mappy is its Python binding)

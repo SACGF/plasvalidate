@@ -1,0 +1,277 @@
+"""Unit tests for Feature 01 - ensemble/fallback assembly.
+
+These are pure-stdlib tests: they run under plain Windows Python (no mappy, no Flye,
+no miniasm) by faking the external tools. They cover the novel logic:
+
+  * GFA parsing + circularity (self-link) detection            (assembly.parse_gfa)
+  * miniasm+minipolish wrapper: graceful no-op on missing tool, and raw-graph
+    fallback when only minipolish is missing        (assembly.miniasm_minipolish_assemble)
+  * the fallback AssembleResult shape                (steps.assemble.assemble_barcode_fallback)
+  * the adaptive TRIGGER: fallback fires on size_conflict AND on total failure,
+    is skipped when disabled, and its on-size contig wins reconcile   (adaptive.run_adaptive)
+
+Run:  python -m unittest tests.test_fallback_assembly -v
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from validation_engine import assembly as asm
+from validation_engine.assembly import Contig
+from validation_engine.steps.assemble import AssembleResult, assemble_barcode_fallback
+from validation_engine.steps.deconcat import DeconcatResult
+from validation_engine.steps.subsample import SubsampleResult
+from validation_engine import adaptive
+from validation_engine.config import PipelineConfig
+
+
+def _fasta_len(path) -> int:
+    """Length of the (single) sequence in a FASTA, or 0 if the file is absent/empty."""
+    p = Path(path)
+    if not p.exists():
+        return 0
+    return sum(len(ln.strip()) for ln in p.read_text().splitlines() if not ln.startswith(">"))
+
+
+# --------------------------------------------------------------------------
+# 1. GFA parsing + circularity
+# --------------------------------------------------------------------------
+class TestParseGfa(unittest.TestCase):
+    def _write(self, text: str) -> Path:
+        d = Path(tempfile.mkdtemp())
+        gfa = d / "g.gfa"
+        gfa.write_text(text, encoding="utf-8")
+        return gfa
+
+    def test_selflink_is_circular(self):
+        seq = "ACGT" * 5  # 20 bp
+        gfa = self._write(f"S\tu1\t{seq}\nL\tu1\t+\tu1\t+\t0M\n")
+        contigs, seqs = asm.parse_gfa(gfa)
+        self.assertEqual(len(contigs), 1)
+        self.assertTrue(contigs[0].circular)
+        self.assertEqual(contigs[0].length, 20)
+        self.assertEqual(seqs["u1"], seq)
+
+    def test_no_link_is_linear(self):
+        gfa = self._write("S\ta\t" + "A" * 30 + "\nS\tb\t" + "C" * 40 + "\n")
+        contigs, _ = asm.parse_gfa(gfa)
+        self.assertEqual(len(contigs), 2)
+        self.assertFalse(any(c.circular for c in contigs))
+
+    def test_star_seq_uses_ln_tag(self):
+        gfa = self._write("S\tu1\t*\tLN:i:5000\n")
+        contigs, seqs = asm.parse_gfa(gfa)
+        self.assertEqual(contigs[0].length, 5000)
+        self.assertEqual(seqs["u1"], "")
+
+
+# --------------------------------------------------------------------------
+# 2. write_fasta
+# --------------------------------------------------------------------------
+class TestWriteFasta(unittest.TestCase):
+    def test_writes_nonempty_and_wraps(self):
+        d = Path(tempfile.mkdtemp())
+        out = d / "a.fasta"
+        asm.write_fasta(out, {"x": "A" * 100, "empty": ""})
+        text = out.read_text()
+        self.assertIn(">x", text)
+        self.assertNotIn(">empty", text)          # empty segments skipped
+        body = [ln for ln in text.splitlines() if not ln.startswith(">")]
+        self.assertTrue(all(len(ln) <= 80 for ln in body))
+        self.assertEqual("".join(body), "A" * 100)
+
+
+# --------------------------------------------------------------------------
+# 3. miniasm+minipolish wrapper: graceful degradation
+# --------------------------------------------------------------------------
+class TestMiniasmWrapper(unittest.TestCase):
+    def test_missing_tool_is_noop(self):
+        def boom(cmd, stdout):
+            raise RuntimeError(f"'{cmd[0]}' not found on PATH")
+        orig = asm.run_tool
+        asm.run_tool = boom
+        try:
+            contigs, seqs = asm.miniasm_minipolish_assemble(
+                Path("reads.fq"), Path(tempfile.mkdtemp()), "bc")
+        finally:
+            asm.run_tool = orig
+        self.assertEqual(contigs, [])
+        self.assertEqual(seqs, {})
+
+    def test_minipolish_missing_uses_raw_graph(self):
+        # minimap2 + miniasm succeed (miniasm writes a circular GFA); minipolish is absent.
+        def fake(cmd, stdout):
+            tool = cmd[0]
+            if tool == "minimap2":
+                return                                    # empty PAF is fine
+            if tool == "miniasm":
+                stdout.write("S\tu1\t" + "A" * 30 + "\nL\tu1\t+\tu1\t+\t0M\n")
+                return
+            if tool == "minipolish":
+                raise RuntimeError("minipolish not found")
+            raise AssertionError(tool)
+        orig = asm.run_tool
+        asm.run_tool = fake
+        try:
+            contigs, seqs = asm.miniasm_minipolish_assemble(
+                Path("reads.fq"), Path(tempfile.mkdtemp()), "bc")
+        finally:
+            asm.run_tool = orig
+        self.assertEqual(len(contigs), 1)
+        self.assertTrue(contigs[0].circular)
+        self.assertEqual(seqs["u1"], "A" * 30)
+
+
+# --------------------------------------------------------------------------
+# 4. assemble_barcode_fallback shape
+# --------------------------------------------------------------------------
+class TestAssembleBarcodeFallback(unittest.TestCase):
+    def test_unknown_assembler_returns_none(self):
+        self.assertIsNone(
+            assemble_barcode_fallback("bc", Path("r.fq"), Path(tempfile.mkdtemp()), "raven"))
+
+    def test_miniasm_result_shape(self):
+        import validation_engine.steps.assemble as step
+        orig = step.miniasm_minipolish_assemble
+        step.miniasm_minipolish_assemble = lambda *a, **k: (
+            [Contig("bc", 4690, True)], {"bc": "A" * 4690})
+        try:
+            res = assemble_barcode_fallback(
+                "bc", Path("r.fq"), Path(tempfile.mkdtemp()), "miniasm", predicted=None)
+        finally:
+            step.miniasm_minipolish_assemble = orig
+        self.assertIsInstance(res, AssembleResult)
+        self.assertIsNotNone(res.output)
+        self.assertTrue(res.circular)
+        self.assertEqual(res.length, 4690)
+        self.assertEqual(_fasta_len(res.output), 4690)
+
+
+# --------------------------------------------------------------------------
+# 5. adaptive TRIGGER: does the fallback fire (only) when it should, and win?
+# --------------------------------------------------------------------------
+class _Harness:
+    """Monkeypatches adaptive's collaborators so run_adaptive runs with no real tools.
+
+    Flye is faked to always emit `flye_len` (an off-size or absent contig); the fallback
+    is faked to emit `fb_len` (the correct, circular contig) and counts its own calls.
+    """
+
+    def __init__(self, flye_len, flye_circular, fb_len, fb_circular, predicted=4690):
+        self.flye_len = flye_len
+        self.flye_circular = flye_circular
+        self.fb_len = fb_len
+        self.fb_circular = fb_circular
+        self.predicted = predicted
+        self.fallback_calls = 0
+        self._orig = {}
+
+    def _fake_subsample(self, barcode, in_path, subsample_dir, predicted, *,
+                        subsamples, index_offset=0, **kw):
+        outs = [Path(subsample_dir) / f"{barcode}.sub{index_offset + i + 1}.fastq"
+                for i in range(subsamples)]
+        return SubsampleResult(barcode, predicted, 1000, 60.0, status="ok",
+                               outputs=outs, reads_per_subsample=[100] * subsamples)
+
+    def _fake_flye(self, subname, reads_path, out_dir, **kw):
+        if self.flye_len is None:
+            return AssembleResult(subname, None, [], 0.0)     # 0-contig failure
+        d = Path(out_dir) / subname
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / "assembly.fasta"
+        f.write_text(f">{subname}\n" + "A" * self.flye_len + "\n")
+        return AssembleResult(subname, f, [Contig(subname, self.flye_len, self.flye_circular)], 0.0)
+
+    def _fake_fallback(self, subname, reads_path, out_dir, assembler, **kw):
+        self.fallback_calls += 1
+        d = Path(out_dir) / subname
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / "assembly.fasta"
+        f.write_text(f">{subname}\n" + "C" * self.fb_len + "\n")
+        return AssembleResult(subname, f, [Contig(subname, self.fb_len, self.fb_circular)], 0.0)
+
+    def _fake_deconcat(self, subname, fasta_path, predicted, circular, out_dir, **kw):
+        L = _fasta_len(fasta_path)
+        return DeconcatResult(subname, L or None, L or None, 1, "unchanged", circular, None)
+
+    def __enter__(self):
+        pred = self.predicted
+        self._orig = {
+            "find_barcode_files": adaptive.find_barcode_files,
+            "read_predicted_sizes": adaptive.read_predicted_sizes,
+            "sub": adaptive.subsample_step.subsample_barcode,
+            "flye": adaptive.assemble_step.assemble_barcode,
+            "fb": adaptive.assemble_step.assemble_barcode_fallback,
+            "dec": adaptive.deconcat_step.deconcat_subassembly,
+        }
+        adaptive.find_barcode_files = lambda d: [("bc", Path(d) / "bc.fastq")]
+        adaptive.read_predicted_sizes = lambda p: {"barcode": pred}
+        adaptive.subsample_step.subsample_barcode = self._fake_subsample
+        adaptive.assemble_step.assemble_barcode = self._fake_flye
+        adaptive.assemble_step.assemble_barcode_fallback = self._fake_fallback
+        adaptive.deconcat_step.deconcat_subassembly = self._fake_deconcat
+        return self
+
+    def __exit__(self, *exc):
+        adaptive.find_barcode_files = self._orig["find_barcode_files"]
+        adaptive.read_predicted_sizes = self._orig["read_predicted_sizes"]
+        adaptive.subsample_step.subsample_barcode = self._orig["sub"]
+        adaptive.assemble_step.assemble_barcode = self._orig["flye"]
+        adaptive.assemble_step.assemble_barcode_fallback = self._orig["fb"]
+        adaptive.deconcat_step.deconcat_subassembly = self._orig["dec"]
+
+
+def _run(harness, **cfg_over):
+    root = Path(tempfile.mkdtemp())
+    dirs = {k: root / k for k in ("subsample", "assemble", "deconcat", "reconcile", "predict")}
+    for d in dirs.values():
+        d.mkdir(parents=True, exist_ok=True)
+    (dirs["predict"] / "predicted_sizes.tsv").write_text("barcode\tpredicted_size\n")
+    cfg = PipelineConfig(subsamples=4, max_subsamples=4, **cfg_over)
+    with harness:
+        return adaptive.run_adaptive(
+            "barcode", root, cfg,
+            trim_dir=root, predict_dir=dirs["predict"],
+            subsample_dir=dirs["subsample"], assemble_dir=dirs["assemble"],
+            deconcat_dir=dirs["deconcat"], reconcile_dir=dirs["reconcile"],
+        )
+
+
+class TestAdaptiveTrigger(unittest.TestCase):
+    def test_size_conflict_triggers_fallback_and_it_wins(self):
+        # Flye keeps returning a half-length collapse (2349 = ~4690/2); fallback recovers 4690.
+        h = _Harness(flye_len=2349, flye_circular=False, fb_len=4690, fb_circular=True)
+        rec = _run(h)
+        self.assertEqual(h.fallback_calls, 1)
+        self.assertEqual(rec.status, "ok")
+        self.assertEqual(rec.consensus_length, 4690)
+        self.assertTrue(rec.circular)
+
+    def test_total_failure_triggers_fallback(self):
+        # Flye yields 0 contigs on every subsample; fallback is the only assembly.
+        h = _Harness(flye_len=None, flye_circular=False, fb_len=4690, fb_circular=True)
+        rec = _run(h)
+        self.assertEqual(h.fallback_calls, 1)
+        self.assertEqual(rec.status, "ok")
+        self.assertEqual(rec.consensus_length, 4690)
+
+    def test_fallback_disabled_stays_size_conflict(self):
+        h = _Harness(flye_len=2349, flye_circular=False, fb_len=4690, fb_circular=True)
+        rec = _run(h, fallback_assembler="none")
+        self.assertEqual(h.fallback_calls, 0)
+        self.assertEqual(rec.status, "size_conflict")
+
+    def test_common_path_never_calls_fallback(self):
+        # Flye already produces the on-size assembly -> status ok -> fallback must not fire.
+        h = _Harness(flye_len=4690, flye_circular=True, fb_len=4690, fb_circular=True)
+        rec = _run(h)
+        self.assertEqual(h.fallback_calls, 0)
+        self.assertEqual(rec.status, "ok")
+        self.assertEqual(rec.consensus_length, 4690)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
