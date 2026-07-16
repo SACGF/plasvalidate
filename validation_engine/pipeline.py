@@ -289,7 +289,8 @@ def run_barcode(
                     support_step.run(final_dir, d("trim"), d("support"),
                                      min_mapq=config.align_min_mapq,
                                      min_identity=config.support_min_identity,
-                                     min_read_frac=config.support_min_read_frac)
+                                     min_read_frac=config.support_min_read_frac,
+                                     threads=config.threads)
 
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(

@@ -45,39 +45,15 @@ def _load_single_fasta(path: Path) -> str:
     return "".join(seq).upper()
 
 
-def pileup_barcode(
-    barcode: str,
-    final_fasta: Path,
-    reads_path: Path,
-    out_dir: Path,
-    *,
-    min_mapq: int = 20,
-    min_identity: float = 0.9,
-    min_read_frac: float = 0.8,
-) -> SupportResult:
-    """Realign **every** read to *final_fasta* and count, per final position, how many reads
-    carry each base (+ how many delete it). This is a true pileup — fragment reads are counted
-    too, not just full-length ones — so the per-base support reflects ALL the reads covering
-    each position. Only reads that align **highly** contribute — mapping quality >=
-    ``min_mapq``, identity >= ``min_identity``, and at least ``min_read_frac`` of the read
-    aligned — so chimeric/contaminant reads don't skew it. Writes a per-base track:
-    ``pos  base  depth  A  C  G  T``."""
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    seq = _load_single_fasta(Path(final_fasta))
-    L = len(seq)
-    if L == 0:
-        return SupportResult(barcode, status="no_seq")
-
-    import mappy  # lazy — worker env only
-    aligner = mappy.Aligner(seq=seq + seq, preset="map-ont")   # doubled for circular wrap
-    if not aligner:
-        return SupportResult(barcode, L, status="no_reads")
-
-    counts = [[0, 0, 0, 0] for _ in range(L)]      # A/C/G/T matches per final position
-    dels = [0] * L                                 # reads deleting each final position
-    reads_total = reads_used = 0
-    for rec in iter_records(reads_path):
+def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, buf):
+    """Pile up one chunk of reads into local ``(counts, dels, reads_used)``. Runs on a worker
+    thread with its OWN ``mappy.ThreadBuffer`` (``buf``) and local arrays, so no locking is
+    needed - the caller merges the locals. ``mappy.map`` releases the GIL during the C-level
+    alignment, so these threads genuinely run the (dominant) alignment work in parallel."""
+    counts = [[0, 0, 0, 0] for _ in range(L)]
+    dels = [0] * L
+    reads_used = reads_total = 0
+    for rec in records:
         reads_total += 1
         q0 = rec.seq.upper()
         qlen = len(q0) or 1
@@ -85,7 +61,7 @@ def pileup_barcode(
         # reverse read's bases are walked in the orientation that actually aligned.
         best, q = None, q0
         for cand in (q0, revcomp(q0)):
-            for h in aligner.map(cand):
+            for h in (aligner.map(cand, buf=buf) if buf is not None else aligner.map(cand)):
                 if h.strand != 1 or h.mapq < min_mapq:
                     continue
                 if (h.mlen / h.blen if h.blen else 0.0) < min_identity:
@@ -112,6 +88,89 @@ def pileup_barcode(
                 for i in range(length):
                     dels[(r + i) % L] += 1
                 r += length
+    return counts, dels, reads_used, reads_total
+
+
+def _merge(counts, dels, lc, ld):
+    """Add a chunk's local (lc, ld) into the running (counts, dels)."""
+    for p in range(len(counts)):
+        c, s = counts[p], lc[p]
+        c[0] += s[0]; c[1] += s[1]; c[2] += s[2]; c[3] += s[3]
+        dels[p] += ld[p]
+
+
+def pileup_barcode(
+    barcode: str,
+    final_fasta: Path,
+    reads_path: Path,
+    out_dir: Path,
+    *,
+    min_mapq: int = 20,
+    min_identity: float = 0.9,
+    min_read_frac: float = 0.8,
+    threads: int = 1,
+) -> SupportResult:
+    """Realign **every** read to *final_fasta* and count, per final position, how many reads
+    carry each base (+ how many delete it). This is a true pileup — fragment reads are counted
+    too, not just full-length ones — so the per-base support reflects ALL the reads covering
+    each position. Only reads that align **highly** contribute — mapping quality >=
+    ``min_mapq``, identity >= ``min_identity``, and at least ``min_read_frac`` of the read
+    aligned — so chimeric/contaminant reads don't skew it. Writes a per-base track:
+    ``pos  base  depth  A  C  G  T``.
+
+    Realigning every read is the cost, so with ``threads`` > 1 reads are striped across a
+    thread pool (each with its own ``mappy.ThreadBuffer``); ``mappy.map`` drops the GIL during
+    the C alignment, so this scales. Reads are streamed in bounded batches, so memory stays flat
+    regardless of read count. The result is identical to the serial pileup (addition is
+    order-independent)."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    seq = _load_single_fasta(Path(final_fasta))
+    L = len(seq)
+    if L == 0:
+        return SupportResult(barcode, status="no_seq")
+
+    import mappy  # lazy — worker env only
+    aligner = mappy.Aligner(seq=seq + seq, preset="map-ont")   # doubled for circular wrap
+    if not aligner:
+        return SupportResult(barcode, L, status="no_reads")
+
+    counts = [[0, 0, 0, 0] for _ in range(L)]      # A/C/G/T matches per final position
+    dels = [0] * L                                 # reads deleting each final position
+    reads_total = reads_used = 0
+    nthreads = max(1, threads)
+
+    if nthreads == 1:
+        lc, ld, reads_used, reads_total = _pileup_chunk(
+            aligner, iter_records(reads_path), L, min_mapq, min_identity, min_read_frac, None)
+        _merge(counts, dels, lc, ld)
+    else:
+        # Stripe each bounded batch of reads across a thread pool (each thread has its own
+        # ThreadBuffer + local arrays), then merge - so memory stays flat and the alignment
+        # (which drops the GIL) runs in parallel.
+        from concurrent.futures import ThreadPoolExecutor
+        bufs = [mappy.ThreadBuffer() for _ in range(nthreads)]
+        batch_size = 4096 * nthreads
+
+        def _flush(recs, executor):
+            nonlocal reads_used, reads_total
+            stripes = [(recs[i::nthreads], bufs[i]) for i in range(nthreads)]
+            for lc, ld, lu, lt in executor.map(
+                    lambda a: _pileup_chunk(aligner, a[0], L, min_mapq, min_identity,
+                                            min_read_frac, a[1]), stripes):
+                _merge(counts, dels, lc, ld)
+                reads_used += lu
+                reads_total += lt
+
+        with ThreadPoolExecutor(max_workers=nthreads) as executor:
+            pending: list = []
+            for rec in iter_records(reads_path):
+                pending.append(rec)
+                if len(pending) >= batch_size:
+                    _flush(pending, executor)
+                    pending = []
+            if pending:
+                _flush(pending, executor)
 
     out_path = out_dir / f"{barcode}.{TRACK_SUFFIX}"
     depth_sum = 0.0
