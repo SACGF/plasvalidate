@@ -198,7 +198,15 @@ def choose_consensus(
         eligible = [cl for cl in clusters if med(cl) >= floor and not is_collapse(cl)]
         candidates = eligible or clusters        # never eliminate every option
         best = max(candidates, key=lambda cl:
-                   (anchor_score(cl), tight_hits(cl), len(cl), -dist(cl), med(cl)))
+                   (anchor_score(cl), tight_hits(cl),
+                    # Asymmetric tie-break: among clusters that are EQUALLY tight to an anchor,
+                    # prefer the LONGER one over more votes. Mis-assemblies err SHORT (repeat
+                    # collapse, dimer-halving), so a shorter cluster with more members must not
+                    # out-vote an equally-tight, longer (more-complete) one. Gated on tight_hits
+                    # so it only acts inside the tight band (bc24-type residual); elsewhere the
+                    # vote count still decides. (Feature 03.)
+                    med(cl) if tight_hits(cl) else 0.0,
+                    len(cl), -dist(cl), med(cl)))
         size_ok = anchor_score(best) > 0
     else:
         best = max(clusters, key=lambda cl: (len(cl), med(cl)))
