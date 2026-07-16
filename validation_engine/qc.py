@@ -63,6 +63,8 @@ class QCRecord:
     tandem_unit: int | None = None         # length of the repeated unit (the likely true size)
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
+    polish_failed: bool = False            # Medaka polish failed; un-polished draft delivered
+    polish_note: str = ""                  # the Medaka failure reason (for the WARN message)
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
     reasons: list = field(default_factory=list)
     failures: list = field(default_factory=list)   # hard-fail reasons only
@@ -261,6 +263,13 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
                 f"≥{t.min_agreement * 100:.0f}% read agreement "
                 f"(need ≥{t.min_agree_columns * 100:.0f}%) — reads don't support the consensus")
 
+    # Polish failed but the un-polished draft was delivered: a loud WARN — the sequence is
+    # the pre-Medaka read-anchored consensus, not final-polished quality (Feature 02).
+    if record.polish_failed:
+        detail = f" ({record.polish_note})" if record.polish_note else ""
+        warn.append(f"Medaka polish failed{detail}; delivering the un-polished draft — "
+                    f"the sequence is not final-polished quality")
+
     if not record.circular:
         warn.append("assembly not circularised")
 
@@ -337,8 +346,15 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.predicted_size = _to_int(pred.get("predicted_size"))
 
         pol = polish.get(bc, {})
-        rec.assembled = pol.get("status") == "ok" and _to_int(pol.get("polished_length")) is not None
-        rec.length = _to_int(pol.get("polished_length"))
+        pol_status = pol.get("status")
+        pol_len = _to_int(pol.get("polished_length"))
+        # A delivered sequence counts as assembled whether Medaka polished it ("ok") or
+        # failed and we fell back to the un-polished draft ("polish_failed"). A zero/absent
+        # length is never assembled — so a broken polish can't slip through as a 0 bp final.
+        rec.assembled = pol_status in ("ok", "polish_failed") and bool(pol_len)
+        rec.length = pol_len
+        rec.polish_failed = pol_status == "polish_failed"
+        rec.polish_note = pol.get("note", "")
 
         # Tandem-duplication check on the final sequence (concatemer / self-ligation).
         if rec.assembled:

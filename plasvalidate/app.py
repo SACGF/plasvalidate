@@ -169,6 +169,7 @@ def _job_row(sample: models.Sample) -> dict:
         "client": sample.client.name if sample.client else None,
         "status": job.status if job else "pending",
         "verdict": job.verdict if job else None,
+        "reason": job.verdict_reason if job else None,   # WARN/FAIL explanation for the pill tooltip
         "length": job.length if job else None,
         "stage": stage,
         "elapsed": elapsed,

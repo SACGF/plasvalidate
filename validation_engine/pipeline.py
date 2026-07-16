@@ -242,6 +242,7 @@ def run_barcode(
                         processes=1, model=config.medaka_model,
                         threads=config.threads, medaka_cmd=config.medaka_cmd,
                         max_overlap=config.polish_max_overlap,
+                        bacteria=config.medaka_bacteria,
                         progress=None,
                     )
 

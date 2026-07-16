@@ -214,6 +214,13 @@ def build_parser() -> argparse.ArgumentParser:
              "polished output (default: 1000; 0 disables). Exact + tolerant "
              "(alignment) detection; internal duplications are left for de-concat.",
     )
+    polish_opt.add_argument(
+        "--bacteria", action="store_true",
+        help="polish with Medaka's bacterial methylation model "
+             "(medaka_consensus --bacteria), which fixes the systematic Dam/Dcm-context "
+             "C->T / G->A miscalls that plain models leave in. Overrides --medaka-model. "
+             "Needs Medaka >= 2.0; off by default (benchmark before making it standard).",
+    )
 
     reorient_opt = argparse.ArgumentParser(add_help=False)
     reorient_opt.add_argument(
@@ -980,6 +987,7 @@ def cmd_polish(args: argparse.Namespace) -> int:
         threads=args.threads,
         medaka_cmd=args.medaka_cmd,
         max_overlap=args.polish_max_overlap,
+        bacteria=getattr(args, "bacteria", False),
         progress=progress,
     )
     _print_polish_summary(results, args.output)

@@ -300,7 +300,11 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # expected size, or "predict" would look like a set size.
     expected = approx or predicted
     length = _to_int(polish["polished_length"]) if polish else None
-    assembled = bool(polish and polish.get("status") == "ok" and length)
+    # "polish_failed" = Medaka failed but the un-polished draft was delivered, so a sequence
+    # WAS produced - treat it as assembled (matches qc.py) or the report contradicts itself
+    # (checklist says assembled, body shows nothing). The un-polished caveat is surfaced
+    # separately as a banner + checklist row below.
+    assembled = bool(polish and polish.get("status") in ("ok", "polish_failed") and length)
     circular = bool(recon and recon.get("circular", "").lower() == "yes")
 
     # QC verdict + checklist (reuse the pipeline's qc module).
@@ -333,6 +337,22 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         "elapsed": total_elapsed,
         "timeline": _read_timeline(run_dir),   # fine-grained step waterfall (if captured)
         "sections": _report_sections(run_dir), # which report panels to render
+    }
+
+    # ---- provenance ---- the assembler behind the CHOSEN consensus + the Medaka model
+    # actually used, so the report reflects a fallback (miniasm) assembly or methylation-aware
+    # polishing instead of hardcoded strings.
+    _ASM_LABEL = {"flye": "Flye (nano-hq)", "miniasm": "miniasm + minipolish (fallback)"}
+    _asm = ((recon.get("assembler") if recon else "") or "flye").lower()
+    data["assembler"] = _ASM_LABEL.get(_asm, _asm or "Flye (nano-hq)")
+
+    # ---- polish status ---- Medaka fail-loud: when polishing failed we still deliver the
+    # un-polished read-anchored draft, but must say so (it isn't final-polished quality).
+    _pstatus = polish.get("status") if polish else None
+    data["polish"] = {
+        "failed": _pstatus == "polish_failed",
+        "note": (polish.get("note") if polish else "") or "",
+        "model": (polish.get("model") if polish else "") or "Medaka",
     }
 
     # ---- verdict ----
@@ -517,6 +537,16 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
              "pass" if rec.features else "fail"],
         ]
+        # Consensus polishing - WARN (amber) when Medaka failed and we shipped the un-polished
+        # read-anchored draft instead (fail-loud); pass (green) when Medaka polished normally.
+        if polish:
+            _ps = polish.get("status")
+            items.append([
+                "Consensus polished",
+                (polish.get("note") or "Medaka failed - un-polished draft delivered")
+                if _ps == "polish_failed" else "Medaka-polished consensus",
+                "warn" if _ps == "polish_failed" else "pass",
+            ])
         # Assembly length vs the read-length prediction - a soft WARN (yellow), especially when
         # no expected size was given so the prediction isn't authoritative.
         if predicted and length:
@@ -559,7 +589,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # published, alias-named artifacts - they don't exist until annotation finishes).
     if assembled and all_done:
         files = [
-            {"ext": "FASTA", "name": f"{stem}.final.fasta", "desc": f"polished sequence · {length:,} bp"},
+            {"ext": "FASTA", "name": f"{stem}.final.fasta",
+             "desc": (f"un-polished read-anchored draft · {length:,} bp"
+                      if data["polish"]["failed"] else f"polished sequence · {length:,} bp")},
             {"ext": "GBK", "name": f"{stem}.annotations.gbk", "desc": f"GenBank · {len(feats) if feats else 0} features"},
             {"ext": "HTML", "name": f"{stem}.plasmid_map.html", "desc": "interactive circular map"},
             {"ext": "CSV", "name": f"{stem}.annotations.csv", "desc": "feature table"},

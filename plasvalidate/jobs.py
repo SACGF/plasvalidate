@@ -733,14 +733,20 @@ def run_sample_job(sample_id: int) -> str:
 
         # QC verdict for this sample (on the chosen run).
         verdict = None
+        verdict_reason = None
         recs = qc_mod.run(eff_subtree, sheet)
         if recs:
             verdict = recs[0].verdict
+            # Persist the WARN/FAIL reasons so the console pill can explain the verdict
+            # (e.g. an un-polished-draft WARN) without opening the report.
+            if recs[0].reasons:
+                verdict_reason = "; ".join(recs[0].reasons)
 
         deliv = _flush_deliverables(eff_subtree, sample, sheet)
 
         job.status = models.JOB_DONE
         job.verdict = verdict
+        job.verdict_reason = verdict_reason
         job.length = result.length
         job.circular = result.circular
         job.agreement = result.agreement or None

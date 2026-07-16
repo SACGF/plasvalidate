@@ -47,6 +47,8 @@
   .candsub{font-size:10px;color:var(--muted);font-weight:400;margin-top:1px}
   .tanbanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
     border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.tanbanner b{color:var(--warn)}
+  .polbanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
+    border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.polbanner b{color:var(--warn)}
   .tan-rerun{margin-left:6px;border:1px solid var(--warn);background:var(--warn);color:#fff;border-radius:7px;
     padding:5px 12px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}.tan-rerun:hover{opacity:.9}
   .candtbl{width:auto;min-width:360px;border-collapse:collapse;margin-top:10px;font-size:12.5px;background:#fff;border-radius:8px;overflow:hidden}
@@ -578,6 +580,15 @@
         '×) - almost certainly a concatemer / self-ligation, not a unique '+n(tan.length)+'&nbsp;bp plasmid. '+
         'Likely true size <b>~'+n(tan.unit)+'&nbsp;bp</b>. '+rr+'</div>';
     }
+    // polish failure - Medaka failed, so we delivered the un-polished read-anchored draft.
+    // Say so loudly: the sequence may carry residual basecalling errors (fail-loud polish).
+    var pol=D.polish;
+    if(pol&&pol.failed){
+      html+='<div class="polbanner"><b>⚠ Un-polished draft.</b> Medaka polishing failed'+
+        (pol.note?' ('+esc(pol.note)+')':'')+', so this sequence is the read-anchored consensus '+
+        '<b>before</b> Medaka polishing - it may carry residual basecalling errors and is not '+
+        'final-polished quality. Re-run once the polishing environment is fixed.</div>';
+    }
     // multiple candidate sizes (no approx, several read peaks) - ran the pipeline per size.
     // Shown only in the live portal: the row links point at portal routes that don't resolve
     // from a downloaded/exported file, and an exported report is a single plasmid - so an
@@ -694,8 +705,8 @@
     var a=D.assembly||{};
     if(SEC.assembly) secs.push(['Assembly &amp; consensus','de novo Flye assemblies · reconciled to a consensus', a.ready?
       ('<div class="grid2"><div class="rows">'+
-        row('Assembler','Flye (nano-hq)')+row('Length agreement',esc(a.agreement||'-'))+
-        row('Consensus polishing','Medaka · r1041 sup v5')+
+        row('Assembler',esc(D.assembler||'Flye (nano-hq)'))+row('Length agreement',esc(a.agreement||'-'))+
+        row('Consensus polishing',(D.polish&&D.polish.failed)?('<span style="color:var(--warn);font-weight:600">failed — un-polished draft</span>'+(D.polish.note?' ('+esc(D.polish.note)+')':'')):('Medaka · '+esc((D.polish&&D.polish.model)||'r1041 sup v5')))+
         row('Terminal overlap trimmed',(a.trimmed||0)+' bp')+
         row('Final topology',a.circular?'<span class="pill g">circular</span>':'<span class="pill">linear</span>')+
       '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+
@@ -706,7 +717,7 @@
     var grew=(rf.draft_length!=null&&rf.length!=null)?(rf.length-rf.draft_length):null;
     var lenStr=(rf.draft_length!=null?n(rf.draft_length):'-')+' → '+(rf.length!=null?n(rf.length):'-')+' bp'+
       (grew!=null&&grew!==0?' <span style="color:'+(grew>0?'var(--accent-ink)':'var(--warn)')+'">('+(grew>0?'grew '+n(grew):'shrank '+n(-grew))+' bp)</span>':'');
-    if(SEC.assembly) secs.push(['Read-anchored consensus','the reconciled draft realigned against every full-length read, majority-called with indels (can grow/shrink) - polished by Medaka next', rf.ready?
+    if(SEC.assembly) secs.push(['Read-anchored consensus','the reconciled draft realigned against every full-length read, majority-called with indels (can grow/shrink) - then handed to Medaka polishing', rf.ready?
       ('<div class="grid2">'+agreementSVG(rf)+'<div class="rows">'+
         row('Consensus length',lenStr)+
         row('Reads realigned',n(rf.reads_used)+' of '+n(rf.reads_in_window)+' in window')+
@@ -760,8 +771,11 @@
 
     secs.forEach(function(sc,i){ html+=sec(('0'+(i+1)).slice(-2), sc[0], sc[1], sc[2]); });
     // footer
-    html+='<div class="foot-note"><b>Methods &amp; provenance.</b> Reads were concatenated, quality-filtered (min Q9), size-predicted from the read-length distribution, subsampled to 60× in triplicate, assembled with Flye (nano-hq), de-concatenated, reconciled by majority consensus, polished with Medaka, and annotated with pLannotate. This run is self-contained. Base-level sequence verification is available on request when a design sequence is supplied.'+
-      '<div class="grid"><span><b>Pipeline</b> · <span class="prov">PlasValidate</span></span><span><b>Basecaller</b> · <span class="prov">dna_r10.4.1_e8.2_400bps_sup@v5.0.0</span></span><span><b>Assembler</b> · <span class="prov">Flye · nano-hq</span></span><span><b>Polisher</b> · <span class="prov">Medaka · r1041_e82_400bps_sup_v5.0.0</span></span><span><b>Annotation</b> · <span class="prov">pLannotate v2.0.0</span></span><span><b>Verification</b> · <span class="prov">on request (reference required)</span></span></div></div>';
+    var polOk=!(D.polish&&D.polish.failed);
+    var asmLabel=esc(D.assembler||'Flye (nano-hq)');
+    var polModel=esc((D.polish&&D.polish.model)||'r1041_e82_400bps_sup_v5.0.0');
+    html+='<div class="foot-note"><b>Methods &amp; provenance.</b> Reads were concatenated, quality-filtered (min Q9), size-predicted from the read-length distribution, subsampled to 60× in triplicate, assembled with '+asmLabel+', de-concatenated, reconciled by majority consensus, '+(polOk?'polished with Medaka ('+polModel+'), and annotated with pLannotate':'and annotated with pLannotate (Medaka polishing failed - an un-polished read-anchored draft was delivered)')+'. This run is self-contained. Base-level sequence verification is available on request when a design sequence is supplied.'+
+      '<div class="grid"><span><b>Pipeline</b> · <span class="prov">PlasValidate</span></span><span><b>Basecaller</b> · <span class="prov">dna_r10.4.1_e8.2_400bps_sup@v5.0.0</span></span><span><b>Assembler</b> · <span class="prov">'+asmLabel+'</span></span><span><b>Polisher</b> · <span class="prov">'+(polOk?'Medaka · '+polModel:'none - un-polished draft')+'</span></span><span><b>Annotation</b> · <span class="prov">pLannotate v2.0.0</span></span><span><b>Verification</b> · <span class="prov">on request (reference required)</span></span></div></div>';
 
     document.getElementById('sheet').innerHTML=html;
 

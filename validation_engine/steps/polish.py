@@ -39,9 +39,15 @@ class PolishResult:
     barcode: str
     output: Path | None
     polished_length: int | None
-    status: str = "ok"          # "ok" | "failed" | "no_reads"
+    # "ok"            = Medaka polished successfully
+    # "polish_failed" = Medaka failed but the un-polished draft was delivered (loud WARN in QC)
+    # "failed"        = Medaka failed AND there was no draft to fall back to
+    # "no_reads"      = no reads to polish with
+    status: str = "ok"
     seconds: float = 0.0
     trimmed_overlap: int = 0    # terminal self-overlap bp removed from the output
+    note: str = ""              # failure reason (surfaced in QC when status == polish_failed)
+    model: str = ""             # the Medaka model/mode used (for the report's provenance)
 
 
 def _read_fasta(path: Path) -> list[tuple[str, str]]:
@@ -145,6 +151,36 @@ def _fasta_length(path: Path) -> int:
     return total
 
 
+def _deliver_unpolished(
+    draft_path: Path, out_path: Path, max_overlap: int
+) -> tuple[Path, int, int] | None:
+    """Write the un-polished draft as the deliverable when Medaka fails.
+
+    Fail-loud fallback (Feature 02): a broken polish must not discard a good assembly
+    NOR pass off a zero-length final as success. We still trim the wrap-around seam so
+    the delivered draft is clean, and return ``(out_path, length, trimmed_bp)``. Returns
+    ``None`` when the draft is unreadable/empty (then there is genuinely nothing to ship
+    and the caller marks a hard ``failed``).
+    """
+    try:
+        records = _read_fasta(draft_path)
+    except OSError:
+        return None
+    if not records:
+        return None
+    trimmed_total = 0
+    out_records: list[tuple[str, str]] = []
+    for name, seq in records:
+        trimmed, cut = _trim_self_overlap(seq, max_overlap)
+        trimmed_total += cut
+        out_records.append((name, trimmed))
+    length = sum(len(seq) for _, seq in out_records)
+    if length <= 0:
+        return None
+    _write_fasta(out_path, out_records)
+    return out_path, length, trimmed_total
+
+
 def _find_reads(reads_dir: Path, barcode: str) -> Path | None:
     for suffix in FASTQ_SUFFIXES:
         candidate = reads_dir / f"{barcode}{suffix}"
@@ -171,9 +207,17 @@ def polish_barcode(
     threads: int = 1,
     medaka_cmd: str = "medaka_consensus",
     max_overlap: int = 200,
+    bacteria: bool = False,
     progress: "BarcodeProgress | None" = None,
 ) -> PolishResult:
-    """Polish one barcode's draft with Medaka."""
+    """Polish one barcode's draft with Medaka.
+
+    On any Medaka failure (non-zero exit, no ``consensus.fasta``, or an *empty*
+    consensus) this does NOT return an empty success: it delivers the un-polished draft
+    as the final FASTA and marks ``status="polish_failed"`` with the reason (a loud WARN
+    in QC), so a broken polish neither discards a good assembly nor ships a zero-length
+    result. Only when there is no draft to fall back to is the status a hard ``failed``.
+    """
     if progress is not None:
         progress.start(barcode, 0)
     start = time.perf_counter()
@@ -190,13 +234,21 @@ def polish_barcode(
         "-i", str(reads_path), "-d", str(draft_path),
         "-o", str(work_dir), "-t", str(threads),
     ]
-    if model and model.lower() != "auto":
+    # --bacteria selects Medaka's bacterial methylation model and overrides -m.
+    if bacteria:
+        cmd += ["--bacteria"]
+        polisher = "bacterial methylation (--bacteria)"
+    elif model and model.lower() != "auto":
         cmd += ["-m", model]
+        polisher = model
+    else:
+        polisher = "auto"
 
-    status = "ok"
+    out_path = out_dir / f"{barcode}.fasta"
     output: Path | None = None
     polished_length: int | None = None
     trimmed_overlap = 0
+    note = ""
     try:
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     except FileNotFoundError as exc:
@@ -206,48 +258,67 @@ def polish_barcode(
         ) from exc
 
     consensus = work_dir / "consensus.fasta"
-    if proc.returncode != 0:
-        log.warning("%s: Medaka failed (exit %d): %s", barcode, proc.returncode, _error_line(proc.stdout))
-        status = "failed"
-    elif consensus.exists():
-        out_path = out_dir / f"{barcode}.fasta"
+    if proc.returncode == 0 and consensus.exists():
         # Trim any terminal self-overlap (wrap-around circular redundancy) before
         # writing the final FASTA, so the deliverable carries no duplicated seam.
         records = [
             (name, _trim_self_overlap(seq, max_overlap))
             for name, seq in _read_fasta(consensus)
         ]
-        trimmed_overlap = sum(cut for _, (_, cut) in records)
-        out_records = [(name, trimmed) for name, (trimmed, _) in records]
-        _write_fasta(out_path, out_records)
-        if trimmed_overlap:
-            log.info("%s: trimmed %d bp terminal self-overlap", barcode, trimmed_overlap)
-        output = out_path
-        polished_length = sum(len(seq) for _, seq in out_records)
+        length = sum(len(trimmed) for _, (trimmed, _) in records)
+        if length > 0:
+            trimmed_overlap = sum(cut for _, (_, cut) in records)
+            out_records = [(name, trimmed) for name, (trimmed, _) in records]
+            _write_fasta(out_path, out_records)
+            if trimmed_overlap:
+                log.info("%s: trimmed %d bp terminal self-overlap", barcode, trimmed_overlap)
+            output = out_path
+            polished_length = length
+        else:
+            note = "Medaka produced an empty consensus"
+    elif proc.returncode != 0:
+        note = f"Medaka exit {proc.returncode}: {_error_line(proc.stdout)}"
     else:
-        status = "failed"
+        note = "Medaka produced no consensus.fasta"
+
+    status = "ok"
+    if output is None:
+        # Fail loud, but DELIVER the un-polished draft (labelled) rather than nothing.
+        delivered = _deliver_unpolished(draft_path, out_path, max_overlap)
+        if delivered is not None:
+            output, polished_length, trimmed_overlap = delivered
+            status = "polish_failed"
+            log.warning("%s: Medaka polish failed (%s); delivering un-polished draft (%d bp)",
+                        barcode, note, polished_length)
+        else:
+            status = "failed"
+            log.warning("%s: Medaka polish failed (%s) and no draft to deliver", barcode, note)
 
     elapsed = time.perf_counter() - start
     if progress is not None:
         progress.finish()
-    return PolishResult(barcode, output, polished_length, status, elapsed, trimmed_overlap)
+    return PolishResult(barcode, output, polished_length, status, elapsed,
+                        trimmed_overlap, note, model=polisher)
 
 
 def _polish_worker(task) -> PolishResult:
-    barcode, draft_path, reads_path, out_dir, model, threads, medaka_cmd, max_overlap = task
+    (barcode, draft_path, reads_path, out_dir, model, threads,
+     medaka_cmd, max_overlap, bacteria) = task
     return polish_barcode(
         barcode, draft_path, reads_path, out_dir,
         model=model, threads=threads, medaka_cmd=medaka_cmd,
-        max_overlap=max_overlap, progress=None,
+        max_overlap=max_overlap, bacteria=bacteria, progress=None,
     )
 
 
 def write_summary(path: Path, results: list[PolishResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tpolished_length\ttrimmed_overlap\tstatus\n")
+        fh.write("barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\tmodel\n")
         for r in results:
             length = "" if r.polished_length is None else str(r.polished_length)
-            fh.write(f"{r.barcode}\t{length}\t{r.trimmed_overlap}\t{r.status}\n")
+            note = (r.note or "").replace("\t", " ").replace("\n", " ").replace("\r", " ")
+            model = (r.model or "").replace("\t", " ").replace("\n", " ").replace("\r", " ")
+            fh.write(f"{r.barcode}\t{length}\t{r.trimmed_overlap}\t{r.status}\t{note}\t{model}\n")
 
 
 def run(
@@ -260,6 +331,7 @@ def run(
     threads: int = 1,
     medaka_cmd: str = "medaka_consensus",
     max_overlap: int = 200,
+    bacteria: bool = False,
     progress: "BarcodeProgress | None" = None,
 ) -> list[PolishResult]:
     """Polish every consensus FASTA in *drafts_dir* using reads from *reads_dir*."""
@@ -281,17 +353,18 @@ def run(
 
     tasks = [
         (draft.stem, draft, _find_reads(reads_dir, draft.stem), output_dir,
-         model, threads, medaka_cmd, max_overlap)
+         model, threads, medaka_cmd, max_overlap, bacteria)
         for draft in drafts
     ]
     total = len(tasks)
 
     results: list[PolishResult] = []
     if processes == 1:
-        for bc, draft, reads, od, mdl, th, mcmd, mov in tasks:
+        for bc, draft, reads, od, mdl, th, mcmd, mov, bact in tasks:
             results.append(
                 polish_barcode(bc, draft, reads, od, model=mdl, threads=th,
-                               medaka_cmd=mcmd, max_overlap=mov, progress=progress)
+                               medaka_cmd=mcmd, max_overlap=mov, bacteria=bact,
+                               progress=progress)
             )
     else:
         if progress is not None:

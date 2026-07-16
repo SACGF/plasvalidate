@@ -18,6 +18,9 @@ function pill(r) {
   if (r.status === 'error')   return '<span class="pl fail err-pill" title="click for the error" data-err="' + escAttr(r.error) + '">Error ⓘ</span>';
   var v = r.verdict || 'Done';
   var c = v === 'PASS' ? 'pass' : (v === 'WARN' ? 'warn' : (v === 'FAIL' ? 'fail' : 'pend'));
+  // Explain a WARN/FAIL at a glance: hover the pill for the reason (e.g. un-polished draft).
+  if ((v === 'WARN' || v === 'FAIL') && r.reason)
+    return '<span class="pl ' + c + '" title="' + escAttr(r.reason) + '">' + v + ' ⓘ</span>';
   return '<span class="pl ' + c + '">' + v + '</span>';
 }
 

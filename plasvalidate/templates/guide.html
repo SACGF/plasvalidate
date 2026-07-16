@@ -51,14 +51,19 @@
       <li><b>Multiple sizes &amp; tandems.</b> If the reads suggest several plasmid sizes, each is assembled
         and the best is shown, with the alternatives listed. If a result is a tandem repeat (a concatemer),
         the monomer is recovered automatically and shown as the primary result.</li>
+      <li><b>Un-polished draft (WARN).</b> If the final Medaka polishing step fails, PlasValidate still
+        delivers the read-anchored consensus draft and flags it with an amber <b>Un-polished draft</b>
+        banner and a WARN verdict - the sequence may carry residual basecalling errors, so re-run it once
+        the issue is resolved rather than treating it as final.</li>
     </ul>
   </div>
 
   <h2 class="gh">4. Storage &amp; retention</h2>
   <div class="card">
     <ul class="gbul">
-      <li><b>Raw reads are not kept.</b> Your uploaded reads are deleted once a run finishes. To re-run a
-        sample at a different size or configuration, upload it again.</li>
+      <li><b>Raw reads are kept for 24 hours</b> after a run finishes (compressed once it completes), so you
+        can re-run a sample in place - <b>requeue</b> it, or change its size / configuration and confirm the
+        re-run - without re-uploading. After 24 hours the raw reads are removed; to re-run later, upload again.</li>
       <li><b>Results are kept for 7 days,</b> then the run and its deliverables are removed automatically.
         Download anything you want to keep.</li>
       <li><b>Per-run upload limit</b> applies, and uploads pause automatically if the server is low on space.</li>
@@ -69,8 +74,9 @@
   <div class="card">
     <p style="margin:0">A <b>configuration</b> bundles pipeline and QC settings you can reuse. Everyone gets
       the built-in <b>Default</b> (read-only); create your own under <a href="/configurations">Configs</a> to
-      customise assembly, QC thresholds, or which report sections to include, then assign it to samples on
-      the configure screen.</p>
+      customise assembly (including the <b>fallback assembler</b> used when Flye can't recover a plasmid, and
+      <b>methylation-aware polishing</b>), QC thresholds, or which report sections to include, then assign it
+      to samples on the configure screen.</p>
   </div>
 
   <h2 class="gh">Need help?</h2>
