@@ -268,7 +268,7 @@ def run_barcode(
                 with timing.span("annotate"):
                     annotate_step.run(
                         final_dir, d("annotate"),
-                        processes=1, progress=None,
+                        processes=1, threads=config.threads, progress=None,
                     )
 
             # -- variants (vs reference, optional) --------------------------------

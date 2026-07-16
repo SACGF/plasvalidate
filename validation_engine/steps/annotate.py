@@ -74,6 +74,7 @@ def annotate_barcode(
     fasta_path: Path,
     out_dir: Path,
     *,
+    threads: int = 1,
     progress: "BarcodeProgress | None" = None,
 ) -> AnnotateResult:
     """Annotate one barcode's plasmid with pLannotate."""
@@ -88,6 +89,9 @@ def annotate_barcode(
         "--output", str(out_dir),
         "--file_name", barcode,
         "--html", "--csv",
+        # Run the annotation sources (swissprot/Rfam/snapgene/fpbase) in parallel — the full
+        # search is Infernal-bound, so this is the main pLannotate speed lever.
+        "--cores", str(max(1, threads)),
     ]
     status = "ok"
     try:
@@ -116,8 +120,8 @@ def annotate_barcode(
 
 
 def _annotate_worker(task) -> AnnotateResult:
-    barcode, fasta_path, out_dir = task
-    return annotate_barcode(barcode, fasta_path, out_dir, progress=None)
+    barcode, fasta_path, out_dir, threads = task
+    return annotate_barcode(barcode, fasta_path, out_dir, threads=threads, progress=None)
 
 
 def write_summary(path: Path, results: list[AnnotateResult]) -> None:
@@ -134,6 +138,7 @@ def run(
     output_dir: Path,
     *,
     processes: int = 1,
+    threads: int = 1,
     progress: "BarcodeProgress | None" = None,
 ) -> list[AnnotateResult]:
     """Annotate every FASTA in *input_dir* with pLannotate."""
@@ -150,13 +155,13 @@ def run(
         write_summary(output_dir / SUMMARY_FILENAME, [])   # marker so the stage reads 'done'
         return []
 
-    tasks = [(fasta.stem, fasta, output_dir) for fasta in fastas]
+    tasks = [(fasta.stem, fasta, output_dir, threads) for fasta in fastas]
     total = len(tasks)
 
     results: list[AnnotateResult] = []
     if processes == 1:
-        for bc, fasta, od in tasks:
-            results.append(annotate_barcode(bc, fasta, od, progress=progress))
+        for bc, fasta, od, th in tasks:
+            results.append(annotate_barcode(bc, fasta, od, threads=th, progress=progress))
     else:
         if progress is not None:
             progress.begin_parallel(total)
