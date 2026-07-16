@@ -9,7 +9,7 @@
 {%- elif st == 'queued' -%}<span class="pl pend">Queued</span>
 {%- elif st == 'running' -%}<span class="pl run"><span class="sp-ring"></span>Running</span>
 {%- elif st == 'error' -%}<span class="pl fail err-pill" title="click for the error" data-err="{{ job.error or '' }}">Error ⓘ</span>
-{%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}">{{ job.verdict or 'Done' }}</span>
+{%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}"{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} title="{{ job.verdict_reason }}"{% endif %}>{{ job.verdict or 'Done' }}{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} ⓘ{% endif %}</span>
 {%- endif -%}
 {% endmacro %}
 

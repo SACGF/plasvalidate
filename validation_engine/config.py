@@ -107,6 +107,12 @@ class PipelineConfig:
     medaka_model: str | None = "r1041_e82_400bps_sup_v5.0.0"
     medaka_cmd: str = "medaka_consensus"
     polish_max_overlap: int = 1000
+    # Methylation-aware polishing (Feature 02): route Medaka through its bacterial
+    # methylation model (medaka_consensus --bacteria), which corrects the systematic
+    # Dam/Dcm-context C->T / G->A miscalls plain models can't. OFF by default (needs the
+    # 96-benchmark to confirm no identity regression before it becomes the default); when
+    # on, `--bacteria` is used and `medaka_model` is ignored.
+    medaka_bacteria: bool = False
 
     # -- refine (read-anchored consensus) ---------------------------------
     # A consensus column "agrees" when at least this fraction of the covering reads support
@@ -207,6 +213,7 @@ class PipelineConfig:
             medaka_model=args.medaka_model,
             medaka_cmd=args.medaka_cmd,
             polish_max_overlap=args.polish_max_overlap,
+            medaka_bacteria=getattr(args, "bacteria", False),
             refine_min_agreement=getattr(args, "refine_min_agreement", 0.7),
             align_min_mapq=getattr(args, "align_min_mapq", 0),
             align_min_identity=getattr(args, "align_min_identity", 0.9),

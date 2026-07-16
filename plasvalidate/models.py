@@ -146,6 +146,9 @@ class Job(Base):
     sample_id: Mapped[int] = mapped_column(ForeignKey("sample.id"), unique=True)
     status: Mapped[str] = mapped_column(String(20), default=JOB_PENDING)
     verdict: Mapped[Optional[str]] = mapped_column(String(10), default=None)  # PASS|WARN|FAIL
+    # WARN/FAIL reasons (joined), so the console pill can explain the verdict at a glance
+    # (e.g. an un-polished-draft WARN) without opening the report.
+    verdict_reason: Mapped[Optional[str]] = mapped_column(Text, default=None)
     length: Mapped[Optional[int]] = mapped_column(default=None)
     circular: Mapped[Optional[bool]] = mapped_column(default=None)
     agreement: Mapped[Optional[str]] = mapped_column(String(20), default=None)

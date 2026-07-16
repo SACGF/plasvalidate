@@ -62,7 +62,7 @@ def _ensure_columns() -> None:
     tables = set(insp.get_table_names())
     # per-table additive columns introduced after the first release.
     additive = {
-        "job": [("rq_id", "VARCHAR(64)")],
+        "job": [("rq_id", "VARCHAR(64)"), ("verdict_reason", "TEXT")],
         "sample": [("configuration_id", "INTEGER")],
         "user": [("is_superuser", "BOOLEAN DEFAULT 0")],
         "reference_set": [("owner_id", "INTEGER")],

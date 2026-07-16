@@ -32,6 +32,7 @@ class SubAssembly:
     length: int | None
     circular: bool
     copies: int = 1         # de-concat copy number: 1 = direct monomer, 2+ = collapsed dimer
+    assembler: str = "flye" # which assembler produced it: "flye" | "miniasm" (fallback)
 
 
 @dataclass
@@ -44,6 +45,7 @@ class ReconcileResult:
     status: str = "ok"              # "ok" | "failed"
     output: Path | None = None
     subsample_names: list = field(default_factory=list)   # parallel to subsample_lengths
+    assembler: str = "flye"         # assembler behind the CHOSEN consensus ("flye" | "miniasm")
 
 
 def read_assembly_summary(path: Path) -> list[SubAssembly]:
@@ -253,14 +255,14 @@ def recover_circularity(fasta_path: Path | None, circular: bool) -> tuple[bool, 
 
 def write_summary(path: Path, results: list[ReconcileResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tsubsample_lengths\tconsensus_length\tcircular\tagreement\tstatus\tsubsample_names\n")
+        fh.write("barcode\tsubsample_lengths\tconsensus_length\tcircular\tagreement\tstatus\tsubsample_names\tassembler\n")
         for r in results:
             lengths = ",".join(str(x) if x else "-" for x in r.subsample_lengths)
             names = ",".join(str(x) for x in r.subsample_names)
             cons = "" if r.consensus_length is None else str(r.consensus_length)
             fh.write(
                 f"{r.barcode}\t{lengths}\t{cons}\t{'yes' if r.circular else 'no'}\t"
-                f"{r.agreement}\t{r.status}\t{names}\n"
+                f"{r.agreement}\t{r.status}\t{names}\t{r.assembler}\n"
             )
 
 
@@ -306,6 +308,7 @@ def run(assemble_dir: Path, output_dir: Path, *, tolerance: float = 0.1) -> list
             ReconcileResult(
                 barcode, lengths, consensus_len, circular, agreement,
                 "ok" if size_ok else "size_conflict", out_path, subsample_names=names,
+                assembler=rep.assembler,
             )
         )
 

@@ -322,7 +322,8 @@ def _fallback_assembly(barcode, in_path, config, predicted, min_coverage,
             size_tol=config.deconcat_tolerance, progress=None,
         )
     return ares, dres, SubAssembly(subname, dres.length_after, dres.circular,
-                                   getattr(dres, "copies", 1))
+                                   getattr(dres, "copies", 1),
+                                   assembler=config.fallback_assembler)
 
 
 def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
@@ -350,6 +351,7 @@ def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
         rec = ReconcileResult(
             barcode, lengths, consensus_len, circular, agreement,
             "ok" if size_ok else "size_conflict", out_path, subsample_names=names,
+            assembler=rep.assembler,
         )
     reconcile_step.write_summary(reconcile_dir / reconcile_step.SUMMARY_FILENAME, [rec])
     return rec

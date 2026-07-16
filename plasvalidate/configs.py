@@ -64,6 +64,12 @@ FIELDS: list[Field] = [
     Field("assembler", "Assembler", "choice",
           "Assembly backend. Flye is the default; others are added in a later step.",
           choices=("flye",)),
+    Field("fallback_assembler", "Fallback assembler", "choice",
+          "Assembler retried ONLY when Flye can't produce an on-size (or any) assembly: "
+          "'miniasm' (miniasm+minipolish, which circularises where Flye collapses) recovers "
+          "the hard failures; 'none' disables the fallback. Fires only on failure, so the "
+          "common Flye path is unchanged.",
+          choices=("miniasm", "none")),
     Field("target_coverage", "Target coverage (×)", "float",
           "Fold depth each subsample is downsampled to (0 = keep all)."),
     Field("subsamples", "Subsamples per batch", "int",
@@ -82,6 +88,10 @@ FIELDS: list[Field] = [
           "One extra high-coverage attempt when no cluster matches the expected size."),
     Field("medaka_model", "Medaka model", "str",
           "Polishing model; 'auto' lets Medaka choose."),
+    Field("medaka_bacteria", "Methylation-aware polishing", "bool",
+          "Polish with Medaka's bacterial methylation model (--bacteria), which fixes the "
+          "systematic Dam/Dcm-context C->T / G->A miscalls plain models leave in. Overrides "
+          "the Medaka model above. Needs Medaka >= 2.0."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
           "Skip barcodes whose predicted size is below this."),
     Field("refine_min_agreement", "Read-consensus agreement floor", "float",
