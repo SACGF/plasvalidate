@@ -416,28 +416,6 @@ def force_kill_sample(db: Session, sample_id: int) -> str:
     return "noop"
 
 
-def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
-    """Un-queue the SELECTED samples that haven't produced a report: cancel any queued
-    job and reset it to pending. Left untouched: RUNNING jobs (a worker can't be safely
-    interrupted) and DONE jobs - clearing a finished report back to pending would throw
-    the result away; use Requeue to re-run it or Delete to remove it."""
-    if not sample_ids:
-        return 0
-    n = 0
-    for s in _select_samples(db, run_id, sample_ids):
-        job = s.job
-        if job is None or job.status in (models.JOB_RUNNING, models.JOB_DONE):
-            continue
-        if job.rq_id:
-            jobs.cancel_job(job.rq_id)
-        job.status = models.JOB_PENDING
-        _reset_results(job)
-        job.rq_id = None
-        n += 1
-    db.commit()
-    return n
-
-
 def _remove_output_dirs(owner_id: "int | None", run_id: int, barcode: str | None = None) -> None:
     """Best-effort delete of a run's (or one barcode's) scratch + deliverable dirs.
 
@@ -564,9 +542,32 @@ def purge_orphan_uploads(min_age_seconds: int = 6 * 3600) -> int:
         db.close()
 
 
+def _purge_refvalidations_for_sample(db: Session, sample: "models.Sample",
+                                     owner_id: "int | None") -> None:
+    """Delete a sample's reference-validation rows + their baked HTML reports, so a validation
+    that scored a now-removed assembly doesn't orphan (DB row or file) when the sample's report
+    is deleted or cleared. RefCandidate rows cascade with the RefValidation."""
+    vals = db.scalars(
+        select(models.RefValidation).where(models.RefValidation.sample_id == sample.id)).all()
+    for v in vals:
+        if v.rq_id and v.status in (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING):
+            jobs.cancel_job(v.rq_id)
+        candidates = [v.report_path]
+        if owner_id is not None:
+            candidates.append(str(settings.user_refval_dir(owner_id) / f"{v.id}.html"))
+        for p in candidates:
+            if p:
+                try:
+                    Path(p).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        db.delete(v)          # cascades to RefCandidate rows
+    return None
+
+
 def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
-    """Delete the SELECTED samples: cancel their queued jobs, remove their outputs,
-    and drop the rows (the Job cascades)."""
+    """Delete the SELECTED samples: cancel their queued jobs, remove their outputs, their
+    reference validations, and drop the rows (the Job cascades)."""
     if not sample_ids:
         return 0
     run = db.get(models.Run, run_id)
@@ -575,6 +576,7 @@ def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     for s in _select_samples(db, run_id, sample_ids):
         if s.job and s.job.rq_id:
             jobs.cancel_job(s.job.rq_id)
+        _purge_refvalidations_for_sample(db, s, owner_id)
         _remove_output_dirs(owner_id, run_id, s.barcode)
         db.delete(s)
         n += 1
@@ -605,6 +607,9 @@ def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
             _reset_results(job)
             job.status = models.JOB_PENDING
             job.rq_id = None
+        # Clearing removes the report, so its reference validations go too (they scored the
+        # assembly that's being cleared).
+        _purge_refvalidations_for_sample(db, s, owner_id)
         _remove_output_dirs(owner_id, run_id, s.barcode)
         n += 1
     db.commit()
@@ -620,6 +625,7 @@ def delete_run(db: Session, run_id: int) -> bool:
     for s in run.samples:
         if s.job and s.job.rq_id:
             jobs.cancel_job(s.job.rq_id)
+        _purge_refvalidations_for_sample(db, s, run.owner_id)   # rows don't cascade from Sample
     _remove_output_dirs(run.owner_id, run_id)
     _maybe_remove_uploads(db, run)          # drop the raw uploads if no run still needs them
     db.delete(run)
