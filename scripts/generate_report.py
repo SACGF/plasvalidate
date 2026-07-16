@@ -621,6 +621,20 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         if w_done > 0 and w_total > 0:
             frac = min(0.98, w_done / w_total)
             data["eta"] = max(0.0, round(data["elapsed"] * (1 - frac) / frac, 1))
+
+    # ---- methods / provenance params (the config ACTUALLY used + derived counts) so the
+    # footer states real values instead of hardcoded ones. ----
+    _cfg: dict = {}
+    try:
+        _cfg = json.loads((run_dir / "qc_config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _cfg = {}
+    data["params"] = {
+        "min_quality": _cfg.get("min_quality"),
+        "target_coverage": _cfg.get("target_coverage"),
+        "n_subsamples": len((data.get("assembly") or {}).get("sub_lengths") or []),
+        "has_reference": bool(has_ref),
+    }
     return data
 
 
