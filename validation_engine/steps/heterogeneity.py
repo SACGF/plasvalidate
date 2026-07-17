@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..fastq import find_barcode_files, iter_records
-from .reorient import revcomp
+from ._align import best_alignment
 
 log = logging.getLogger(__name__)
 
@@ -165,20 +165,13 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     for rec in iter_records(reads_path):
         q0 = rec.seq.upper()
         qlen = len(q0) or 1
-        best, q = None, q0
-        for cand in (q0, revcomp(q0)):
-            for h in aligner.map(cand):
-                if h.strand != 1 or h.mapq < p.min_mapq:
-                    continue
-                if (h.mlen / h.blen if h.blen else 0.0) < p.min_identity:
-                    continue
-                if (h.q_en - h.q_st) / qlen < p.min_read_frac:
-                    continue
-                if best is None or (h.q_en - h.q_st) > (best.q_en - best.q_st):
-                    best, q = h, cand
-        if best is None:
+        # one map() call (both strands); a reverse hit returns the reverse-complemented query
+        # so its bases are walked in the aligned orientation.
+        picked = best_alignment(aligner, q0, qlen, min_mapq=p.min_mapq,
+                                min_identity=p.min_identity, min_read_frac=p.min_read_frac)
+        if picked is None:
             continue
-        r, qi = best.r_st, best.q_st
+        best, q, r, qi = picked
         mm: dict = {}
         for length, op in best.cigar:
             if op == 0:                              # M
