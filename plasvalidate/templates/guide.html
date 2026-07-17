@@ -8,82 +8,85 @@
 </div>
 
 <div class="guide">
-  <div class="card">
-    <p style="margin:0">PlasValidate turns Oxford Nanopore reads of an engineered plasmid into a
-      client-ready validation report: it assembles the plasmid from scratch (no reference needed),
-      polishes it, annotates it, runs QC, and shows per-base read support. Everything runs in your
-      browser; there is nothing to install.</p>
+  <div class="card guide-lead">
+    <p style="margin:0">PlasValidate turns Oxford Nanopore reads of your plasmid into a client-ready
+      validation report. It assembles the plasmid from scratch with no reference needed, then polishes,
+      annotates and QCs it, and shows the per-base read support behind every call. Everything runs in
+      your browser, with nothing to install.</p>
   </div>
 
-  <h2 class="gh">1. Get started</h2>
+  <h2 class="gh"><span class="gnum">1</span> Get started</h2>
   <div class="card">
-    <p style="margin:0 0 10px"><b>Create an account</b> from the sign-in page (<a href="/register">register</a>),
-      then sign in. Your uploads and results are private to your account.</p>
+    <p style="margin:0 0 10px"><b>Create an account</b> on the <a href="/register">register</a> page,
+      then sign in. Your uploads and results stay private to your account.</p>
     <p style="margin:0"><b>No data handy?</b> Open <a href="/runs/new">New run</a> and click
-      <b>Generate example run</b>. It creates a run from a real ONT plasmid sample so you can try the
-      whole flow without uploading anything.</p>
+      <b>Generate example run</b>. It builds a run from a real Oxford Nanopore plasmid sample, so you can
+      walk through the whole thing without uploading anything of your own.</p>
   </div>
 
-  <h2 class="gh">2. The workflow</h2>
+  <h2 class="gh"><span class="gnum">2</span> The workflow</h2>
   <div class="card">
     <ol class="gsteps">
-      <li><b>Upload.</b> On <a href="/runs/new">New run</a>, pick your <code>fastq_pass</code> folder.
-        Every <code>barcodeNN</code> sub-folder becomes one sample; a flat folder of FASTQs is treated
-        as a single barcode. A sample sheet is optional (barcode, alias, approx_size, client, config).</li>
-      <li><b>Configure.</b> After uploading you land on the configure screen. Set an <b>expected size</b>
-        for each sample (leave blank to let the engine predict it) and a <b>configuration</b>, or use
-        <b>Apply to all</b>. Leaving this screen discards the upload.</li>
-      <li><b>Submit.</b> Click <b>Submit to queue</b>. Every sample is queued and processing starts.
-        You can watch progress live on the run page and the console.</li>
-      <li><b>Report.</b> When a sample finishes, open its <b>Report</b>, or download the FASTA / GenBank /
+      <li><b>Upload.</b> On <a href="/runs/new">New run</a>, choose your <code>fastq_pass</code> folder.
+        Each <code>barcodeNN</code> sub-folder becomes one sample, and a flat folder of FASTQs is treated
+        as a single barcode. A sample sheet is optional (columns: barcode, alias, approx_size, client,
+        config) and simply names and routes your samples.</li>
+      <li><b>Configure.</b> You then land on the configure screen. Give each sample an <b>expected size</b>
+        (leave it blank to let the engine predict it) and a <b>configuration</b>, or use <b>Apply to all</b>
+        to set them in one go. Note that leaving this screen discards the upload.</li>
+      <li><b>Submit.</b> Click <b>Submit to queue</b>. Every sample is queued and processing begins, and you
+        can follow progress live on the run page and the console.</li>
+      <li><b>Report.</b> When a sample finishes, open its <b>Report</b>, or download the FASTA, GenBank or
         full export.</li>
     </ol>
   </div>
 
-  <h2 class="gh">3. Reading the report</h2>
+  <h2 class="gh"><span class="gnum">3</span> Reading the report</h2>
   <div class="card">
     <ul class="gbul">
-      <li><b>QC verdict.</b> PASS / WARN / FAIL, with every check shown as its value against the threshold,
-        so you can see exactly why a verdict was reached.</li>
-      <li><b>Plasmid map + features.</b> The circular map and the annotation table (from pLannotate).</li>
-      <li><b>Base-support viewer.</b> A Sanger-style, per-base view of how the reads support the
-        consensus, with zoom and a position marker on the map.</li>
-      <li><b>Multiple sizes &amp; tandems.</b> If the reads suggest several plasmid sizes, each is assembled
-        and the best is shown, with the alternatives listed. If a result is a tandem repeat (a concatemer),
-        the monomer is recovered automatically and shown as the primary result.</li>
+      <li><b>QC verdict.</b> PASS, WARN or FAIL, with every check shown as its value against the threshold,
+        so you can see exactly why the verdict landed where it did.</li>
+      <li><b>Plasmid map and features.</b> The circular map alongside the annotation table from pLannotate.</li>
+      <li><b>Base-support viewer.</b> A Sanger-style, per-base view of how the reads support the consensus,
+        with zoom and a marker that tracks onto the map.</li>
+      <li><b>Multiple sizes and tandems.</b> If the reads suggest several plasmid sizes, each is assembled
+        and the strongest is shown, with the alternatives listed. If a result is a tandem repeat (a
+        concatemer), the monomer is recovered automatically and shown as the primary result.</li>
       <li><b>Un-polished draft (WARN).</b> If the final Medaka polishing step fails, PlasValidate still
-        delivers the read-anchored consensus draft and flags it with an amber <b>Un-polished draft</b>
-        banner and a WARN verdict - the sequence may carry residual basecalling errors, so re-run it once
-        the issue is resolved rather than treating it as final.</li>
+        delivers the read-anchored consensus draft, flagged with an amber <b>Un-polished draft</b> banner
+        and a WARN verdict. That draft can carry residual basecalling errors, so treat it as provisional
+        and re-run once the issue is resolved.</li>
     </ul>
   </div>
 
-  <h2 class="gh">4. Storage &amp; retention</h2>
+  <h2 class="gh"><span class="gnum">4</span> Storage and retention</h2>
   <div class="card">
     <ul class="gbul">
       <li><b>Raw reads are kept for 24 hours</b> after a run finishes (compressed once it completes), so you
-        can re-run a sample in place - <b>requeue</b> it, or change its size / configuration and confirm the
-        re-run - without re-uploading. After 24 hours the raw reads are removed; to re-run later, upload again.</li>
-      <li><b>Results are kept for 7 days,</b> then the run and its deliverables are removed automatically.
-        Download anything you want to keep.</li>
-      <li><b>Per-run upload limit</b> applies, and uploads pause automatically if the server is low on space.</li>
+        can re-run a sample in place, either by <b>requeuing</b> it or by changing its size or configuration
+        and confirming the re-run, without uploading again. After 24 hours the raw reads are removed, so a
+        later re-run means uploading once more.</li>
+      <li><b>Results are kept for 7 days,</b> after which the run and its deliverables are removed
+        automatically. Download anything you want to keep before then.</li>
+      <li><b>Each run has an upload limit,</b> and uploads pause automatically if the server is running low
+        on space.</li>
     </ul>
   </div>
 
-  <h2 class="gh">5. Configurations</h2>
+  <h2 class="gh"><span class="gnum">5</span> Configurations</h2>
   <div class="card">
-    <p style="margin:0">A <b>configuration</b> bundles pipeline and QC settings you can reuse. Everyone gets
-      the built-in <b>Default</b> (read-only); create your own under <a href="/configurations">Configs</a> to
-      customise assembly (including the <b>fallback assembler</b> used when Flye can't recover a plasmid, and
-      <b>methylation-aware polishing</b>), QC thresholds, or which report sections to include, then assign it
-      to samples on the configure screen.</p>
+    <p style="margin:0">A <b>configuration</b> bundles the pipeline and QC settings you want to reuse.
+      Everyone gets the built-in <b>Default</b> (read-only); create your own under
+      <a href="/configurations">Configs</a> to tune assembly (including the <b>fallback assembler</b> used
+      when Flye cannot recover a plasmid, and <b>methylation-aware polishing</b>), the QC thresholds, or
+      which report sections to include, then assign it to samples on the configure screen.</p>
   </div>
 
-  <h2 class="gh">Need help?</h2>
+  <h2 class="gh"><span class="gnum help">?</span> Need help?</h2>
   <div class="card">
-    <p style="margin:0">Questions, feedback, or a plasmid that didn't validate as expected? Get in touch at
-      <a href="mailto:hello@plasvalidate.com">hello@plasvalidate.com</a> (or via the
-      <a href="/contact">contact page</a>).</p>
+    <p style="margin:0">Questions, feedback, or a plasmid that did not validate as you expected? Get in
+      touch at <a href="mailto:hello@plasvalidate.com">hello@plasvalidate.com</a>, or use the
+      <a href="/contact">contact page</a>.</p>
   </div>
 </div>
 {% endblock %}
