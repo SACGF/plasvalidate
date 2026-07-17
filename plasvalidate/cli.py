@@ -5,6 +5,7 @@
     python -m plasvalidate serve                 # gunicorn web tier + RQ pipeline workers
     python -m plasvalidate dev                    # single-process uvicorn (local testing)
     python -m plasvalidate worker                 # one RQ pipeline worker (manual scaling)
+    python -m plasvalidate unblock-login --all    # clear login lockouts (unlock yourself)
 
 ``serve`` reads the resource split (all cores → 4 web workers + the rest as pipeline
 workers) and launches that many processes, passing the same split to the children.
@@ -58,6 +59,35 @@ def cmd_createuser(args) -> int:
         return 0
     finally:
         db.close()
+
+
+def cmd_unblock(args) -> int:
+    """Clear login lockouts (the failed-attempt throttle) - the terminal escape hatch when
+    an IP or account (maybe your own) is locked out of the sign-in page."""
+    from . import auth
+
+    if args.all:
+        n = auth.clear_all_login_throttles()
+        print(f"cleared {n} login lockout(s) (all IPs + accounts)")
+        return 0
+    if not args.ip and not args.account:
+        rows = auth.list_login_throttles()
+        if not rows:
+            print("no active login lockouts.")
+        else:
+            print("active login lockouts (pass --ip / --account to reset, or --all):")
+            for r in rows:
+                mark = "  LOCKED OUT" if r["blocked"] else ""
+                print(f"  {r['kind']:8} {r['value']:<24} {r['count']}/{r['max']}{mark}")
+        return 0
+    if args.ip:
+        ok = auth.clear_login_throttle("ip", args.ip)
+        print(f"unblocked IP {args.ip}" if ok else f"no active lockout for IP {args.ip}")
+    if args.account:
+        ok = auth.clear_login_throttle("account", args.account)
+        print(f"unblocked account {args.account}" if ok
+              else f"no active lockout for account {args.account}")
+    return 0
 
 
 def _resources_from_args(args):
@@ -179,6 +209,14 @@ def build_parser() -> argparse.ArgumentParser:
     dev.set_defaults(func=cmd_dev)
 
     sub.add_parser("worker", help="run one RQ pipeline worker").set_defaults(func=cmd_worker)
+
+    ub = sub.add_parser("unblock-login",
+                        help="clear login lockouts (failed-attempt throttle) - unlock yourself")
+    ub.add_argument("--ip", help="IP address to unblock")
+    ub.add_argument("--account", help="account email to unblock")
+    ub.add_argument("--all", action="store_true",
+                    help="clear ALL login lockouts (every IP + account). With no flags, lists them.")
+    ub.set_defaults(func=cmd_unblock)
     return parser
 
 
