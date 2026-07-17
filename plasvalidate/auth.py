@@ -47,8 +47,11 @@ LOGIN_WINDOW_SECONDS = int(os.environ.get("PLASVALIDATE_LOGIN_WINDOW_SECONDS", s
 _login_redis = _redis_lib.from_url(settings.redis_url)
 
 
+_LOGIN_PREFIX = "pv:login:"
+
+
 def _login_keys(ip: str, email: str) -> tuple[str, str]:
-    return f"pv:login:ip:{ip}", f"pv:login:acct:{(email or '').strip().lower()}"
+    return f"{_LOGIN_PREFIX}ip:{ip}", f"{_LOGIN_PREFIX}acct:{(email or '').strip().lower()}"
 
 
 def login_blocked(ip: str, email: str) -> bool:
@@ -75,8 +78,11 @@ def record_login_failure(ip: str, email: str) -> None:
     ``LOGIN_WINDOW_SECONDS`` after the FIRST failure (fixed window)."""
     try:
         for k in _login_keys(ip, email):
-            if _login_redis.incr(k) == 1:
+            n = _login_redis.incr(k)
+            if n == 1:
                 _login_redis.expire(k, LOGIN_WINDOW_SECONDS)
+            elif n == LOGIN_MAX_ATTEMPTS:
+                log.warning("login lockout: %s (%d failed attempts)", k, n)
     except Exception:
         pass
 
@@ -87,6 +93,63 @@ def reset_login_failures(ip: str, email: str) -> None:
         _login_redis.delete(*_login_keys(ip, email))
     except Exception:
         pass
+
+
+def list_login_throttles() -> list[dict]:
+    """Every active login throttle for the admin page: the IPs and accounts currently
+    counting toward - or past - the failed-login limit, with the attempt count and the seconds
+    left before the counter expires. Best-effort: an empty list if Redis is unreachable."""
+    out: list[dict] = []
+    try:
+        for raw in _login_redis.scan_iter(match=f"{_LOGIN_PREFIX}*", count=500):
+            key = raw.decode() if isinstance(raw, (bytes, bytearray)) else raw
+            kind, _, value = key[len(_LOGIN_PREFIX):].partition(":")
+            if kind not in ("ip", "acct") or not value:
+                continue
+            try:
+                count = int(_login_redis.get(raw) or 0)
+            except (ValueError, TypeError):
+                count = 0
+            ttl = _login_redis.ttl(raw)
+            out.append({
+                "kind": "ip" if kind == "ip" else "account",
+                "raw_kind": kind,
+                "value": value,
+                "count": count,
+                "max": LOGIN_MAX_ATTEMPTS,
+                "blocked": count >= LOGIN_MAX_ATTEMPTS,
+                "ttl": ttl if isinstance(ttl, int) and ttl > 0 else None,
+            })
+    except Exception:
+        log.warning("could not list login throttles - Redis unreachable")
+        return []
+    out.sort(key=lambda t: (not t["blocked"], -t["count"], t["value"]))
+    return out
+
+
+def clear_login_throttle(kind: str, value: str) -> bool:
+    """Reset one IP's or account's failed-login counter (admin unblock / self-unlock).
+    Returns True if a counter was actually removed."""
+    value = (value or "").strip()
+    if kind == "ip":
+        key = f"{_LOGIN_PREFIX}ip:{value}"
+    elif kind in ("acct", "account"):
+        key = f"{_LOGIN_PREFIX}acct:{value.lower()}"
+    else:
+        return False
+    try:
+        return bool(_login_redis.delete(key))
+    except Exception:
+        return False
+
+
+def clear_all_login_throttles() -> int:
+    """Reset every login throttle (all IPs + accounts). Returns the number cleared."""
+    try:
+        keys = list(_login_redis.scan_iter(match=f"{_LOGIN_PREFIX}*", count=500))
+        return int(_login_redis.delete(*keys)) if keys else 0
+    except Exception:
+        return 0
 
 
 def hash_password(password: str) -> str:

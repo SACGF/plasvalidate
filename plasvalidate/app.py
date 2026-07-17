@@ -905,8 +905,22 @@ def logs_page(request: Request, op=Depends(auth.require_superuser),
               db: Session = Depends(get_session)):
     return templates.TemplateResponse(
         request, "logs.html",
-        {"user": op, "resources": settings.resources, "users": _user_stats(db)},
+        {"user": op, "resources": settings.resources, "users": _user_stats(db),
+         "throttles": auth.list_login_throttles(), "my_ip": _client_ip(request)},
     )
+
+
+@app.post("/admin/login-throttles/reset")
+def admin_reset_login_throttle(op=Depends(auth.require_superuser),
+                               kind: str = Form(""), value: str = Form("")):
+    """Clear a login lockout (failed-attempt throttle): one IP/account, or all of them.
+    Lets an admin let a locked-out user (or themselves) back into the sign-in page."""
+    if kind == "all":
+        n = auth.clear_all_login_throttles()
+        log.info("admin %s cleared ALL login lockouts (%d)", op.email, n)
+    elif auth.clear_login_throttle(kind, value):
+        log.info("admin %s reset login lockout %s:%s", op.email, kind, value)
+    return RedirectResponse("/logs", status_code=302)
 
 
 @app.post("/admin/users/{uid}/ban")

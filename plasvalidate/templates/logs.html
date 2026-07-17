@@ -49,6 +49,47 @@
 <h2 class="lh">Recently failed <span class="lh-c" id="fc"></span></h2>
 <table class="tbl"><tbody id="failed"></tbody></table>
 
+<h2 class="lh">Login lockouts <span class="lh-c">{{ throttles|length }}</span>
+  {% if throttles %}
+  <form method="post" action="/admin/login-throttles/reset" style="display:inline;margin-left:10px">
+    <input type="hidden" name="kind" value="all">
+    <button class="ghost danger" type="submit"
+      onclick="return confirm('Clear ALL login lockouts (every IP and account)?')">Clear all</button>
+  </form>
+  {% endif %}
+</h2>
+<p class="hint" style="margin-top:-6px;margin-bottom:12px">
+  Sign-ins are throttled per IP and per account; {{ throttles[0].max if throttles else 3 }} failed attempts lock that
+  IP/account out of the sign-in page until the counter expires. Reset one to let a locked-out user - or yourself - back in.
+  From the server you can also run <code>plasvalidate unblock-login --all</code>.
+</p>
+{% if throttles %}
+<table class="tbl">
+  <thead><tr><th>Type</th><th>IP / account</th><th style="text-align:right">Attempts</th>
+    <th>Status</th><th>Expires in</th><th></th></tr></thead>
+  <tbody>
+  {% for t in throttles %}
+    <tr{% if t.blocked %} class="banned-row"{% endif %}>
+      <td>{{ t.kind }}</td>
+      <td class="mono">{{ t.value }}{% if t.kind == 'ip' and t.value == my_ip %} <span class="adminbadge">you</span>{% endif %}</td>
+      <td class="mono" style="text-align:right">{{ t.count }}/{{ t.max }}</td>
+      <td>{% if t.blocked %}<span class="banbadge">locked out</span>{% else %}<span class="hint">counting</span>{% endif %}</td>
+      <td class="mono">{% if t.ttl %}{{ t.ttl // 3600 }}h {{ (t.ttl % 3600) // 60 }}m{% else %}—{% endif %}</td>
+      <td style="text-align:right">
+        <form method="post" action="/admin/login-throttles/reset" style="margin:0">
+          <input type="hidden" name="kind" value="{{ t.raw_kind }}">
+          <input type="hidden" name="value" value="{{ t.value }}">
+          <button class="ghost" type="submit">Reset</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="hint" style="margin-bottom:22px">No active login lockouts.</p>
+{% endif %}
+
 <h2 class="lh">Users <span class="lh-c">{{ users|length }}</span></h2>
 <table class="tbl">
   <thead><tr><th>User</th><th style="text-align:right">Storage</th><th style="text-align:right">Runs</th>
