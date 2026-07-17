@@ -45,7 +45,12 @@ function fmtDur(s) {
 }
 
 function sizeCell(r) {
-  return r.length ? (r.length.toLocaleString() + ' bp') : '-';
+  if (!r.length) return '-';
+  var h = r.length.toLocaleString() + ' bp';
+  // ins/sub/del under the recovered size, the same way the barcode sits under the alias
+  if (r.subs != null)
+    h += '<div class="bc sub">' + (r.ins || 0) + ' ins · ' + r.subs + ' sub · ' + (r.del || 0) + ' del</div>';
+  return h;
 }
 
 // ---- retention clock: time left before a run's results are auto-deleted ----
@@ -134,7 +139,7 @@ function applyRows(rows) {
     var d = document.getElementById('deliv-' + r.sample_id);
     if (d) d.innerHTML = delivCell(r);
     var sz = document.getElementById('size-' + r.sample_id);
-    if (sz) sz.textContent = sizeCell(r);
+    if (sz) sz.innerHTML = sizeCell(r);
     var tm = document.getElementById('time-' + r.sample_id);
     if (tm) tm.innerHTML = timeCell(r);
     // 24h raw-input expiry clock next to the barcode (updateClocks() renders it)

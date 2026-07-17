@@ -113,6 +113,7 @@ select.rowcfg.saving{opacity:.55;cursor:progress}
 select.rowcfg.saved{border-color:var(--pass);box-shadow:0 0 0 3px var(--pass-soft)}
 select.rowcfg.err{border-color:var(--fail);color:var(--fail);box-shadow:0 0 0 3px var(--fail-soft)}
 .ln{text-align:right}
+.ln .sub{white-space:nowrap}   /* ins · sub · del stats under the recovered size */
 td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .eta{display:block;color:var(--accent);font-size:11px;line-height:1.2;margin-top:1px}
 
