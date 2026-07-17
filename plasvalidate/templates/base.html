@@ -16,6 +16,7 @@
       <a class="nav-link" href="/configurations">Configs</a>
       {% if user.is_superuser %}<a class="nav-link" href="/logs">Workers</a>{% endif %}
       <a class="nav-link" href="/guide">Guide</a>
+      <a class="nav-link" href="/contact">Contact</a>
       <span class="navsp"></span>
       <span class="who">{{ user.email }}{% if user.is_superuser %} <span class="adminbadge">admin</span>{% endif %}</span>
       <a class="nav-link signout" href="/logout">Sign out</a>
