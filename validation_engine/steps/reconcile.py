@@ -119,6 +119,10 @@ def choose_consensus(
 ):
     """Return ``(consensus_length, representative, agreement, size_ok)`` or None.
 
+    ``consensus_length`` is the length of the **representative** member that is actually
+    emitted (not the cluster median — they differ for a multi-member cluster), so it equals
+    the length of the FASTA written to disk (Feature 14).
+
     Selection, in order of preference:
 
       * **Size-anchored** (when ``predicted`` and/or ``expected`` are given): first
@@ -142,8 +146,8 @@ def choose_consensus(
           3. ``len`` (support) — among equally-proximate clusters, more votes win.
           4. closeness to the nearest anchor, then length.
 
-        ``size_ok`` is False when the chosen cluster matches *no* anchor within
-        ``anchor_tol`` (→ caller flags ``size_conflict`` — honest even for a near miss).
+        ``size_ok`` is False when the **emitted representative's length** matches *no* anchor
+        within ``anchor_tol`` (→ caller flags ``size_conflict`` — honest even for a near miss).
       * **Unanchored** fallback: the largest cluster, ties toward the longer construct.
 
     The representative prefers a **direct monomer** (``copies == 1``) over a
@@ -168,21 +172,20 @@ def choose_consensus(
         m = med(cl)
         return min(abs(m - a) / a for a in anchors) if anchors else 0.0
 
-    def _score(cl: list[SubAssembly], tol: float) -> int:
-        """Anchor concordance within *tol*: expected (authoritative) ×2, predicted ×1."""
-        m = med(cl)
+    def _score_len(length: float, tol: float) -> int:
+        """Anchor concordance of *length* within *tol*: expected (authoritative) ×2, predicted ×1."""
         s = 0
-        if expected and abs(m - expected) / expected <= tol:
+        if expected and abs(length - expected) / expected <= tol:
             s += 2
-        if predicted and abs(m - predicted) / predicted <= tol:
+        if predicted and abs(length - predicted) / predicted <= tol:
             s += 1
         return s
 
     def anchor_score(cl: list[SubAssembly]) -> int:
-        return _score(cl, anchor_tol)            # loose gate (3%)
+        return _score_len(med(cl), anchor_tol)   # loose gate (3%), on the cluster median
 
     def tight_hits(cl: list[SubAssembly]) -> int:
-        return _score(cl, tight_anchor_tol)      # tight gate (1.5%): proximity > votes
+        return _score_len(med(cl), tight_anchor_tol)  # tight gate (1.5%): proximity > votes
 
     def is_collapse(cl: list[SubAssembly]) -> bool:
         """Median is a 1/2, 1/3 or 1/4 sub-multiple of a design anchor (repeat collapse),
@@ -207,15 +210,21 @@ def choose_consensus(
                     # vote count still decides. (Feature 03.)
                     med(cl) if tight_hits(cl) else 0.0,
                     len(cl), -dist(cl), med(cl)))
-        size_ok = anchor_score(best) > 0
     else:
         best = max(clusters, key=lambda cl: (len(cl), med(cl)))
-        size_ok = True
 
-    consensus_len = round(med(best))
+    # Representative selection is UNCHANGED (monomer, then circular, then nearest the cluster
+    # median), so the emitted sequence is byte-identical to before.
+    cluster_median = round(med(best))
     rep = min(best, key=lambda m: (0 if m.copies == 1 else 1,
                                    0 if m.circular else 1,
-                                   abs(m.length - consensus_len)))
+                                   abs(m.length - cluster_median)))
+    # Feature 14: report the length of the member we ACTUALLY emit, not the cluster median
+    # (they differ for a multi-member cluster, e.g. bc37 median 7358 vs rep 7365), and derive
+    # ``size_ok`` from that same emitted length — so ``consensus_length`` equals the length of
+    # the FASTA on disk and the size verdict describes the sequence the operator receives.
+    consensus_len = rep.length
+    size_ok = _score_len(rep.length, anchor_tol) > 0 if anchors else True
     agreement = f"{len(best)}/{len(valid)}"
     return consensus_len, rep, agreement, size_ok
 

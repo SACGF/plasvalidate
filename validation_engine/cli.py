@@ -194,6 +194,23 @@ def build_parser() -> argparse.ArgumentParser:
              "barcode and reconcile across assemblers as well as subsamples "
              "(Autocycler-style). Off by default; the on-failure fallback still applies.",
     )
+    reconcile_opt.add_argument(
+        "--no-read-consensus", dest="no_read_consensus", action="store_true",
+        help="disable the last-resort read-guided consensus (Feature 13): on a persistent "
+             "size_conflict where the reads are full-length, orient them and take an abPOA "
+             "(pyabpoa) consensus as the draft. Fires only after the assembler fallbacks; an "
+             "off-size result stays size_conflict, so it never ships the collapsed length.",
+    )
+    reconcile_opt.add_argument(
+        "--read-consensus-min-reads", type=int, default=10, metavar="N",
+        help="minimum full-length reads required to attempt the read-guided consensus "
+             "(default: 10).",
+    )
+    reconcile_opt.add_argument(
+        "--read-consensus-min-fraction", type=float, default=0.15, metavar="F",
+        help="the full-length reads must also be at least this fraction of all reads to "
+             "attempt the read-guided consensus (default: 0.15).",
+    )
 
     polish_opt = argparse.ArgumentParser(add_help=False)
     polish_opt.add_argument(

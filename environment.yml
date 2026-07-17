@@ -56,7 +56,9 @@ dependencies:
   - pip>=23
   - pip:
       # engine
-      - mappy>=2.24               # minimap2 Python binding (host filter, benchmark)
+      - mappy>=2.24               # minimap2 Python binding (host filter, benchmark, orientation)
+      - pyabpoa>=1.4              # abPOA partial-order alignment (Feature 13 read-guided
+                                  #   consensus: full-length reads -> POA draft on a size_conflict)
       # portal / web tier
       - fastapi>=0.110
       - uvicorn[standard]>=0.29

@@ -103,6 +103,17 @@ class PipelineConfig:
     # IMPLEMENTED — off by default; the on-failure fallback above still applies.
     ensemble: bool = False
 
+    # -- read-guided consensus (Feature 13) -------------------------------
+    # Last-resort recovery for a size_conflict where Flye collapsed but the reads ARE
+    # full-length (e.g. bc75, ~54% span the molecule): orient the full-length reads and take
+    # an abPOA (pyabpoa) consensus as the draft, then let refine+Medaka finish it and the
+    # size anchor re-check it. Fires only AFTER the assembler fallbacks, so the common path
+    # is untouched; needs pyabpoa+mappy. Honest by construction: an off-size POA result stays
+    # size_conflict (never ships the collapsed length as confident).
+    read_consensus_enabled: bool = True
+    read_consensus_min_reads: int = 10       # need >= this many full-length reads to attempt
+    read_consensus_min_fraction: float = 0.15  # ...and >= this fraction of all reads
+
     # -- polish (Medaka) --------------------------------------------------
     medaka_model: str | None = "r1041_e82_400bps_sup_v5.0.0"
     medaka_cmd: str = "medaka_consensus"
@@ -229,6 +240,9 @@ class PipelineConfig:
             hard_retry_coverage=getattr(args, "hard_retry_coverage", 3.0),
             fallback_assembler=getattr(args, "fallback_assembler", "miniasm"),
             ensemble=getattr(args, "ensemble", False),
+            read_consensus_enabled=not getattr(args, "no_read_consensus", False),
+            read_consensus_min_reads=getattr(args, "read_consensus_min_reads", 10),
+            read_consensus_min_fraction=getattr(args, "read_consensus_min_fraction", 0.15),
             medaka_model=args.medaka_model,
             medaka_cmd=args.medaka_cmd,
             polish_max_overlap=args.polish_max_overlap,
