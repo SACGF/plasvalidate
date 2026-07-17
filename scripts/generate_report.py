@@ -540,23 +540,14 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             return "fail" if detail == "-" else _sev(*keys)
 
         _tc = getattr(rec, "tandem_copies", 1) or 1
-        _tsub = getattr(rec, "tandem_subsamples", 0) or 0
-        _tk = getattr(rec, "max_subsample_copies", 1) or 1
-        # A concatemer in ANY assembly run fails the sample too, even when the delivered
-        # sequence is the clean monomer (the prep still contains a concatemer). Severity via
-        # _sev("tandem") so it follows the verdict (and respects the disable-tandem toggle).
-        if _tc >= 2 and rec.tandem_unit:
-            _tandem_detail = f"{_tc}× repeat of ~{rec.tandem_unit:,} bp"
-        elif _tsub >= 1:
-            _tandem_detail = f"{_tk}× concatemer in {_tsub} subsample(s)"
-        else:
-            _tandem_detail = "unique sequence"
         _dtarget = getattr(rec, "target_coverage", None) or qc_mod.MIN_COVERAGE_WARN
         depth_txt = f"{depth:.0f}× / {_dtarget:.0f}×" if depth else "-"
         items = [
             ["Assembly produced", "single contig recovered" if rec.assembled else "no assembly",
              "pass" if rec.assembled else "fail"],
-            ["Not a tandem duplication", _tandem_detail, _sev("tandem")],
+            ["Not a tandem duplication",
+             (f"{_tc}× repeat of ~{rec.tandem_unit:,} bp" if _tc >= 2 and rec.tandem_unit else "unique sequence"),
+             "fail" if _tc >= 2 else "pass"],
             ["Read length supports size",
              f"reads ~{read_est:,} bp vs expected {approx:,} bp" if (read_est and approx) else "no expected size (predict)",
              _sev("reads indicate", "read-length")],

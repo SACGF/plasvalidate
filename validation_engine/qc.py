@@ -59,12 +59,8 @@ class QCRecord:
     reads_aligned: int | None = None       # of those, how many aligned to the consensus
     consensus_depth: float | None = None   # mean depth of the aligned reads over the consensus
     target_coverage: float | None = None   # the depth floor this run's consensus was held to
-    tandem_copies: int = 1                 # k>1 = the FINAL assembly is k tandem copies of one unit
+    tandem_copies: int = 1                 # k>1 = the assembly is k tandem copies of one unit
     tandem_unit: int | None = None         # length of the repeated unit (the likely true size)
-    tandem_subsamples: int = 0             # subsamples whose assembly WAS a confident concatemer
-                                           # (deconcat collapsed a k>=2 tandem) even if the final
-                                           # is the clean monomer — the prep still has a concatemer
-    max_subsample_copies: int = 1          # the largest tandem-copy count seen in any subsample
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     polish_failed: bool = False            # Medaka polish failed; un-polished draft delivered
@@ -151,11 +147,6 @@ def _to_float(v: str | None) -> float | None:
         return None
 
 
-def _base_barcode(subname: str) -> str:
-    """'barcode37.sub2' -> 'barcode37' (subassembly name -> its barcode)."""
-    return subname.rsplit(".sub", 1)[0] if ".sub" in subname else subname
-
-
 @dataclass
 class QCThresholds:
     """Configurable QC verdict thresholds (from the pipeline config; defaults match the
@@ -226,20 +217,6 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             f"{f' of a ~{unit} bp unit' if unit else ''} — the same plasmid duplicated "
             f"(concatemer / self-ligation), not a unique {record.length} bp plasmid"
             f"{f'; true size ~{unit} bp' if unit else ''}")
-
-    # Concatemer in the prep: even when the DELIVERED sequence is the clean monomer, if a
-    # subsample assembled as a CONFIDENT tandem repeat (deconcat collapsed a k>=2 concatemer
-    # of the predicted unit — a high-identity, on-size match, not a guess) then the prep
-    # contains a concatemer (self-ligation / tandem) and the clone isn't clean. One such run
-    # is enough to fail it. Skipped when the final is already flagged tandem (avoids a double
-    # reason) or when tandem-failing is disabled.
-    elif not t.disable_tandem and record.tandem_subsamples:
-        mono = f" of the ~{record.length} bp monomer" if record.length else ""
-        fail.append(
-            f"{record.tandem_subsamples} subsample(s) assembled as a "
-            f"{record.max_subsample_copies}× tandem concatemer{mono} — the prep contains a "
-            f"concatemer (self-ligation / tandem), so the clone isn't clean even though the "
-            f"delivered sequence is the monomer")
 
     # Assembly length vs the READ-length prediction (always available): a big divergence —
     # e.g. reads predict ~1.3 kb but the assembly is 10 kb — is a WARN (the assembly doesn't
@@ -343,7 +320,6 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     run_dir = Path(run_dir)
     predict = _read_tsv(run_dir / "04_predict" / "predicted_sizes.tsv")
     subsample = _read_tsv(run_dir / "05_subsample" / "subsample_summary.tsv")
-    deconcat = _read_tsv(run_dir / "07_deconcat" / "deconcat_summary.tsv")
     reconcile = _read_tsv(run_dir / "08_reconcile" / "reconcile_summary.tsv")
     refine = _read_tsv(run_dir / "08b_refine" / "refine_summary.tsv")
     polish = _read_tsv(run_dir / "09_polish" / "polish_summary.tsv")
@@ -395,15 +371,6 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
             final_seq = _load_final_seq(run_dir, bc)
             if final_seq:
                 rec.tandem_copies, rec.tandem_unit = detect_tandem(final_seq)
-
-        # Concatemer signal from the assembly runs: subsamples deconcat CONFIDENTLY collapsed
-        # as a k>=2 tandem repeat of the unit. One such run marks the prep concatemeric even
-        # when reconcile then delivers the clean monomer.
-        cc_copies = [_to_int(d.get("copies")) or 1 for name, d in deconcat.items()
-                     if _base_barcode(name) == bc and d.get("status") == "collapsed"
-                     and (_to_int(d.get("copies")) or 1) >= 2]
-        rec.tandem_subsamples = len(cc_copies)
-        rec.max_subsample_copies = max(cc_copies) if cc_copies else 1
 
         rec.circular = reconcile.get(bc, {}).get("circular", "").lower() == "yes"
         rec.coverage = _to_float(subsample.get(bc, {}).get("achieved_coverage"))
