@@ -21,9 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..fastq import find_barcode_files, iter_records
+from ._align import best_alignment
 from .predict import read_predicted_sizes
 from .reconcile import recover_circularity
-from .reorient import revcomp
 
 log = logging.getLogger(__name__)
 
@@ -152,27 +152,17 @@ def refine_barcode(
         q0 = rec.seq.upper()
         qlen = len(q0) or 1
         # keep only the best HIGH-QUALITY alignment: confidently + almost-fully mapped, and
-        # highly identical to the consensus. BOTH orientations are tried and only forward-
-        # strand hits accepted, so a reverse-strand read's bases are compared in the right
-        # orientation (walking the CIGAR against the query that actually aligned). Poorly-
-        # aligning reads are dropped, not counted. (min_mapq defaults to 0 — mapq is unreliable
-        # on the DOUBLED circular reference, where a body read matches both copies.)
-        best, q = None, q0
-        for cand in (q0, revcomp(q0)):
-            for h in aligner.map(cand):
-                if h.strand != 1 or h.mapq < min_mapq:
-                    continue
-                if (h.mlen / h.blen if h.blen else 0.0) < min_identity:
-                    continue
-                if (h.q_en - h.q_st) / qlen < min_read_frac:
-                    continue
-                if best is None or (h.q_en - h.q_st) > (best.q_en - best.q_st):
-                    best, q = h, cand
-        if best is None:
+        # highly identical to the consensus. One map() call tries both strands; a reverse hit
+        # returns the reverse-complemented query so the CIGAR is walked in the orientation that
+        # aligned. Poorly-aligning reads are dropped. (min_mapq defaults to 0 — mapq is
+        # unreliable on the DOUBLED circular reference, where a body read matches both copies.)
+        picked = best_alignment(aligner, q0, qlen, min_mapq=min_mapq,
+                                min_identity=min_identity, min_read_frac=min_read_frac)
+        if picked is None:
             continue
+        best, q, r, qi = picked
         reads_used += 1
         covered_bp += best.q_en - best.q_st
-        r, qi = best.r_st, best.q_st
         for length, op in best.cigar:
             if op == 0:                             # M
                 for i in range(length):
