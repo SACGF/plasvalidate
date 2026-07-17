@@ -530,7 +530,18 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 return "warn"
             return "pass"
 
+        def _sev_support(detail, *keys):
+            # A read-support metric (depth / agreement) whose value couldn't be computed shows
+            # a dash - the reads didn't support the consensus enough to even measure it, which
+            # is a FAILURE, not a green/amber tick. So a dash reads red rather than defaulting
+            # to pass (the qc reason is often skipped precisely because there was nothing to
+            # measure - e.g. 0 covered columns when the consensus depth failed - which used to
+            # leave the row green).
+            return "fail" if detail == "-" else _sev(*keys)
+
         _tc = getattr(rec, "tandem_copies", 1) or 1
+        _dtarget = getattr(rec, "target_coverage", None) or qc_mod.MIN_COVERAGE_WARN
+        depth_txt = f"{depth:.0f}× / {_dtarget:.0f}×" if depth else "-"
         items = [
             ["Assembly produced", "single contig recovered" if rec.assembled else "no assembly",
              "pass" if rec.assembled else "fail"],
@@ -545,10 +556,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             ["Size within expected",
              f"{length:,} bp vs {approx:,} bp" if (length and approx) else "no expected size (predict)",
              _sev("outside the expected")],
-            ["Depth ≥ target",
-             f"{depth:.0f}× / {(getattr(rec, 'target_coverage', None) or qc_mod.MIN_COVERAGE_WARN):.0f}×"
-             if depth else "-",
-             _sev("low depth")],
+            ["Depth ≥ target", depth_txt, _sev_support(depth_txt, "low depth")],
             ["Genes annotated",
              f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
              "pass" if rec.features else "fail"],
@@ -593,13 +601,14 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 depth_detail = f"{md:.0f}× ({rused}/{rin} reads aligned)"
             else:
                 depth_detail = "-"
-            items.append(["Consensus depth ≥ target", depth_detail, _sev("consensus depth")])
+            items.append(["Consensus depth ≥ target", depth_detail,
+                          _sev_support(depth_detail, "consensus depth")])
             cov, low = rf.get("covered"), rf.get("low_agreement")
             frac = (1 - low / cov) if (cov and low is not None) else None
-            items.append([
-                "Consensus agreement",
-                f"{frac * 100:.0f}% of columns supported by reads" if frac is not None else "-",
-                _sev("read agreement")])
+            agree_txt = (f"{frac * 100:.0f}% of columns supported by reads"
+                         if frac is not None else "-")
+            items.append(["Consensus agreement", agree_txt,
+                          _sev_support(agree_txt, "read agreement")])
         if data["verification"]["has_reference"]:
             ident = data["verification"]["identity"]
             nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)
