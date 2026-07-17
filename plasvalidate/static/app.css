@@ -58,7 +58,12 @@ button.ghost.danger:hover{background:var(--fail-soft);color:var(--fail)}
 /* user guide + contact pages */
 .guide{max-width:760px}
 .guide .card{margin-bottom:14px}
-.guide .gh{font-size:16px;margin:24px 2px 10px;letter-spacing:-.01em}
+.guide .guide-lead{border-left:3px solid var(--accent);font-size:14.5px;color:var(--ink)}
+.guide .gh{display:flex;align-items:center;gap:11px;font-size:16px;margin:26px 2px 12px;letter-spacing:-.01em}
+/* numbered step badge next to each guide heading */
+.guide .gnum{display:inline-flex;align-items:center;justify-content:center;width:23px;height:23px;
+  border-radius:50%;background:var(--accent);color:#fff;font-size:12px;font-weight:700;flex:none;letter-spacing:0}
+.guide .gnum.help{background:var(--soft);color:var(--accent)}
 .guide .gsteps{margin:0;padding-left:20px}
 .guide .gsteps li{margin-bottom:11px;line-height:1.55}
 .guide .gsteps li:last-child{margin-bottom:0}
