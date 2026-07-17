@@ -35,6 +35,7 @@ from .config import PipelineConfig
 from .fastq import find_barcode_files
 from .steps import assemble as assemble_step
 from .steps import deconcat as deconcat_step
+from .steps import read_consensus as read_consensus_step
 from .steps import reconcile as reconcile_step
 from .steps import subsample as subsample_step
 from .steps.predict import read_predicted_sizes
@@ -212,7 +213,47 @@ def run_adaptive(
             log.info("%s: fallback assembler (%s) produced a %s bp assembly",
                      barcode, config.fallback_assembler, sub.length)
             rec = _flush_and_reconcile()
+
+    # 7. Read-guided consensus (Feature 13): the assemblers STILL can't produce an on-size
+    #    contig (size_conflict), but the reads may themselves be full-length (Flye collapsed
+    #    a repeat/dimer). Build an abPOA consensus of the oriented full-length reads and feed
+    #    it through the same reconcile → anchor check: it recovers the molecule or stays
+    #    honestly size_conflict. Last resort, so the common path is untouched; needs a size
+    #    anchor to know what "full-length" is.
+    if (config.read_consensus_enabled and rec.status in ("size_conflict", "failed")
+            and (predicted or expected)):
+        sub = _read_consensus_fallback(barcode, in_path, config,
+                                       expected or predicted, deconcat_dir)
+        if sub is not None:
+            subassemblies.append(sub)
+            log.info("%s: read-guided consensus produced a %s bp draft (%s)",
+                     barcode, sub.length, "circular" if sub.circular else "linear")
+            rec = _flush_and_reconcile()
     return rec
+
+
+def _read_consensus_fallback(barcode, in_path, config, anchor, deconcat_dir):
+    """Build a full-length draft from the reads (abPOA) and stage it as a subassembly so the
+    reconcile/anchor check can adopt it. Returns a :class:`SubAssembly` or None."""
+    params = read_consensus_step.ReadConsensusParams(
+        min_reads=config.read_consensus_min_reads,
+        min_fraction=config.read_consensus_min_fraction,
+    )
+    with timing.span("read_consensus:" + barcode):
+        result = read_consensus_step.build_read_consensus(barcode, in_path, anchor, params)
+    if result.status != "ok" or not result.sequence:
+        log.info("%s: read-guided consensus not applicable (%s; %d full-length reads)",
+                 barcode, result.status, result.n_full_length)
+        return None
+    subname = f"{barcode}.readpoa"
+    sub_dir = deconcat_dir / subname
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    seq = result.sequence
+    with open(sub_dir / "assembly.fasta", "w", encoding="utf-8") as fh:
+        fh.write(f">{subname}\n")
+        for i in range(0, len(seq), 80):
+            fh.write(seq[i:i + 80] + "\n")
+    return SubAssembly(subname, result.length, result.circular, 1, assembler="read-poa")
 
 
 def _anchor_confirmed(subassemblies, config, predicted, expected) -> bool:

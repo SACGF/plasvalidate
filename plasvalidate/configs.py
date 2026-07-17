@@ -70,6 +70,18 @@ FIELDS: list[Field] = [
           "the hard failures; 'none' disables the fallback. Fires only on failure, so the "
           "common Flye path is unchanged.",
           choices=("miniasm", "none")),
+    Field("read_consensus_enabled", "Read-guided consensus (last resort)", "bool",
+          "On a persistent size_conflict where Flye collapsed but the reads are full-length, "
+          "orient the full-length reads and take an abPOA consensus as the draft (then "
+          "refine+Medaka finish it and the size anchor re-checks it). Fires only after the "
+          "assembler fallbacks; an off-size result stays size_conflict, so it never ships the "
+          "collapsed length. On by default."),
+    Field("read_consensus_min_reads", "Read-consensus min full-length reads", "int",
+          "Minimum full-length reads required before the read-guided consensus is attempted "
+          "(default 10)."),
+    Field("read_consensus_min_fraction", "Read-consensus min full-length fraction", "float",
+          "The full-length reads must also be at least this fraction of all reads (default "
+          "0.15) before the read-guided consensus is attempted."),
     Field("target_coverage", "Target coverage (×)", "float",
           "Fold depth each subsample is downsampled to (0 = keep all)."),
     Field("subsamples", "Subsamples per batch", "int",
