@@ -1,0 +1,137 @@
+"""Unit tests for the read-guided consensus (Feature 13).
+
+The mappy/pyabpoa path runs only in WSL, so these exercise the PURE logic (full-length
+read selection, the attempt gate, seed choice, circular-seam trim) and the ORCHESTRATION
+in build_read_consensus with injected orient/POA fakes — the parts that decide whether a
+size_conflict is recovered or stays honestly failed, none of which need mappy or pyabpoa.
+
+Run:  python -m unittest tests.test_read_consensus -v
+"""
+
+from __future__ import annotations
+
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+from validation_engine.steps.read_consensus import (
+    ReadConsensusParams,
+    build_read_consensus,
+    circularize,
+    pick_seed,
+    select_full_length,
+    should_attempt,
+)
+
+P = ReadConsensusParams()
+RND = random.Random(7)
+
+
+def rand_seq(n: int) -> str:
+    return "".join(RND.choice("ACGT") for _ in range(n))
+
+
+def write_fastq(path: Path, reads: list[tuple[str, str]]) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        for name, seq in reads:
+            fh.write(f"@{name}\n{seq}\n+\n{'I' * len(seq)}\n")
+
+
+class TestPureLogic(unittest.TestCase):
+    def test_select_full_length_windows_on_predicted(self):
+        predicted = 1000
+        reads = ([("full%d" % i, rand_seq(1000)) for i in range(5)]
+                 + [("short", rand_seq(400)), ("dimer", rand_seq(2100))])
+        picked = select_full_length(reads, predicted, P)
+        names = {n for n, _ in picked}
+        self.assertEqual(len(picked), 5)              # the 5 full-length only
+        self.assertNotIn("short", names)              # 0.4x -> excluded
+        self.assertNotIn("dimer", names)              # 2.1x -> excluded
+
+    def test_select_full_length_caps_and_sorts(self):
+        p = ReadConsensusParams(max_reads=3)
+        reads = [("r%d" % i, rand_seq(900 + i * 10)) for i in range(6)]   # all in-window
+        picked = select_full_length(reads, 1000, p)
+        self.assertEqual(len(picked), 3)              # capped
+        lengths = [len(s) for _, s in picked]
+        self.assertEqual(lengths, sorted(lengths, reverse=True))   # longest first
+
+    def test_should_attempt_gate(self):
+        p = ReadConsensusParams(min_reads=10, min_fraction=0.15)
+        self.assertTrue(should_attempt(12, 20, p))            # enough + 60%
+        self.assertFalse(should_attempt(9, 20, p))            # too few reads
+        self.assertFalse(should_attempt(12, 200, p))          # 6% < 15% fraction
+
+    def test_pick_seed_is_median_length(self):
+        reads = [("a", "A" * 900), ("b", "A" * 1000), ("c", "A" * 1100)]
+        self.assertEqual(pick_seed(reads)[0], "b")
+        self.assertIsNone(pick_seed([]))
+
+    def test_circularize_trims_terminal_overlap(self):
+        body = rand_seq(1000)
+        seamed = body + body[:25]                     # start duplicated at the end
+        seq, circular = circularize(seamed, P.overlap_cap)
+        self.assertEqual(seq, body)
+        self.assertTrue(circular)
+
+    def test_circularize_noop_without_overlap(self):
+        body = rand_seq(1000)
+        seq, circular = circularize(body, P.overlap_cap)
+        self.assertEqual(seq, body)
+        self.assertFalse(circular)
+
+
+class TestOrchestration(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.reads = self.tmp / "bc.fastq"
+
+    def _fake_orient(self, ret):
+        return lambda full_length, seed, p: ret
+
+    def test_happy_path_builds_circular_draft(self):
+        body = rand_seq(1000)
+        write_fastq(self.reads, [("f%d" % i, rand_seq(1000)) for i in range(12)]
+                    + [("s%d" % i, rand_seq(300)) for i in range(3)])
+        r = build_read_consensus(
+            "bc", self.reads, predicted=1000,
+            orient=self._fake_orient([body] * 12),
+            poa=lambda oriented: body + body[:25])     # POA emits a seamed consensus
+        self.assertEqual(r.status, "ok")
+        self.assertEqual(r.sequence, body)             # seam trimmed
+        self.assertTrue(r.circular)
+        self.assertEqual(r.length, 1000)
+        self.assertEqual(r.n_full_length, 12)
+
+    def test_no_prediction_is_skipped(self):
+        write_fastq(self.reads, [("f%d" % i, rand_seq(1000)) for i in range(12)])
+        r = build_read_consensus("bc", self.reads, predicted=None,
+                                 orient=self._fake_orient([]), poa=lambda o: "")
+        self.assertEqual(r.status, "no_prediction")
+
+    def test_too_few_full_length(self):
+        write_fastq(self.reads, [("f%d" % i, rand_seq(1000)) for i in range(4)]
+                    + [("s%d" % i, rand_seq(300)) for i in range(20)])
+        r = build_read_consensus("bc", self.reads, predicted=1000,
+                                 orient=self._fake_orient([]), poa=lambda o: "x")
+        self.assertEqual(r.status, "too_few_full_length")
+        self.assertIsNone(r.sequence)
+
+    def test_poa_failure_is_honest(self):
+        write_fastq(self.reads, [("f%d" % i, rand_seq(1000)) for i in range(12)])
+        r = build_read_consensus("bc", self.reads, predicted=1000,
+                                 orient=self._fake_orient([rand_seq(1000)] * 12),
+                                 poa=lambda oriented: None)     # POA produced nothing
+        self.assertEqual(r.status, "poa_failed")
+        self.assertIsNone(r.sequence)
+
+    def test_no_reads(self):
+        write_fastq(self.reads, [])
+        r = build_read_consensus("bc", self.reads, predicted=1000,
+                                 orient=self._fake_orient([]), poa=lambda o: "x")
+        self.assertEqual(r.status, "no_reads")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

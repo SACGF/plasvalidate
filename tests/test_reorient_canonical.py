@@ -1,0 +1,163 @@
+"""Unit tests for reference-free canonical rotation (Feature 05).
+
+dnaapler is an external binary, so these exercise the orchestration in
+``reorient.run_canonical`` / ``canonical_rotate_barcode`` with an INJECTED runner
+(no dnaapler, no mappy) — the parts that must never break the pipeline:
+
+  * dnaapler success  -> use its reoriented FASTA (length preserved, header normalised)
+  * no start gene     -> pass the assembly through unchanged (never fabricate)
+  * dnaapler failed   -> pass through unchanged
+  * dnaapler missing  -> pass through unchanged
+  * determinism       -> identical input -> byte-identical output (the acceptance property)
+
+Run:  python -m unittest tests.test_reorient_canonical -v
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from validation_engine.steps import reorient
+from validation_engine.steps.reorient import (
+    _longest_seq,
+    canonical_rotate_barcode,
+    read_fasta_records,
+    run_canonical,
+)
+
+SEQ = "ATGC" * 500 + "GGGGCCCCAAAATTTT"      # 2016 bp, non-repetitive tail
+
+
+def _write(path: Path, name: str, seq: str) -> None:
+    path.write_text(f">{name}\n{seq}\n", encoding="utf-8")
+
+
+def runner_success(rotate_by: int = 37):
+    """Fake dnaapler that rotates the sequence and writes <prefix>_reoriented.fasta."""
+    def _runner(fasta_path, out_dir, prefix, threads):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        seq = _longest_seq(fasta_path) or ""
+        rot = seq[rotate_by:] + seq[:rotate_by]
+        (out_dir / f"{prefix}_reoriented.fasta").write_text(
+            f">{prefix}_reoriented rotated\n{rot}\n", encoding="utf-8")
+        return subprocess.CompletedProcess([], 0, stdout="Reoriented contig to repA\n")
+    return _runner
+
+
+def runner_no_gene(fasta_path, out_dir, prefix, threads):
+    """dnaapler ran cleanly but matched no start gene -> writes nothing, exit 0."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return subprocess.CompletedProcess([], 0, stdout="No repA/dnaA/terL found\n")
+
+
+def runner_failed(fasta_path, out_dir, prefix, threads):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return subprocess.CompletedProcess([], 1, stdout="Error: mmseqs2 crashed\n")
+
+
+def runner_missing(fasta_path, out_dir, prefix, threads):
+    return None                     # FileNotFoundError -> _run_dnaapler returns None
+
+
+class TestCanonicalRotateBarcode(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.draft = self.tmp / "bc01.fasta"
+        _write(self.draft, "bc01", SEQ)
+        self.out = self.tmp / "out.fasta"
+        self.work = self.tmp / "work"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_success_uses_reoriented_length_preserved(self):
+        r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
+                                     runner=runner_success(37))
+        self.assertEqual(r.status, "canonical")
+        self.assertEqual(r.length, len(SEQ))              # pure rotation: no length change
+        (name, seq), = read_fasta_records(self.out)
+        self.assertEqual(name, "bc01")                    # header normalised to the barcode
+        self.assertEqual(seq, SEQ[37:] + SEQ[:37])        # dnaapler's rotation, adopted
+        self.assertFalse(self.work.exists())              # scratch cleaned on success
+
+    def test_no_gene_passes_through_unchanged(self):
+        r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
+                                     runner=runner_no_gene)
+        self.assertEqual(r.status, "no_gene")
+        (_, seq), = read_fasta_records(self.out)
+        self.assertEqual(seq, SEQ)                         # unchanged, not fabricated/dropped
+
+    def test_failed_passes_through_unchanged(self):
+        r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
+                                     runner=runner_failed)
+        self.assertEqual(r.status, "dnaapler_failed")
+        (_, seq), = read_fasta_records(self.out)
+        self.assertEqual(seq, SEQ)
+
+    def test_missing_passes_through_unchanged(self):
+        r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
+                                     runner=runner_missing)
+        self.assertEqual(r.status, "dnaapler_missing")
+        (_, seq), = read_fasta_records(self.out)
+        self.assertEqual(seq, SEQ)
+
+    def test_empty_input_is_empty_status_no_output(self):
+        _write(self.draft, "bc01", "")
+        r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
+                                     runner=runner_success())
+        self.assertEqual(r.status, "empty")
+        self.assertFalse(self.out.exists())               # nothing written for an empty draft
+
+    def test_deterministic_output_across_runs(self):
+        # The acceptance property: same input -> byte-identical output. True for a
+        # deterministic dnaapler AND for the passthrough fallbacks.
+        for runner in (runner_success(37), runner_no_gene, runner_missing):
+            a, b = self.tmp / "a.fasta", self.tmp / "b.fasta"
+            canonical_rotate_barcode("bc01", self.draft, a, self.tmp / "wa", runner=runner)
+            canonical_rotate_barcode("bc01", self.draft, b, self.tmp / "wb", runner=runner)
+            self.assertEqual(a.read_bytes(), b.read_bytes())
+
+
+class TestRunCanonical(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.indir = self.tmp / "in"
+        self.indir.mkdir()
+        _write(self.indir / "bc01.fasta", "bc01", SEQ)
+        _write(self.indir / "bc02.fasta", "bc02", SEQ[100:] + SEQ[:100])
+        self.outdir = self.tmp / "out"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_run_writes_summary_and_outputs(self):
+        results = run_canonical(self.indir, self.outdir, runner=runner_success(11))
+        self.assertEqual({r.barcode for r in results}, {"bc01", "bc02"})
+        self.assertTrue(all(r.status == "canonical" for r in results))
+        self.assertTrue((self.outdir / "bc01.fasta").exists())
+        self.assertTrue((self.outdir / reorient.SUMMARY_FILENAME).exists())
+        self.assertFalse((self.outdir / "_dnaapler").exists())   # scratch removed
+        # summary has a row per barcode
+        rows = (self.outdir / reorient.SUMMARY_FILENAME).read_text().strip().splitlines()
+        self.assertEqual(len(rows), 3)                            # header + 2
+
+    def test_empty_input_dir_skips_gracefully(self):
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        results = run_canonical(empty, self.tmp / "out2", runner=runner_success())
+        self.assertEqual(results, [])                             # no raise, no crash
+        self.assertTrue((self.tmp / "out2" / reorient.SUMMARY_FILENAME).exists())
+
+    def test_pick_reoriented_globs_variant_names(self):
+        d = self.tmp / "picks"
+        d.mkdir()
+        (d / "bc01_reoriented.fasta").write_text(">x\nACGT\n")
+        self.assertEqual(reorient._pick_reoriented(d, "bc01").name, "bc01_reoriented.fasta")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

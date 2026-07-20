@@ -1,6 +1,11 @@
 # Project Goal & 5-Month Plan
 
-_Draft — living document. Last updated during goal-forming._
+> **Kickoff artifact, kept as the original scope and plan of record.** Written during
+> goal-forming, before the system was built. The "Open questions / flags" at the end
+> have since been answered by the delivered system (the subsample-and-reconcile path,
+> the reporting spec and the portal are all shipped). For current status and the live
+> roadmap, see [pipeline_review_and_roadmap.md](pipeline_review_and_roadmap.md); for the
+> system as built, see the root [README.md](../README.md).
 
 ## Project goal
 

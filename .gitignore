@@ -44,6 +44,10 @@ envs/
 .DS_Store
 Thumbs.db
 
+# ---- Redis broker snapshots (runtime job state, never source) ----
+*.rdb
+dump.rdb
+
 # ---- Secrets / local config ----
 .env
 *.local
