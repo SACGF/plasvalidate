@@ -1,5 +1,12 @@
 # PlasValidate portal — build instructions
 
+> **Historical planning artifact (design phase).** The portal described here has since
+> been **built and deployed** (live at [plasvalidate.com](https://plasvalidate.com)).
+> This document is kept for the design rationale and the stack decisions only. For the
+> system as actually built, see the root [README.md](../../README.md) and
+> [INSTALL.md](../../INSTALL.md), which supersede anything below (including the
+> "shelved" status, the hardware assumptions and the storage model).
+
 Planning artifact for the per-client delivery portal. **PlasValidate** is the
 client-facing product; **`validation_engine`** is the pipeline package the workers
 run (the "ValidationEngine" within the program). The web build is currently
