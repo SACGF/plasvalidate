@@ -41,6 +41,7 @@ envs/
 .ipynb_checkpoints/
 .vscode/
 .idea/
+.claude/settings.local.json
 .DS_Store
 Thumbs.db
 
@@ -52,5 +53,7 @@ dump.rdb
 .env
 *.local
 
-# Keep bundled example data (excepted from the *.fastq.gz rule)
+# Keep bundled example data (overrides *.fastq.gz above).
+# The directory must be re-included first: `!dir/**` re-includes contents, not the dir.
+!plasvalidate/example_data/
 !plasvalidate/example_data/**

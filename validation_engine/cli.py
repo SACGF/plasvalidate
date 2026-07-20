@@ -46,7 +46,7 @@ from .steps import variants as variants_step
 # Ordered pipeline stages for `auto` (the stage vocabulary used by --start).
 AUTO_STAGES = [
     "concat", "filter", "trim", "predict", "subsample", "assemble", "deconcat",
-    "reconcile", "polish", "reorient", "annotate", "variants",
+    "reconcile", "refine", "polish", "reorient", "annotate", "variants", "support",
 ]
 
 

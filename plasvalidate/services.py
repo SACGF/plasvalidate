@@ -1,9 +1,9 @@
 """Service functions - the operations the routes call, kept out of the view layer.
 
 Registering a run is where the project's core mapping happens: a ``fastq_pass`` +
-sample sheet become Run/Sample/Job rows, each barcode bound to a client (from the
-sheet's optional ``client`` column, or left for the operator to assign), and each
-sample enqueued as a pipeline job.
+sample sheet become Run/Sample/Job rows, each barcode optionally tagged with an
+originating-lab :class:`models.Client` label (from the sheet's optional ``client``
+column, or assigned later), and each sample enqueued as its own pipeline job.
 """
 
 from __future__ import annotations
@@ -80,8 +80,8 @@ def _present_barcodes(fastq_pass: Path) -> set[str]:
 def _read_sheet(path: Path) -> dict[str, dict]:
     """Read barcode -> {alias, approx_size, client, config} from a sample sheet CSV.
 
-    Tolerant of column naming/casing; ``client`` and ``config`` are optional (per-client
-    routing / per-sample pipeline configuration by name).
+    Tolerant of column naming/casing; ``client`` and ``config`` are optional
+    (originating-lab grouping label / per-sample pipeline configuration by name).
     """
     rows: dict[str, dict] = {}
     if not path or not Path(path).exists():
@@ -167,7 +167,7 @@ def register_run(
     Barcodes present on disk are cross-referenced with the sample sheet: if a sheet
     is given we process only its listed barcodes (dropping junk/unused kit barcodes);
     otherwise every present barcode is processed. A sheet ``client`` column
-    auto-assigns each sample to a client.
+    auto-tags each sample with the named originating-lab label.
     """
     fastq_pass = _resolve_fastq_pass(Path(raw_path))
     if not fastq_pass.is_dir():
@@ -633,19 +633,6 @@ def delete_run(db: Session, run_id: int) -> bool:
     return True
 
 
-def soft_archive_run(db: Session, run_id: int) -> bool:
-    """User-initiated 'archive instead of delete': mark a live run archived so it drops off
-    the active dashboard and becomes read-only in the Archive, but keep all its data. Unlike
-    ``archive_run`` (a snapshot taken on requeue), this archives the run itself in place."""
-    run = db.get(models.Run, run_id)
-    if run is None or run.is_archived:
-        return False
-    run.is_archived = True
-    run.archived_at = dt.datetime.now(dt.timezone.utc)
-    db.commit()
-    return True
-
-
 def submit_run(db: Session, run_id: int) -> int:
     """Submit a DRAFT run from the configure screen: mark it submitted (so it appears on the
     console) and queue all its samples. Returns the number queued."""
@@ -761,24 +748,9 @@ def run_has_raw(run: "models.Run") -> bool:
     return False
 
 
-def delete_runs(db: Session, run_ids: list[int], *, archived_only: bool = False) -> int:
-    """Delete several runs at once (for the archive's bulk-delete). With
-    ``archived_only`` set, silently skip any run that isn't archived - a guard so the
-    archive's multi-delete can never take out a live run."""
-    n = 0
-    for rid in run_ids:
-        run = db.get(models.Run, rid)
-        if run is None:
-            continue
-        if archived_only and not run.is_archived:
-            continue
-        if delete_run(db, rid):
-            n += 1
-    return n
-
-
 def bulk_assign(db: Session, sample_ids: list[int], client_name: str) -> int:
-    """Assign (or, with an empty name, unassign) a client for many samples at once."""
+    """Tag (or, with an empty name, clear) the originating-lab ``Client`` label on many
+    samples at once."""
     client_id = get_or_create_client(db, client_name).id if client_name.strip() else None
     n = 0
     for sid in sample_ids:
@@ -803,7 +775,8 @@ def bulk_set_size(db: Session, sample_ids: list[int], approx_size: int | None) -
 
 
 def assign_client(db: Session, sample_id: int, client_name: str) -> models.Sample:
-    """Bind a sample to a client (operator action; enables client visibility)."""
+    """Tag a sample with an originating-lab ``Client`` label. Descriptive grouping only -
+    it grants no access; visibility is decided by the run's ``owner_id``."""
     sample = db.get(models.Sample, sample_id)
     if sample is None:
         raise ValueError("sample not found")
