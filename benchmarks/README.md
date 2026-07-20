@@ -121,7 +121,7 @@ reported in long-read-only mode either, so read it from the Unicycler headers:
 grep '^>' "$OUT"/*/assembly.fasta | grep -c 'circular=true'
 ```
 
-**For Methods:** PlasCAT requires an operator-supplied expected size (`-s`). Disclose that you
+**When reporting a comparison:** PlasCAT requires an operator-supplied expected size (`-s`). Disclose that you
 supplied it, since PlasValidate is not given one.
 
 ---
@@ -208,7 +208,7 @@ Swap `-with-singularity <sif>` for `-with-docker aaronmck/plasmidassembly:1_0_1`
 - `--guppy_model` is ignored when `--use_existing_basecalls true`.
 - `r1041_e82_400bps_sup_g615` beats the README's `hac_g615` for sup data, but every R10.4.1 model
   in this container is **4 kHz, guppy-6.1.5 era** — there is no 5 kHz model for modern dorado sup
-  data. Note this in Methods; it biases accuracy against Circuit-seq.
+  data. Note this when reporting; it biases accuracy against Circuit-seq.
 
 ### 2.4 Output
 
@@ -257,12 +257,12 @@ substring `barcode`, since barcode IDs are parsed by splitting the absolute path
 
 Cite rather than run. Circuit-seq's published figures are 95/96 assembled, 100.00% median
 contiguity and 99.95% median identity across constructs of 2,433–13,286 bp — the field's
-published bar in the small-plasmid range. A Methods sentence noting that its released container
+published bar in the small-plasmid range. A note that its released container
 predates R10.4.1 and ships no matching consensus model is more defensible than a degraded run.
 
 ---
 
 ## Version pinning
 
-Record exact versions in Methods. Both tools are unmaintained (PlasCAT's last commit 2025-01-22;
+Record exact versions alongside any results. Both tools are unmaintained (PlasCAT's last commit 2025-01-22;
 Circuit-seq's 2023-10-10), so unpinned installs will not reproduce.
