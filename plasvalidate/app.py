@@ -1,10 +1,14 @@
 """PlasValidate FastAPI application.
 
-Routes are grouped by actor:
-  * public   - login / logout, health, resource split.
-  * operator - register runs, assign barcodes to clients, monitor every job.
-  * client   - view/download only their own samples' reports.
-  * shared   - the report view + report-data + gated downloads (access-checked).
+Routes are grouped by access level:
+  * public    - login / logout, health, resource split, and the no-account demo.
+  * user      - submit runs, monitor jobs, and view/download one's own results.
+  * superuser - the Workers page and cross-user administration.
+  * shared    - the report view + report-data + gated downloads (access-checked).
+
+Access control is per user, not per client: ownership resolves through
+``Run.owner_id`` (see :mod:`plasvalidate.auth`). The ``Client`` model is only a
+descriptive label a user may tag their own samples with.
 
 The report itself is rendered by the engine's data-driven generator (reused via
 ``plasvalidate.reporting``): a live-polling shell while a job runs, a baked
@@ -306,7 +310,11 @@ def health() -> dict:
 
 
 @app.get("/api/resources")
-def api_resources() -> dict:
+def api_resources(op=Depends(auth.require_superuser)) -> dict:
+    # Superuser-gated: this reports core count, worker split and disk headroom, which is
+    # deployment topology an anonymous caller has no need for. It has no in-app callers
+    # (the console polls /api/jobs, the Workers page /api/logs, which already returns this
+    # same payload), so gating it costs operators nothing. Use /health for liveness probes.
     return settings.resources.as_dict()
 
 
@@ -379,6 +387,65 @@ def guide_page(request: Request, user=Depends(auth.optional_user)):
 @app.get("/contact", response_class=HTMLResponse)
 def contact_page(request: Request, user=Depends(auth.optional_user)):
     return templates.TemplateResponse(request, "contact.html", {"user": user})
+
+
+# The demo is deliberately a *pre-generated* report rather than a live run: with a
+# single pipeline worker, letting anonymous callers queue an assembly would let one
+# visitor occupy the worker for the length of a run and starve signed-in users. This
+# way there is no queue, no DB write and no upload path to abuse, so the routes need
+# no rate limiting. It also satisfies the requirement that the service be evaluable
+# without registration.
+_DEMO_REPORT = _HERE / "example_data" / "demo_report.html"
+
+
+@app.get("/demo", response_class=HTMLResponse)
+def demo_page(request: Request, user=Depends(auth.optional_user)):
+    # Rendered conditionally so a missing bundle degrades to an honest message rather
+    # than advertising a link that 404s.
+    return templates.TemplateResponse(
+        request, "demo.html",
+        {"user": user, "report_available": _DEMO_REPORT.is_file()},
+    )
+
+
+@app.get("/demo/report", response_class=HTMLResponse)
+def demo_report(download: int = 0):
+    """Serve the bundled example report. Public: no account, no compute, no state."""
+    if not _DEMO_REPORT.is_file():
+        # Only reachable if the package was built without its data files.
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "example report not bundled")
+    if download:
+        return FileResponse(
+            _DEMO_REPORT, media_type="text/html",
+            filename="plasvalidate_example_report.html",
+        )
+    return HTMLResponse(_DEMO_REPORT.read_text(encoding="utf-8"))
+
+
+# The report's deliverables block links here. Fixed whitelist: the path segment selects a
+# dict entry and never reaches the filesystem, so there is no traversal surface. The
+# equivalent portal routes are owner-gated, hence the separate public copies.
+_DEMO_FILES = {
+    "fasta": ("barcode01.final.fasta", "text/plain"),
+    "gbk": ("barcode01.annotations.gbk", "chemical/seq-na-genbank"),
+    "map": ("barcode01.plasmid_map.html", "text/html"),
+    "csv": ("barcode01.annotations.csv", "text/csv"),
+}
+
+
+@app.get("/demo/download/{kind}")
+def demo_download(kind: str):
+    entry = _DEMO_FILES.get(kind)
+    if entry is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown example file")
+    name, media_type = entry
+    path = _HERE / "example_data" / "demo" / name
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "example file not bundled")
+    # The interactive map is meant to render in the browser; the rest download.
+    if kind == "map":
+        return HTMLResponse(path.read_text(encoding="utf-8"))
+    return FileResponse(path, media_type=media_type, filename=name)
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -1646,19 +1713,6 @@ def assign(
 def portal(request: Request, user=Depends(auth.current_user)):
     # Single flat role now - the dashboard IS everyone's view (scoped to their own runs).
     return RedirectResponse("/dashboard", status_code=302)
-
-
-@app.get("/api/my-jobs")
-def api_my_jobs(user=Depends(auth.current_user), db: Session = Depends(get_session)):
-    if user.is_superuser:
-        samples = db.scalars(select(models.Sample)).all()
-    else:
-        samples = db.scalars(
-            select(models.Sample).join(models.Run).where(models.Run.owner_id == user.id)
-        ).all()
-    rows = [_job_row(s) for s in samples]
-    _augment_eta(rows, settings.resources.pipeline_workers)
-    return JSONResponse({"rows": rows})
 
 
 # --------------------------------------------------------------------------- #

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Demo · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Demo</h1>
+  <span class="sp"></span>
+  {% if user %}<a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>{% endif %}
+</div>
+
+<div class="guide">
+  <div class="card">
+    <p style="margin:0 0 16px">A complete PlasValidate report for a real Oxford Nanopore
+      plasmid run - no account needed. It is the same report the pipeline produces for
+      every sample: plasmid map, annotated features, the QC checklist with each check
+      shown against its threshold, and the per-base read-support viewer.</p>
+    {% if report_available %}
+      <a class="btn" href="/demo/report">Open the example report</a>
+      <p class="hint" style="margin:16px 0 0">The report is a single self-contained file -
+        <a href="/demo/report?download=1">download it</a> and it opens offline in any browser.</p>
+    {% else %}
+      <p class="hint" style="margin:0">The example report is not bundled in this
+        deployment. Sign in and use <strong>Generate example run</strong> to produce one,
+        or run the pipeline locally - see the <a href="/guide">user guide</a>.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <p style="margin:0 0 12px"><strong>What this example shows.</strong> The plasmid was
+      assembled de novo from the reads alone, with no reference sequence and no expected
+      size supplied. The verdict, the size, and the feature annotation are all derived
+      from the read evidence.</p>
+    <p class="hint" style="margin:0">This is a pre-computed report rather than a live run,
+      so it loads instantly and costs no compute. To run the pipeline on your own reads,
+      <a href="/register">create a free account</a> and use the bundled example run, or
+      install the engine and run it locally - see the
+      <a href="/guide">user guide</a>.</p>
+  </div>
+
+  <div class="card">
+    <p class="hint" style="margin:0">PlasValidate can also be run entirely from the command
+      line with no portal and no account, via the <span class="mono">validation-engine</span>
+      CLI. See the <a href="/guide">user guide</a> for installation and usage.</p>
+  </div>
+</div>
+{% endblock %}

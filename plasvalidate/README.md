@@ -29,9 +29,11 @@ by default). On the 4 vCPU / 8 GB deploy target this is tuned down; see
 
 | Module | Responsibility |
 |---|---|
-| `app.py` | FastAPI routes: auth, upload wizard, runs, reports, admin |
+| `app.py` | FastAPI routes: auth, upload wizard, runs, reports, admin, public `/demo` |
 | `jobs.py` | RQ job definitions; runs the engine per barcode |
 | `services.py` | Run/sample registration, retention and purging |
+| `references.py` | Reference sets and reference-validation job dispatch |
+| `refreport.py` | Renders the reference-validation comparison report |
 | `models.py` | SQLAlchemy models (User, Run, Sample, Job, Configuration) |
 | `configs.py` | Named pipeline/QC configurations, merged over engine defaults |
 | `auth.py` | Sessions, access control, login throttling; pluggable backend |
@@ -40,7 +42,7 @@ by default). On the 4 vCPU / 8 GB deploy target this is tuned down; see
 | `resources.py` | Core split: web workers vs pipeline workers vs tool threads |
 | `reporting.py` | Wraps `scripts/generate_report.py` to build the sample report |
 | `cli.py` | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login` |
-| `example_data/` | Bundled real ONT sample behind **Generate example run** |
+| `example_data/` | Bundled ONT sample behind **Generate example run**, plus the report and deliverables served by the public `/demo` |
 
 ## Run
 
