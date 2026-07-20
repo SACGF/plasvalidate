@@ -5,12 +5,32 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "plasvalidate"
 version = "0.1.0"
-description = "PlasValidate — pure-Python ONT plasmid validation pipeline with per-client reporting"
+description = "PlasValidate — pure-Python ONT plasmid validation pipeline with per-sample reporting"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = [
-    "mappy>=2.24",  # minimap2 Python binding, used for host filtering (Step 2)
+authors = [
+    { name = "Ashton Pooley" },
 ]
+# Table form, not a bare SPDX string: the string form requires setuptools>=77
+# while build-system.requires pins setuptools>=64. CC BY-NC is not OSI-approved,
+# so the classifier is "Other/Proprietary".
+license = { file = "LICENSE" }
+classifiers = [
+    "License :: Other/Proprietary License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Intended Audience :: Science/Research",
+]
+dependencies = [
+    "mappy>=2.24",   # minimap2 Python binding, used for host filtering (Step 2)
+    "pyabpoa>=1.4",  # abPOA POA consensus; imported unguarded by the default-on
+                     #   read-guided consensus fallback (steps/read_consensus.py)
+]
+
+[project.urls]
+Homepage = "https://github.com/SACGF/plasvalidate"
+Repository = "https://github.com/SACGF/plasvalidate"
+Issues = "https://github.com/SACGF/plasvalidate/issues"
 
 [project.scripts]
 validation-engine = "validation_engine.cli:main"   # the engine CLI (pipeline)
@@ -35,3 +55,9 @@ web = [
 
 [tool.setuptools.packages.find]
 include = ["validation_engine*", "plasvalidate*"]
+namespaces = false
+
+# Non-.py files the portal needs at runtime; without this a non-editable install
+# ships only modules and the templates/assets/bundled example are dropped.
+[tool.setuptools.package-data]
+plasvalidate = ["templates/*.html", "static/*", "example_data/**/*"]

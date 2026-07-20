@@ -1,11 +1,12 @@
-"""Authentication + access control - the per-client isolation the product exists for.
+"""Authentication + access control - the per-user isolation the product exists for.
 
-Two roles: ``operator`` (sees/manages everything) and ``client`` (sees only their
-own samples). Sessions are signed cookies (Starlette ``SessionMiddleware``);
-passwords are bcrypt-hashed. The key rule lives in :func:`authorize_sample`.
+One flat role, distinguished by ``User.is_superuser``: a superuser sees/manages every
+user's data, a normal user sees only the runs they own. Sessions are signed cookies
+(Starlette ``SessionMiddleware``); passwords are bcrypt-hashed. The key rule lives in
+:func:`authorize_sample`, which resolves ownership through ``Run.owner_id``.
 
 **Pluggable auth backend.** Everything downstream of login - the session, the role
-checks, the per-client authorization - only ever sees a local :class:`models.User`,
+checks, the per-user authorization - only ever sees a local :class:`models.User`,
 so it's backend-agnostic. Swapping *how* a user proves who they are therefore touches
 exactly one seam, :func:`authenticate`, selected by ``PLASVALIDATE_AUTH_BACKEND``:
 
@@ -192,7 +193,7 @@ def authenticate(db: Session, email: str, password: str) -> models.User | None:
         return _authenticate_local(db, email, password)
     if backend == "ldap":
         # Bolt-on point: bind email/password to the directory; on success find-or-create
-        # a local User (mirroring role/client from an LDAP group). Needs `ldap3`.
+        # a local User (mirroring superuser status from an LDAP group). Needs `ldap3`.
         raise NotImplementedError(
             "LDAP auth backend is not wired up yet (auth._authenticate_local is the "
             "reference). Set PLASVALIDATE_AUTH_BACKEND=local until it is.")

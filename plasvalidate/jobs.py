@@ -141,19 +141,6 @@ def _gzip_input_reads(raw_dir: Path) -> None:
         f.unlink()
 
 
-def _delete_raw_reads(raw_dir: Path) -> None:
-    """Delete a barcode's raw UPLOADED reads once its run has finished - we don't retain raw
-    input (a re-run means re-uploading). Only ever removes reads inside one of our upload
-    ``session-<token>`` dirs, never a server path an operator registered in place."""
-    try:
-        rp = Path(raw_dir).resolve()
-    except OSError:
-        return
-    if not any(part.startswith("session-") for part in rp.parts):
-        return                      # not our upload - leave it untouched
-    shutil.rmtree(raw_dir, ignore_errors=True)
-
-
 def _reap_scratch(subtree: Path) -> None:
     """Delete a finished barcode's scratch tree - plus any multi-size candidate siblings
     (``{barcode}__size{N}``) - now that its deliverables and baked report are safely on
@@ -640,7 +627,6 @@ def run_sample_job(sample_id: int) -> str:
     from sqlalchemy.orm import Session
 
     from validation_engine import qc as qc_mod
-    from validation_engine.config import PipelineConfig
     from validation_engine import pipeline as pl
     from validation_engine.steps import concat as concat_step
 
@@ -823,10 +809,10 @@ def run_sample_job(sample_id: int) -> str:
 def run_reference_validation(validation_id: int) -> str:
     """RQ task: validate one finished sample's assembly against one reference.
 
-    Foundation stub - computes the pairwise metrics (circular-aware identity, SNPs,
-    indel bp) using the engine's ``benchmark.compare_sequences`` and records them; the
-    rich EPI2ME-style MSA + QC HTML report is a later pass. Never raises out of the
-    worker; failures are recorded on the RefValidation row.
+    Computes the pairwise metrics (circular-aware identity, SNPs, indel bp) via the
+    engine's ``benchmark.compare_sequences`` and records them on the RefValidation row.
+    A richer EPI2ME-style MSA + QC HTML report is not implemented. Never raises out of
+    the worker; failures are recorded on the row.
     """
     from pathlib import Path as _Path
 

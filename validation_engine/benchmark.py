@@ -25,10 +25,10 @@ and our sequence is no longer than EPI2ME's.
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
-from .steps.reorient import _longest_seq, read_fasta_records, revcomp
+from .steps.reorient import _longest_seq, revcomp
 
 _FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
 

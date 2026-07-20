@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main, experimental]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # --no-deps is deliberate: mappy is a mandatory runtime dependency but would
+      # compile from sdist here for no benefit — every `import mappy` in
+      # validation_engine is lazy, and the suites are tool-free by design.
+      - name: Install package (no dependencies)
+        run: pip install --no-deps -e .
+
+      # Plain unittest, not pytest. Run from the repository root: two suites
+      # sys.path.insert to import scripts/generate_report.
+      - name: Run test suites
+        run: python -m unittest discover -s tests -v

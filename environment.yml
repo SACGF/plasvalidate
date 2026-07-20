@@ -17,6 +17,8 @@ name: plasvalidate
 channels:
   - conda-forge
   - bioconda
+  - nodefaults          # every dep above resolves from conda-forge/bioconda; keeps the
+                        # Anaconda `defaults` channel (commercial licensing) out of the solve
 
 dependencies:
   - python=3.10
@@ -73,7 +75,9 @@ dependencies:
       - rq>=1.16                  # task queue over Redis
       # --- auth (pluggable backend, PLASVALIDATE_AUTH_BACKEND) ---
       - bcrypt>=4.0               # password hashing (backend: local — testing/default)
-      - ldap3>=2.9                # directory bind (backend: ldap — deployment); pure-Python
+      # Directory bind (backend: ldap — deployment); pure-Python. Uncomment when the
+      # ldap auth backend is implemented (it currently raises NotImplementedError):
+      #   - ldap3>=2.9
       # OAuth (backend: oauth — Google/GitHub, for the published service). Uncomment when
       # the callback routes are added:
       #   - authlib>=1.3

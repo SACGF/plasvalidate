@@ -10,7 +10,7 @@ Design contract (built for Celery, CLI for now):
 * :func:`run_barcode` fully describes one sample's run as
   ``(barcode, raw_dir, subtree, config)`` — no argparse, no globals, no shared
   mutable state. It works inside an isolated per-barcode directory tree
-  (``<out>/barcodes/<barcode>/01_concat … 12_variants``) so two barcodes never
+  (``<out>/barcodes/<barcode>/01_concat … 14_heterogeneity``) so two barcodes never
   touch the same file. That isolation is exactly what lets a broker fan the work
   out across machines.
 * Every stage runs with ``processes=1`` (no inner ``mp.Pool``). The only

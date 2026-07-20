@@ -17,7 +17,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import models
-from .db import SessionLocal
 
 log = logging.getLogger("plasvalidate")
 

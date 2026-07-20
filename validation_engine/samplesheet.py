@@ -1,9 +1,9 @@
 """EPI2ME-style sample sheet parsing.
 
-The sample sheet maps each barcode to a client-facing alias and the operator's
+The sample sheet maps each barcode to a human-readable alias and the submitter's
 expected plasmid size (``approx_size``). For now only ``approx_size`` is consumed
-(as a fallback for read-length prediction on large plasmids); alias-based per-client
-routing is a later step.
+(as a fallback for read-length prediction on large plasmids); alias-based naming of
+per-sample deliverables is a later step.
 
 Format (EPI2ME wf-clone-validation): CSV with columns ``barcode,alias,approx_size``
 (extra columns tolerated, header order-independent).

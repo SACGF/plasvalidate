@@ -1,11 +1,14 @@
 """Shared assembly helpers.
 
-Overlap-layout assembly via minimap2 all-vs-all overlaps + miniasm. Used by the
-rough `predict` pass (quick length estimate). The refined `assemble` stage uses
-Flye instead.
+Overlap-layout assembly via minimap2 all-vs-all overlaps + miniasm, base-polished
+by minipolish. Used by the fallback path in the `assemble` stage
+(``steps.assemble.assemble_barcode_fallback``), which retries a barcode with this
+non-Flye assembler when the primary Flye assembly is unsatisfactory — miniasm
+circularises tandem-repeat plasmids that Flye collapses. The primary `assemble`
+pass uses Flye.
 
-``minimap2`` and ``miniasm`` are subprocesses and must be on PATH:
-``conda install -c bioconda minimap2 miniasm``.
+``minimap2``, ``miniasm`` and ``minipolish`` are subprocesses and must be on PATH:
+``conda install -c bioconda minimap2 miniasm minipolish``.
 """
 
 from __future__ import annotations
@@ -77,34 +80,6 @@ def write_fasta(path: Path, seqs: dict[str, str]) -> None:
             fh.write(f">{name}\n")
             for i in range(0, len(seq), 80):
                 fh.write(seq[i : i + 80] + "\n")
-
-
-def miniasm_assemble(
-    reads_path: Path, workdir: Path, name: str, *, threads: int = 1
-) -> tuple[list[Contig], dict[str, str]]:
-    """Rough overlap-layout assembly of *reads_path*; returns (contigs, seqs)."""
-    workdir.mkdir(parents=True, exist_ok=True)
-    paf = workdir / f"{name}.ovlp.paf"
-    gfa = workdir / f"{name}.gfa"
-
-    contigs: list[Contig] = []
-    seqs: dict[str, str] = {}
-    try:
-        with open(paf, "wb") as pafout:
-            run_tool(["minimap2", "-x", "ava-ont", "-t", str(threads),
-                      str(reads_path), str(reads_path)], pafout)
-        with open(gfa, "w") as gfaout:
-            run_tool(["miniasm", "-f", str(reads_path), str(paf)], gfaout)
-        contigs, seqs = parse_gfa(gfa)
-    except subprocess.CalledProcessError:
-        pass  # assembly failed for this barcode; caller sees empty contigs
-    finally:
-        try:
-            paf.unlink()
-        except OSError:
-            pass
-
-    return contigs, seqs
 
 
 def miniasm_minipolish_assemble(
