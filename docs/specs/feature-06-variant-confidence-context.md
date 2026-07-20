@@ -23,7 +23,7 @@ calls `reconcile.choose_consensus(predicted=, expected=, ...)`). QC verdict logi
 top-level parser **before** the subcommand.
 
 **Run environment.** The engine needs Linux or WSL: `mappy` (minimap2's Python binding) does
-not build on Windows Python. Set up per INSTALL.md (`mamba env create -f environment.yml`;
+not build on Windows Python. Set up per the README (`mamba env create -f environment.yml`;
 `conda activate plasvalidate`). Run from the repo root:
 ```
 python -m validation_engine -p 6 auto <fastq_pass_dir> -o <out_dir>

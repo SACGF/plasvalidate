@@ -5,9 +5,8 @@ sequencing run; the portal fans each barcode out to pipeline workers as an isola
 job and returns a standalone validation report per sample.
 
 > **The root [README.md](../README.md) is the canonical documentation** (what the
-> product does, the pipeline, quick start, the full environment-variable table) and
-> [INSTALL.md](../INSTALL.md) covers production deployment. This file is just the
-> module-level map for people working in this package.
+> product does, the pipeline, how to run it yourself, the full environment-variable
+> table). This file is just the module-level map for people working in this package.
 
 ## Architecture
 
@@ -22,8 +21,8 @@ User ─▶ NGINX ─▶ FastAPI (gunicorn, N=web_workers)
 
 The machine's cores are split by `plasvalidate.resources`: **all cores** →
 **`web_workers` (default 4)** + **the rest as pipeline workers** (one tool-thread each
-by default). On the 4 vCPU / 8 GB deploy target this is tuned down; see
-[INSTALL.md](../INSTALL.md).
+by default). On a small host this is tuned down via the `PLASVALIDATE_WEB_WORKERS` /
+`_PIPELINE_WORKERS` / `_PIPELINE_THREADS` variables documented in the root README.
 
 ## Module map
 
