@@ -22,15 +22,15 @@ calls `reconcile.choose_consensus(predicted=, expected=, ...)`). QC verdict logi
 (`reconcile_tolerance=0.02`, `size_anchor_tol=0.03`). CLI global flags (e.g. `-p`) go on the
 top-level parser **before** the subcommand.
 
-**Run environment (Windows host, engine runs in WSL).** Windows Python cannot build `mappy`.
-Use WSL: `~/miniconda3/envs/placement/bin/python` (has mappy, flye, medaka, minimap2). Project
-is mounted at `/mnt/d/Placement/Github/placementproj`. Run engine commands as:
+**Run environment.** The engine needs Linux or WSL: `mappy` (minimap2's Python binding) does
+not build on Windows Python. Set up per INSTALL.md (`mamba env create -f environment.yml`;
+`conda activate plasvalidate`). Run from the repo root:
 ```
-wsl.exe -e bash -lc 'source ~/miniconda3/etc/profile.d/conda.sh; conda activate placement; \
-  cd /mnt/d/Placement/Github/placementproj; python -m validation_engine -p 6 auto <fastq_pass> -o <out>'
+python -m validation_engine -p 6 auto <fastq_pass_dir> -o <out_dir>
 ```
-(pipe WSL output through `tr -d '\0'`). Pure-stdlib modules (reconcile, benchmark, predict,
-qc) also import under Windows Python for fast unit-style testing without mappy.
+The pure-stdlib modules (reconcile, benchmark, predict, qc) import under Windows Python for
+fast unit-style testing. When driving the engine via `wsl.exe`, pipe output through
+`tr -d '\0'`.
 
 **Deployment target is modest** (Nectar 4 vCPU / 8 GB, 1 pipeline worker). New heavy deps or
 N-assembler fan-outs must stay within that envelope — prefer lean options and make expensive

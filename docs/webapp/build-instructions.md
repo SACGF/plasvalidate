@@ -7,8 +7,8 @@
 > [INSTALL.md](../../INSTALL.md), which supersede anything below (including the
 > "shelved" status, the hardware assumptions and the storage model).
 
-Planning artifact for the per-client delivery portal. **PlasValidate** is the
-client-facing product; **`validation_engine`** is the pipeline package the workers
+Planning artifact for the per-sample delivery portal. **PlasValidate** is the
+user-facing product; **`validation_engine`** is the pipeline package the workers
 run (the "ValidationEngine" within the program). The web build is currently
 **shelved**; these instructions capture the agreed design so it can be picked up
 later (by a build session or by hand). Locked stack: **FastAPI + Gunicorn**,
@@ -99,7 +99,7 @@ the backend, so dev and deploy differ only by connection string:
 ## Instruction 2 — Authentication + the two actors (access control)
 
 **Goal:** operators see/manage everything; **clients see only their own samples**.
-This is the per-client isolation the product exists to provide.
+This is the per-user isolation the product exists to provide.
 
 **Mechanism (local-first, keep simple):** email + password with hashed passwords
 (`passlib[bcrypt]`), session cookies or JWT via FastAPI. External OAuth/SSO can come

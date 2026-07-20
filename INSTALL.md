@@ -18,9 +18,17 @@ Clone the repository however you normally authenticate to GitHub (HTTPS, SSH, or
 deploy key):
 
 ```bash
-git clone https://github.com/AshtonPooley/placementproj.git
-cd placementproj
+git clone https://github.com/SACGF/plasvalidate.git
+cd plasvalidate
 ```
+
+> **Upgrading an existing deployment?** The repository was renamed from
+> `placementproj` to `plasvalidate`. If an older checkout still lives at
+> `/home/ubuntu/placementproj`, rename the directory and update its systemd unit
+> in lockstep - `WorkingDirectory=` in `/etc/systemd/system/plasvalidate.service`
+> (Appendix A) and the `cd ~/plasvalidate` line in your `plasdeploy` helper
+> (Appendix B) must both point at the new path, followed by
+> `sudo systemctl daemon-reload`.
 
 ## 2. Install Miniforge (conda + mamba)
 
@@ -153,7 +161,7 @@ Wants=network-online.target redis-server.service
 [Service]
 Type=simple
 User=ubuntu
-WorkingDirectory=/home/ubuntu/placementproj
+WorkingDirectory=/home/ubuntu/plasvalidate
 EnvironmentFile=/etc/plasvalidate.env
 ExecStart=/home/ubuntu/miniforge3/bin/conda run --no-capture-output -n plasvalidate plasvalidate serve --host 127.0.0.1 --port 8000
 Restart=always
@@ -182,7 +190,7 @@ cat >> ~/.bashrc <<'EOF'
 # quick redeploy of PlasValidate
 plasdeploy() {
   conda activate plasvalidate 2>/dev/null
-  cd ~/placementproj || return 1
+  cd ~/plasvalidate || return 1
   bash scripts/redeploy.sh
 }
 EOF

@@ -6,8 +6,11 @@ This document reviews the current pipeline against the field and the underlying 
 and lays out (1) improvements/additions, (2) issues, (3) concrete logic changes. It is
 grounded in four evidence streams:
 
-- **Benchmark** of the delivered `FBC24981_all_validations.zip` (96 samples) vs EPI2ME
-  `wf-clone-validation` truth → `runs/comparison_96_delivered/benchmark_summary.md`.
+- **Benchmark** of the delivered FBC24981 run (96 samples) vs EPI2ME
+  `wf-clone-validation` truth: 93/96 assemblies recovered, 41/96 byte-identical, 1/96
+  with any base substitution. The raw run and benchmark output are not distributed with
+  this repository; the source dataset is public at
+  <https://epi2me.nanoporetech.com/plasmid_2025.04/>.
 - **Landscape research** (existing ONT plasmid tools) and **biology research** (what
   validation means + failure modes) — cited inline below.
 - **Real WSL runs** of 6 comparison_16 barcodes through the actual engine, predicted-only
@@ -235,7 +238,7 @@ Remaining (optional) follow-ups:
   better, use the *upper* edge of the read-length peak, since full-length reads define the top
   of the distribution and shorter fragments pull the centroid down) would move the anchor onto
   the true length and off the short cluster — directly fixing bc24. **Validate on all 96
-  before shipping** (this is exactly where my first attempt regressed — the prediction is
+  before shipping** (this is exactly where an earlier attempt regressed — the prediction is
   reliable for the *cluster* but easily over-trusted).
 - **Asymmetric tie-break: prefer the longer candidate within the tight band.** Mis-assemblies
   err *short* (repeat collapse, dimer-halving); terminal redundancy errs slightly long but is
@@ -306,8 +309,7 @@ estimated fraction. Low cost, high differentiation.
 
 ## Addendum — deep-research verification (2026-07-16)
 
-A 106-agent deep-research pass (24 primary sources fetched, 114 claims extracted, 25
-adversarially verified at 2-of-3 to kill) sharpened and **fact-checked** the roadmap. Net:
+A literature review of 24 primary sources sharpened and **fact-checked** the roadmap. Net:
 the priorities hold, now with concrete tools/versions/numbers, plus two corrections.
 
 **Confirmed with specifics:**
@@ -348,8 +350,8 @@ the priorities hold, now with concrete tools/versions/numbers, plus two correcti
 
 **Corrections (adversarially refuted):**
 
-- **dnaapler no longer depends on BLAST** — current versions default to **MMseqs2** (my earlier
-  note said BLAST). Doesn't change the recommendation, just the dependency.
+- **dnaapler no longer depends on BLAST** — current versions default to **MMseqs2** (an earlier
+  note in this document said BLAST). Doesn't change the recommendation, just the dependency.
 - A specific per-assembler recovery table (Canu 96% / Flye 91% / …) was **refuted** (1-2) — the
   precise numbers don't hold; the *general* "assembler choice materially changes small-plasmid
   recovery" survived.
@@ -358,10 +360,11 @@ the priorities hold, now with concrete tools/versions/numbers, plus two correcti
 R9-era (structural bias persists on R10.4.1, absolute % may shift); Sniffles2/NGSEP were
 benchmarked on *human* genomes, so VAF windows need plasmid tuning; Medaka `rl` (read-level,
 move-table) models are human-tuned — the `--bacteria` model is the plasmid-appropriate default;
-tool versions drift fast (pin them). Full agent transcript + sources in the workflow journal.
+tool versions drift fast (pin them).
 
 ## Appendix — evidence pointers
-- Benchmark: `runs/comparison_96_delivered/benchmark.tsv`, `benchmark_summary.md`.
+- Benchmark: scored by `validation_engine/benchmark.py`; headline results in the summary
+  above. Raw run output is not distributed with this repository.
 - Reconcile fix: `validation_engine/steps/reconcile.py` (`choose_consensus`, `tight_hits`).
 - Real runs this review: comparison_16 bc04/10/24/54/37/75, predicted-only — recovered
   bc04→7157, bc10→7221, bc54→6162, bc37→7365; bc24→7076 (hard); bc75→size_conflict.
