@@ -20,7 +20,7 @@ text at the path above.
 ## Invoked tools
 
 The pipeline drives the following as **separate subprocesses**. They are not
-linked into, distributed with, or derived from this work — each is installed
+linked into, distributed with, or derived from this work. Each is installed
 independently via conda and remains subject to its own licence:
 
 | Tool | Role |
@@ -35,7 +35,7 @@ independently via conda and remains subject to its own licence:
 
 Because these run as subprocesses rather than linked libraries, their licences
 do not propagate to PlasValidate's own source. That changes if the project is
-ever redistributed as a bundled environment or container image — review each
+ever redistributed as a bundled environment or container image, so review each
 tool's licence before doing so.
 
 ## Bundled example data

@@ -9,7 +9,7 @@ validation** that turns an established analysis workflow into a per-sample
 deliverable system. Lab biologists upload multiplexed, basecalled ONT FASTQ data
 to a web portal, which runs a de novo plasmid validation pipeline with live
 per-sample progress monitoring, and automatically generates **per-sample**
-validation reports — replacing EPI2ME's single run-wide summary so that each
+validation reports, replacing EPI2ME's single run-wide summary so that each
 plasmid is delivered as its own polished, standalone result.
 
 The validation pipeline is **built from scratch in Python** as an orchestration
@@ -27,7 +27,7 @@ per-user isolation, and scalability for routine high-throughput use.
 
 | Category | Component | Effort |
 | --- | --- | --- |
-| REUSE (as spec/oracle) | EPI2ME `wf-clone-validation` — step sequence to replicate + output to benchmark against | Study, benchmark |
+| REUSE (as spec/oracle) | EPI2ME `wf-clone-validation`: step sequence to replicate + output to benchmark against | Study, benchmark |
 | REUSE (as subprocess tools) | `flye`, `medaka`, `minimap2`, `seqkit`, `rasusa`, `fastcat`, `pLannotate`, `bcftools` | Install, call |
 | BUILD | Python orchestration of the whole pipeline + failure handling | Core original work |
 | BUILD | Ingest: upload → client mapping → pipeline sample sheet | Original |
@@ -47,14 +47,14 @@ per-user isolation, and scalability for routine high-throughput use.
 
 ## Two actors
 
-- **Biologist / operator** — uses the web app: uploads, watches live per-barcode
+- **Biologist / operator**: uses the web app: uploads, watches live per-barcode
   progress and failures. The operational view.
-- **Sample submitter** — receives only their own plasmid's polished validation
+- **Sample submitter**: receives only their own plasmid's polished validation
   report. The outward deliverable.
 
 ## Input contract
 
 - Basecalled `fastq_pass/barcode*/` from a MinKNOW run.
-- A client/sample mapping (barcode → client → approx_size) supplied at upload —
+- A client/sample mapping (barcode → client → approx_size) supplied at upload,
   NOT present in the raw MinKNOW output, so it must be captured separately.
 - `fastq_fail/` and `unclassified/` are excluded from analysis.
