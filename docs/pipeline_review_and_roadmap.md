@@ -371,3 +371,60 @@ tool versions drift fast (pin them).
 - Research (cited inline): EPI2ME wf-clone-validation, Trycycler/Autocycler, dnaapler,
   Plasmidsaurus, Medaka/Dorado-polish, Sniffles2, pLannotate, ONT error-mode & circular-
   comparison literature.
+
+---
+
+## Addendum — remaining roadmap features implemented (2026-07-22)
+
+The seven remaining spec'd features (their per-feature `docs/specs/feature-*.md` prompts have
+been removed now that they are in the tree) plus a rotation-correctness fix. All ship with
+tool-free unit tests (the whole suite runs in <0.1 s with no bioinformatics stack). The heavy
+paths (Flye/Medaka/Clair3/dnaapler) are covered by the injected-runner / pure-classifier test
+seams; the live WSL/instrument acceptance runs remain the outstanding validation, as for
+Features 01–05/13/14.
+
+- **Feature 06 — context-aware variant confidence** (`steps/variants.py`, report). A pure
+  post-pass (`annotate_variants`) tags each call `on_homopolymer` (≥4 bp run) / `on_dam_dcm`
+  (GATC / CC[AT]GG) and, for indels, `frame_consequence` (in-frame vs frameshift by net %3);
+  `likely_artifact` marks homopolymer/methylation-context calls as probable ONT miscalls.
+  Surfaced in the VCF INFO, a `likely_artifact` count in `variant_summary.tsv`, and a report
+  row/checklist. *Deferred:* both-strand `strand_balance` (needs per-strand support pileup +
+  reference↔final coordinate translation) and feature-interval frame calls.
+  Tests: `tests/test_variant_confidence.py`.
+- **Feature 08 — rotate-then-repolish** (`pipeline.py`, `config.repolish`, `--no-repolish`).
+  Additive `10b_polish` stage: a 2nd Medaka pass over the reoriented sequence repairs the old
+  circular seam mid-contig; the final-sequence selectors now prefer `10b_polish > 10_reorient
+  > 09_polish` (updated in all 5 readers). Fail-loud preserved (draft = reoriented seq).
+  Tests: `tests/test_repolish_stage.py`.
+- **Feature 09 — optional Clair3 read-level variant backend** (`config.variants_backend`,
+  `--variants-backend clair3`). `call_variants_clair3` aligns reads → reference and runs
+  Clair3, parsing its VCF into `Variant`s; **degrades to the pure-Python diff** on any missing
+  tool / error (Clair3 is not installed by default). Default `python` path byte-unchanged.
+  Tests: `tests/test_clair3_backend.py`.
+- **Feature 10 — structural-variant verdict** (`steps/structural.py`, `config.structural_*`).
+  Clusters large CIGAR indels across reads (aligned to the final sequence) and calls a
+  subpopulation deletion/insertion with an approximate breakpoint + supporting fraction;
+  QC WARN + report banner/checklist. Tests: `tests/test_structural.py`.
+- **Feature 11 — two-pass sketch → re-depth** (`config.two_pass_sketch`, `--two-pass-sketch`).
+  A cheap miniasm sketch sets the coverage BUDGET (re-depth to ~100× of the sketch length)
+  while the read-length `predicted` size stays the reconcile/anchor prior. Opt-in (extra
+  assembly). Flag-off path is byte-identical. Tests: `tests/test_two_pass_sketch.py`.
+- **Feature 12 — concatemer distribution + contamination %** (`steps/hostfilter.py` now writes
+  `hostfilter_summary.tsv`; report). Monomer/dimer/trimer read-population % estimated from the
+  length histogram, plus the host-derived read %; both surfaced as report banners. *Note:* the
+  read-population figure is a read-LENGTH estimate (Option B); a per-read tandem test (Option A)
+  is the stricter upgrade. Tests: `tests/test_concatemer_contamination.py`.
+- **Feature 15 — insert orientation + copy number headline** (report glance cards). Copy number
+  (`tandem_copies`, always shown) and the orientation BASIS (reference / canonical start gene /
+  as-assembled) promoted to first-class glance stats.
+  Tests: `tests/test_insert_orientation.py`.
+- **Rotation correctness fix (Feature 05 follow-up).** dnaapler ≥1.x writes a *passthrough*
+  `<prefix>_reoriented.fasta` even on **0 gene hits** (common for engineered vectors — the
+  bundled demo included), so `canonical_rotate_barcode` was mislabelling a no-gene no-op as
+  `canonical`. It now reads dnaapler's `*_reorientation_summary.tsv` and reports `no_gene` when
+  `Gene_Reoriented` is `No_MMseqs2_hits`. Confirmed live: the demo barcode01 now reports
+  `no_gene` (was `canonical`), length preserved, deterministic run-to-run.
+  Tests: `tests/test_reorient_canonical.py`.
+
+**Dropped (no longer planned):** Feature 07 (feature-level pass/fail table) and Feature 16
+(machine-readable JSON verdict) — specs removed.

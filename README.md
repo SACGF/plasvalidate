@@ -2,12 +2,28 @@
 
 Drag in your Oxford Nanopore reads, get a validated plasmid back.
 
-PlasValidate takes raw ONT reads and does everything in between: assembles the plasmid
-from scratch, polishes it, annotates it, checks it, and hands back a finished report with
-a clear PASS / WARN / FAIL verdict. No reference sequence, no expected size, no command
-line, and nothing to install.
+PlasValidate is a multi-user web service for Oxford Nanopore plasmid validation. Lab
+biologists upload the multiplexed, basecalled FASTQ a MinKNOW run produces, and it does
+everything in between: it assembles each plasmid from scratch, polishes it, annotates it,
+quality-checks it, shows every barcode's progress live, and hands back a finished
+**standalone report per sample** with a clear **PASS / WARN / FAIL** verdict and the
+downloadable files (FASTA, GenBank, full export). No reference sequence, no expected size,
+no command line, and nothing to install.
 
-Use it at **[plasvalidate.com](https://plasvalidate.com)**. See a
+The goal is to turn an established analysis workflow into a **per-sample deliverable
+system**. Instead of EPI2ME's single run-wide summary, where each clone is one row in a
+shared table, every plasmid comes back as its own polished result you can send straight to
+whoever asked for it. Upload a whole run and walk away; each barcode is processed on its
+own and delivered as a finished answer.
+
+Because that answer is derived **de novo from the reads alone**, no reference or design
+size is required, so a wrong plasmid, an unexpected size, or a mixed prep is *detected*
+rather than silently accommodated. And when the reads and assemblies genuinely disagree,
+PlasValidate reports an honest `size_conflict` / FAIL instead of emitting a confident wrong
+sequence — quietly returning the wrong plasmid is worse than admitting the sample could not
+be resolved.
+
+Use it at **[plasvalidate.com](https://plasvalidate.com)**. See an
 [example report](https://plasvalidate.com/demo) without an account.
 
 ---
@@ -282,7 +298,7 @@ plasvalidate/
 ├── scripts/              # report generation (generate_report.py, imported by the portal;
 │                         #   report_template.html) and standalone dev consoles
 ├── tests/                # tool-free unit suites
-├── docs/                 # roadmap, feature specs, design notes
+├── docs/                 # roadmap and design notes
 ├── environment.yml       # conda environment (bioconda tools plus python)
 └── pyproject.toml        # packages and entry points
 ```
