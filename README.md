@@ -1,27 +1,27 @@
 # PlasValidate
 
-Drag in your Oxford Nanopore reads, get a validated plasmid back.
+A command-line-free plasmid validation and analysis pipeline.
 
-PlasValidate is a multi-user web service for Oxford Nanopore plasmid validation. Lab
-biologists upload the multiplexed, basecalled FASTQ a MinKNOW run produces, and it does
-everything in between: it assembles each plasmid from scratch, polishes it, annotates it,
-quality-checks it, shows every barcode's progress live, and hands back a finished
-**standalone report per sample** with a clear **PASS / WARN / FAIL** verdict and the
-downloadable files (FASTA, GenBank, full export). No reference sequence, no expected size,
-no command line, and nothing to install.
+PlasValidate is a web platform for Oxford Nanopore plasmid validation, built to be as easy
+to use as possible. Its goal is to reduce both the number of steps and the command-line
+expertise that validating a clone normally demands, so the scientist who made the plasmid
+can do the whole thing themselves.
 
-The goal is to turn an established analysis workflow into a **per-sample deliverable
-system**. Instead of EPI2ME's single run-wide summary, where each clone is one row in a
-shared table, every plasmid comes back as its own polished result you can send straight to
-whoever asked for it. Upload a whole run and walk away; each barcode is processed on its
-own and delivered as a finished answer.
+Upload a sequencing run and the rest is automatic. Every barcode
+is assembled from scratch, polished, annotated, and quality-checked on its own, with live
+progress for each, and comes back as a finished **standalone report per sample**: a clear
+**PASS / WARN / FAIL** verdict plus the downloadable files (FASTA, GenBank, full export). It
+replaces EPI2ME's single run-wide summary, where each clone is one row in a shared table,
+with a polished, shareable result for each plasmid.
 
-Because that answer is derived **de novo from the reads alone**, no reference or design
-size is required, so a wrong plasmid, an unexpected size, or a mixed prep is *detected*
-rather than silently accommodated. And when the reads and assemblies genuinely disagree,
-PlasValidate reports an honest `size_conflict` / FAIL instead of emitting a confident wrong
-sequence — quietly returning the wrong plasmid is worse than admitting the sample could not
-be resolved.
+Because that verdict is derived de novo from the reads alone, no reference or expected size
+is required, so a wrong plasmid or an unexpected size is detected rather than silently
+accepted. It also flags mixed clones, preparations that contain two plasmid populations, by
+testing whether the minority disagreements co-segregate across the same reads instead of
+scattering as basecalling noise; a single consensus would otherwise average the two into one
+confident-but-wrong sequence, a silent failure that comparable tools do not report. And when
+the reads and assemblies genuinely disagree, PlasValidate reports an honest `size_conflict` /
+FAIL instead of returning a confident wrong sequence.
 
 Use it at **[plasvalidate.com](https://plasvalidate.com)**. See an
 [example report](https://plasvalidate.com/demo) without an account.
@@ -38,40 +38,20 @@ Use it at **[plasvalidate.com](https://plasvalidate.com)**. See an
 - [Command line](#command-line)
 - [Configuration](#configuration)
 - [Accuracy](#accuracy)
-- [Testing](#testing)
-- [Repository layout](#repository-layout)
-- [Status](#status)
 - [License](#license)
 
 ## Who it is for
 
-PlasValidate is built for the people who make plasmids, not for bioinformaticians.
+Existing nanopore plasmid workflows require multiple steps, with the output of each tool
+manually converted and passed into the next: the reads are assembled, the contig is checked
+for circularity, rotated, annotated, converted to a viewable format, and its coverage
+reviewed, each in a separate program. The process is slow and assumes bioinformatics
+expertise.
 
-Validating a clone from nanopore data normally means stitching a workflow together
-yourself: run an assembler, work out whether the contig is actually circular, rotate it,
-find an annotator, export to something a viewer will open, then eyeball coverage
-somewhere else. Every step is a different tool with its own inputs, its own file formats
-and its own idea of what a plasmid is. It is a day of work, and it takes someone who
-knows the tooling.
-
-The goal here was to collapse all of that into one thing you can hand to any lab member:
-
-- **Hands free.** Upload a run and walk away. Every barcode is processed on its own, and
-  each sample comes back as a finished result. There is nothing to configure to get a
-  sensible answer, and nothing to drive while it runs.
-- **No expertise assumed.** It is a web app. No install, no environment, no command line,
-  no file wrangling between programs. Drag a folder of FASTQ in, get plasmids out.
-- **Everything in one place.** Assembly, circularity, rotation, annotation, QC, per-base
-  read support and the downloadable files all live in the same tool and the same report.
-  You are never exporting an intermediate file to go and open it somewhere else.
-
-Because the answer is derived from the reads alone, you do not have to supply a reference
-or a design size to get a verdict. If you have them, they corroborate the result rather
-than being required for one.
-
-The reporting is a bonus on top of that goal, but it is a big one: what comes out is
-something you can send to whoever asked for the plasmid, not a directory of intermediate
-files.
+PlasValidate consolidates this into a single platform for validation and analysis: the
+sequencing reads are the only input, and the output is a finished report for each sample. The
+assembly, circularity, rotation, annotation, QC, per-base read support, and downloadable files
+are all produced together, with no intermediate files to move between tools.
 
 ## Capabilities
 
@@ -79,7 +59,6 @@ files.
 |---|---|
 | **Reference-free de novo assembly** | Reconstructs the plasmid with no expected sequence, so unexpected outcomes (wrong plasmid, unintended size, junk) are detectable rather than silently accommodated. |
 | **Adaptive, size-aware recovery** | Predicts plasmid size from the read-length distribution, then subsamples and assembles until independent replicates agree, rebuilding the consensus from all usable reads. Where the reads support several sizes, each candidate is assembled and the best-supported one selected. |
-| **Explicit failure** | When reads and assemblies genuinely disagree, the pipeline reports `size_conflict` / FAIL rather than emitting a confident wrong answer. This is a deliberate design rule. |
 | **Tandem / concatemer handling** | Detects assemblies that are *k* copies of a single unit (self-ligation) and recovers the monomer. |
 | **Mixed-clone detection** | Flags preparations containing two plasmid populations by testing whether minority disagreements co-segregate across the same reads. A single averaged consensus of two clones is a silent failure mode that comparable tools do not report. |
 | **Explainable QC** | PASS / WARN / FAIL where every check reports its measured value against its threshold, and every threshold is operator-tunable. |
@@ -272,54 +251,6 @@ is: the field's accuracy frontier is ensemble assembly plus move-table polishing
 does not yet match. What none of them offer is the whole path from a folder of reads to a
 finished, shareable answer without the user assembling that path themselves. The automated
 mixed-clone and structural verdict is the one analysis gap not otherwise filled.
-
-## Testing
-
-Eleven test suites cover the components that must not silently regress: consensus selection
-and the size out-vote, mixed-clone co-segregation, the read-guided fallback, canonical
-rotation, fail-loud polishing, the alignment fast path and the report's QC checklist.
-
-```bash
-python -m unittest discover -s tests
-```
-
-The suites are deliberately tool-free: pure logic is separated from `mappy`, Flye and
-Medaka, so the whole suite runs in under a second on any machine including Windows, with no
-bioinformatics stack installed. Run them from the repository root.
-
-## Repository layout
-
-```
-plasvalidate/
-├── validation_engine/    # analysis pipeline (steps/, adaptive, reconcile, qc, benchmark, cli)
-├── plasvalidate/         # web portal (app, jobs, services, templates, static)
-│   └── example_data/     # bundled example run plus the public /demo report
-├── benchmarks/           # third-party comparator recipes; vendors an Apache-2.0 script
-├── scripts/              # report generation (generate_report.py, imported by the portal;
-│                         #   report_template.html) and standalone dev consoles
-├── tests/                # tool-free unit suites
-├── docs/                 # roadmap and design notes
-├── environment.yml       # conda environment (bioconda tools plus python)
-└── pyproject.toml        # packages and entry points
-```
-
-The `plasvalidate/` package carries its own [module-level README](plasvalidate/README.md);
-this file remains canonical.
-
-## Status
-
-Deployed and in use at [plasvalidate.com](https://plasvalidate.com). The core pipeline,
-portal, reporting and QC are complete and benchmarked. More recent capabilities
-(reference-free rotation, the mixed-clone verdict, the read-guided fallback) are implemented
-and unit-tested, with full acceptance runs on the sequencing instrument still in progress.
-
-Known gaps are tracked in
-**[docs/pipeline_review_and_roadmap.md](docs/pipeline_review_and_roadmap.md)**: a
-single-assembler path (an always-on multi-assembler ensemble is designed but not built),
-limited variant-confidence reporting, and no structural-variant verdict against the design.
-
-Original scope and the input contract are recorded in
-[docs/project-goal.md](docs/project-goal.md).
 
 ## License
 
