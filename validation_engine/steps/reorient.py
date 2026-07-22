@@ -322,6 +322,42 @@ def _pick_reoriented(work_dir: Path, prefix: str) -> Path | None:
     return None
 
 
+def _dnaapler_found_gene(work_dir: Path, prefix: str) -> bool:
+    """True if dnaapler actually matched a start gene (repA/dnaA/terL).
+
+    dnaapler >=1.x writes a *passthrough* ``<prefix>_reoriented.fasta`` (byte-identical to
+    the input) even when it finds NO start gene -- e.g. engineered cloning vectors with a
+    ColE1-type origin and no dnaA/repA. So the mere presence of the reoriented FASTA does
+    NOT mean the sequence was canonically rotated; without this check every no-hit sample
+    is mislabelled ``canonical``. dnaapler records the gene in the ``Gene_Reoriented``
+    column of its ``*_reorientation_summary.tsv``, which reads ``No_MMseqs2_hits`` /
+    ``No_BLAST_hits`` when nothing matched. An absent or unparseable summary -> assume a
+    gene was found (the older, pre-summary behaviour), so this only ever *downgrades* a
+    genuine no-hit to ``no_gene``; it never invents a rotation that did not happen.
+    """
+    for pattern in (f"{prefix}*reorientation_summary*.tsv", "*reorientation_summary*.tsv"):
+        hits = sorted(work_dir.glob(pattern))
+        if not hits:
+            continue
+        try:
+            lines = hits[0].read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return True
+        if len(lines) < 2:
+            return True
+        header = lines[0].split("\t")
+        try:
+            gi = header.index("Gene_Reoriented")
+        except ValueError:
+            return True
+        for row in lines[1:]:
+            cols = row.split("\t")
+            if gi < len(cols) and not cols[gi].strip().lower().startswith("no_"):
+                return True   # a real gene name in at least one contig row
+        return False          # every row is a "No_..._hits" sentinel -> no start gene
+    return True
+
+
 def canonical_rotate_barcode(
     barcode: str,
     draft_path: Path,
@@ -359,14 +395,15 @@ def canonical_rotate_barcode(
         seq, status = assembly, "dnaapler_missing"
     else:
         reoriented = _pick_reoriented(work_dir, barcode)
-        if reoriented is not None:
+        if reoriented is not None and _dnaapler_found_gene(work_dir, barcode):
             seq = _longest_seq(reoriented) or assembly
             status = "canonical"
             if proc.returncode != 0:
                 log.info("%s: dnaapler exited %d but produced a reoriented FASTA",
                          barcode, proc.returncode)
         elif proc.returncode == 0:
-            # Ran cleanly but no start gene matched -> keep the current orientation.
+            # Ran cleanly but no start gene matched (dnaapler >=1.x still writes a
+            # passthrough *_reoriented.fasta on 0 hits) -> keep the current orientation.
             log.info("%s: dnaapler found no start gene; leaving orientation unchanged", barcode)
             seq, status = assembly, "no_gene"
         else:
