@@ -54,6 +54,41 @@ def runner_no_gene(fasta_path, out_dir, prefix, threads):
     return subprocess.CompletedProcess([], 0, stdout="No repA/dnaA/terL found\n")
 
 
+def _write_summary(out_dir, prefix, gene):
+    """Emit a dnaapler >=1.x *_reorientation_summary.tsv with the given Gene_Reoriented."""
+    hdr = ("Contig\tGene_Reoriented\tStart\tStrand\tTop_Hit\tTop_Hit_Length\t"
+           "Covered_Length\tCoverage\tIdentical_AAs\tIdentity_Percentage\tOverlapping_Contig_End")
+    (out_dir / f"{prefix}_all_reorientation_summary.tsv").write_text(
+        hdr + "\n" + f"{prefix}\t{gene}\t1\tforward\t-\t-\t-\t-\t-\t-\t-\n", encoding="utf-8")
+
+
+def runner_no_gene_modern(fasta_path, out_dir, prefix, threads):
+    """Real dnaapler >=1.x on a no-hit plasmid: writes a PASSTHROUGH _reoriented.fasta
+    (byte-identical to input) AND a summary reading 'No_MMseqs2_hits', exit 0.
+
+    This is the behaviour the bundled demo triggers (engineered vector, no dnaA/repA),
+    and it must be classified 'no_gene', NOT 'canonical' -- nothing was rotated."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    seq = _longest_seq(fasta_path) or ""
+    (out_dir / f"{prefix}_reoriented.fasta").write_text(
+        f">{prefix}_reoriented\n{seq}\n", encoding="utf-8")
+    _write_summary(out_dir, prefix, "No_MMseqs2_hits")
+    return subprocess.CompletedProcess([], 0, stdout="There were 0 MMseqs2 hits.\n")
+
+
+def runner_gene_with_summary(rotate_by=41, gene="repA"):
+    """dnaapler that rotates AND writes a summary naming the matched gene (real success)."""
+    def _runner(fasta_path, out_dir, prefix, threads):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        seq = _longest_seq(fasta_path) or ""
+        rot = seq[rotate_by:] + seq[:rotate_by]
+        (out_dir / f"{prefix}_reoriented.fasta").write_text(
+            f">{prefix}_reoriented\n{rot}\n", encoding="utf-8")
+        _write_summary(out_dir, prefix, gene)
+        return subprocess.CompletedProcess([], 0, stdout=f"Reoriented contig to {gene}\n")
+    return _runner
+
+
 def runner_failed(fasta_path, out_dir, prefix, threads):
     out_dir.mkdir(parents=True, exist_ok=True)
     return subprocess.CompletedProcess([], 1, stdout="Error: mmseqs2 crashed\n")
@@ -90,6 +125,26 @@ class TestCanonicalRotateBarcode(unittest.TestCase):
         self.assertEqual(r.status, "no_gene")
         (_, seq), = read_fasta_records(self.out)
         self.assertEqual(seq, SEQ)                         # unchanged, not fabricated/dropped
+
+    def test_no_gene_modern_dnaapler_is_not_mislabelled_canonical(self):
+        # Real dnaapler >=1.x writes a passthrough _reoriented.fasta + a No_MMseqs2_hits
+        # summary on a no-gene plasmid. Must classify no_gene (the demo's actual behaviour),
+        # NOT canonical -- otherwise every engineered vector reports a rotation that never
+        # happened. Regression guard for the summary-aware _dnaapler_found_gene fix.
+        r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
+                                     runner=runner_no_gene_modern)
+        self.assertEqual(r.status, "no_gene")
+        (_, seq), = read_fasta_records(self.out)
+        self.assertEqual(seq, SEQ)                         # byte-identical passthrough
+
+    def test_gene_hit_with_summary_is_canonical(self):
+        # dnaapler matched a real gene (summary names it) -> adopt the rotation.
+        r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
+                                     runner=runner_gene_with_summary(41, "repA"))
+        self.assertEqual(r.status, "canonical")
+        self.assertEqual(r.length, len(SEQ))
+        (_, seq), = read_fasta_records(self.out)
+        self.assertEqual(seq, SEQ[41:] + SEQ[:41])         # dnaapler's rotation adopted
 
     def test_failed_passes_through_unchanged(self):
         r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
