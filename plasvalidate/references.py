@@ -172,7 +172,7 @@ def assembly_path(sample: "models.Sample") -> Path | None:
         if hits:
             return hits[0]
     if job.subtree_path:
-        for sub in ("10_reorient", "09_polish"):
+        for sub in ("10b_polish", "10_reorient", "09_polish"):
             p = Path(job.subtree_path) / sub / f"{sample.barcode}.fasta"
             if p.exists():
                 return p

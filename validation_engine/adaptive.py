@@ -96,15 +96,32 @@ def run_adaptive(
     min_coverage = config.min_coverage_frac * config.target_coverage
     pool_size = max(config.subsamples, config.max_subsamples)
 
+    # Feature 11 (opt-in): a cheap miniasm sketch estimates the plasmid length, then the
+    # pool draw below is re-depthed to `sketch_redepth_coverage` x THAT length. This only
+    # changes the coverage BUDGET of the draw; the read-length `predicted` size still
+    # anchors reconcile/deconcat (passed unchanged into the Flye loop). Off by default, so
+    # `draw_size == predicted` and `draw_cov == target_coverage` -> byte-identical behaviour.
+    draw_size = predicted
+    draw_cov = config.target_coverage
+    if config.two_pass_sketch:
+        sketch_len = _sketch_length(
+            barcode, in_path, config, predicted, min_coverage,
+            subsample_dir, assemble_dir, index_offset=pool_size * 3)
+        if sketch_len:
+            draw_size = sketch_len
+            draw_cov = config.sketch_redepth_coverage
+            log.info("%s: two-pass sketch length %d bp — re-depthing pool draw to %.0fx",
+                     barcode, sketch_len, draw_cov)
+
     # 1. Draw the FULL candidate pool up front in one call (cheap — it's just read
     #    selection). Writing the subsample summary once, here, keeps this stage's
     #    timing honest: it no longer absorbs the slow Flye assembly that used to be
     #    interleaved between draws (which made "Subsample" wrongly show ~2m).
     with timing.span("subsample.draw"):
         pool = subsample_step.subsample_barcode(
-            barcode, in_path, subsample_dir, predicted,
+            barcode, in_path, subsample_dir, draw_size,
             min_plasmid_size=config.min_plasmid_size,
-            target_coverage=config.target_coverage,
+            target_coverage=draw_cov,
             min_coverage=min_coverage,
             subsamples=pool_size, seed=config.seed, index_offset=0,
             window_low=config.read_window_low, window_high=config.read_window_high,
@@ -365,6 +382,40 @@ def _fallback_assembly(barcode, in_path, config, predicted, min_coverage,
     return ares, dres, SubAssembly(subname, dres.length_after, dres.circular,
                                    getattr(dres, "copies", 1),
                                    assembler=config.fallback_assembler)
+
+
+def _sketch_length(barcode, in_path, config, predicted, min_coverage,
+                   subsample_dir, assemble_dir, *, index_offset):
+    """Feature 11: cheap miniasm sketch -> estimated plasmid length (bp), or None.
+
+    Draws ONE low-coverage subsample and assembles it with the lean miniasm+minipolish
+    fallback, returning the primary contig length. Any missing tool / failure -> None, so
+    the caller safely falls back to the read-length ``predicted`` size. This is a length
+    estimate for the COVERAGE BUDGET only — it never becomes the reconcile/anchor prior
+    (a miniasm contig can be a dimer; the tall read-length peak is the true monomer)."""
+    sres = subsample_step.subsample_barcode(
+        barcode, in_path, subsample_dir, predicted,
+        min_plasmid_size=config.min_plasmid_size,
+        target_coverage=config.sketch_coverage, min_coverage=min_coverage,
+        subsamples=1, seed=config.seed + 7919, index_offset=index_offset,
+        window_low=config.read_window_low, window_high=config.read_window_high,
+        length_bias=config.length_bias,
+        compress=config.compress, progress=None,
+    )
+    if sres.status != "ok" or not sres.outputs:
+        return None
+    out_path = sres.outputs[0]
+    subname = _subname(out_path)
+    with timing.span("sketch:" + subname):
+        ares = assemble_step.assemble_barcode_fallback(
+            subname, out_path, assemble_dir, "miniasm",
+            threads=config.threads, predicted=predicted,
+            deconcat_reads=config.deconcat_reads,
+            deconcat_copy_tol=config.deconcat_read_copy_tol,
+        )
+    if ares is None or ares.length is None:
+        return None
+    return ares.length
 
 
 def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,

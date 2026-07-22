@@ -50,6 +50,13 @@ dependencies:
   - bcftools             # variant calls (medaka / 12_variants)
   - htslib               # kept in lockstep by the solver
   - gsl=2.7              # provides libgsl.so.25 (the soname bcftools links)
+  # Optional read-level variant caller (Feature 09): the default variants backend is the
+  # pure-Python assembly-vs-reference diff, and `--variants-backend clair3` degrades to it
+  # when Clair3 is absent — so this is OFF by default and left OUT of the base solve. Clair3
+  # pulls its own ML stack (on top of medaka's) and can complicate/slow the conda solve, so
+  # uncomment only if you want the read-level backend (its `run_clair3.sh` also downloads a
+  # model on first use). See docs/pipeline_review_and_roadmap.md (Feature 09).
+  #   - clair3>=1.0        # read-level variant caller (12_variants, --variants-backend clair3)
 
   # --- job queue broker (portal) — provides the `redis-server` binary ---
   - redis-server         # conda-forge package that ships the redis-server daemon (serve auto-starts it)

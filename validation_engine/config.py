@@ -57,6 +57,17 @@ class PipelineConfig:
     # leaves well-behaved plasmids uniform. 0 disables.
     auto_length_bias: float = 2.0
 
+    # -- two-pass sketch -> re-depth (Feature 11) -------------------------
+    # Opt-in. A cheap miniasm sketch estimates the plasmid length first, then the pool
+    # draw is re-depthed to sketch_redepth_coverage x THAT length before Flye
+    # (the Plasmidsaurus pattern; self-calibrates coverage and helps repeats). OFF by
+    # default: the extra miniasm pass costs ~a minute on the modest 4 vCPU / 8 GB target,
+    # so it stays opt-in. The read-length `predicted` size remains the reconcile/anchor
+    # prior; the sketch sets ONLY the coverage BUDGET, never the emitted length.
+    two_pass_sketch: bool = False
+    sketch_coverage: float = 40.0            # coverage of the cheap miniasm sketch draw
+    sketch_redepth_coverage: float = 100.0   # re-depth the real pool draw to this x sketch_len
+
     # -- assemble (Flye) --------------------------------------------------
     # threads is the ONLY per-stage parallelism: handed to the external
     # multi-threaded tools (Flye, Medaka). Everything else stays single-threaded
@@ -159,13 +170,35 @@ class PipelineConfig:
     support_min_identity: float = 0.7
     support_min_read_frac: float = 0.4
 
+    # -- structural-variant verdict (Feature 10) --------------------------
+    # Detect large deletions/insertions/rearrangements carried by a SUBPOPULATION of reads
+    # (a recombinant the consensus averaged away) by clustering large CIGAR indels across
+    # reads and reporting an approximate breakpoint + supporting fraction. On by default
+    # (the sibling of the mixed-clone verdict — the gaps nobody else fills).
+    structural_enabled: bool = True
+    structural_min_len: int = 50            # only cluster indels at least this long (bp)
+    structural_min_fraction: float = 0.15   # a called SV must be carried by this share of reads
+
     # -- reorient / variants (reference-based, optional) ------------------
     reorient_min_coverage: float = 0.5
+    # Variant-caller backend (Feature 09). "python" (default) diffs the ASSEMBLY vs the
+    # reference (pure mappy, no deps). "clair3" instead calls variants from the READS with
+    # Clair3 (per-call quality/depth; the field-leading ONT caller). Clair3 is a heavy
+    # subprocess and OPT-IN; it degrades to the python diff if not installed.
+    variants_backend: str = "python"       # "python" | "clair3"
+    clair3_model: str | None = None        # --model_path for Clair3 (None = its default)
+    clair3_cmd: str = "run_clair3.sh"
     # Reference-free canonical rotation (Feature 05): when no --references is given, rotate
     # each circular assembly to a canonical start with dnaapler (repA/dnaA/terL) so the output
     # is deterministic run-to-run. Ignored when a reference is supplied (that path rotates to
     # the reference instead). No-op passthrough if dnaapler isn't installed.
     canonical_rotation: bool = True
+    # Rotate-then-repolish (Feature 08): after rotation moves the circular seam internal,
+    # run ONE more Medaka pass so the indel-prone old breakpoint is repaired mid-contig
+    # (the Hybracter pattern). Pure repair: no length change. On by default; a no-op when
+    # nothing was rotated (no reference and canonical rotation off / no start gene) and a
+    # safe fail-loud fall back to the reoriented draft if the extra Medaka pass fails.
+    repolish: bool = True
 
     # -- QC verdict thresholds --------------------------------------------
     # WARN when the assembled length diverges from the READ-length prediction by more than
@@ -228,6 +261,9 @@ class PipelineConfig:
             length_bias=getattr(args, "length_bias", 0.0),
             hard_retry_length_bias=getattr(args, "hard_retry_length_bias", 2.0),
             auto_length_bias=getattr(args, "auto_length_bias", 2.0),
+            two_pass_sketch=getattr(args, "two_pass_sketch", False),
+            sketch_coverage=getattr(args, "sketch_coverage", 40.0),
+            sketch_redepth_coverage=getattr(args, "sketch_redepth_coverage", 100.0),
             threads=args.threads,
             deconcat_reads=not args.no_deconcat_reads,
             deconcat_read_copy_tol=args.deconcat_read_copy_tol,
@@ -259,8 +295,15 @@ class PipelineConfig:
             het_minor_hi=getattr(args, "het_minor_hi", 0.50),
             support_min_identity=getattr(args, "support_min_identity", 0.7),
             support_min_read_frac=getattr(args, "support_min_read_frac", 0.4),
+            structural_enabled=not getattr(args, "no_structural", False),
+            structural_min_len=getattr(args, "structural_min_len", 50),
+            structural_min_fraction=getattr(args, "structural_min_fraction", 0.15),
             reorient_min_coverage=args.reorient_min_coverage,
             canonical_rotation=not getattr(args, "no_canonical_rotation", False),
+            repolish=not getattr(args, "no_repolish", False),
+            variants_backend=getattr(args, "variants_backend", "python"),
+            clair3_model=getattr(args, "clair3_model", None),
+            clair3_cmd=getattr(args, "clair3_cmd", "run_clair3.sh"),
             qc_predict_size_warn=getattr(args, "qc_predict_size_warn", 0.30),
             qc_size_window_lo=getattr(args, "qc_size_window_lo", 0.8),
             qc_size_window_hi=getattr(args, "qc_size_window_hi", 1.5),

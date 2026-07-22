@@ -36,7 +36,7 @@ class ExportResult:
 def _final_fasta(run_dir: Path, barcode: str) -> Path | None:
     """Our most-processed sequence: prefer reorient, else the Medaka polish (which now
     polishes the read-anchored consensus)."""
-    for sub in ("10_reorient", "09_polish"):
+    for sub in ("10b_polish", "10_reorient", "09_polish"):
         for suffix in _FASTA_SUFFIXES:
             cand = run_dir / sub / f"{barcode}{suffix}"
             if cand.exists():

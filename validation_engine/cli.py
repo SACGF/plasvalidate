@@ -46,7 +46,7 @@ from .steps import variants as variants_step
 # Ordered pipeline stages for `auto` (the stage vocabulary used by --start).
 AUTO_STAGES = [
     "concat", "filter", "trim", "predict", "subsample", "assemble", "deconcat",
-    "reconcile", "refine", "polish", "reorient", "annotate", "variants", "support",
+    "reconcile", "refine", "polish", "reorient", "repolish", "annotate", "variants", "support",
 ]
 
 
@@ -255,6 +255,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="with no --references, don't reference-free canonically rotate the assembly "
              "with dnaapler (repA/dnaA/terL); leave it at its arbitrary start/strand.",
     )
+    reorient_opt.add_argument(
+        "--no-repolish", dest="no_repolish", action="store_true",
+        help="don't run the second Medaka pass after rotation (Feature 08). By default, "
+             "once rotation moves the circular seam internal, one more polish repairs the "
+             "indel-prone old breakpoint mid-contig; this disables that extra pass.",
+    )
+    reorient_opt.add_argument(
+        "--variants-backend", choices=("python", "clair3"), default="python",
+        metavar="NAME",
+        help="variant caller (needs --references): 'python' (default) diffs the assembly "
+             "vs the reference; 'clair3' calls read-level variants with Clair3 (per-call "
+             "quality/depth). Clair3 is opt-in and falls back to python if not installed.",
+    )
+    reorient_opt.add_argument(
+        "--clair3-model", type=str, default=None, metavar="PATH",
+        help="--variants-backend clair3: Clair3 --model_path (default: Clair3's own).",
+    )
+    reorient_opt.add_argument(
+        "--clair3-cmd", type=str, default="run_clair3.sh", metavar="CMD",
+        help="--variants-backend clair3: the Clair3 entry command (default: run_clair3.sh).",
+    )
 
     predict_opt = argparse.ArgumentParser(add_help=False)
     predict_opt.add_argument(
@@ -331,6 +352,23 @@ def build_parser() -> argparse.ArgumentParser:
              "collapse (default: 2). 0 disables; well-behaved plasmids stay uniform "
              "regardless.",
     )
+    subsample_opt.add_argument(
+        "--two-pass-sketch", action="store_true",
+        help="Feature 11 (opt-in): run a cheap miniasm sketch first to estimate the plasmid "
+             "length, then re-depth the pool draw to ~100x of THAT length before Flye. "
+             "Self-calibrates coverage and helps repeats; costs one extra assembly, so it is "
+             "off by default on modest hardware. The read-length prediction still anchors "
+             "reconcile — the sketch sets only the coverage budget.",
+    )
+    subsample_opt.add_argument(
+        "--sketch-coverage", type=float, default=40.0, metavar="X",
+        help="--two-pass-sketch: coverage of the cheap miniasm sketch draw (default: 40).",
+    )
+    subsample_opt.add_argument(
+        "--sketch-redepth-coverage", type=float, default=100.0, metavar="X",
+        help="--two-pass-sketch: re-depth the real pool draw to this fold-coverage of the "
+             "sketch length before Flye (default: 100).",
+    )
 
     refine_opt = argparse.ArgumentParser(add_help=False)
     refine_opt.add_argument(
@@ -357,6 +395,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--het-min-variable", type=int, default=3, metavar="N",
         help="minimum co-segregating variable positions required to call a sample mixed "
              "(default: 3; guards against a single SNP or noise).",
+    )
+
+    structural_opt = argparse.ArgumentParser(add_help=False)
+    structural_opt.add_argument(
+        "--no-structural", action="store_true",
+        help="disable the structural-variant verdict (on by default). It flags large "
+             "deletions/insertions carried by a subpopulation of reads (a recombinant the "
+             "consensus averaged away) with an approximate breakpoint and fraction.",
+    )
+    structural_opt.add_argument(
+        "--structural-min-len", type=int, default=50, metavar="BP",
+        help="minimum indel length (bp) to treat as a structural event (default: 50; below "
+             "this is per-base variant territory).",
+    )
+    structural_opt.add_argument(
+        "--structural-min-fraction", type=float, default=0.15, metavar="F",
+        help="a structural variant must be carried by at least this fraction of reads to be "
+             "called (default: 0.15).",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -681,7 +737,7 @@ def build_parser() -> argparse.ArgumentParser:
         "run-barcode",
         parents=[comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
-                 reorient_opt, refine_opt, het_opt],
+                 reorient_opt, refine_opt, het_opt, structural_opt],
         help="run the whole pipeline for ONE named barcode into a flat output dir",
         description="Run every stage for a single barcode, isolated and "
                     "single-threaded (external-tool threads via --threads). This is "
@@ -714,7 +770,7 @@ def build_parser() -> argparse.ArgumentParser:
         "auto",
         parents=[prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
-                 reorient_opt, refine_opt, het_opt],
+                 reorient_opt, refine_opt, het_opt, structural_opt],
         help="run the whole pipeline on a run folder",
         description="Run all steps: concat -> filter -> trim -> predict -> "
                     "subsample -> assemble.",
@@ -1130,6 +1186,11 @@ def cmd_variants(args: argparse.Namespace) -> int:
         args.input, args.output, args.references,
         processes=args.processes,
         min_coverage=args.reorient_min_coverage,
+        backend=getattr(args, "variants_backend", "python"),
+        reads_dir=getattr(args, "reads", None),
+        clair3_model=getattr(args, "clair3_model", None),
+        clair3_cmd=getattr(args, "clair3_cmd", "run_clair3.sh"),
+        threads=getattr(args, "threads", 1),
         progress=progress,
     )
     _print_variant_summary(results, args.output)

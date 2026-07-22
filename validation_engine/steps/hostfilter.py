@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+SUMMARY_FILENAME = "hostfilter_summary.tsv"
+
 # Per-process aligner, built once per worker via the pool initializer so the
 # host index is not rebuilt for every barcode.
 _ALIGNER = None
@@ -137,6 +139,21 @@ def _hostfilter_worker(task) -> HostFilterResult:
     )
 
 
+def write_summary(path: Path, results: list[HostFilterResult]) -> None:
+    """Persist the host-vs-non-host split so the report can surface a contamination %.
+
+    Previously this number (``frac_removed``) was computed and thrown away — the pipeline
+    discarded ``run()``'s return value and only the CLI printed a table. Feature 12 makes
+    it a first-class report output, which needs it on disk like every other stage summary.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("barcode\treads_in\treads_kept\treads_removed\tfrac_removed\n")
+        for r in sorted(results, key=lambda x: x.barcode):
+            fh.write(f"{r.barcode}\t{r.reads_in}\t{r.reads_kept}\t"
+                     f"{r.reads_removed}\t{r.frac_removed:.4f}\n")
+
+
 def run(
     input_dir: Path,
     output_dir: Path,
@@ -195,4 +212,5 @@ def run(
                     progress.complete(result.barcode, 0, result.seconds, done, total)
         results.sort(key=lambda r: r.barcode)
 
+    write_summary(output_dir / SUMMARY_FILENAME, results)
     return results

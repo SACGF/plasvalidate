@@ -72,6 +72,39 @@ def _read_hist(run_dir: Path, barcode: str, bin_size: int = 100, cap: int = 2000
     return [[b, agg[b]] for b in sorted(agg)]
 
 
+def _copy_number_bands(hist, predicted, tol: float = 0.15):
+    """Feature 12: estimate monomer/dimer/trimer read-length populations from the
+    read-length histogram — the fraction of reads near 1x / 2x / 3x (>=4x lumped) the
+    predicted monomer size. This is a read-LENGTH estimate (free — no extra pass over the
+    reads); a true tandem test (readdeconcat._is_tandem) would be stricter but costs a full
+    read scan. Returns counts + a "total", or None when there is no size prior/histogram."""
+    if not predicted or predicted <= 0 or not hist:
+        return None
+    bands = {1: 0, 2: 0, 3: 0, "higher": 0}
+    total = 0
+    for b, count in hist:
+        total += count
+        if b <= 0:
+            continue
+        k = round(b / predicted)
+        if k >= 1 and abs(b - k * predicted) <= tol * predicted:
+            bands["higher" if k >= 4 else k] += count
+    if not total:
+        return None
+    return {"monomer": bands[1], "dimer": bands[2], "trimer": bands[3],
+            "higher": bands["higher"], "total": total}
+
+
+def _orientation_label(reorient_status: str) -> str:
+    """Feature 15: the BASIS the emitted start/strand was fixed by (for the headline),
+    from the reorient stage status. Reference-free runs that found no start gene, or where
+    dnaapler was absent/failed, are honestly labelled 'as assembled'."""
+    return {
+        "ok": "matched to reference",
+        "canonical": "canonical start gene",
+    }.get(reorient_status or "", "as assembled")
+
+
 def _features(run_dir: Path, barcode: str):
     path = run_dir / "11_annotate" / f"{barcode}_pLann.csv"
     if not path.exists():
@@ -362,6 +395,25 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                   if (_het_mixed and _het_frac is not None) else ""),
     }
 
+    # ---- structural-variant verdict (Feature 10) ----
+    # A large deletion/insertion carried by a read subpopulation (a recombinant) that the
+    # single consensus averaged away, with an approximate breakpoint + supporting fraction.
+    sv = _tsv_row(run_dir / "15_structural" / "structural_summary.tsv", barcode)
+    _sv_detected = bool(sv and sv.get("verdict") == "structural_variant")
+    _sv_frac = _to_float(sv.get("top_fraction")) if sv else None
+    _sv_kind = ((sv.get("top_kind") if sv else "") or "").lower()
+    _sv_len = _to_int(sv.get("top_len")) if sv else None
+    _sv_pos = _to_int(sv.get("top_pos")) if sv else None
+    data["structural"] = {
+        "detected": _sv_detected,
+        "kind": _sv_kind, "length": _sv_len, "pos": _sv_pos,
+        "fraction": _sv_frac,
+        "n_events": _to_int(sv.get("n_events")) if sv else None,
+        "label": ((f"{'deletion' if _sv_kind == 'del' else 'insertion'} of ~{_sv_len:,} bp "
+                   f"near position {_sv_pos:,}") if (_sv_detected and _sv_len and _sv_pos is not None)
+                  else ""),
+    }
+
     # ---- polish status ---- Medaka fail-loud: when polishing failed we still deliver the
     # un-polished read-anchored draft, but must say so (it isn't final-polished quality).
     _pstatus = polish.get("status") if polish else None
@@ -385,6 +437,40 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     _tc = (getattr(rec, "tandem_copies", 1) or 1) if rec is not None else 1
     data["tandem"] = ({"copies": _tc, "unit": getattr(rec, "tandem_unit", None), "length": rec.length}
                       if (rec is not None and _tc >= 2) else None)
+
+    # ---- concatemer read-population distribution (Feature 12) ----
+    # Monomer/dimer/trimer % of the reads, estimated from the read-length histogram, with
+    # the predict-stage 2x-peak flag as corroboration. First-class report output; a prep
+    # that is mostly dimer reads is a self-ligation / concatemer signal a biologist reads.
+    _bands = _copy_number_bands(_read_hist(run_dir, barcode), predicted)
+    if _bands and _bands["total"]:
+        _tot = _bands["total"]
+        data["concatemers"] = {
+            "ready": True, "total": _tot,
+            "monomer": _bands["monomer"], "dimer": _bands["dimer"],
+            "trimer": _bands["trimer"], "higher": _bands["higher"],
+            "pct": {"monomer": 100.0 * _bands["monomer"] / _tot,
+                    "dimer": 100.0 * _bands["dimer"] / _tot,
+                    "trimer": 100.0 * _bands["trimer"] / _tot,
+                    "higher": 100.0 * _bands["higher"] / _tot},
+            "multimer_flag": bool(predict and predict.get("multimer") == "yes"),
+        }
+    else:
+        data["concatemers"] = {"ready": False}
+
+    # ---- host contamination % (Feature 12) ---- only present when a host reference ran.
+    host = _tsv_row(run_dir / "02_filter" / "hostfilter_summary.tsv", barcode)
+    if host:
+        _rin = _to_int(host.get("reads_in"))
+        data["contamination"] = {
+            "ready": True,
+            "reads_in": _rin,
+            "removed": _to_int(host.get("reads_removed")),
+            "kept": _to_int(host.get("reads_kept")),
+            "frac_host": _to_float(host.get("frac_removed")),
+        }
+    else:
+        data["contamination"] = {"ready": False}
 
     # ---- glance / reads / assembly / map / verification / checks ----
     if trim:
@@ -453,10 +539,18 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "sub_names": [_short_sub(n) for _, n in pairs],
             "trimmed": _to_int(polish.get("trimmed_overlap")) or 0,
         }
+        # Feature 15: copy number + orientation as first-class headline stats.
+        # Copies is always shown (1 = single, >=2 = tandem); orientation reports the BASIS
+        # the emitted start/strand was fixed by (reference, canonical start gene, or left as
+        # assembled) rather than an arbitrary Flye linearisation.
+        _copies = (getattr(rec, "tandem_copies", 1) or 1) if rec is not None else 1
+        _reo = _tsv_row(run_dir / "10_reorient" / "reorient_summary.tsv", barcode)
+        _orient = _orientation_label(_reo.get("status") if _reo else "")
         data["glance"] = {
             "ready": True, "length": length, "circular": circular, "depth": depth,
             "expected": approx, "mean_q": data["reads"].get("mean_q"),
             "features_n": len(feats) if feats is not None else None,   # 0 = ran, none found
+            "copies": _copies, "orientation": _orient,
         }
     else:
         data["assembly"] = {"ready": False}
@@ -511,6 +605,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "identity": _to_float(variants.get("identity_pct")),
             "snp": _to_int(variants.get("n_snp")), "ins": _to_int(variants.get("n_ins")),
             "del": _to_int(variants.get("n_del")),
+            # Feature 06: how many calls sit in a homopolymer / Dam-Dcm context and are
+            # therefore probable ONT artifacts rather than real design differences.
+            "likely_artifact": _to_int(variants.get("likely_artifact")),
         }
     else:
         data["verification"] = {"ready": True, "has_reference": False}
@@ -569,6 +666,15 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 if _het_mixed else "one population",
                 "warn" if _het_mixed else "pass",
             ])
+        # No structural variants - WARN (amber) when a read subpopulation carries a large indel.
+        if sv:
+            items.append([
+                "No structural variants",
+                ((data["structural"]["label"] +
+                  (f" in ~{_sv_frac * 100:.0f}% of reads" if _sv_frac else ""))
+                 if _sv_detected else "no large indels in a read subpopulation"),
+                "warn" if _sv_detected else "pass",
+            ])
         # Consensus polishing - WARN (amber) when Medaka failed and we shipped the un-polished
         # read-anchored draft instead (fail-loud); pass (green) when Medaka polished normally.
         if polish:
@@ -613,7 +719,19 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             ident = data["verification"]["identity"]
             nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)
             items.append(["Identity ≥ 99%", f"{ident:.2f}% to reference" if ident else "-", _sev("identity")])
-            items.append(["No sequence variants", f"{nvar} variant(s)", _sev("variant(s) vs reference")])
+            nart = data["verification"].get("likely_artifact") or 0
+            _vardetail = f"{nvar} variant(s)" + (f" — {nart} likely ONT artifact(s)" if nart else "")
+            items.append(["No sequence variants", _vardetail, _sev("variant(s) vs reference")])
+            # Feature 06: a pass/context row so a biologist sees at a glance how many calls are
+            # homopolymer/methylation-context (probable miscalls) vs trustworthy real differences.
+            if nvar:
+                _real = nvar - nart
+                items.append([
+                    "Variant calls in trustworthy context",
+                    (f"{_real} of {nvar} outside homopolymer/methylation context"
+                     if nart else "no homopolymer/methylation-context calls"),
+                    "warn" if (_real > 0) else "pass",
+                ])
         data["checks"] = {"ready": True, "items": items}
     else:
         data["checks"] = {"ready": False}

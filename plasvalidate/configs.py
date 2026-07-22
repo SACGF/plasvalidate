@@ -97,6 +97,13 @@ FIELDS: list[Field] = [
           "Soft preference for longer reads in the draw (0 = uniform)."),
     Field("hard_retry", "Hard retry on size conflict", "bool",
           "One extra high-coverage attempt when no cluster matches the expected size."),
+    Field("two_pass_sketch", "Two-pass sketch re-depth", "bool",
+          "Opt-in: a cheap miniasm sketch estimates the plasmid length, then the pool draw "
+          "is re-depthed to a fixed coverage of that length before Flye (self-calibrates "
+          "coverage, helps repeats). Costs one extra assembly; off by default."),
+    Field("sketch_redepth_coverage", "Two-pass re-depth coverage (×)", "float",
+          "When two-pass sketch is on, re-depth the pool draw to this fold-coverage of the "
+          "sketch length before Flye (default 100)."),
     Field("medaka_model", "Medaka model", "str",
           "Polishing model; 'auto' lets Medaka choose."),
     Field("medaka_bacteria", "Methylation-aware polishing", "bool",
@@ -130,6 +137,13 @@ FIELDS: list[Field] = [
     Field("het_min_variable", "Mixed-clone min variable sites", "int",
           "Minimum co-segregating variable positions required to call a sample mixed (default 3; "
           "guards against a single SNP or noise)."),
+    Field("structural_enabled", "Structural-variant verdict", "bool",
+          "Flag large deletions/insertions carried by a subpopulation of reads (a recombinant "
+          "the consensus averaged away), reported with an approximate breakpoint and fraction. "
+          "On by default."),
+    Field("structural_min_fraction", "Structural-variant min fraction", "float",
+          "A structural variant must be carried by at least this fraction of reads to be called "
+          "(default 0.15)."),
     Field("support_min_identity", "Support view min identity", "float",
           "Looser identity for the base-support viewer / Sanger chromatogram (0–1) so more "
           "reads show and disagreements are visible; the consensus keeps the stricter value."),
@@ -140,6 +154,15 @@ FIELDS: list[Field] = [
           "(dnaapler: repA/dnaA/terL) so the emitted sequence has a deterministic start/strand "
           "run-to-run. Ignored when a reference is given (it rotates to the reference instead). "
           "On by default; a no-op if dnaapler isn't installed."),
+    Field("repolish", "Rotate-then-repolish", "bool",
+          "After rotation moves the circular seam internal, run one more Medaka pass so the "
+          "indel-prone old breakpoint is repaired mid-contig (Hybracter pattern). Pure repair, "
+          "no length change; on by default, a no-op when nothing was rotated."),
+    Field("variants_backend", "Variant caller", "choice",
+          "With a reference: 'python' diffs the assembly vs the reference (default); 'clair3' "
+          "calls read-level variants with Clair3 (per-call quality/depth). Clair3 is opt-in and "
+          "falls back to the python diff if it isn't installed.",
+          choices=("python", "clair3")),
     # -- QC verdict thresholds (QC section) --------------------------------
     Field("qc_predict_size_warn", "Size-vs-prediction WARN", "float",
           "WARN when the assembly length differs from the read-length prediction by more "
