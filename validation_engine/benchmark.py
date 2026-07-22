@@ -246,7 +246,7 @@ def _deliverable_dir(run_dir: Path, barcode: str) -> Path | None:
 def _find_our_final(run_dir: Path, barcode: str) -> Path | None:
     """Our most-processed sequence: prefer reorient, else polish, else delivered FASTA."""
     root = _stage_root(run_dir, barcode)
-    for sub in ("10_reorient", "09_polish"):
+    for sub in ("10b_polish", "10_reorient", "09_polish"):
         for suffix in _FASTA_SUFFIXES:
             cand = root / sub / f"{barcode}{suffix}"
             if cand.exists():

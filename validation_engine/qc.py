@@ -68,6 +68,8 @@ class QCRecord:
     heterogeneous: bool = False            # two plasmid populations detected (mixed clone)
     mixed_fraction: float = 0.0            # estimated minority-species fraction (0..0.5)
     het_label: str = ""                    # e.g. "mixed (~70% : 30%)"
+    structural: bool = False               # a subpopulation structural variant was detected
+    structural_label: str = ""             # e.g. "del ~1200 bp near 3400 bp (~22% of reads)"
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
     reasons: list = field(default_factory=list)
     failures: list = field(default_factory=list)   # hard-fail reasons only
@@ -85,7 +87,7 @@ _FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
 
 def _load_final_seq(run_dir: Path, barcode: str) -> str | None:
     """The published sequence (reorient if it ran, else the Medaka polish)."""
-    for sub in ("10_reorient", "09_polish"):
+    for sub in ("10b_polish", "10_reorient", "09_polish"):
         for suf in _FASTA_SUFFIXES:
             p = run_dir / sub / f"{barcode}{suf}"
             if p.exists():
@@ -279,6 +281,12 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         warn.append(f"mixed clone - two plasmid populations detected "
                     f"({record.het_label or 'mixed'}); the consensus averages them")
 
+    # Structural variant: a subpopulation of reads carries a large deletion/insertion the
+    # consensus averaged away (a recombinant). Loud WARN with the breakpoint + fraction.
+    if record.structural:
+        warn.append(f"structural variant - a read subpopulation carries "
+                    f"{record.structural_label or 'a large indel'} not in the consensus")
+
     if not record.circular:
         warn.append("assembly not circularised")
 
@@ -326,6 +334,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     annotate = _read_tsv(run_dir / "11_annotate" / "annotation_summary.tsv")
     variants = _read_tsv(run_dir / "12_variants" / "variant_summary.tsv")
     heterogeneity = _read_tsv(run_dir / "14_heterogeneity" / "heterogeneity_summary.tsv")
+    structural = _read_tsv(run_dir / "15_structural" / "structural_summary.tsv")
     thresholds = QCThresholds.from_file(run_dir / "qc_config.json")
 
     entries = load_sample_sheet(sample_sheet) if sample_sheet else []
@@ -396,6 +405,16 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
             rec.mixed_fraction = _to_float(het.get("minority_fraction")) or 0.0
             maj = 1.0 - rec.mixed_fraction
             rec.het_label = f"mixed (~{maj * 100:.0f}% : {rec.mixed_fraction * 100:.0f}%)"
+
+        sv = structural.get(bc, {})
+        rec.structural = sv.get("verdict") == "structural_variant"
+        if rec.structural:
+            _k = (sv.get("top_kind") or "").lower()
+            _len = sv.get("top_len") or "?"
+            _pos = sv.get("top_pos") or "?"
+            _frac = _to_float(sv.get("top_fraction"))
+            rec.structural_label = (f"{_k or 'indel'} ~{_len} bp near {_pos} bp"
+                                    + (f" (~{_frac * 100:.0f}% of reads)" if _frac else ""))
 
         records.append(evaluate(rec, thresholds))
     return records

@@ -51,6 +51,10 @@
     border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.polbanner b{color:var(--warn)}
   .mixbanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
     border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.mixbanner b{color:var(--warn)}
+  .svbanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
+    border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.svbanner b{color:var(--warn)}
+  .infobanner{margin:0;padding:16px 34px;background:var(--accent-soft);color:var(--accent-ink);
+    border-bottom:1px solid #0b6e6433;font-size:13px;line-height:1.55}.infobanner b{color:var(--accent-ink)}
   .tan-rerun{margin-left:6px;border:1px solid var(--warn);background:var(--warn);color:#fff;border-radius:7px;
     padding:5px 12px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}.tan-rerun:hover{opacity:.9}
   .candtbl{width:auto;min-width:360px;border-collapse:collapse;margin-top:10px;font-size:12.5px;background:#fff;border-radius:8px;overflow:hidden}
@@ -589,6 +593,15 @@
       html+='<div class="mixbanner"><b>⚠ Mixed clone - two plasmid populations.</b> The reads split into two co-segregating haplotypes ('+esc(het.label||'mixed')+')'+
         (het.n_variable?(' across '+n(het.n_variable)+' positions'):'')+', so this single consensus <b>averages</b> them and is not a faithful copy of either.</div>';
     }
+    // structural variant - a read subpopulation carries a large deletion/insertion (a
+    // recombinant) that the single consensus averaged away.
+    var svv=D.structural;
+    if(svv&&svv.detected){
+      html+='<div class="svbanner"><b>⚠ Structural variant - a read subpopulation differs.</b> '+
+        esc(svv.label||'a large indel')+
+        (svv.fraction?(' is carried by ~'+(svv.fraction*100).toFixed(0)+'% of reads'):'')+
+        ', so a recombinant/rearranged molecule is present that this single consensus does not represent.</div>';
+    }
     // polish failure - Medaka failed, so we delivered the un-polished read-anchored draft.
     // Say so loudly: the sequence may carry residual basecalling errors (fail-loud polish).
     var pol=D.polish;
@@ -597,6 +610,25 @@
         (pol.note?' ('+esc(pol.note)+')':'')+', so this sequence is the read-anchored consensus '+
         '<b>before</b> Medaka polishing - it may carry residual basecalling errors and is not '+
         'final-polished quality. Re-run once the polishing environment is fixed.</div>';
+    }
+    // concatemer read-length populations (Feature 12) - monomer/dimer/trimer % of the reads.
+    // Shown only when the dimer/trimer fraction is non-trivial (a self-ligation signal); a
+    // clean monomer prep needs no banner.
+    var cc=D.concatemers;
+    if(cc&&cc.ready&&cc.total&&cc.pct&&(cc.pct.dimer>=5||cc.pct.trimer>=5||cc.multimer_flag)){
+      html+='<div class="infobanner"><b>Read-length populations.</b> '+
+        cc.pct.monomer.toFixed(0)+'% monomer · '+cc.pct.dimer.toFixed(0)+'% dimer · '+
+        cc.pct.trimer.toFixed(0)+'% trimer'+
+        (cc.pct.higher>=1?(' · '+cc.pct.higher.toFixed(0)+'% ≥4×'):'')+
+        (cc.multimer_flag?' — a multimer peak was detected in the read lengths':'')+
+        ' (estimated from read lengths; concatemers/self-ligation read as dimer+).</div>';
+    }
+    // host contamination (Feature 12) - only present when a host reference was supplied.
+    var con=D.contamination;
+    if(con&&con.ready&&con.frac_host!=null){
+      html+='<div class="infobanner"><b>Host contamination.</b> '+(con.frac_host*100).toFixed(1)+
+        '% of reads'+((con.removed!=null&&con.reads_in!=null)?(' ('+n(con.removed)+'/'+n(con.reads_in)+')'):'')+
+        ' were host-derived and removed before assembly.</div>';
     }
     // multiple candidate sizes (no approx, several read peaks) - ran the pipeline per size.
     // Shown only in the live portal: the row links point at portal routes that don't resolve
@@ -681,7 +713,9 @@
         stat('Sequencing depth',(g.depth?g.depth.toFixed(0):'-')+'<small>×</small>','')+
         stat('Expected size',g.expected?n(g.expected)+' <small>bp</small>':'-','')+
         stat('Read quality','Q'+(g.mean_q?g.mean_q.toFixed(1):'-'),'mean')+
-        stat('Features',g.features_n!=null?n(g.features_n):'-','')+'</div>';
+        stat('Features',g.features_n!=null?n(g.features_n):'-','')+
+        stat('Copy number',(g.copies||1)+'<small>×</small>',(g.copies||1)>=2?'tandem':'single unit',(g.copies||1)<2)+
+        stat('Orientation',esc(g.orientation||'as assembled'),'')+'</div>';
     } else html+='<div style="padding:22px 34px 4px">'+waiting('assembling - summary metrics pending','Assembly')+'</div>'; }
     // Build sections into an array so numbers stay contiguous when one is omitted.
     var secs=[];
@@ -745,6 +779,7 @@
         '<div class="grid2"><div class="rows">'+
         row('Reference identity',(vf.identity!=null?vf.identity.toFixed(2):'-')+'%  '+((vf.identity||0)>=99?'<span class="pill g">≥ 99%</span>':''))+
         row('Substitutions (SNP)',n(vf.snp))+row('Insertions',n(vf.ins))+row('Deletions',n(vf.del))+
+        (vf.likely_artifact?row('Likely ONT artifacts',n(vf.likely_artifact)+' of '+n(nvar)+' <span class="prov">(homopolymer / Dam-Dcm context)</span>'):'')+
         '</div><div style="align-self:center"><div class="verify '+(nvar===0?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+(nvar===0?'var(--pass)':'var(--warn)')+'">'+(nvar===0?'Meets acceptance criteria':nvar+' difference(s) from design')+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+(nvar===0?'Identical to the expected reference across its full length.':'Review the variant report for details.')+'</p></div></div></div></div>']);
     }
     // plasmid map + annotation (annotation section)

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..fastq import find_barcode_files
 from .reorient import _longest_seq, find_reference, reorient_sequence
 
 if TYPE_CHECKING:
@@ -47,6 +48,11 @@ class Variant:
     ref: str
     alt: str
     kind: str         # "SNP" | "INS" | "DEL"
+    # -- context-aware confidence (Feature 06); filled by annotate_variants() ----------
+    on_homopolymer: bool | None = None    # in a >=4 bp homopolymer run (ONT indel-prone)
+    on_dam_dcm: bool | None = None        # in a Dam GATC / Dcm CC[AT]GG methylation motif
+    frame_consequence: str | None = None  # for indels: "in-frame" | "frameshift"
+    likely_artifact: bool | None = None   # homopolymer/methylation context => probable ONT miscall
 
 
 @dataclass
@@ -62,6 +68,7 @@ class VariantResult:
     status: str = "ok"        # ok | identical | no_reference | no_alignment | low_coverage | empty
     seconds: float = 0.0
     variants: list[Variant] = field(default_factory=list)
+    n_likely_artifact: int = 0   # Feature 06: calls in homopolymer/methylation context
 
     @property
     def total(self) -> int:
@@ -122,6 +129,79 @@ def _call_from_cigar(ref2: str, query: str, hit, reflen: int) -> list[Variant]:
     return variants
 
 
+# --------------------------------------------------------------------------- #
+# Feature 06 - context-aware variant confidence
+#
+# A SNP/indel on a homopolymer run or a Dam/Dcm methylation motif is *probably* an ONT
+# basecalling artifact, not a real mutation — reporting it identically to a real change
+# manufactures false frameshift calls. This pure-Python post-pass (over the reference
+# alone, no new deps) tags each variant with that context so the report can down-weight
+# artifact-prone calls. Indels also get a frame consequence: an indel whose net length is
+# not a multiple of 3 shifts the reading frame (catastrophic in a CDS) vs one that doesn't.
+# --------------------------------------------------------------------------- #
+def _in_homopolymer(seq: str, i: int, min_run: int = 4) -> bool:
+    """True if reference position *i* (0-based, circular) sits in a homopolymer run of at
+    least *min_run* identical bases — where ONT insertion/deletion error concentrates."""
+    n = len(seq)
+    if n == 0:
+        return False
+    base = seq[i % n]
+    if base not in "ACGT":
+        return False
+    run = 1
+    j = (i - 1) % n
+    while run < n and seq[j] == base:
+        run += 1
+        j = (j - 1) % n
+    j = (i + 1) % n
+    while run < n and seq[j] == base:
+        run += 1
+        j = (j + 1) % n
+    return run >= min_run
+
+
+def _is_ccwgg(m: str) -> bool:
+    return len(m) == 5 and m[0:2] == "CC" and m[2] in "AT" and m[3:5] == "GG"
+
+
+def _in_dam_dcm(seq: str, i: int) -> bool:
+    """True if position *i* (0-based, circular) falls within a Dam (GATC) or Dcm (CC[AT]GG)
+    methylation motif — ONT miscalls cluster at these (5mC/6mA) contexts."""
+    n = len(seq)
+    if n == 0:
+        return False
+
+    def at(p: int) -> str:
+        return seq[p % n]
+
+    for L, ok in ((4, lambda m: m == "GATC"), (5, _is_ccwgg)):
+        for p in range(i - L + 1, i + 1):     # every motif window that could cover i
+            motif = "".join(at(p + k) for k in range(L))
+            if ok(motif):
+                return True
+    return False
+
+
+def annotate_variants(variants: list[Variant], reference: str) -> list[Variant]:
+    """Tag each variant with confidence context, IN PLACE (returns the same list).
+
+    Derived from the reference sequence alone (no reads, no annotation): homopolymer /
+    Dam-Dcm context marks a call *likely_artifact*; indels get a frame consequence.
+    """
+    n = len(reference)
+    for v in variants:
+        i = (v.pos - 1) % n if n else 0
+        v.on_homopolymer = _in_homopolymer(reference, i)
+        v.on_dam_dcm = _in_dam_dcm(reference, i)
+        if v.kind in ("INS", "DEL"):
+            net = abs(len(v.alt) - len(v.ref))     # anchor base cancels; net = indel length
+            v.frame_consequence = "in-frame" if net % 3 == 0 else "frameshift"
+        else:
+            v.frame_consequence = None
+        v.likely_artifact = bool(v.on_homopolymer or v.on_dam_dcm)
+    return variants
+
+
 def call_variants(
     assembly: str,
     reference: str,
@@ -165,15 +245,158 @@ def call_variants(
     return deduped, identity, status
 
 
+# --------------------------------------------------------------------------- #
+# Feature 09 - optional Clair3 read-level backend
+#
+# The default `call_variants` diffs the ASSEMBLY vs the reference (the deliverable
+# comparison, pure-Python/mappy, no heavy deps). Clair3 instead calls variants from the
+# READS aligned to the reference, giving per-call quality/depth — the field-leading ONT
+# caller now that Medaka's diploid workflow is deprecated. It is a heavy subprocess
+# (minimap2 + samtools + Clair3 + a model), so it is opt-in behind --variants-backend and
+# degrades GRACEFULLY to the pure-Python diff on any failure: missing tool, no reads, or a
+# caller error never crash the stage or change the summary shape.
+# --------------------------------------------------------------------------- #
+def _parse_vcf_variants(vcf_path: Path, reflen: int) -> list[Variant]:
+    """Parse a (Clair3) VCF into ``Variant`` records, classifying SNP/INS/DEL by allele
+    length. Handles plain or gzipped VCF; keeps only PASS/'.' calls."""
+    import gzip
+
+    variants: list[Variant] = []
+    opener = gzip.open if str(vcf_path).endswith(".gz") else open
+    with opener(vcf_path, "rt", encoding="utf-8") as fh:  # type: ignore[operator]
+        for line in fh:
+            if line.startswith("#") or not line.strip():
+                continue
+            f = line.rstrip("\n").split("\t")
+            if len(f) < 5:
+                continue
+            if len(f) > 6 and f[6] not in (".", "PASS"):
+                continue
+            try:
+                pos = int(f[1])
+            except ValueError:
+                continue
+            ref = f[3].upper()
+            alt = f[4].split(",")[0].upper()          # first ALT allele
+            if not ref or not alt or alt == ".":
+                continue
+            if len(ref) == 1 and len(alt) == 1:
+                kind = "SNP"
+            elif len(alt) > len(ref):
+                kind = "INS"
+            elif len(alt) < len(ref):
+                kind = "DEL"
+            else:
+                kind = "SNP"
+            variants.append(Variant(pos, ref, alt, kind))
+    return variants
+
+
+def _run_clair3(reference: str, reads_path: Path, out_dir: Path,
+                model: str | None, clair3_cmd: str, threads: int) -> Path | None:
+    """Align reads to the reference and run Clair3; return the merged VCF path, or None if
+    the tool chain isn't installed. Raises on a genuine mid-run error (caught by the caller,
+    which then falls back to the pure-Python diff)."""
+    import shlex
+    import shutil as _sh
+    import subprocess
+
+    tools = [shlex.split(clair3_cmd)[0], "minimap2", "samtools"]
+    if any(_sh.which(t) is None for t in tools):
+        return None
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ref_fa = out_dir / "clair3_ref.fa"
+    ref_fa.write_text(f">ref\n{reference}\n", encoding="utf-8")
+    subprocess.run(["samtools", "faidx", str(ref_fa)], check=True, capture_output=True)
+
+    bam = out_dir / "clair3_reads.bam"
+    mm = subprocess.Popen(
+        ["minimap2", "-ax", "map-ont", "-t", str(threads), str(ref_fa), str(reads_path)],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    subprocess.run(["samtools", "sort", "-@", str(threads), "-o", str(bam)],
+                   stdin=mm.stdout, check=True, capture_output=True)
+    if mm.stdout:
+        mm.stdout.close()
+    mm.wait()
+    subprocess.run(["samtools", "index", str(bam)], check=True, capture_output=True)
+
+    c3_out = out_dir / "clair3"
+    cmd = shlex.split(clair3_cmd) + [
+        f"--bam_fn={bam}", f"--ref_fn={ref_fa}", f"--output={c3_out}",
+        "--platform=ont", f"--threads={threads}", "--include_all_ctgs",
+    ]
+    if model:
+        cmd.append(f"--model_path={model}")
+    subprocess.run(cmd, check=True, capture_output=True)
+    vcf = c3_out / "merge_output.vcf.gz"
+    return vcf if vcf.exists() else None
+
+
+def call_variants_clair3(
+    assembly: str,
+    reference: str,
+    reads_path: Path | None,
+    out_dir: Path,
+    *,
+    model: str | None = None,
+    clair3_cmd: str = "run_clair3.sh",
+    threads: int = 1,
+    min_coverage: float = 0.5,
+    runner=_run_clair3,
+) -> tuple[list[Variant], float, str]:
+    """Read-level variant calling with Clair3, falling back to the assembly-vs-reference
+    diff on ANY failure. ``identity``/``status`` still come from the assembly-vs-reference
+    alignment (the deliverable comparison); Clair3 supplies the read-level variant CALLS."""
+    py_variants, identity, status = call_variants(assembly, reference, min_coverage=min_coverage)
+    if status in ("no_alignment",) or not reference:
+        return py_variants, identity, status
+    if not reads_path or not Path(reads_path).exists():
+        log.warning("clair3 backend: no reads available; using assembly-vs-reference diff")
+        return py_variants, identity, status
+    try:
+        vcf = runner(reference, Path(reads_path), Path(out_dir), model, clair3_cmd, threads)
+    except Exception as exc:                       # any subprocess/env error -> fall back
+        log.warning("clair3 backend failed (%s); using assembly-vs-reference diff", exc)
+        return py_variants, identity, status
+    if vcf is None or not Path(vcf).exists():
+        log.info("clair3 not installed / produced no VCF; using assembly-vs-reference diff")
+        return py_variants, identity, status
+    variants = _parse_vcf_variants(vcf, len(reference))
+    if status != "low_coverage":
+        status = "identical" if not variants else "ok"
+    return variants, identity, status
+
+
+def _vcf_info(v: Variant) -> str:
+    """VCF INFO string carrying the Feature 06 confidence context (flags only when set)."""
+    parts = [f"TYPE={v.kind}"]
+    if v.on_homopolymer:
+        parts.append("HOMOPOLYMER")
+    if v.on_dam_dcm:
+        parts.append("DAM_DCM")
+    if v.frame_consequence:
+        parts.append(f"FRAME={v.frame_consequence}")
+    if v.likely_artifact:
+        parts.append("LIKELY_ARTIFACT")
+    return ";".join(parts)
+
+
 def _write_vcf(path: Path, chrom: str, reference: str, variants: list[Variant]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("##fileformat=VCFv4.2\n")
         fh.write("##source=PlasValidate variants (assembly-vs-reference)\n")
         fh.write(f"##contig=<ID={chrom},length={len(reference)}>\n")
         fh.write('##INFO=<ID=TYPE,Number=1,Type=String,Description="Variant type">\n')
+        fh.write('##INFO=<ID=HOMOPOLYMER,Number=0,Type=Flag,Description="In a >=4 bp homopolymer run (ONT indel-prone)">\n')
+        fh.write('##INFO=<ID=DAM_DCM,Number=0,Type=Flag,Description="In a Dam GATC / Dcm CC[AT]GG methylation motif">\n')
+        fh.write('##INFO=<ID=FRAME,Number=1,Type=String,Description="Indel frame consequence: in-frame or frameshift">\n')
+        fh.write('##INFO=<ID=LIKELY_ARTIFACT,Number=0,Type=Flag,Description="Homopolymer/methylation context: probable ONT miscall, not a real mutation">\n')
         fh.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
         for v in sorted(variants, key=lambda x: x.pos):
-            fh.write(f"{chrom}\t{v.pos}\t.\t{v.ref}\t{v.alt}\t.\t.\tTYPE={v.kind}\n")
+            fh.write(f"{chrom}\t{v.pos}\t.\t{v.ref}\t{v.alt}\t.\t.\t{_vcf_info(v)}\n")
 
 
 def variant_barcode(
@@ -183,6 +406,11 @@ def variant_barcode(
     out_path: Path,
     *,
     min_coverage: float = 0.5,
+    backend: str = "python",
+    reads_path: Path | None = None,
+    clair3_model: str | None = None,
+    clair3_cmd: str = "run_clair3.sh",
+    threads: int = 1,
     progress: "BarcodeProgress | None" = None,
 ) -> VariantResult:
     if progress is not None:
@@ -203,7 +431,15 @@ def variant_barcode(
                              seconds=time.perf_counter() - start)
 
     reference = _longest_seq(reference_path) or ""
-    variants, identity, status = call_variants(assembly, reference, min_coverage=min_coverage)
+    if backend == "clair3":
+        variants, identity, status = call_variants_clair3(
+            assembly, reference, reads_path, out_path.parent,
+            model=clair3_model, clair3_cmd=clair3_cmd, threads=threads,
+            min_coverage=min_coverage)
+    else:
+        variants, identity, status = call_variants(assembly, reference, min_coverage=min_coverage)
+
+    annotate_variants(variants, reference)     # Feature 06: tag artifact-prone / frameshift calls
 
     vcf: Path | None = None
     if status in ("ok", "identical", "low_coverage"):
@@ -213,6 +449,7 @@ def variant_barcode(
     n_snp = sum(1 for v in variants if v.kind == "SNP")
     n_ins = sum(1 for v in variants if v.kind == "INS")
     n_del = sum(1 for v in variants if v.kind == "DEL")
+    n_artifact = sum(1 for v in variants if v.likely_artifact)
 
     elapsed = time.perf_counter() - start
     if progress is not None:
@@ -220,26 +457,30 @@ def variant_barcode(
     return VariantResult(
         barcode, vcf, len(reference), len(assembly),
         n_snp, n_ins, n_del, identity, status, elapsed, variants,
+        n_likely_artifact=n_artifact,
     )
 
 
 def _variant_worker(task) -> VariantResult:
-    barcode, assembly_path, reference_path, out_path, min_coverage = task
+    (barcode, assembly_path, reference_path, out_path, min_coverage,
+     backend, reads_path, clair3_model, clair3_cmd, threads) = task
     return variant_barcode(
         barcode, assembly_path, reference_path, out_path,
-        min_coverage=min_coverage, progress=None,
+        min_coverage=min_coverage, backend=backend, reads_path=reads_path,
+        clair3_model=clair3_model, clair3_cmd=clair3_cmd, threads=threads, progress=None,
     )
 
 
 def write_summary(path: Path, results: list[VariantResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tref_len\tasm_len\tn_snp\tn_ins\tn_del\ttotal\tidentity_pct\tstatus\n")
+        fh.write("barcode\tref_len\tasm_len\tn_snp\tn_ins\tn_del\ttotal\t"
+                 "likely_artifact\tidentity_pct\tstatus\n")
         for r in results:
             ref_len = "" if r.ref_len is None else str(r.ref_len)
             asm_len = "" if r.asm_len is None else str(r.asm_len)
             fh.write(
                 f"{r.barcode}\t{ref_len}\t{asm_len}\t{r.n_snp}\t{r.n_ins}\t{r.n_del}\t"
-                f"{r.total}\t{r.identity * 100:.3f}\t{r.status}\n"
+                f"{r.total}\t{r.n_likely_artifact}\t{r.identity * 100:.3f}\t{r.status}\n"
             )
 
 
@@ -250,9 +491,19 @@ def run(
     *,
     processes: int = 1,
     min_coverage: float = 0.5,
+    backend: str = "python",
+    reads_dir: Path | None = None,
+    clair3_model: str | None = None,
+    clair3_cmd: str = "run_clair3.sh",
+    threads: int = 1,
     progress: "BarcodeProgress | None" = None,
 ) -> list[VariantResult]:
-    """Call variants for every FASTA in *input_dir* against a matching reference."""
+    """Call variants for every FASTA in *input_dir* against a matching reference.
+
+    ``backend`` selects the caller: ``"python"`` (default) is the pure-Python
+    assembly-vs-reference diff; ``"clair3"`` is the read-level Clair3 caller, which needs
+    the reads (``reads_dir``) and degrades to the Python diff if Clair3 isn't installed.
+    """
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
     processes = max(1, processes)
@@ -261,19 +512,25 @@ def run(
     if not fastas:
         raise FileNotFoundError(f"No FASTAs found in {input_dir}.")
 
+    reads_by_bc = dict(find_barcode_files(reads_dir)) if reads_dir else {}
+
     output_dir.mkdir(parents=True, exist_ok=True)
     tasks = [
         (fasta.stem, fasta, find_reference(references, fasta.stem),
-         output_dir / f"{fasta.stem}.vcf", min_coverage)
+         output_dir / f"{fasta.stem}.vcf", min_coverage,
+         backend, reads_by_bc.get(fasta.stem), clair3_model, clair3_cmd, threads)
         for fasta in fastas
     ]
     total = len(tasks)
 
     results: list[VariantResult] = []
     if processes == 1:
-        for bc, fasta, ref, out_path, min_cov in tasks:
+        for (bc, fasta, ref, out_path, min_cov,
+             be, reads_path, c3_model, c3_cmd, thr) in tasks:
             results.append(
-                variant_barcode(bc, fasta, ref, out_path, min_coverage=min_cov, progress=progress)
+                variant_barcode(bc, fasta, ref, out_path, min_coverage=min_cov,
+                                backend=be, reads_path=reads_path, clair3_model=c3_model,
+                                clair3_cmd=c3_cmd, threads=thr, progress=progress)
             )
     else:
         if progress is not None:

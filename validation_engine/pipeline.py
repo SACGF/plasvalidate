@@ -42,12 +42,13 @@ from .steps import refine as refine_step
 from .steps import reorient as reorient_step
 from .steps import support as support_step
 from .steps import stats as stats_step
+from .steps import structural as structural_step
 from .steps import variants as variants_step
 
 # Ordered stages (mirrors cli.AUTO_STAGES; kept here so pipeline has no CLI import).
 STAGES = [
     "concat", "filter", "trim", "predict", "subsample", "assemble", "deconcat",
-    "reconcile", "refine", "polish", "reorient", "annotate", "variants", "support",
+    "reconcile", "refine", "polish", "reorient", "repolish", "annotate", "variants", "support",
 ]
 
 # Per-barcode subtree stage directory names.
@@ -63,10 +64,12 @@ _DIRS = {
     "refine": "08b_refine",
     "polish": "09_polish",
     "reorient": "10_reorient",
+    "repolish": "10b_polish",
     "annotate": "11_annotate",
     "variants": "12_variants",
     "support": "13_support",
     "heterogeneity": "14_heterogeneity",
+    "structural": "15_structural",
 }
 
 
@@ -269,11 +272,29 @@ def run_barcode(
                             progress=None,
                         )
 
-            # most-processed sequence: reorient if it ran, else the Medaka polish.
-            final_dir = (
-                d("reorient")
-                if (d("reorient").is_dir() and any(d("reorient").glob("*.fasta")))
-                else d("polish")
+            # -- repolish (2nd Medaka pass after rotation, Feature 08) -------------
+            # Rotation moves the circular seam — where indel error concentrates — internal.
+            # One more Medaka pass over the ROTATED sequence repairs that old breakpoint
+            # mid-contig (Hybracter pattern). Only fires when rotation actually produced a
+            # FASTA; the draft handed in is the reoriented sequence, so polish's fail-loud
+            # fallback (Feature 02) delivers that rotated draft if the extra Medaka fails —
+            # never nothing, never the pre-rotation sequence. Pure repair: no length change.
+            if (active("repolish") and config.assembly_needed and config.repolish
+                    and d("reorient").is_dir() and any(d("reorient").glob("*.fasta"))):
+                with timing.span("repolish"):
+                    polish_step.run(
+                        d("reorient"), d("trim"), d("repolish"),
+                        processes=1, model=config.medaka_model,
+                        threads=config.threads, medaka_cmd=config.medaka_cmd,
+                        max_overlap=config.polish_max_overlap,
+                        bacteria=config.medaka_bacteria, progress=None,
+                    )
+
+            # most-processed sequence: repolish > reorient > polish (first that produced a FASTA).
+            final_dir = next(
+                (d(s) for s in ("repolish", "reorient", "polish")
+                 if d(s).is_dir() and any(d(s).glob("*.fasta"))),
+                d("polish"),
             )
 
             # -- annotate (pLannotate) --------------------------------------------
@@ -290,7 +311,9 @@ def run_barcode(
                     variants_step.run(
                         final_dir, d("variants"), references,
                         processes=1, min_coverage=config.reorient_min_coverage,
-                        progress=None,
+                        backend=config.variants_backend, reads_dir=d("trim"),
+                        clair3_model=config.clair3_model, clair3_cmd=config.clair3_cmd,
+                        threads=config.threads, progress=None,
                     )
 
             # -- base support (pileup vs the FINAL sequence for the report viewer) --
@@ -331,6 +354,21 @@ def run_barcode(
                     heterogeneity_step.run(final_dir, d("trim"), d("heterogeneity"),
                                            params=hp, peaks_by_bc=peaks)
 
+            # -- structural-variant verdict (Feature 10) --------------------------
+            # Reuse the read alignment again to cluster LARGE CIGAR indels across reads: a
+            # deletion/insertion carried by a subpopulation is a recombinant the consensus
+            # averaged away. Reported with an approximate breakpoint + supporting fraction.
+            if active("support") and config.structural_enabled and config.assembly_needed:
+                with timing.span("structural"):
+                    sp = structural_step.StructuralParams(
+                        min_sv_len=config.structural_min_len,
+                        min_fraction=config.structural_min_fraction,
+                        min_mapq=config.align_min_mapq,
+                        min_identity=config.support_min_identity,
+                        min_read_frac=config.support_min_read_frac,
+                    )
+                    structural_step.run(final_dir, d("trim"), d("structural"), params=sp)
+
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(
             barcode=barcode, subtree=subtree, produced=produced,
@@ -364,6 +402,7 @@ def _run_barcode_task(task: tuple) -> BarcodeResult:
 
 # Summary TSVs to merge from each subtree into the top-level canonical layout.
 _SUMMARY_FILES = [
+    ("02_filter", "hostfilter_summary.tsv"),
     ("03_trim", "stats.tsv"),
     ("03_trim", "length_hist.tsv"),
     ("04_predict", "predicted_sizes.tsv"),
@@ -374,10 +413,12 @@ _SUMMARY_FILES = [
     ("08b_refine", "refine_summary.tsv"),
     ("09_polish", "polish_summary.tsv"),
     ("10_reorient", "reorient_summary.tsv"),
+    ("10b_polish", "polish_summary.tsv"),
     ("11_annotate", "annotation_summary.tsv"),
     ("12_variants", "variant_summary.tsv"),
     ("13_support", "support_summary.tsv"),
     ("14_heterogeneity", "heterogeneity_summary.tsv"),
+    ("15_structural", "structural_summary.tsv"),
 ]
 
 # Known summary filenames (excluded when copying per-barcode artifacts).
@@ -385,7 +426,7 @@ _KNOWN_SUMMARIES = {name for _, name in _SUMMARY_FILES} | {"readdeconcat_summary
 
 # Stage dirs whose per-barcode *final* files are republished to the top level
 # (small deliverables only — big intermediates stay in the subtree).
-_ARTIFACT_DIRS = ["08_reconcile", "08b_refine", "09_polish", "10_reorient", "11_annotate", "12_variants"]
+_ARTIFACT_DIRS = ["08_reconcile", "08b_refine", "09_polish", "10_reorient", "10b_polish", "11_annotate", "12_variants"]
 
 
 def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool, str]:
@@ -393,7 +434,7 @@ def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool, s
     from .steps.reorient import _longest_seq
 
     final = None
-    for sub in ("10_reorient", "09_polish"):
+    for sub in ("10b_polish", "10_reorient", "09_polish"):
         for suffix in (".fasta", ".fa", ".fna"):
             cand = subtree / sub / f"{barcode}{suffix}"
             if cand.exists():
