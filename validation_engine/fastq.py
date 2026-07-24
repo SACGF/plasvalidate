@@ -110,6 +110,8 @@ def iter_records(path: Path) -> Iterator[FastqRecord]:
             header = fh.readline()
             if not header:  # clean EOF
                 return
+            if not header.strip():  # stray blank line (trailing/between records): skip, not truncation
+                continue
             seq = fh.readline()
             plus = fh.readline()
             qual = fh.readline()
