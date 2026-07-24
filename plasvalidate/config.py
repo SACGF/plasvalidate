@@ -4,7 +4,7 @@ Everything the portal needs to locate its database, broker, and storage. Default
 are geared to local-first single-machine use; point the env vars elsewhere for a
 cloud/Postgres deployment without touching code.
 
-Storage split (see build-instructions.md):
+Storage split:
   * ``scratch_dir``      - tmpfs (RAM): per-barcode pipeline intermediates. Defaults to
                            ``/dev/shm/plasvalidate`` when that tmpfs is present (Linux),
                            else a ``data_dir`` subdir. Reaped per barcode when its run ends.

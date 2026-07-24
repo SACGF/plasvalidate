@@ -7,6 +7,3 @@
 
 # Never newline-normalise compressed data (e.g. bundled example FASTQ)
 *.gz binary
-
-# Third-party benchmark corpus — exclude from GitHub language stats
-benchmarks/plascat/** linguist-vendored
