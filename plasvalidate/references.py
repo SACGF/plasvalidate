@@ -93,13 +93,17 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
         primers_path = set_dir / "primers.tsv"
         primers_path.write_text(primers_text, encoding="utf-8")
 
-    for rname, seq in full_records:
+    for idx, (rname, seq) in enumerate(full_records):
+        # Prefix with the record index so two names that sanitize to the same stem
+        # (e.g. 'clone/1' and 'clone_1', or headers sharing a long prefix) get distinct
+        # files instead of the second silently overwriting the first -- which made both
+        # Reference rows resolve to one surviving sequence and mis-scored the other.
         safe = _safe(rname)
-        fp = set_dir / f"{safe}.full.fasta"
+        fp = set_dir / f"{idx:04d}_{safe}.full.fasta"
         fp.write_text(f">{rname}\n{seq}\n", encoding="utf-8")
         ins_path = ins_len = None
         if rname in inserts:
-            ip = set_dir / f"{safe}.insert.fasta"
+            ip = set_dir / f"{idx:04d}_{safe}.insert.fasta"
             ip.write_text(f">{rname}\n{inserts[rname]}\n", encoding="utf-8")
             ins_path, ins_len = str(ip), len(inserts[rname])
         db.add(models.Reference(
