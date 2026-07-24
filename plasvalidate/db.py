@@ -6,10 +6,14 @@ One ``DATABASE_URL`` selects the backend: ``sqlite:///…`` for local dev,
 
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
+
+log = logging.getLogger("plasvalidate")
 
 
 class Base(DeclarativeBase):
@@ -66,17 +70,17 @@ def _ensure_columns() -> None:
                 ("refine_subs", "INTEGER"), ("refine_inserted_bp", "INTEGER"),
                 ("refine_deleted_bp", "INTEGER")],
         "sample": [("configuration_id", "INTEGER")],
-        "user": [("is_superuser", "BOOLEAN DEFAULT 0"), ("banned", "BOOLEAN DEFAULT 0"),
+        "user": [("is_superuser", "BOOLEAN DEFAULT FALSE"), ("banned", "BOOLEAN DEFAULT FALSE"),
                  ("last_login", "DATETIME"), ("last_ip", "VARCHAR(64)")],
         "reference_set": [("owner_id", "INTEGER")],
         "configuration": [("owner_id", "INTEGER")],
         "run": [
             ("token", "VARCHAR(32)"),
-            ("is_archived", "BOOLEAN DEFAULT 0"),
+            ("is_archived", "BOOLEAN DEFAULT FALSE"),
             ("archived_of", "INTEGER"),
             ("archived_at", "DATETIME"),
             ("owner_id", "INTEGER"),
-            ("submitted", "BOOLEAN DEFAULT 1"),   # any pre-existing run counts as submitted
+            ("submitted", "BOOLEAN DEFAULT TRUE"),   # any pre-existing run counts as submitted
         ],
         "ref_validation": [
             ("set_id", "INTEGER"),
@@ -94,11 +98,16 @@ def _ensure_columns() -> None:
             if name in cols:
                 continue
             try:
+                # Quote identifiers: `user` is a reserved word in PostgreSQL (and the
+                # quoting is accepted by SQLite too), so an unquoted ALTER would fail.
                 with engine.begin() as conn:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {coltype}"))
-            except (OperationalError, ProgrammingError):
-                # already added by another worker / a previous run - harmless.
-                pass
+                    conn.execute(text(f'ALTER TABLE "{table}" ADD COLUMN "{name}" {coltype}'))
+            except (OperationalError, ProgrammingError) as exc:
+                # A concurrent worker / prior run adding the column is harmless, but a
+                # genuine schema error (bad default, type mismatch) must not be silently
+                # dropped -- it would only surface later as a 500 on first query. Log it.
+                log.warning("could not add column %s.%s (%s): %s",
+                            table, name, coltype, exc.__class__.__name__)
 
 
 def _backfill_run_tokens() -> None:
