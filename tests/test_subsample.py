@@ -65,6 +65,21 @@ class TestGates(_Tmp):
         self.assertEqual(res.available_coverage, 0.0)
         self.assertFalse(res.sufficient)
 
+    def test_no_size_prediction_skips_without_opening_file(self):
+        # Regression: predicted_size=None bypassed both gates (coverage is undefined
+        # without a size) and drew every read for the assembler. It must skip as 'no_size'
+        # and never open the file.
+        missing = self.tmp / "never_read.fastq"
+        self.assertFalse(missing.exists())
+        for size in (None, 0):
+            res = subsample_barcode(
+                "bc01", missing, self.tmp, predicted_size=size,
+                min_plasmid_size=1000, subsamples=3, compress=False,
+            )
+            self.assertEqual(res.status, "no_size")
+            self.assertEqual(res.outputs, [])
+            self.assertFalse(res.sufficient)
+
     def test_low_coverage_gate_records_available_and_skips(self):
         # 10 x 1000 bp = 10000 bases over a 2000 bp plasmid -> 5.0x available,
         # well below the 48x floor.
