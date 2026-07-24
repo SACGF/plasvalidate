@@ -21,7 +21,7 @@ jobs:
       - name: Install package (no dependencies)
         run: pip install --no-deps -e .
 
-      # Plain unittest, not pytest. Run from the repository root: two suites
-      # sys.path.insert to import scripts/generate_report.
+      # Plain unittest, not pytest. Run from the repository root so the package imports
+      # resolve (the report generator now lives at plasvalidate/report/generate_report.py).
       - name: Run test suites
         run: python -m unittest discover -s tests -v

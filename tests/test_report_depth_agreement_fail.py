@@ -18,9 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import generate_report as gr  # noqa: E402
+from plasvalidate.report import generate_report as gr
 
 # refine_summary.tsv columns (validation_engine.steps.refine.write_summary)
 _REFINE_HDR = ("barcode\tdraft_length\tlength\treads_in_window\treads_used\tmean_agreement\t"
