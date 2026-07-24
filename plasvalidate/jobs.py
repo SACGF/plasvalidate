@@ -91,9 +91,13 @@ def ensure_redis(timeout: float = 6.0) -> bool:
     return False
 
 
-def enqueue_sample(sample_id: int) -> str:
-    """Queue one barcode's pipeline job. Returns the RQ job id."""
-    job = queue.enqueue(run_sample_job, sample_id, job_timeout=JOB_TIMEOUT)
+def enqueue_sample(sample_id: int, job_id: str | None = None) -> str:
+    """Queue one barcode's pipeline job. Returns the RQ job id.
+
+    A precomputed *job_id* lets the caller persist the DB row's ``rq_id`` in the SAME commit
+    as ``status='queued'`` (before enqueue), so a worker can never pop a job whose DB rq_id
+    is not yet set -- closing the launch race at the source."""
+    job = queue.enqueue(run_sample_job, sample_id, job_timeout=JOB_TIMEOUT, job_id=job_id)
     return job.id
 
 

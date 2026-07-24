@@ -14,6 +14,7 @@ import io
 import logging
 import shutil
 import time
+import uuid
 from pathlib import Path
 
 from sqlalchemy import select
@@ -255,9 +256,13 @@ def _launch(db: Session, run_id: int, samples, *, force: bool) -> int:
     """Queue the given samples.
 
     ``force`` (requeue) resets results and re-runs any non-running job; otherwise
-    (run) only not-yet-run/errored jobs are queued. The ``queued`` status is
-    committed BEFORE enqueue so a worker can never pop a job before its state is
-    visible (avoids a run→worker race).
+    (run) only not-yet-run/errored jobs are queued.
+
+    The RQ job id is PRECOMPUTED and persisted in the same commit as ``status='queued'``,
+    BEFORE the job is enqueued. So when a worker pops it the DB row already shows
+    ``queued`` + the matching ``rq_id`` -- there is no window where a worker sees a job
+    whose state (or rq_id) is not yet committed, which is what earlier two-phase-commit
+    versions had to guard against.
     """
     if not jobs.queue_available():
         raise ValueError(
@@ -281,16 +286,16 @@ def _launch(db: Session, run_id: int, samples, *, force: bool) -> int:
             continue
         job.status = models.JOB_QUEUED
         job.error = None
-        job.rq_id = None
+        job.rq_id = uuid.uuid4().hex     # precomputed; committed WITH the status below
         job.queued_at = dt.datetime.now(dt.timezone.utc)   # for the watchdog's grace window
         queued.append((s.id, job))
 
     if queued:
         db.get(models.Run, run_id).status = "running"
-    db.commit()                      # persist 'queued' before the worker can see it
+    db.commit()                      # status + rq_id + queued_at all visible before enqueue
     for i, (sid, job) in enumerate(queued):
         try:
-            job.rq_id = jobs.enqueue_sample(sid)
+            jobs.enqueue_sample(sid, job_id=job.rq_id)
         except Exception:
             # Broker down / enqueue failed mid-launch: roll THIS and every remaining
             # not-yet-enqueued job back to PENDING so they don't hang QUEUED forever
@@ -300,7 +305,6 @@ def _launch(db: Session, run_id: int, samples, *, force: bool) -> int:
                 j.rq_id = None
             db.commit()
             raise
-    db.commit()
     return len(queued)
 
 

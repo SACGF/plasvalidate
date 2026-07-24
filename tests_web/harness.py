@@ -58,10 +58,10 @@ class PortalTest(unittest.TestCase):
         self.addCleanup(self._unpatch)
 
     # -- fake queue callables -------------------------------------------------
-    def _fake_enqueue(self, sample_id: int) -> str:
+    def _fake_enqueue(self, sample_id: int, job_id=None) -> str:
         if self._enqueue_fail_at is not None and len(self.enqueued) >= self._enqueue_fail_at:
             raise RuntimeError("broker down (simulated)")
-        rid = f"rq-{sample_id}-{len(self.enqueued)}"
+        rid = job_id or f"rq-{sample_id}-{len(self.enqueued)}"   # honour the precomputed id
         self.enqueued.append((sample_id, rid))
         self.active.add(rid)
         return rid
