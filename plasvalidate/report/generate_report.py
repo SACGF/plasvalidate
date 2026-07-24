@@ -613,8 +613,14 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # reference. A 'no_alignment' result must NOT render as a certified reference match
     # (the QC verdict FAILs it separately).
     if variants and variants.get("status") in ("ok", "identical", "low_coverage", "partial"):
+        _vstatus = variants.get("status")
         data["verification"] = {
             "ready": True, "has_reference": True,
+            "status": _vstatus,
+            # False for a truncated (partial) / under-covered (low_coverage) assembly: the
+            # aligned block may be clean, but it does not span the whole reference, so the
+            # report must not headline it as an identical full-length match (QC FAILs it).
+            "coverage_ok": _vstatus not in ("partial", "low_coverage"),
             "identity": _to_float(variants.get("identity_pct")),
             "snp": _to_int(variants.get("n_snp")), "ins": _to_int(variants.get("n_ins")),
             "del": _to_int(variants.get("n_del")),
