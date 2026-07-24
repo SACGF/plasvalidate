@@ -12,8 +12,11 @@ Format (EPI2ME wf-clone-validation): CSV with columns ``barcode,alias,approx_siz
 from __future__ import annotations
 
 import csv
+import logging
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,29 @@ class SampleEntry:
     barcode: str
     alias: str
     approx_size: int | None
+
+
+def _parse_approx(raw: str) -> int | None:
+    """Parse an operator-supplied ``approx_size`` cell into a whole number of bp.
+
+    Accepts plain integers, thousands separators ('3,000') and integer-valued floats
+    ('3000.0' from a spreadsheet export). Rejects (as "no size", with a warning) the
+    empty string, non-numeric text, negatives, and genuine fractionals ('30.5'): an
+    ``isdigit()`` gate silently dropped '3000.0'/'3,000', so a real expected size never
+    reached the size-window QC and a halved/collapsed mis-assembly could pass.
+    """
+    s = raw.replace(",", "").strip()
+    if not s:
+        return None
+    try:
+        f = float(s)
+    except ValueError:
+        log.warning("approx_size %r is not numeric; treating as no size", raw)
+        return None
+    if f < 0 or f != int(f):          # reject negatives and true fractionals (e.g. 30.5)
+        log.warning("approx_size %r is negative or fractional; treating as no size", raw)
+        return None
+    return int(f)
 
 
 def sanitize_alias(alias: str) -> str:
@@ -42,8 +68,7 @@ def load_sample_sheet(path: Path) -> list[SampleEntry]:
             if not barcode:
                 continue
             alias = (row.get("alias") or "").strip()
-            raw = (row.get("approx_size") or "").strip()
-            approx = int(raw) if raw.isdigit() else None
+            approx = _parse_approx(row.get("approx_size") or "")
             entries.append(SampleEntry(barcode, alias, approx))
     return entries
 
