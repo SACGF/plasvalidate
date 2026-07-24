@@ -110,6 +110,21 @@ class TestLoadSampleSheet(_CsvTempMixin):
             {"b1": None, "b2": None, "b3": None, "b4": 3000},
         )
 
+    def test_integer_valued_floats_and_thousands_separators_are_accepted(self):
+        # Regression: '3000.0' (spreadsheet export) and '3,000' were dropped by the old
+        # isdigit() gate, so a real expected size never reached the size-window QC.
+        csv_text = (
+            "barcode,alias,approx_size\n"
+            "b1,export,3000.0\n"
+            "b2,commas,\"3,000\"\n"
+            "b3,padded, 4200 \n"
+            "b4,fractional,30.5\n"
+        )
+        entries = load_sample_sheet(self._write(csv_text))
+        sizes = {e.barcode: e.approx_size for e in entries}
+        self.assertEqual(sizes, {"b1": 3000, "b2": 3000, "b3": 4200, "b4": None})
+        self.assertIsInstance(sizes["b1"], int)
+
     def test_zero_size_becomes_int_zero_not_none(self):
         # "0".isdigit() is True, so approx_size must be int 0, not None. This is the
         # single boundary that distinguishes int(raw) if raw.isdigit() from a naive
