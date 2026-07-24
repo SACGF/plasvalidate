@@ -79,7 +79,7 @@ class SubsampleResult:
     predicted_size: int | None
     reads_in: int
     available_coverage: float = 0.0     # total depth available before targeting
-    status: str = "ok"                  # "ok" | "too_small" | "low_coverage"
+    status: str = "ok"                  # "ok" | "no_size" | "too_small" | "low_coverage"
     outputs: list = field(default_factory=list)            # per-subsample paths
     reads_per_subsample: list = field(default_factory=list)
     achieved_coverage: float = 0.0                          # per subsample (~equal, ~= target)
@@ -161,8 +161,18 @@ def subsample_barcode(
         progress.start(barcode, 0)
     start = time.perf_counter()
 
+    # No usable size prediction: neither the size gate nor the coverage gate below can
+    # fire (coverage is undefined without a size), so the barcode would otherwise be
+    # handed to the assembler unvetted. Skip with a distinct status instead.
+    if not predicted_size or predicted_size <= 0:
+        elapsed = time.perf_counter() - start
+        if progress is not None:
+            progress.finish()
+        log.info("%s: no usable size prediction, skipped (no_size)", barcode)
+        return SubsampleResult(barcode, predicted_size, 0, 0.0, status="no_size", seconds=elapsed)
+
     # Size gate — decided from the prediction alone, so no need to read the file.
-    if predicted_size is not None and 0 < predicted_size < min_plasmid_size:
+    if 0 < predicted_size < min_plasmid_size:
         elapsed = time.perf_counter() - start
         if progress is not None:
             progress.finish()
