@@ -1,0 +1,262 @@
+"""Unit tests for the size-prediction step (validation_engine/steps/predict.py).
+
+This step is entirely pure / plain-file I/O: it estimates each barcode's plasmid
+size from a read-length histogram and never touches a bio tool. So the tests call
+the public functions directly with hand-built {bin_start: count} dicts, round-trip
+the TSV readers/writers against temp files, and drive run() end-to-end by writing a
+length_hist.tsv into a temp input dir and reading back predicted_sizes.tsv.
+
+Covered: predict_size, find_candidate_peaks, apply_approx_fallback, read_length_hist,
+read_predicted_sizes, write_predicted_sizes, run. Every expected value below was
+derived by walking the module's own arithmetic (moving-average smoothing, count-
+weighted sub-bin centroid, concatemer exclusion) and is asserted exactly.
+
+Run:  python -m unittest tests.test_predict -v
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from validation_engine.steps.predict import (
+    LENGTH_HIST_FILENAME,
+    PREDICTED_SIZES_FILENAME,
+    SizePrediction,
+    apply_approx_fallback,
+    find_candidate_peaks,
+    predict_size,
+    read_length_hist,
+    read_predicted_sizes,
+    run,
+    write_predicted_sizes,
+)
+
+
+# A symmetric single-peak histogram centred on the 1000 bin. The count-weighted
+# sub-bin centroid over the whole (symmetric) window lands on the centre bin's
+# midpoint 1050, and the smoothing keeps the peak at the 1000 bin.
+SINGLE_PEAK = {700: 3, 800: 8, 900: 20, 1000: 50, 1100: 20, 1200: 8, 1300: 3}
+
+
+class TestPredictSize(unittest.TestCase):
+    def test_single_sharp_peak(self):
+        # Symmetric peak on the 1100 bin -> centroid on that bin's midpoint 1150.
+        hist = {900: 3, 1000: 10, 1100: 50, 1200: 10, 1300: 3}
+        predicted, peak_count, total_reads, multimer = predict_size(hist, min_size=500)
+        self.assertEqual(predicted, 1150)
+        self.assertEqual(peak_count, 50)
+        self.assertEqual(total_reads, 76)   # 3 + 10 + 50 + 10 + 3
+        self.assertFalse(multimer)
+
+    def test_no_signal_below_min_size(self):
+        # Every bin is below min_size -> no usable signal at all.
+        result = predict_size({100: 5, 200: 3}, min_size=500)
+        self.assertEqual(result, (None, 0, 0, False))
+
+    def test_multimer_flag_set_when_2x_peak_present(self):
+        # Main peak ~1000 plus a comparable peak near 2x (2000/2100).
+        hist = {
+            700: 3, 800: 8, 900: 20, 1000: 50, 1100: 20, 1200: 8, 1300: 3,
+            1900: 5, 2000: 30, 2100: 5,
+        }
+        predicted, peak_count, total_reads, multimer = predict_size(hist, min_size=500)
+        self.assertEqual(predicted, 1050)
+        self.assertEqual(peak_count, 50)
+        self.assertEqual(total_reads, 152)
+        self.assertTrue(multimer)
+
+    def test_multimer_flag_clear_without_2x_peak(self):
+        # Same main peak, no 2x companion -> multimer stays False, size unchanged.
+        predicted, peak_count, total_reads, multimer = predict_size(SINGLE_PEAK, min_size=500)
+        self.assertEqual(predicted, 1050)
+        self.assertEqual(peak_count, 50)
+        self.assertEqual(total_reads, 112)
+        self.assertFalse(multimer)
+
+
+class TestApplyApproxFallback(unittest.TestCase):
+    def test_credible_read_estimate_is_never_overwritten(self):
+        # read estimate >= MIN_CREDIBLE_PEAK (1000): kept even though approx disagrees.
+        self.assertEqual(apply_approx_fallback(3000, 9000), (3000, "reads"))
+
+    def test_fragment_noise_falls_back_to_approx(self):
+        # read estimate below molecule scale -> operator approx takes over.
+        self.assertEqual(apply_approx_fallback(671, 9000), (9000, "approx_size"))
+
+    def test_missing_read_estimate_falls_back_to_approx(self):
+        self.assertEqual(apply_approx_fallback(None, 5000), (5000, "approx_size"))
+
+    def test_no_usable_approx_keeps_reads(self):
+        # approx None / zero / negative are all "no approx" -> keep the read estimate.
+        self.assertEqual(apply_approx_fallback(671, None), (671, "reads"))
+        self.assertEqual(apply_approx_fallback(671, 0), (671, "reads"))
+        self.assertEqual(apply_approx_fallback(671, -5), (671, "reads"))
+
+
+class TestFindCandidatePeaks(unittest.TestCase):
+    def test_single_dominant_peak_one_candidate(self):
+        self.assertEqual(find_candidate_peaks(SINGLE_PEAK, min_size=500), [1050])
+
+    def test_no_bins_above_min_size_returns_empty(self):
+        # Every bin is below min_size -> no candidates (early return, no spurious [0]).
+        self.assertEqual(find_candidate_peaks({100: 5, 200: 3}, min_size=500), [])
+
+    def test_all_zero_counts_returns_empty(self):
+        # Bins exist above min_size but carry no reads -> peak height 0 -> no candidates.
+        self.assertEqual(find_candidate_peaks({600: 0, 700: 0}, min_size=500), [])
+
+    def test_concatemer_multiple_is_excluded(self):
+        # A genuine ~1000 peak with a ~2x companion: the 2x multiple is dropped.
+        hist = {
+            700: 3, 800: 8, 900: 20, 1000: 50, 1100: 20, 1200: 8, 1300: 3,
+            1900: 5, 2000: 30, 2100: 5,
+        }
+        self.assertEqual(find_candidate_peaks(hist, min_size=500), [1050])
+
+    def test_two_genuinely_distinct_peaks(self):
+        # ~1000 and ~3500 are not integer multiples -> both kept, tallest first.
+        hist = {
+            700: 3, 800: 8, 900: 20, 1000: 50, 1100: 20, 1200: 8, 1300: 3,
+            3300: 4, 3400: 15, 3500: 40, 3600: 15, 3700: 4,
+        }
+        candidates = find_candidate_peaks(hist, min_size=500)
+        self.assertEqual(candidates, [1050, 3469])
+        self.assertEqual(candidates[0], 1050)   # the tallest/dominant peak leads
+
+
+class TestPredictedSizesRoundTrip(unittest.TestCase):
+    def test_parse_int_and_blank_rows(self):
+        # A hand-written TSV: one integer size, one blank (None) size.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "predicted_sizes.tsv"
+            path.write_text(
+                "barcode\tpredicted_size\tpeak_count\ttotal_reads\tmultimer\tsource\tread_estimate\n"
+                "bc1\t1500\t40\t100\tno\treads\t1500\n"
+                "bc2\t\t0\t0\tno\treads\t\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(read_predicted_sizes(path), {"bc1": 1500, "bc2": None})
+
+    def test_write_then_read_round_trips_including_none(self):
+        results = [
+            SizePrediction("bc1", 1500, 40, 100, False, "reads", 1500),
+            SizePrediction("bc2", None, 0, 0, False, "reads", None),
+            # multimer=True with peak_count != total_reads exercises the 'yes'
+            # branch of write_predicted_sizes and pins the field order.
+            SizePrediction("bc3", 3000, 12, 99, True, "reads", 3000),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "predicted_sizes.tsv"
+            write_predicted_sizes(path, results)
+            self.assertEqual(
+                read_predicted_sizes(path),
+                {"bc1": 1500, "bc2": None, "bc3": 3000},
+            )
+            # read_predicted_sizes drops every non-size column, so parse the full
+            # rows to lock the multimer flag word and the peak_count/total_reads
+            # field positions in the write format string.
+            rows = _parse_predicted_rows(path)
+            self.assertEqual(rows["bc3"]["multimer"], "yes")
+            self.assertEqual(rows["bc3"]["peak_count"], "12")
+            self.assertEqual(rows["bc3"]["total_reads"], "99")
+            self.assertEqual(rows["bc3"]["source"], "reads")
+            self.assertEqual(rows["bc3"]["read_estimate"], "3000")
+            self.assertEqual(rows["bc1"]["multimer"], "no")
+
+
+def _write_length_hist(path: Path, hists: dict[str, dict[int, int]]) -> None:
+    """Emit a trim-style length_hist.tsv the way run() expects to read it."""
+    lines = ["barcode\tbin_start\tcount"]
+    for barcode in sorted(hists):
+        for bin_start in sorted(hists[barcode]):
+            lines.append(f"{barcode}\t{bin_start}\t{hists[barcode][bin_start]}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _parse_predicted_rows(path: Path) -> dict[str, dict[str, str]]:
+    """Parse the full predicted_sizes.tsv into {barcode: {column: value}}."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    header = lines[0].split("\t")
+    rows: dict[str, dict[str, str]] = {}
+    for line in lines[1:]:
+        parts = line.split("\t")
+        rows[parts[0]] = dict(zip(header, parts))
+    return rows
+
+
+class TestRunEndToEnd(unittest.TestCase):
+    def test_length_hist_round_trip(self):
+        # read_length_hist reconstructs exactly what we wrote out.
+        hists = {"bcA": {500: 5, 600: 20, 700: 50}, "bcB": {1000: 10}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / LENGTH_HIST_FILENAME
+            _write_length_hist(path, hists)
+            self.assertEqual(read_length_hist(path), hists)
+
+    def test_run_applies_force_and_approx_fallback(self):
+        hists = {
+            "bc_force": SINGLE_PEAK,                                  # read est 1050
+            "bc_frag": {500: 5, 600: 20, 700: 50, 800: 20, 900: 5},  # read est 750 (fragment noise)
+            "bc_reads": {1700: 3, 1800: 8, 1900: 20, 2000: 50,
+                         2100: 20, 2200: 8, 2300: 3},                # read est 2050 (credible)
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp) / "in"
+            output_dir = Path(tmp) / "out"
+            input_dir.mkdir()
+            _write_length_hist(input_dir / LENGTH_HIST_FILENAME, hists)
+
+            results = run(
+                input_dir,
+                output_dir,
+                # bc_force also carries an approx_size (8000) so this proves force
+                # beats a PRESENT approx, not merely the read estimate.
+                approx_sizes={"bc_force": 8000, "bc_frag": 8000, "bc_reads": 9999},
+                force_sizes={"bc_force": 4200},
+            )
+
+            by_bc = {r.barcode: r for r in results}
+
+            # forced barcode: predicted size is hard-set to 4200 (neither its read
+            # estimate 1050 nor its approx 8000), source == 'forced', but the read
+            # estimate is still computed and recorded.
+            self.assertEqual(by_bc["bc_force"].predicted_size, 4200)
+            self.assertEqual(by_bc["bc_force"].source, "forced")
+            self.assertEqual(by_bc["bc_force"].read_estimate, 1050)
+
+            # fragment-noise barcode: read estimate (750) is below molecule scale,
+            # so the operator's approx (8000) is used.
+            self.assertEqual(by_bc["bc_frag"].predicted_size, 8000)
+            self.assertEqual(by_bc["bc_frag"].source, "approx_size")
+            self.assertEqual(by_bc["bc_frag"].read_estimate, 750)
+
+            # credible read barcode: approx (9999) is ignored; the reads win.
+            self.assertEqual(by_bc["bc_reads"].predicted_size, 2050)
+            self.assertEqual(by_bc["bc_reads"].source, "reads")
+            self.assertEqual(by_bc["bc_reads"].read_estimate, 2050)
+
+            # predicted_sizes.tsv on disk reflects both overrides.
+            out_path = output_dir / PREDICTED_SIZES_FILENAME
+            self.assertEqual(
+                read_predicted_sizes(out_path),
+                {"bc_force": 4200, "bc_frag": 8000, "bc_reads": 2050},
+            )
+            rows = _parse_predicted_rows(out_path)
+            self.assertEqual(rows["bc_force"]["source"], "forced")
+            self.assertEqual(rows["bc_frag"]["source"], "approx_size")
+            self.assertEqual(rows["bc_reads"]["source"], "reads")
+            self.assertEqual(rows["bc_frag"]["read_estimate"], "750")
+
+    def test_run_missing_hist_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp) / "empty_in"
+            output_dir = Path(tmp) / "out"
+            input_dir.mkdir()  # no length_hist.tsv inside
+            with self.assertRaises(FileNotFoundError):
+                run(input_dir, output_dir)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

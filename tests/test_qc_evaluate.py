@@ -1,0 +1,401 @@
+"""Tool-free unit tests for the QC verdict engine (validation_engine/qc.py).
+
+Exercises the PURE seams of the module with no bio stack: ``evaluate`` is a pure
+verdict function over a plain ``QCRecord`` dataclass, ``detect_tandem`` is a pure
+string function, ``QCThresholds.from_file`` reads a JSON path, and
+``QCRecord.size_ratio`` is a pure property. QCRecords are constructed directly and
+the resulting verdict / failures / warnings / reasons are asserted exactly.
+
+These target the MANY evaluate branches NOT already covered elsewhere (the
+polish_failed / heterogeneous / structural WARN branches and the all-clear PASS
+baseline live in test_polish_failloud.py / test_structural.py and are not
+re-tested here): the not-assembled early return, the expected-size window, the
+read-length prediction FAIL/WARN, the tandem-repeat branch, the annotated-genes
+check, the reference-identity tiers, the soft-warn accumulation, and the
+consensus depth / agreement fails, plus QCThresholds defaults + from_file.
+
+Run:  python -m unittest tests.test_qc_evaluate -v
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+from validation_engine.qc import (
+    QCRecord,
+    QCThresholds,
+    detect_tandem,
+    evaluate,
+)
+
+
+def _random_seq(rng: random.Random, n: int) -> str:
+    return "".join(rng.choice("ACGT") for _ in range(n))
+
+
+def _rec(**overrides) -> QCRecord:
+    """A clean, all-clear ASSEMBLED record; override only the field under test.
+
+    Defaults deliberately avoid every check: assembled + circular (no structural
+    warns), no expected_size / predicted_size (no size checks), no coverage
+    (no depth/diversity warns), features None (annotation didn't run).
+    """
+    base = dict(barcode="bc", assembled=True, circular=True, length=5000)
+    base.update(overrides)
+    return QCRecord(**base)
+
+
+class TestDetectTandem(unittest.TestCase):
+    """detect_tandem is a pure string function over synthetic concatemers."""
+
+    def test_two_copy_concatemer(self):
+        # A 300 bp random unit duplicated -> a 2x concatemer; only period 300 (k=2) matches.
+        unit = _random_seq(random.Random(1), 300)
+        self.assertEqual(detect_tandem(unit * 2), (2, 300))
+
+    def test_three_copy_concatemer_picks_smallest_unit_first(self):
+        # A 200 bp unit tripled (600 bp): largest k that matches is k=3 (period 200),
+        # found BEFORE k=2 -> the fundamental 200 bp unit wins, not a 300 bp half.
+        unit = _random_seq(random.Random(2), 200)
+        self.assertEqual(detect_tandem(unit * 3), (3, 200))
+
+    def test_multi_matching_k_returns_largest_k_smallest_unit(self):
+        # A 120 bp unit copied 6x (720 bp) self-matches at k=6 (p=120), k=3 (p=240)
+        # AND k=2 (p=360) -- every divisor of the period matches. The module tests
+        # largest k first, so the fundamental 120 bp unit must win: (6, 120), NOT the
+        # (2, 360) a reversed ks=(2,3,4,5,6) iteration would return. Pins the ordering.
+        unit = _random_seq(random.Random(6), 120)
+        self.assertEqual(detect_tandem(unit * 6), (6, 120))
+
+    def test_non_repetitive_sequence_is_not_a_tandem(self):
+        seq = _random_seq(random.Random(3), 600)
+        self.assertEqual(detect_tandem(seq), (1, 600))
+
+    def test_short_sequence_returns_single_copy(self):
+        # L < 400 short-circuits to (1, len) regardless of content.
+        seq = _random_seq(random.Random(4), 350)
+        self.assertEqual(detect_tandem(seq), (1, 350))
+
+
+class TestEvaluateNotAssembled(unittest.TestCase):
+    """A record with no assembly FAILs immediately and skips every later check."""
+
+    def test_not_assembled_fails_and_returns_early(self):
+        # features=0, circular=False, and a wildly-off size are all set: if the
+        # function did NOT return early they would append extra reasons. They do not.
+        rec = QCRecord(barcode="bc", assembled=False, features=0, circular=False,
+                       expected_size=1000, length=10000)
+        out = evaluate(rec)
+        self.assertIs(out, rec)
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(rec.reasons, ["no assembly produced"])
+        # The early return sets only .reasons/.verdict; .failures/.warnings stay default [].
+        self.assertEqual(rec.failures, [])
+        self.assertEqual(rec.warnings, [])
+
+
+class TestEvaluateSizeWindow(unittest.TestCase):
+    """Assembly length vs the operator's expected-size window (a hard FAIL)."""
+
+    def test_outside_window_fails(self):
+        # expected 1300 bp -> window [1040, 1950]; a 10 kb assembly is outside -> FAIL.
+        rec = _rec(expected_size=1300, length=10000)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(
+            rec.failures,
+            ["assembly 10000 bp is outside the expected 1300 bp window [1040–1950 bp]"])
+        self.assertEqual(rec.warnings, [])
+
+    def test_inside_window_adds_no_size_failure(self):
+        rec = _rec(expected_size=1300, length=1300)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "PASS")
+        self.assertEqual(rec.failures, [])
+
+    def test_length_at_lower_bound_passes(self):
+        # length == expected*0.8 == 1040 sits exactly on the CLOSED window edge -> PASS.
+        # Mutating "lo <= length" to a strict "lo < length" would wrongly FAIL here.
+        rec = _rec(expected_size=1300, length=1040)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "PASS")
+        self.assertEqual(rec.failures, [])
+
+    def test_length_at_upper_bound_passes(self):
+        # length == expected*1.5 == 1950 sits exactly on the CLOSED window edge -> PASS.
+        # Mutating "length <= hi" to a strict "length < hi" would wrongly FAIL here.
+        rec = _rec(expected_size=1300, length=1950)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "PASS")
+        self.assertEqual(rec.failures, [])
+
+
+class TestEvaluateReadPrediction(unittest.TestCase):
+    """Read-length peak vs the operator's expected size (FAIL / WARN / skip)."""
+
+    def test_read_peak_strongly_off_fails(self):
+        # reads peak ~1300 bp vs expected 5000 bp = 74% off (>30%) -> FAIL.
+        rec = _rec(expected_size=5000, length=5000, read_estimate=1300)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(
+            rec.failures,
+            ["reads indicate ~1300 bp but expected 5000 bp (74% off) "
+             "— the read lengths don't support the expected size"])
+
+    def test_read_peak_below_credible_floor_is_skipped(self):
+        # A 500 bp peak (< MIN_CREDIBLE_PEAK 1000) is fragment noise -> no read reason.
+        rec = _rec(expected_size=5000, length=5000, read_estimate=500)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "PASS")
+        self.assertEqual(rec.failures, [])
+        self.assertEqual(rec.warnings, [])
+
+    def test_read_peak_moderately_off_warns(self):
+        # reads peak 1200 vs expected 1000 = 20% off (between 15% and 30%) -> WARN.
+        rec = _rec(expected_size=1000, length=1000, read_estimate=1200)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(rec.warnings, ["read-length ~1200 bp is 20% off expected 1000 bp"])
+        self.assertEqual(rec.failures, [])
+
+
+class TestEvaluateAssemblyVsReadPrediction(unittest.TestCase):
+    """Assembly length vs the read-length prediction (predicted_size) — a soft WARN.
+
+    Distinct from the read_estimate-vs-expected_size branch above: this one compares the
+    assembled length to predicted_size and never touches expected_size, so these records
+    carry no expected_size (the size-window FAIL stays silent and the branch stands alone).
+    """
+
+    def test_assembly_far_from_read_prediction_warns(self):
+        # predicted 1300 bp but the assembly is 10000 bp -> 669% off (> predict_size_warn
+        # 30%) -> WARN. No expected_size, so this is the only reason on the record.
+        rec = _rec(predicted_size=1300, length=10000)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(
+            rec.warnings,
+            ["assembly 10000 bp differs from the read prediction 1300 bp (669% off)"])
+        self.assertEqual(rec.failures, [])
+
+    def test_assembly_near_read_prediction_adds_no_warning(self):
+        # 1600 bp vs a 1300 bp prediction = 23% off (< predict_size_warn 30%) -> no warning.
+        rec = _rec(predicted_size=1300, length=1600)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "PASS")
+        self.assertEqual(rec.warnings, [])
+        self.assertEqual(rec.failures, [])
+
+
+class TestEvaluateTandem(unittest.TestCase):
+    """Tandem-concatemer branch, and its opt-out via QCThresholds.disable_tandem."""
+
+    def test_tandem_repeat_fails(self):
+        rec = _rec(length=5000, tandem_copies=2, tandem_unit=2500)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(
+            rec.failures,
+            ["recovered 5000 bp is a 2× tandem repeat of a ~2500 bp unit — the same "
+             "plasmid duplicated (concatemer / self-ligation), not a unique 5000 bp "
+             "plasmid; true size ~2500 bp"])
+
+    def test_tandem_unit_falls_back_to_length_over_copies(self):
+        # tandem_unit left None -> unit = length // tandem_copies = 5000 // 2 = 2500. The
+        # message must be byte-identical to the explicit-unit case, pinning the fallback
+        # operand order (length divided by copies, not the reverse).
+        rec = _rec(length=5000, tandem_copies=2)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(
+            rec.failures,
+            ["recovered 5000 bp is a 2× tandem repeat of a ~2500 bp unit — the same "
+             "plasmid duplicated (concatemer / self-ligation), not a unique 5000 bp "
+             "plasmid; true size ~2500 bp"])
+
+    def test_disable_tandem_suppresses_the_failure(self):
+        rec = _rec(length=5000, tandem_copies=2, tandem_unit=2500)
+        evaluate(rec, QCThresholds(disable_tandem=True))
+        self.assertEqual(rec.verdict, "PASS")
+        self.assertEqual(rec.failures, [])
+        self.assertFalse(any("tandem" in r for r in rec.reasons))
+
+
+class TestEvaluateFeatures(unittest.TestCase):
+    """features == 0 (ran, found nothing) vs None (annotation didn't run)."""
+
+    def test_zero_features_fails(self):
+        rec = _rec(features=0)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(
+            rec.failures,
+            ["no annotated genes — the assembly is not a recognisable plasmid"])
+
+    def test_none_features_adds_no_reason(self):
+        rec = _rec(features=None)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "PASS")
+        self.assertFalse(any("annotated genes" in r for r in rec.reasons))
+
+
+class TestEvaluateRefIdentity(unittest.TestCase):
+    """Reference-identity tiers from the variants stage."""
+
+    def test_identity_below_95_fails(self):
+        rec = _rec(ref_identity=94.0)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(rec.failures, ["identity 94.0% < 95%"])
+
+    def test_identity_below_99_warns(self):
+        rec = _rec(ref_identity=98.0)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(rec.warnings, ["identity 98.00% < 99%"])
+        self.assertEqual(rec.failures, [])
+
+    def test_identity_exactly_95_warns_not_fails(self):
+        # 95.0 is NOT < 95 (no FAIL) but IS < 99 -> WARN only. A "<" -> "<=" mutation on the
+        # 95 boundary would wrongly FAIL here.
+        rec = _rec(ref_identity=95.0)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(rec.warnings, ["identity 95.00% < 99%"])
+        self.assertEqual(rec.failures, [])
+
+    def test_identity_exactly_99_adds_no_identity_reason(self):
+        # 99.0 is NOT < 99 -> no identity warning at all. A "<" -> "<=" mutation on the 99
+        # boundary would wrongly WARN here.
+        rec = _rec(ref_identity=99.0)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "PASS")
+        self.assertFalse(any("identity" in r for r in rec.reasons))
+        self.assertEqual(rec.failures, [])
+
+    def test_high_identity_with_variants_warns_without_identity_fail(self):
+        rec = _rec(ref_identity=99.5, ref_variants=3)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(rec.warnings, ["3 variant(s) vs reference"])
+        self.assertEqual(rec.failures, [])
+
+
+class TestEvaluateSoftWarnings(unittest.TestCase):
+    """Soft-warn accumulation keeps the verdict at WARN (no hard fails)."""
+
+    def test_not_circular_and_low_depth_warn(self):
+        # circular=False -> "not circularised"; coverage 10 < default depth floor 30 -> "low depth".
+        rec = _rec(circular=False, coverage=10)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(
+            rec.warnings,
+            ["assembly not circularised", "low depth 10x (min 30x)"])
+        self.assertEqual(rec.failures, [])
+
+    def test_low_read_diversity_warns(self):
+        # distinct coverage 100x < 2x the per-subsample 60x -> reads reused -> WARN.
+        rec = _rec(coverage=60, unique_coverage=100)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(
+            rec.warnings,
+            ["low read diversity: only 100x distinct coverage across all subsamples "
+             "vs 60x per subsample — reads were heavily reused (subsamples not independent)"])
+        self.assertEqual(rec.failures, [])
+
+    def test_diversity_at_exactly_twice_coverage_adds_no_warning(self):
+        # distinct 120x == exactly 2x the 60x per-subsample floor -> NOT < 2x -> no diversity
+        # warning (and 60x clears the 30x depth floor, so PASS). A "<" -> "<=" mutation on the
+        # SUBSAMPLE_DIVERSITY_MIN comparison would wrongly WARN here.
+        rec = _rec(coverage=60, unique_coverage=120)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "PASS")
+        self.assertEqual(rec.warnings, [])
+        self.assertEqual(rec.failures, [])
+
+
+class TestEvaluateConsensusSupport(unittest.TestCase):
+    """Read-anchored consensus depth + column-agreement hard fails."""
+
+    def test_consensus_depth_below_target_fails(self):
+        # Only 4x of aligned depth against a 30x target (from QCThresholds) -> FAIL.
+        rec = _rec(reads_in_window=30, consensus_depth=4)
+        evaluate(rec, QCThresholds(target_coverage=30))
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(
+            rec.failures,
+            ["read-anchored consensus depth 4x is below the 30x target coverage "
+             "— too few reads aligned to support the consensus"])
+
+    def test_low_column_agreement_fails(self):
+        # 40 of 100 covered columns below the agreement floor -> agree_frac 0.6 < 0.9 -> FAIL.
+        rec = _rec(agree_columns=100, low_agree_columns=40)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(
+            rec.failures,
+            ["only 60% of consensus columns have ≥70% read agreement (need ≥90%) "
+             "— reads don't support the consensus"])
+
+
+class TestQCThresholds(unittest.TestCase):
+    """Defaults and JSON loading (from_file)."""
+
+    def test_defaults(self):
+        t = QCThresholds()
+        self.assertEqual(t.predict_size_warn, 0.30)
+        self.assertEqual(t.size_window_lo, 0.8)
+        self.assertEqual(t.size_window_hi, 1.5)
+        self.assertEqual(t.min_agree_columns, 0.9)
+        self.assertEqual(t.min_agreement, 0.7)
+        self.assertIsNone(t.target_coverage)
+        self.assertFalse(t.disable_tandem)
+
+    def test_from_file_overrides_named_keys_and_keeps_defaults(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "qc_config.json"
+            path.write_text(json.dumps({"qc_size_window_hi": 3.0, "target_coverage": 45}),
+                            encoding="utf-8")
+            t = QCThresholds.from_file(path)
+        self.assertEqual(t.size_window_hi, 3.0)      # overridden
+        self.assertEqual(t.target_coverage, 45)      # overridden
+        self.assertEqual(t.size_window_lo, 0.8)      # untouched default
+        self.assertEqual(t.predict_size_warn, 0.30)  # untouched default
+
+    def test_from_file_missing_path_returns_defaults(self):
+        missing = Path(tempfile.gettempdir()) / "definitely_no_such_qc_config.json"
+        self.assertFalse(missing.exists())
+        self.assertEqual(QCThresholds.from_file(missing), QCThresholds())
+
+    def test_from_file_malformed_json_returns_defaults(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "bad.json"
+            path.write_text("{ this is not valid json", encoding="utf-8")
+            self.assertEqual(QCThresholds.from_file(path), QCThresholds())
+
+
+class TestQCRecordSizeRatio(unittest.TestCase):
+    """The pure size_ratio property = length / expected_size, else None."""
+
+    def test_ratio_computed(self):
+        self.assertEqual(QCRecord(barcode="b", expected_size=1000, length=1500).size_ratio, 1.5)
+
+    def test_none_when_no_expected_size(self):
+        self.assertIsNone(QCRecord(barcode="b").size_ratio)
+
+    def test_none_when_expected_size_zero(self):
+        self.assertIsNone(QCRecord(barcode="b", expected_size=0, length=500).size_ratio)
+
+    def test_none_when_no_length(self):
+        self.assertIsNone(QCRecord(barcode="b", expected_size=1000, length=None).size_ratio)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
