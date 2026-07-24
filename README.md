@@ -221,9 +221,18 @@ assembly, it is a property of the molecule. If a reference sequence is supplied 
 the design information EPI2ME's run was given, they match. They are the only two samples where
 that withheld information changes the outcome.
 
-PlasValidate is also **faster**: a full 96-plasmid run finishes in about an hour on one 16-core
-workstation, a minute or two per plasmid, quicker than EPI2ME's assembly-ensemble-plus-Trycycler
-workflow.
+PlasValidate is also **faster**, on the same 16-core hardware:
+
+| Runtime, 96 plasmids | PlasValidate (reads only) | EPI2ME (given the size) |
+|---|---|---|
+| Full run | **~65 min** | ~82 min |
+| Per plasmid | ~40 s (amortised) | N/A (run-wide) |
+
+About 20% quicker than EPI2ME's assembly-ensemble-plus-Trycycler workflow, and per plasmid rather
+than run-wide because each barcode is processed as its own isolated job. These are also
+PlasValidate's **maximum-sensitivity** settings; the adaptive subsampling is tuneable, so a
+lighter run (for example `--max-subsamples 3`) roughly halves the runtime again when full
+sensitivity is not needed.
 
 No sample was dropped. Where Flye collapses or wedges on a structurally-hard plasmid, a Flye
 timeout plus the fallback assembler (miniasm+minipolish) and a read-guided consensus recover it
