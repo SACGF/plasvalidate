@@ -64,6 +64,10 @@ def _ensure_columns() -> None:
 
     insp = inspect(engine)
     tables = set(insp.get_table_names())
+    # Timestamp columns must match the models' DateTime(timezone=True): PostgreSQL has no
+    # DATETIME type (it would fail the ALTER the same way the integer boolean default did),
+    # so emit TIMESTAMP WITH TIME ZONE there; SQLite keeps DATETIME (what create_all emits).
+    ts = "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
     # per-table additive columns introduced after the first release.
     additive = {
         "job": [("rq_id", "VARCHAR(64)"), ("verdict_reason", "TEXT"),
@@ -71,14 +75,14 @@ def _ensure_columns() -> None:
                 ("refine_deleted_bp", "INTEGER")],
         "sample": [("configuration_id", "INTEGER")],
         "user": [("is_superuser", "BOOLEAN DEFAULT FALSE"), ("banned", "BOOLEAN DEFAULT FALSE"),
-                 ("last_login", "DATETIME"), ("last_ip", "VARCHAR(64)")],
+                 ("last_login", ts), ("last_ip", "VARCHAR(64)")],
         "reference_set": [("owner_id", "INTEGER")],
         "configuration": [("owner_id", "INTEGER")],
         "run": [
             ("token", "VARCHAR(32)"),
             ("is_archived", "BOOLEAN DEFAULT FALSE"),
             ("archived_of", "INTEGER"),
-            ("archived_at", "DATETIME"),
+            ("archived_at", ts),
             ("owner_id", "INTEGER"),
             ("submitted", "BOOLEAN DEFAULT TRUE"),   # any pre-existing run counts as submitted
         ],
