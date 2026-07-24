@@ -106,6 +106,16 @@ def has_majority(subs: list[SubAssembly], tolerance: float, *, min_cluster: int 
     return len(best) >= min_cluster and len(best) > len(valid) / 2
 
 
+def size_matches_anchor(length: float, expected=None, predicted=None, tol: float = 0.03) -> bool:
+    """True if *length* is within *tol* of a size anchor (expected/predicted), or if no
+    anchor was supplied. Mirrors choose_consensus's ``size_ok`` gate so the caller can
+    re-score after a seam trim changes the emitted length."""
+    anchors = [a for a in (expected, predicted) if a]
+    if not anchors:
+        return True
+    return any(abs(length - a) / a <= tol for a in anchors)
+
+
 def choose_consensus(
     subs: list[SubAssembly],
     tolerance: float,

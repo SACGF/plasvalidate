@@ -71,5 +71,23 @@ class TestConsensusLengthIsEmitted(unittest.TestCase):
         self.assertTrue(size_ok)
 
 
+class TestSizeMatchesAnchor(unittest.TestCase):
+    """Re-scoring size after a seam trim: a pre-trim terminal-redundant length fails, but
+    the trimmed length that lands on the anchor passes (so it isn't flagged size_conflict)."""
+
+    def test_pre_trim_redundant_length_fails_but_trimmed_passes(self):
+        from validation_engine.steps.reconcile import size_matches_anchor
+        self.assertFalse(size_matches_anchor(3150, predicted=3000, tol=0.03))   # 5% off
+        self.assertTrue(size_matches_anchor(3000, predicted=3000, tol=0.03))    # on the anchor
+
+    def test_no_anchor_is_always_ok(self):
+        from validation_engine.steps.reconcile import size_matches_anchor
+        self.assertTrue(size_matches_anchor(3150))
+
+    def test_expected_anchor_also_matches(self):
+        from validation_engine.steps.reconcile import size_matches_anchor
+        self.assertTrue(size_matches_anchor(2970, expected=3000, tol=0.03))     # 1% off
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
