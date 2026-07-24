@@ -287,8 +287,18 @@ def _launch(db: Session, run_id: int, samples, *, force: bool) -> int:
     if queued:
         db.get(models.Run, run_id).status = "running"
     db.commit()                      # persist 'queued' before the worker can see it
-    for sid, job in queued:
-        job.rq_id = jobs.enqueue_sample(sid)
+    for i, (sid, job) in enumerate(queued):
+        try:
+            job.rq_id = jobs.enqueue_sample(sid)
+        except Exception:
+            # Broker down / enqueue failed mid-launch: roll THIS and every remaining
+            # not-yet-enqueued job back to PENDING so they don't hang QUEUED forever
+            # (the watchdog would otherwise have to reconcile them later).
+            for _sid, j in queued[i:]:
+                j.status = models.JOB_PENDING
+                j.rq_id = None
+            db.commit()
+            raise
     db.commit()
     return len(queued)
 

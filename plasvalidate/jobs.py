@@ -396,7 +396,9 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
     try:
         running = db.scalars(
             select(models.Job).where(models.Job.status == models.JOB_RUNNING)).all()
-        if not running:
+        queued = db.scalars(
+            select(models.Job).where(models.Job.status == models.JOB_QUEUED)).all()
+        if not running and not queued:
             return 0
         now = time.time()
         active = _active_rq_ids()
@@ -418,9 +420,21 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
                 job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
                 job.rq_id = None
                 reaped += 1
+        # Reconcile QUEUED jobs orphaned from RQ: their RQ job vanished (worker crash) or was
+        # never registered (a crash/broker failure mid-launch left rq_id None). Without this
+        # they hang QUEUED forever, pinning the run's raw input. Only when the broker is
+        # actually up -- else an empty `active` during an outage would wrongly reset every
+        # queued job. A legitimately-waiting job's rq_id is in the queue registry, so it is
+        # left alone; an orphan is reset to PENDING for a re-launch to pick up.
+        if broker_up:
+            for job in queued:
+                if job.rq_id not in active:          # None (never enqueued) or gone from RQ
+                    job.status = models.JOB_PENDING
+                    job.rq_id = None
+                    reaped += 1
         if reaped:
             db.commit()
-            log.warning("watchdog reaped %d stalled/lost job(s)", reaped)
+            log.warning("watchdog reaped/reconciled %d stalled/lost/orphaned job(s)", reaped)
         return reaped
     except Exception:
         db.rollback()
