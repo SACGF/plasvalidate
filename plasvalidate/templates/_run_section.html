@@ -53,7 +53,7 @@
     <a class="linkbtn" href="/runs/{{ run.id }}/export" title="Download every finished sample's report + deliverables as one zip">Export all ↓</a>
     {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
-          onsubmit="return confirm('Delete run “{{ run.name }}” and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
+          onsubmit="return confirm('Delete this run and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
       <button class="linkbtn danger" type="submit">Delete{% if run.is_archived %} archive{% else %} run{% endif %}</button>
     </form>
   </div>

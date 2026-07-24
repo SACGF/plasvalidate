@@ -28,7 +28,7 @@
       <button type="submit">{{ 'Save changes' if cfg else 'Create' }}</button>
       {% if cfg %}
         <button type="submit" class="linkbtn danger" formaction="/configurations/{{ cfg.id }}/delete"
-                formnovalidate onclick="return confirm('Delete configuration “{{ cfg.name }}”? Samples using it fall back to the built-in default.')">Delete</button>
+                formnovalidate onclick="return confirm('Delete this configuration? Samples using it fall back to the built-in default.')">Delete</button>
       {% endif %}
     </div>
     {% for sec in (sections or ['Pipeline']) %}
