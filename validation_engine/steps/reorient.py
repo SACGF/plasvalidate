@@ -59,7 +59,8 @@ def read_fasta_records(path: Path) -> list[tuple[str, str]]:
             if line.startswith(">"):
                 if name is not None:
                     records.append((name, "".join(seq)))
-                name = line[1:].split()[0] if len(line) > 1 else ""
+                parts = line[1:].split()               # '>' + only whitespace -> [] (no IndexError)
+                name = parts[0] if parts else ""
                 seq = []
             else:
                 seq.append(line)

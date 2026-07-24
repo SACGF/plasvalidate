@@ -214,5 +214,28 @@ class TestRunCanonical(unittest.TestCase):
         self.assertEqual(reorient._pick_reoriented(d, "bc01").name, "bc01_reoriented.fasta")
 
 
+class TestReadFastaRecords(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_whitespace_only_header_does_not_crash(self):
+        # Regression: '>' followed by only spaces gave line[1:].split()[0] -> IndexError.
+        fa = self.tmp / "ws.fasta"
+        fa.write_text(">  \nACGTACGT\n")
+        (name, seq), = read_fasta_records(fa)
+        self.assertEqual(name, "")                    # empty name, not a crash
+        self.assertEqual(seq, "ACGTACGT")
+
+    def test_named_header_still_takes_first_token(self):
+        fa = self.tmp / "ok.fasta"
+        fa.write_text(">bc01 extra description\nACGT\n")
+        (name, seq), = read_fasta_records(fa)
+        self.assertEqual(name, "bc01")
+        self.assertEqual(seq, "ACGT")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
