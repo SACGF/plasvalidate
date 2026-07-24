@@ -122,6 +122,19 @@ class TestIterRecords(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Truncated"):
             list(iter_records(path))
 
+    def test_trailing_blank_line_is_tolerated(self):
+        # Regression: a stray blank line after the last record was read as a truncated
+        # record header and raised 'Truncated'. It must be skipped instead.
+        path = self.tmp / "trailing_blank.fastq"
+        path.write_text("@r1\nACGT\n+\nIIII\n\n", encoding="utf-8")
+        records = list(iter_records(path))
+        self.assertEqual([r.header for r in records], ["@r1"])
+
+    def test_blank_line_between_records_is_skipped(self):
+        path = self.tmp / "mid_blank.fastq"
+        path.write_text("@r1\nAC\n+\nII\n\n@r2\nGT\n+\nII\n", encoding="utf-8")
+        self.assertEqual([r.header for r in iter_records(path)], ["@r1", "@r2"])
+
     def test_header_without_at_raises(self):
         path = self.tmp / "bad_header.fastq"
         path.write_text("read1\nACGT\n+\nIIII\n", encoding="utf-8")
