@@ -687,6 +687,8 @@ def run_sample_job(sample_id: int) -> str:
         job.started_at = models.dt.datetime.now(models.dt.timezone.utc)
         job.error = None
         db.commit()
+        # Remember what we own, to detect a Clear/force-kill/requeue that lands mid-run.
+        owned_rq, job_pk = job.rq_id, job.id
 
         # Build this sample's pipeline config from its assigned configuration (or the
         # editable default), and resolve its expected size (sample's own, else the
@@ -763,6 +765,17 @@ def run_sample_job(sample_id: int) -> str:
                 verdict_reason = "; ".join(recs[0].reasons)
 
         deliv = _flush_deliverables(eff_subtree, sample, sheet)
+
+        # A Clear/force-kill/requeue may have reset or removed this job WHILE the pipeline
+        # ran (it kills the horse, but the stop signal is asynchronous). Re-read the
+        # committed row; if the job is no longer ours, discard the result rather than
+        # resurrecting a sample the operator cleared.
+        db.expire(job)
+        current = db.get(models.Job, job_pk)
+        if current is None or current.status != models.JOB_RUNNING or current.rq_id != owned_rq:
+            log.info("sample %s was cleared/killed mid-run; discarding stale result", sample_id)
+            _reap_scratch(subtree)
+            return "superseded"
 
         job.status = models.JOB_DONE
         job.verdict = verdict

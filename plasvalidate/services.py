@@ -574,8 +574,24 @@ def _purge_refvalidations_for_sample(db: Session, sample: "models.Sample",
     return None
 
 
+def _stop_sample_job(job) -> None:
+    """Stop a sample's job before its scratch is torn down.
+
+    A RUNNING job must have its work-horse actually terminated: ``cancel_job`` is a no-op
+    once RQ has started the job, so without this the Flye/Medaka process keeps writing into
+    the very subtree we are about to ``rmtree`` (ENOENT / corrupt intermediates) and can
+    even commit JOB_DONE afterwards, resurrecting the 'cleared' sample. Only a QUEUED job
+    is safely cancelled."""
+    if job is None or not job.rq_id:
+        return
+    if job.status == models.JOB_RUNNING:
+        jobs._stop_rq_job(job.rq_id)
+    else:
+        jobs.cancel_job(job.rq_id)
+
+
 def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
-    """Delete the SELECTED samples: cancel their queued jobs, remove their outputs, their
+    """Delete the SELECTED samples: stop their jobs, remove their outputs, their
     reference validations, and drop the rows (the Job cascades)."""
     if not sample_ids:
         return 0
@@ -583,8 +599,7 @@ def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     owner_id = run.owner_id if run is not None else None
     n = 0
     for s in _select_samples(db, run_id, sample_ids):
-        if s.job and s.job.rq_id:
-            jobs.cancel_job(s.job.rq_id)
+        _stop_sample_job(s.job)                      # kill a RUNNING horse before rmtree
         _purge_refvalidations_for_sample(db, s, owner_id)
         _remove_output_dirs(owner_id, run_id, s.barcode)
         db.delete(s)
@@ -611,8 +626,7 @@ def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     for s in _select_samples(db, run_id, sample_ids):
         job = s.job
         if job is not None:
-            if job.rq_id:
-                jobs.cancel_job(job.rq_id)
+            _stop_sample_job(job)                    # kill a RUNNING horse before rmtree
             _reset_results(job)
             job.status = models.JOB_PENDING
             job.rq_id = None
