@@ -485,7 +485,11 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "mean_len": _to_float(trim["mean_len_out"]),
             "yield_mb": round((_to_int(trim["bases_out"]) or 0) / 1e6, 1),
             "predicted": predicted,
-            "expected": expected,
+            # The histogram's "expected size" marker must be the OPERATOR's approx size
+            # (None in predict mode), not the `approx or predicted` fallback -- otherwise a
+            # predict-mode run fabricates an amber expected-size marker from its own
+            # prediction. (The subsampling-window centre below still uses `expected`.)
+            "expected": approx,
             "hist": _read_hist(run_dir, barcode),
         }
     else:
