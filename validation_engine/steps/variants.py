@@ -65,7 +65,7 @@ class VariantResult:
     n_ins: int = 0
     n_del: int = 0
     identity: float = 0.0     # aligned-block identity (mlen / blen)
-    status: str = "ok"        # ok | identical | no_reference | no_alignment | low_coverage | empty
+    status: str = "ok"        # ok | identical | partial | no_reference | no_alignment | low_coverage | empty
     seconds: float = 0.0
     variants: list[Variant] = field(default_factory=list)
     n_likely_artifact: int = 0   # Feature 06: calls in homopolymer/methylation context
@@ -230,6 +230,7 @@ def call_variants(
 
     identity = hit.mlen / hit.blen if hit.blen else 0.0
     ref_covered = min((hit.r_en - hit.r_st) / reflen, 1.0)
+    asm_len = len(query)
 
     variants = _call_from_cigar(ref2, query, hit, reflen)
     # An alignment spanning >1 turn can report the same change twice; collapse.
@@ -241,8 +242,38 @@ def call_variants(
             seen.add(key)
             deduped.append(v)
 
-    status = "low_coverage" if ref_covered < min_coverage else ("identical" if not deduped else "ok")
+    status = _classify_variant_status(ref_covered, bool(deduped), asm_len, reflen, min_coverage)
     return deduped, identity, status
+
+
+def _classify_variant_status(
+    ref_covered: float,
+    has_variants: bool,
+    asm_len: int,
+    reflen: int,
+    min_coverage: float,
+    full_cover: float = 0.98,
+) -> str:
+    """Pure verdict for the assembly-vs-reference comparison.
+
+    "identical" must mean the WHOLE reference is reproduced -- otherwise a truncated
+    assembly reads as a perfect match. A shorter assembly (real deletion) leaves the
+    missing arc simply unaligned (no D op, empty variant list) with ``ref_covered`` < 1;
+    a longer assembly (insertion beyond one turn) caps ``ref_covered`` at 1 but
+    ``asm_len`` exceeds ``reflen``. So "identical" requires near-full coverage AND a
+    matching length; otherwise the verdict is "partial" and the truncation/insertion
+    surfaces instead of being masked.
+    """
+    if reflen <= 0:
+        return "no_alignment"
+    if ref_covered < min_coverage:
+        return "low_coverage"
+    if has_variants:
+        return "ok"
+    length_ok = full_cover <= (asm_len / reflen) <= (2.0 - full_cover)   # ~[0.98, 1.02]x
+    if ref_covered >= full_cover and length_ok:
+        return "identical"
+    return "partial"
 
 
 # --------------------------------------------------------------------------- #
@@ -365,7 +396,9 @@ def call_variants_clair3(
         log.info("clair3 not installed / produced no VCF; using assembly-vs-reference diff")
         return py_variants, identity, status
     variants = _parse_vcf_variants(vcf, len(reference))
-    if status != "low_coverage":
+    # Preserve a truncated/low-coverage assembly verdict: read-level Clair3 calls do not
+    # change the fact that the assembly does not span the whole reference.
+    if status not in ("low_coverage", "partial"):
         status = "identical" if not variants else "ok"
     return variants, identity, status
 
@@ -442,7 +475,7 @@ def variant_barcode(
     annotate_variants(variants, reference)     # Feature 06: tag artifact-prone / frameshift calls
 
     vcf: Path | None = None
-    if status in ("ok", "identical", "low_coverage"):
+    if status in ("ok", "identical", "low_coverage", "partial"):
         _write_vcf(out_path, barcode, reference, variants)
         vcf = out_path
 

@@ -13,7 +13,34 @@ import unittest
 
 from validation_engine.steps.variants import (
     Variant, annotate_variants, _in_homopolymer, _in_dam_dcm, _is_ccwgg, _vcf_info,
+    _classify_variant_status,
 )
+
+
+class TestClassifyVariantStatus(unittest.TestCase):
+    """The comparison verdict must not call a truncated/oversized assembly 'identical'."""
+
+    def test_full_coverage_matching_length_no_variants_is_identical(self):
+        self.assertEqual(_classify_variant_status(1.0, False, 5000, 5000, 0.5), "identical")
+        self.assertEqual(_classify_variant_status(0.99, False, 4990, 5000, 0.5), "identical")
+
+    def test_truncated_assembly_is_partial_not_identical(self):
+        # 3500 bp assembly vs 5000 bp reference: a real 1500 bp deletion is unaligned,
+        # so no variants are called and ref_covered ~0.70 -- must NOT read as identical.
+        self.assertEqual(_classify_variant_status(0.70, False, 3500, 5000, 0.5), "partial")
+
+    def test_oversized_assembly_is_partial_not_identical(self):
+        # Insertion beyond one turn: ref_covered caps at 1.0 but asm_len >> reflen.
+        self.assertEqual(_classify_variant_status(1.0, False, 6500, 5000, 0.5), "partial")
+
+    def test_below_min_coverage_is_low_coverage(self):
+        self.assertEqual(_classify_variant_status(0.40, False, 2000, 5000, 0.5), "low_coverage")
+
+    def test_variants_present_is_ok(self):
+        self.assertEqual(_classify_variant_status(1.0, True, 5000, 5000, 0.5), "ok")
+
+    def test_empty_reference_is_no_alignment(self):
+        self.assertEqual(_classify_variant_status(0.0, False, 0, 0, 0.5), "no_alignment")
 
 
 class TestHomopolymer(unittest.TestCase):

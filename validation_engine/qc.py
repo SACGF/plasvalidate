@@ -395,7 +395,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.target_coverage = thresholds.target_coverage
 
         var = variants.get(bc)
-        if var and var.get("status") in ("ok", "identical", "low_coverage"):
+        if var and var.get("status") in ("ok", "identical", "low_coverage", "partial"):
             rec.ref_identity = _to_float(var.get("identity_pct"))
             rec.ref_variants = _to_int(var.get("total"))
 
