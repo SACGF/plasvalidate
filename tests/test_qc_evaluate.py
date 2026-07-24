@@ -418,6 +418,12 @@ class TestReferenceCoverageVerdict(unittest.TestCase):
         out = evaluate(_rec(ref_identity=99.5, ref_variants=2, ref_status="ok"))
         self.assertEqual(out.verdict, "WARN")
 
+    def test_no_alignment_fails(self):
+        # A reference was supplied but the assembly did not align at all -> FAIL, not pass.
+        out = evaluate(_rec(ref_status="no_alignment"))     # ref_identity stays None
+        self.assertEqual(out.verdict, "FAIL")
+        self.assertTrue(any("does not align" in f for f in out.failures))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
