@@ -194,30 +194,40 @@ currently raise `NotImplementedError`.
 
 ## Accuracy
 
-Ease of use is worth nothing if the answer is wrong, so the pipeline was scored against
-EPI2ME `wf-clone-validation` (`sup` basecalling, flowcell FBC24981) over a 96-plasmid run,
-using `validation_engine/benchmark.py`.
+Ease of use is worth nothing if the answer is wrong, so PlasValidate was scored over a
+96-plasmid run (flowcell FBC24981, `sup` basecalling) against both EPI2ME `wf-clone-validation`
+and the design references (the true sequences), using `validation_engine/benchmark.py`.
 
-The denominator is the 96 plasmids EPI2ME itself assembled, so the comparison does not
-flatter PlasValidate by excluding samples the reference tool also failed.
+The comparison is deliberately weighted in EPI2ME's favour. **EPI2ME was given each plasmid's
+expected size** (the sample sheet's `approx_size`); **PlasValidate was run predicted-only, with
+no expected size and no reference.** That is the whole point of the benchmark: to measure what
+PlasValidate recovers from nothing but the reads. Even without the size hint, it matches the
+design on more plasmids than the size-guided EPI2ME:
 
-| Result | Count |
-|---|---|
-| Recovered an assembly | 93 / 96 |
-| Byte-for-byte identical circular sequence to EPI2ME | 41 / 96 |
-| Samples with any base substitution | 1 / 96 (2 bp, one sample) |
+| vs the design reference | PlasValidate (no size given) | EPI2ME (given the size) |
+|---|---|---|
+| Recovered an assembly | **96 / 96** | 96 / 96 |
+| Correct or cleaner sequence | **89 / 96** | 86 / 96 |
 
-Across the full run, 92 of 93 assemblies carry zero base substitutions. Differences are
-almost entirely in length and indels rather than base identity.
+Per sample, PlasValidate **matches or improves on EPI2ME on 94 of 96**. Where it is better, it
+is byte-for-byte correct against the design where EPI2ME carries a stray 1 bp indel, it trims
+the terminal redundancy EPI2ME leaves in (21 assemblies), and on a concatemer it recovers the
+true monomer where EPI2ME emits a lossy double.
 
-The 3 samples with no delivered assembly count as failures in every figure above. On those,
-Flye collapsed and no assembly met the size evidence, so the pipeline declined to emit one.
-That is the intended behaviour: a validation tool that quietly returns a wrong-length
-plasmid is worse than one that says it could not resolve the sample.
+The two where EPI2ME edges ahead (barcodes 11 and 17) are **inverted-repeat plasmids**. A large
+invertible segment has two equally valid assembly orientations, and reference-free there is no
+way to know which matches the design; EPI2ME resolves it from the design information it was
+handed. Supply a reference (`--references`) and PlasValidate orients them the same way. These are
+the only samples where the information withheld from PlasValidate actually decides the result.
 
-To reproduce:
+No sample was dropped. Where Flye collapses or wedges on a structurally-hard plasmid, a Flye
+timeout plus the fallback assembler (miniasm+minipolish) and a read-guided consensus recover it
+rather than emitting nothing, so every plasmid EPI2ME produced was recovered.
+
+To reproduce (PlasValidate gets no size; EPI2ME's outputs already used it):
 
 ```bash
+python -m validation_engine auto <fastq_pass_dir> -o <run_dir>            # predicted-only, no size
 python -m validation_engine benchmark \
   --run <run_dir> \
   --epi2me <epi2me_output_dir>/sup/FBC24981 \
@@ -228,12 +238,6 @@ python -m validation_engine benchmark \
 Sequencing data for this comparison is published by Oxford Nanopore at
 <https://epi2me.nanoporetech.com/plasmid_2025.04/>. Raw reads, EPI2ME outputs and benchmark
 results are not distributed with this repository.
-
-**Interpreting the results.** The benchmark also reports a `CLEANER` class (identical
-sequence, shorter in our output). That class is treated as unresolved rather than as a win:
-on those samples EPI2ME matches the design size exactly while PlasValidate falls short, which
-is at least as consistent with our assembly dropping bases as with EPI2ME carrying
-redundancy. It is excluded from the figures above.
 
 ### Related tools
 

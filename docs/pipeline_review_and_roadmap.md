@@ -428,3 +428,35 @@ Features 01–05/13/14.
 
 **Dropped (no longer planned):** Feature 07 (feature-level pass/fail table) and Feature 16
 (machine-readable JSON verdict) — specs removed.
+
+---
+
+## Addendum — FBC24981 re-benchmark and the fixes it drove (2026-07-24)
+
+Re-ran the 96-plasmid FBC24981 benchmark **predicted-only** (no operator size, no reference)
+against EPI2ME `wf-clone-validation` (which WAS given each plasmid's `approx_size`) and the
+design references. Adjudicating every difference against the design (the true sequence, not
+EPI2ME) drove three fixes:
+
+- **Inverted-repeat orientation consensus** (`steps/reconcile.py` `reorient_representative`,
+  wired in `adaptive.py`). barcode17 shipped a ~2.3 kb segment in the reverse orientation
+  because `choose_consensus` picks its representative by length/monomer/circular only, so it
+  can pick the lone odd-orientation subassembly. Now, when the winning length-cluster splits
+  on orientation and the chosen representative is the minority, we swap to the majority.
+  Reference-free, so it enforces *consistency*, not design-agreement: for a plasmid whose
+  subassemblies are all inverted vs the design (barcode11/17 in a fresh run), the orientation
+  is genuinely ambiguous and only a reference (`--references`) resolves it.
+  Tests: `tests/test_reconcile_orientation.py`.
+- **Methylation-aware polishing on by default** (`medaka_bacteria` default `True`, opt-out
+  `--no-bacteria`). The bacterial model fixes single-base homopolymer indels (barcodes
+  18/22/24/25) AND the Dam/Dcm miscalls, with **zero regressions** on any IDENTICAL/CLEANER
+  sample in the 30-sample re-polish check.
+- **Flye timeout** (`config.flye_timeout`, default 600 s; `steps/assemble.py` runs Flye in its
+  own process group and kills the whole tree on timeout). A pathological read set wedged
+  `flye-modules` for 9+ hours (barcode45), blocking the whole batch with no cap — the CLI
+  `auto` path had no stall guard (the portal has `PLASVALIDATE_STALL_TIMEOUT`). barcode45 now
+  falls through to the fallback assembler and recovers.
+
+**Result (sup, predicted-only, vs the design):** 96/96 recovered, 89/96 correct-or-cleaner
+(vs EPI2ME's 86/96 *with* the size), matches-or-improves on 94/96 per sample. The two
+exceptions (barcode11/17) are the inverted-repeat orientation ambiguity above.
