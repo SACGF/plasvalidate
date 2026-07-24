@@ -103,14 +103,20 @@ def run_adaptive(
     # `draw_size == predicted` and `draw_cov == target_coverage` -> byte-identical behaviour.
     draw_size = predicted
     draw_cov = config.target_coverage
-    if config.two_pass_sketch:
+    if config.two_pass_sketch and predicted:
         sketch_len = _sketch_length(
             barcode, in_path, config, predicted, min_coverage,
             subsample_dir, assemble_dir, index_offset=pool_size * 3)
         if sketch_len:
-            draw_size = sketch_len
-            draw_cov = config.sketch_redepth_coverage
-            log.info("%s: two-pass sketch length %d bp — re-depthing pool draw to %.0fx",
+            # Re-depth the pool draw to sketch_redepth_coverage x the SKETCH length, but do
+            # it by scaling the coverage BUDGET, not by passing the (possibly multimer)
+            # sketch length as draw_size. draw_size also anchors the low-coverage skip gate
+            # (available = total_bases / draw_size) and the reconcile prior; feeding a dimer
+            # length there halves apparent coverage and wrongly skips well-covered barcodes.
+            # With draw_size=predicted, target_bases (= draw_cov * predicted) still equals
+            # the intended sketch_redepth_coverage * sketch_len budget.
+            draw_cov = config.sketch_redepth_coverage * sketch_len / predicted
+            log.info("%s: two-pass sketch length %d bp — re-depthing pool draw to %.0fx of monomer",
                      barcode, sketch_len, draw_cov)
 
     # 1. Draw the FULL candidate pool up front in one call (cheap — it's just read
