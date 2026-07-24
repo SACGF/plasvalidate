@@ -30,6 +30,17 @@ class TestLaunch(PortalTest):
             self.assertIn(job.rq_id, self.active)
         self.assertEqual(self.reload(run).status, "running")
 
+    def test_rq_id_precomputed_and_committed_before_enqueue(self):
+        # Redesign: the DB rq_id is a precomputed uuid committed WITH status='queued', then
+        # enqueued with that same id -- so DB rq_id == the id RQ was given, with no
+        # two-phase-commit window where a worker could see an uncommitted rq_id.
+        run, [s] = self.make_run(1)
+        services.run_samples(self.db, run.id)
+        job = self.reload(s.job)
+        enqueued_ids = [rid for (_sid, rid) in self.enqueued]
+        self.assertEqual([job.rq_id], enqueued_ids)     # the committed id IS the enqueued id
+        self.assertEqual(len(job.rq_id), 32)            # uuid4().hex, not a fallback
+
     def test_enqueue_failure_rolls_remaining_back_to_pending(self):
         run, samples = self.make_run(3)
         self._enqueue_fail_at = 1                          # 1st enqueues, 2nd onward raise
