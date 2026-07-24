@@ -147,8 +147,19 @@ class TestFindCandidatePeaks(unittest.TestCase):
             3300: 4, 3400: 15, 3500: 40, 3600: 15, 3700: 4,
         }
         candidates = find_candidate_peaks(hist, min_size=500)
-        self.assertEqual(candidates, [1050, 3469])
+        # 3550 = the symmetric 3500 peak's count-weighted centroid (bin-start 3500 + the
+        # bin_size/2 offset). Earlier this read 3469 because the compacted-bin window jumped
+        # the 1300->3300 gap and dragged the centroid toward the 1000 peak; the dense-array
+        # fix keeps the two peaks separate.
+        self.assertEqual(candidates, [1050, 3550])
         self.assertEqual(candidates[0], 1050)   # the tallest/dominant peak leads
+
+    def test_bimodal_gap_does_not_pull_the_centroid_across(self):
+        # A dominant ~3100 peak and a distant ~9100 peak with a large empty gap between.
+        # The dominant size must centroid within its own peak, not be dragged toward 9100.
+        hist = {3000: 5, 3100: 40, 3200: 5, 9000: 6, 9100: 8, 9200: 6}
+        pred, _pk, _tot, _mm = predict_size(hist)
+        self.assertLess(abs(pred - 3150), 60)   # ~3100 peak + half-bin, not pulled high
 
 
 class TestPredictedSizesRoundTrip(unittest.TestCase):

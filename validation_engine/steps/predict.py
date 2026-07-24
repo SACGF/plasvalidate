@@ -73,6 +73,22 @@ def _moving_average(values: list[float], window: int) -> list[float]:
     return out
 
 
+def _dense_hist(hist: dict[int, int], min_size: int, bin_size: int):
+    """A DENSE bp-indexed (bins, counts) from the first present bin >= min_size to the
+    last, stepping by ``bin_size`` and inserting 0 for absent bins.
+
+    Smoothing and the centroid window index by POSITION, so they must run over bp-adjacent
+    bins. Over the compacted (gap-collapsed) key list a gap makes ``+/- smooth_window``
+    jump across an empty span -- averaging or centroid-ing two distinct peaks together and
+    mis-sizing a sparse/bimodal read-length distribution.
+    """
+    present = sorted(b for b in hist if b >= min_size)
+    if not present:
+        return [], []
+    bins = list(range(present[0], present[-1] + 1, bin_size))
+    return bins, [hist.get(b, 0) for b in bins]
+
+
 def predict_size(
     hist: dict[int, int],
     *,
@@ -84,18 +100,17 @@ def predict_size(
 
     Returns (predicted_size, peak_count, total_reads, multimer_flag).
     """
-    bins = sorted(b for b in hist if b >= min_size)
+    bin_size = _infer_bin_size(sorted(hist))
+    bins, counts = _dense_hist(hist, min_size, bin_size)
     if not bins:
         return None, 0, 0, False
 
-    bin_size = _infer_bin_size(sorted(hist))
-    counts = [hist[b] for b in bins]
     total_reads = sum(counts)
 
     smoothed = _moving_average([float(c) for c in counts], smooth_window)
     peak_i = max(range(len(smoothed)), key=smoothed.__getitem__)
     peak_bin = bins[peak_i]
-    peak_count = hist[peak_bin]
+    peak_count = hist.get(peak_bin, 0)
 
     # Sub-bin refinement: count-weighted centroid over a window around the peak.
     lo = max(0, peak_i - smooth_window)
@@ -132,11 +147,10 @@ def find_candidate_peaks(
     dominant-first. One peak → one candidate; several comparable peaks → an ambiguous
     sample whose true size can't be told from the reads alone.
     """
-    bins = sorted(b for b in hist if b >= min_size)
+    bin_size = _infer_bin_size(sorted(hist))
+    bins, counts = _dense_hist(hist, min_size, bin_size)
     if not bins:
         return []
-    bin_size = _infer_bin_size(sorted(hist))
-    counts = [hist[b] for b in bins]
     smoothed = _moving_average([float(c) for c in counts], smooth_window)
     peak_h = max(smoothed) if smoothed else 0.0
     if peak_h <= 0:
