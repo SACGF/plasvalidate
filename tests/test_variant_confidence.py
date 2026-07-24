@@ -9,12 +9,54 @@ Run:  python -m unittest tests.test_variant_confidence -v
 
 from __future__ import annotations
 
+import random
 import unittest
+from unittest import mock
 
+import validation_engine.steps.variants as V
 from validation_engine.steps.variants import (
     Variant, annotate_variants, _in_homopolymer, _in_dam_dcm, _is_ccwgg, _vcf_info,
     _classify_variant_status,
 )
+
+
+class _Hit:
+    """A crafted minimap2-style hit for driving call_variants without mappy."""
+    def __init__(self, strand, r_st, r_en, q_st, q_en, cigar):
+        self.strand, self.r_st, self.r_en = strand, r_st, r_en
+        self.q_st, self.q_en, self.cigar = q_st, q_en, cigar
+        span = q_en - q_st
+        self.mlen = self.blen = span
+
+
+class TestReverseStrandVariants(unittest.TestCase):
+    """A reverse-strand assembly whose reorient failed must not manufacture SNPs."""
+
+    def _ref(self, n=60):
+        return "".join(random.Random(4).choice("ACGT") for _ in range(n))
+
+    def test_reverse_strand_identical_yields_no_variants(self):
+        ref = self._ref()
+        asm = V.revcomp(ref)                       # same molecule, opposite strand
+        n = len(ref)
+        with mock.patch.object(V, "reorient_sequence", return_value=(None, 0.4, "low_coverage")), \
+             mock.patch.object(V, "_best_hit", return_value=_Hit(-1, 0, n, 0, n, [(n, 0)])):
+            variants, _identity, status = V.call_variants(asm, ref, min_coverage=0.5)
+        self.assertEqual(variants, [])             # no spurious base-for-base mismatches
+        self.assertEqual(status, "identical")
+
+    def test_reverse_strand_recovers_a_real_snp(self):
+        ref = self._ref()
+        n = len(ref)
+        alt = "A" if ref[30] != "A" else "C"
+        asm_fwd = ref[:30] + alt + ref[31:]        # one real substitution, plus strand
+        asm = V.revcomp(asm_fwd)                    # delivered on the minus strand
+        with mock.patch.object(V, "reorient_sequence", return_value=(None, 0.4, "low_coverage")), \
+             mock.patch.object(V, "_best_hit", return_value=_Hit(-1, 0, n, 0, n, [(n, 0)])):
+            variants, _identity, status = V.call_variants(asm, ref, min_coverage=0.5)
+        self.assertEqual(len(variants), 1)         # exactly the real SNP, not n spurious ones
+        self.assertEqual(variants[0].kind, "SNP")
+        self.assertEqual(variants[0].pos, 31)      # 1-based
 
 
 class TestClassifyVariantStatus(unittest.TestCase):

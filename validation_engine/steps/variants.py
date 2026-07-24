@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..fastq import find_barcode_files
-from .reorient import _longest_seq, find_reference, reorient_sequence
+from .reorient import _longest_seq, find_reference, reorient_sequence, revcomp
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -92,21 +92,23 @@ def _best_hit(query: str, reference_doubled: str):
     return None
 
 
-def _call_from_cigar(ref2: str, query: str, hit, reflen: int) -> list[Variant]:
+def _call_from_cigar(ref2: str, query: str, hit, reflen: int, q_start: int) -> list[Variant]:
     """Walk the CIGAR against both sequences, deriving VCF-style variant records.
 
     *ref2* is the reference concatenated with itself (so an alignment that spans
     the circular join indexes cleanly); reference positions are reported modulo
     *reflen*, so a circular over-read in the reference is not mistaken for a
     terminal deletion. Duplicate records (from an alignment longer than one turn)
-    are collapsed by the caller.
+    are collapsed by the caller. *query* must already be in the aligned orientation
+    and *q_start* is its start offset there (the caller reverse-complements and
+    transposes for a minus-strand hit).
     """
     def pos1(idx: int) -> int:
         return (idx % reflen) + 1
 
     variants: list[Variant] = []
     r = hit.r_st
-    q = hit.q_st
+    q = q_start
     for length, op in hit.cigar:
         if op == 0:                       # M: match or mismatch — compare bases
             for i in range(length):
@@ -232,7 +234,19 @@ def call_variants(
     ref_covered = min((hit.r_en - hit.r_st) / reflen, 1.0)
     asm_len = len(query)
 
-    variants = _call_from_cigar(ref2, query, hit, reflen)
+    # A minus-strand hit's CIGAR is in the reference-forward frame; walk the reverse
+    # complement of the query with a transposed start (mirrors _align.best_alignment).
+    # Without this, a reverse-strand assembly whose reorient failed (e.g. below
+    # min_coverage) is compared base-for-base in the wrong orientation and every position
+    # looks like a SNP -- manufacturing spurious variants.
+    if getattr(hit, "strand", 1) == -1:
+        walk_query = revcomp(query)
+        q_start = len(walk_query) - hit.q_en
+    else:
+        walk_query = query
+        q_start = hit.q_st
+
+    variants = _call_from_cigar(ref2, walk_query, hit, reflen, q_start)
     # An alignment spanning >1 turn can report the same change twice; collapse.
     seen: set[tuple[int, str, str, str]] = set()
     deduped: list[Variant] = []
@@ -343,15 +357,21 @@ def _run_clair3(reference: str, reads_path: Path, out_dir: Path,
     subprocess.run(["samtools", "faidx", str(ref_fa)], check=True, capture_output=True)
 
     bam = out_dir / "clair3_reads.bam"
-    mm = subprocess.Popen(
+    # minimap2 | samtools sort. Popen as a context manager so minimap2 is always closed
+    # and reaped even when samtools sort raises (otherwise it leaks as a zombie holding an
+    # open pipe). Its __exit__ closes the pipe (SIGPIPE-ing minimap2) before waiting, so no
+    # deadlock on the failure path. Also check minimap2's own exit: it could die mid-stream
+    # while sort still succeeds on a truncated BAM.
+    with subprocess.Popen(
         ["minimap2", "-ax", "map-ont", "-t", str(threads), str(ref_fa), str(reads_path)],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    )
-    subprocess.run(["samtools", "sort", "-@", str(threads), "-o", str(bam)],
-                   stdin=mm.stdout, check=True, capture_output=True)
-    if mm.stdout:
+    ) as mm:
+        subprocess.run(["samtools", "sort", "-@", str(threads), "-o", str(bam)],
+                       stdin=mm.stdout, check=True, capture_output=True)
         mm.stdout.close()
-    mm.wait()
+        mm.wait()
+        if mm.returncode:
+            raise subprocess.CalledProcessError(mm.returncode, "minimap2")
     subprocess.run(["samtools", "index", str(bam)], check=True, capture_output=True)
 
     c3_out = out_dir / "clair3"
