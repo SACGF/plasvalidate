@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
+import os
+import signal
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -68,6 +70,49 @@ def _flye_error(output: str) -> str:
     return lines[-1] if lines else "(no output)"
 
 
+def _proc_children() -> dict[int, list[int]]:
+    """Map ppid -> [child pids] by reading /proc (Linux). Best-effort: a process that
+    exits mid-walk is simply skipped."""
+    children: dict[int, list[int]] = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", encoding="utf-8", errors="replace") as fh:
+                data = fh.read()
+            # Format: "pid (comm) state ppid ...". comm may contain spaces/parens, so
+            # parse the fields AFTER the final ')': [state, ppid, ...].
+            ppid = int(data[data.rfind(")") + 2:].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        children.setdefault(ppid, []).append(int(entry))
+    return children
+
+
+def _kill_proc_tree(pid: int) -> None:
+    """SIGKILL *pid* and every descendant (Flye spawns flye-modules children).
+
+    Flye now shares the caller's process group, so a group-kill would take the RQ
+    work-horse down too; we instead walk /proc and kill only Flye's subtree. This keeps
+    the per-assembly timeout horse-safe while leaving Flye reachable by the portal's
+    external group-kill (force-kill / watchdog reap). Linux-only, matching the timeout
+    feature's existing os.kill usage; best-effort on ProcessLookupError/PermissionError.
+    """
+    children = _proc_children()
+    victims: list[int] = []
+    stack = [pid]
+    while stack:
+        p = stack.pop()
+        victims.append(p)
+        stack.extend(children.get(p, []))
+    # Kill children before parents so a parent cannot re-fork after we pass it.
+    for p in reversed(victims):
+        try:
+            os.kill(p, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
 def parse_flye_info(info_path: Path) -> list[Contig]:
     """Parse Flye's assembly_info.txt (#seq_name length cov. circ. ...)."""
     contigs: list[Contig] = []
@@ -123,14 +168,16 @@ def assemble_barcode(
     contigs: list[Contig] = []
     cmd = ["flye", "--nano-hq", str(flye_reads), "--out-dir", str(bc_dir),
            "--threads", str(threads)]
-    # Run Flye in its own process group so a per-assembly timeout can kill the WHOLE tree
-    # (Flye spawns flye-modules; a pathological input can wedge that grandchild for hours,
-    # and with no cap it blocks the entire batch — this is the barcode45 hang). timeout<=0
-    # means no cap (the default, unchanged for CLI users who don't set it).
+    # Flye stays in the caller's process group (no start_new_session) so the portal's
+    # external kill -- force-kill / watchdog reap, which SIGKILLs the RQ work-horse's
+    # whole process group -- also reaps Flye; a detached session would let Flye survive
+    # and keep burning cores. The per-assembly timeout instead kills only Flye's subtree
+    # (flye-modules children) via _kill_proc_tree, which is horse-safe. A pathological
+    # input can wedge flye-modules for hours; with no cap it blocks the whole batch (the
+    # barcode45 hang). timeout<=0 means no cap (the default, unchanged for CLI users).
     try:
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            start_new_session=True,
         )
     except FileNotFoundError as exc:
         raise RuntimeError(
@@ -141,12 +188,7 @@ def assemble_barcode(
         stdout, _ = proc.communicate(timeout=timeout if timeout and timeout > 0 else None)
         returncode = proc.returncode
     except subprocess.TimeoutExpired:
-        import os
-        import signal
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)   # kill flye + flye-modules
-        except (ProcessLookupError, PermissionError):
-            proc.kill()
+        _kill_proc_tree(proc.pid)                    # kill flye + flye-modules, not the horse
         stdout, _ = proc.communicate()
         returncode = -1
         log.warning("%s: Flye exceeded the %ds timeout; killed and treating as no-assembly "
