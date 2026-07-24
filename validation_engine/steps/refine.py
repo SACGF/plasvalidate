@@ -163,9 +163,20 @@ def refine_barcode(
         best, q, r, qi = picked
         reads_used += 1
         covered_bp += best.q_en - best.q_st
+        # Reference is DOUBLED (draft+draft) for circular wrap, so a tandem-dimer read
+        # aligns across ~2L and would be counted twice at every (r % L) position, inflating
+        # depth and agreement. Cap each read to ONE pass over the circle: consume at most
+        # span_cap reference bases. This keeps a seam-spanning monomer (span == L) intact
+        # while discarding a dimer's redundant second copy.
+        r_start = r
+        ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))   # M/D/N consume reference
+        span_cap = min(ref_span, L)
         for length, op in best.cigar:
+            if (r - r_start) >= span_cap:
+                break                               # reference budget spent; drop the redundant pass
             if op == 0:                             # M
-                for i in range(length):
+                take = min(length, span_cap - (r - r_start))
+                for i in range(take):
                     j = _BIDX.get(q[qi + i])
                     if j is not None:
                         counts[(r + i) % L][j] += 1
@@ -179,7 +190,8 @@ def refine_barcode(
                 inserts[pos][seg] += 1
                 qi += length
             elif op in (2, 3):                      # D/N: read lacks these draft bases -> shrink
-                for i in range(length):
+                take = min(length, span_cap - (r - r_start))
+                for i in range(take):
                     dels[(r + i) % L] += 1
                 r += length
         if cap_bp is not None and covered_bp >= cap_bp:
