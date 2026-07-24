@@ -774,13 +774,13 @@
       '</div></div>'):waiting('waiting for read consensus','Read-anchored consensus')]);
     // sequence verification - ONLY when a reference was supplied (variants ran); omitted otherwise.
     var vf=D.verification||{};
-    if(vf.ready && vf.has_reference){var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);
+    if(vf.ready && vf.has_reference){var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);var covOk=vf.coverage_ok!==false;var ok=(nvar===0&&covOk);
       secs.push(['Comparison to expected construct','circular-aware alignment',
         '<div class="grid2"><div class="rows">'+
         row('Reference identity',(vf.identity!=null?vf.identity.toFixed(2):'-')+'%  '+((vf.identity||0)>=99?'<span class="pill g">≥ 99%</span>':''))+
         row('Substitutions (SNP)',n(vf.snp))+row('Insertions',n(vf.ins))+row('Deletions',n(vf.del))+
         (vf.likely_artifact?row('Likely ONT artifacts',n(vf.likely_artifact)+' of '+n(nvar)+' <span class="prov">(homopolymer / Dam-Dcm context)</span>'):'')+
-        '</div><div style="align-self:center"><div class="verify '+(nvar===0?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+(nvar===0?'var(--pass)':'var(--warn)')+'">'+(nvar===0?'Meets acceptance criteria':nvar+' difference(s) from design')+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+(nvar===0?'Identical to the expected reference across its full length.':'Review the variant report for details.')+'</p></div></div></div></div>']);
+        '</div><div style="align-self:center"><div class="verify '+(ok?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+(ok?'var(--pass)':'var(--warn)')+'">'+(ok?'Meets acceptance criteria':(!covOk?'Does not cover the full reference':nvar+' difference(s) from design'))+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+(ok?'Identical to the expected reference across its full length.':(!covOk?'The aligned region matches, but the assembly does not span the whole reference.':'Review the variant report for details.'))+'</p></div></div></div></div>']);
     }
     // plasmid map + annotation (annotation section)
     if(D.map&&D.map.features)D.map.features.forEach(function(f,i){f._i=i;});
