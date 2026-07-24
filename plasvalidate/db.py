@@ -72,7 +72,7 @@ def _ensure_columns() -> None:
     additive = {
         "job": [("rq_id", "VARCHAR(64)"), ("verdict_reason", "TEXT"),
                 ("refine_subs", "INTEGER"), ("refine_inserted_bp", "INTEGER"),
-                ("refine_deleted_bp", "INTEGER")],
+                ("refine_deleted_bp", "INTEGER"), ("queued_at", ts)],
         "sample": [("configuration_id", "INTEGER")],
         "user": [("is_superuser", "BOOLEAN DEFAULT FALSE"), ("banned", "BOOLEAN DEFAULT FALSE"),
                  ("last_login", ts), ("last_ip", "VARCHAR(64)")],
