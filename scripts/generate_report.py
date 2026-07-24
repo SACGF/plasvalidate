@@ -789,13 +789,27 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
 # --------------------------------------------------------------------------- #
 # HTML template (renders entirely from a DATA object; see TEMPLATE + render JS)
 # --------------------------------------------------------------------------- #
+def _json_for_script(data: dict | None) -> str:
+    """``json.dumps`` for embedding inside an inline ``<script>``.
+
+    ``json.dumps`` does NOT escape ``<``, ``>``, ``&`` or the JS line terminators
+    U+2028/U+2029, so a data string containing ``</script>`` would terminate the script
+    element at HTML-parse time and let following markup execute (stored XSS, e.g. via a
+    user-controlled sample alias). Escaping these to their ``\\uXXXX`` forms is
+    transparent to ``JSON.parse`` and closes the break-out.
+    """
+    return (json.dumps(data)
+            .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+            .replace(" ", "\\u2028").replace(" ", "\\u2029"))
+
+
 def build_html(data: dict | None, live_url: str | None = None) -> str:
     if live_url:
         boot = ("(function p(){fetch(%r,{cache:'no-store'}).then(r=>r.json())"
                 ".then(d=>{render(d);if(!d._done)setTimeout(p,1500);})"
                 ".catch(()=>setTimeout(p,2000));})();" % live_url)
     else:
-        boot = "render(%s);" % json.dumps(data)
+        boot = "render(%s);" % _json_for_script(data)
     return TEMPLATE.replace("/*__BOOT__*/", boot)
 
 
