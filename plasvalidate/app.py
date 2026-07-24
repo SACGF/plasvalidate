@@ -688,6 +688,7 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
     checked directly. ``max_bytes`` aborts (413) past that many source bytes. A rejected
     upload removes its partial file.
     """
+    import contextlib
     import gzip
     import zlib
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -695,35 +696,37 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
     first_ok = require_first is None
     # Decode only when the SOURCE is gzip; a plain source is validated on its raw first byte.
     decoder = zlib.decompressobj(31) if (require_first is not None and input_gz) else None
-    raw = dest.open("wb")
-    out = gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1) if compress else raw
     rejected: _UploadRejected | None = None
     try:
-        while True:
-            chunk = await upload.read(_UPLOAD_CHUNK)
-            if not chunk:
-                break
-            if not first_ok:
-                fb = _first_decoded_byte(decoder, chunk) if decoder is not None else chunk[:1]
-                if fb:
-                    first_ok = True
-                    if fb != require_first:
-                        rejected = _UploadRejected(
-                            status.HTTP_400_BAD_REQUEST,
-                            f"not a valid FASTQ - each file must start with "
-                            f"'{require_first.decode()}'")
-                        break
-            out.write(chunk)
-            total += len(chunk)
-            if max_bytes is not None and total > max_bytes:
-                rejected = _UploadRejected(
-                    status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    "upload would exceed your available storage")
-                break
+        # ExitStack closes out (flushing the gzip trailer) THEN raw, each independently: if
+        # out.close() raises mid-upload (e.g. disk full writing the trailer) raw is still
+        # closed, and for the non-compress case out IS raw so it is never double-closed.
+        with contextlib.ExitStack() as stack:
+            raw = stack.enter_context(dest.open("wb"))
+            out = (stack.enter_context(gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1))
+                   if compress else raw)
+            while True:
+                chunk = await upload.read(_UPLOAD_CHUNK)
+                if not chunk:
+                    break
+                if not first_ok:
+                    fb = _first_decoded_byte(decoder, chunk) if decoder is not None else chunk[:1]
+                    if fb:
+                        first_ok = True
+                        if fb != require_first:
+                            rejected = _UploadRejected(
+                                status.HTTP_400_BAD_REQUEST,
+                                f"not a valid FASTQ - each file must start with "
+                                f"'{require_first.decode()}'")
+                            break
+                out.write(chunk)
+                total += len(chunk)
+                if max_bytes is not None and total > max_bytes:
+                    rejected = _UploadRejected(
+                        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        "upload would exceed your available storage")
+                    break
     finally:
-        out.close()
-        if compress:
-            raw.close()
         await upload.close()
     if rejected is not None:
         dest.unlink(missing_ok=True)
