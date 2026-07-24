@@ -63,6 +63,7 @@ class QCRecord:
     tandem_unit: int | None = None         # length of the repeated unit (the likely true size)
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
+    ref_status: str | None = None          # variants verdict: ok|identical|partial|low_coverage|...
     polish_failed: bool = False            # Medaka polish failed; un-polished draft delivered
     polish_note: str = ""                  # the Medaka failure reason (for the WARN message)
     heterogeneous: bool = False            # two plasmid populations detected (mixed clone)
@@ -308,7 +309,14 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             f"heavily reused (subsamples not independent)")
 
     if record.ref_identity is not None:
-        if record.ref_identity < 95.0:
+        # ref_identity is the ALIGNED-BLOCK identity: for a truncated ("partial") or
+        # under-covered ("low_coverage") assembly it can read ~100% while a large arc of
+        # the reference is simply missing. That is not a match -- FAIL it, else a 30%
+        # truncation would be certified as a perfect reference match.
+        if record.ref_status in ("partial", "low_coverage"):
+            fail.append("assembly does not cover the whole reference "
+                        f"(only the aligned region matches; {record.ref_status})")
+        elif record.ref_identity < 95.0:
             fail.append(f"identity {record.ref_identity:.1f}% < 95%")
         elif record.ref_identity < EXPECTED_IDENTITY:
             warn.append(f"identity {record.ref_identity:.2f}% < {EXPECTED_IDENTITY:.0f}%")
@@ -398,6 +406,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         if var and var.get("status") in ("ok", "identical", "low_coverage", "partial"):
             rec.ref_identity = _to_float(var.get("identity_pct"))
             rec.ref_variants = _to_int(var.get("total"))
+            rec.ref_status = var.get("status")
 
         het = heterogeneity.get(bc, {})
         rec.heterogeneous = het.get("verdict") == "mixed"
