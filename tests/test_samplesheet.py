@@ -125,6 +125,17 @@ class TestLoadSampleSheet(_CsvTempMixin):
         self.assertEqual(sizes, {"b1": 3000, "b2": 3000, "b3": 4200, "b4": None})
         self.assertIsInstance(sizes["b1"], int)
 
+    def test_non_finite_values_are_rejected_not_crashing(self):
+        # Regression: float('nan')/float('inf') parse, but int(nan)/int(inf) raise -- the
+        # graceful no-size path must catch them (isfinite guard), not blow up the sheet.
+        csv_text = (
+            "barcode,alias,approx_size\n"
+            "b1,nan,nan\n" "b2,inf,inf\n" "b3,neginf,-inf\n" "b4,good,2500\n"
+        )
+        entries = load_sample_sheet(self._write(csv_text))
+        sizes = {e.barcode: e.approx_size for e in entries}
+        self.assertEqual(sizes, {"b1": None, "b2": None, "b3": None, "b4": 2500})
+
     def test_zero_size_becomes_int_zero_not_none(self):
         # "0".isdigit() is True, so approx_size must be int 0, not None. This is the
         # single boundary that distinguishes int(raw) if raw.isdigit() from a naive

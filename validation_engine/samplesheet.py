@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,8 +44,10 @@ def _parse_approx(raw: str) -> int | None:
     except ValueError:
         log.warning("approx_size %r is not numeric; treating as no size", raw)
         return None
-    if f < 0 or f != int(f):          # reject negatives and true fractionals (e.g. 30.5)
-        log.warning("approx_size %r is negative or fractional; treating as no size", raw)
+    # isfinite first (short-circuit): int(nan) raises ValueError and int(inf) OverflowError,
+    # so 'nan'/'inf' must be rejected before the int() comparison below.
+    if not math.isfinite(f) or f < 0 or f != int(f):
+        log.warning("approx_size %r is not a non-negative whole number; treating as no size", raw)
         return None
     return int(f)
 
