@@ -126,6 +126,20 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "?"
 
 
+def _same_origin(request: Request) -> bool:
+    """Same-origin check for state-changing auth POSTs (login/register). SameSite=Lax does
+    NOT stop login CSRF -- a top-level cross-site form POST still carries the cookie -- but a
+    cross-origin form submission always sends an Origin header, so we can reject it. If
+    neither Origin nor Referer is present (rare, e.g. a strict referrer policy) we allow, to
+    avoid breaking legitimate same-origin clients that omit both."""
+    src = request.headers.get("origin") or request.headers.get("referer")
+    if not src:
+        return True
+    from urllib.parse import urlsplit
+    o = urlsplit(src)
+    return (o.scheme, o.hostname, o.port) == (request.url.scheme, request.url.hostname, request.url.port)
+
+
 @app.exception_handler(StarletteHTTPException)
 async def _auth_aware_errors(request: Request, exc: StarletteHTTPException):
     """Send un-authed browser requests to the login page with a return-to.
@@ -341,6 +355,8 @@ def login(
     next: str = Form(""),
     db: Session = Depends(get_session),
 ):
+    if not _same_origin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin login blocked")
     ip = _client_ip(request)
     # Pre-auth gate: throttle the SOURCE IP only, so one address cannot hammer the
     # password check. The account counter is deliberately NOT a pre-auth gate -- checking
@@ -384,8 +400,10 @@ def login(
     return RedirectResponse(_safe_next(next, "/"), status_code=302)
 
 
-@app.get("/logout")
+@app.post("/logout")
 def logout(request: Request):
+    # POST (not GET) so a cross-site <img>/link cannot force a sign-out; SameSite=Lax then
+    # withholds the session cookie from a cross-site form POST too.
     auth.logout_session(request)
     return RedirectResponse("/login", status_code=302)
 
@@ -482,6 +500,8 @@ def register(request: Request, email: str = Form(""), password: str = Form(""),
     account and signs the person straight in."""
     from sqlalchemy.exc import IntegrityError
 
+    if not _same_origin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin registration blocked")
     if settings.auth_backend != "local":
         return _register_view(request,
             "Self-registration isn't available on this deployment.", status_code=400)
