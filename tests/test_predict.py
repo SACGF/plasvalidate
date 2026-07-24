@@ -115,6 +115,16 @@ class TestFindCandidatePeaks(unittest.TestCase):
         }
         self.assertEqual(find_candidate_peaks(hist, min_size=500), [1050])
 
+    def test_taller_dimer_peak_is_still_excluded(self):
+        # Regression: the ~2x (dimer) peak is TALLER than the monomer. Comparing only
+        # against already-kept peaks kept the taller dimer first and never dropped it, so
+        # prediction picked 2x the true size. It must still be excluded as a concatemer.
+        hist = {
+            700: 3, 800: 8, 900: 20, 1000: 50, 1100: 20, 1200: 8, 1300: 3,
+            1900: 12, 2000: 80, 2100: 12,        # dimer taller than the monomer
+        }
+        self.assertEqual(find_candidate_peaks(hist, min_size=500), [1050])
+
     def test_two_genuinely_distinct_peaks(self):
         # ~1000 and ~3500 are not integer multiples -> both kept, tallest first.
         hist = {

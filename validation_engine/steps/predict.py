@@ -156,12 +156,18 @@ def find_candidate_peaks(
         raw.append((smoothed[i], size))
 
     raw.sort(reverse=True)                            # tallest first
+    sizes_all = [size for _, size in raw]
     kept: list[int] = []
     for _, size in raw:
         if any(abs(size - s) <= 2 * bin_size for s in kept):
             continue                                  # merge near-equal peaks
-        if any(abs(size - k * s) <= bin_size for s in kept for k in (2, 3, 4)):
-            continue                                  # concatemer of a kept smaller peak
+        # Drop a concatemer of ANY smaller genuine peak (kept or not). Comparing only
+        # against already-kept peaks missed the case where the dimer peak is TALLER than
+        # the monomer: the dimer was kept first, and the monomer is not a multiple of it,
+        # so nothing ever excluded the dimer and prediction picked 2x the true size.
+        if any(s < size and abs(size - k * s) <= max(2 * bin_size, int(0.02 * size))
+               for s in sizes_all for k in (2, 3, 4)):
+            continue
         kept.append(size)
         if len(kept) >= max_candidates:
             break
