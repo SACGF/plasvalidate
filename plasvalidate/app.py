@@ -368,7 +368,15 @@ def login(
             {"error": "Too many failed attempts from this address. Try again tomorrow.", "next": next},
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         )
-    user = auth.authenticate(db, email, password)
+    try:
+        user = auth.authenticate(db, email, password)
+    except (NotImplementedError, ValueError):
+        # A non-local / mis-typed PLASVALIDATE_AUTH_BACKEND leaves authenticate() unwired;
+        # show a clear message instead of an opaque 500 on every login (register already does).
+        return templates.TemplateResponse(
+            request, "login.html",
+            {"error": "Password login is not configured on this deployment.", "next": next},
+            status_code=status.HTTP_400_BAD_REQUEST)
     if user is None:
         auth.record_login_failure(ip, email)
         # Account-dimension throttle applies ONLY to genuine failures: a valid password is
