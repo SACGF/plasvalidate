@@ -107,9 +107,12 @@ def _read_sheet(path: Path) -> dict[str, dict]:
             if not bc:
                 continue
             size = None
-            if sz_col and r.get(sz_col, "").strip():
+            # A short CSV row makes DictReader fill missing cells with None, so
+            # r.get(sz_col, "") returns None (the key exists) and None.strip() crashed.
+            sz_raw = (r.get(sz_col) or "").strip() if sz_col else ""
+            if sz_raw:
                 try:
-                    size = int(float(r[sz_col]))
+                    size = int(float(sz_raw))
                 except ValueError:
                     size = None
             rows[bc] = {
