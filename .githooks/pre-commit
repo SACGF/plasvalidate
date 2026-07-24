@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# PlasValidate pre-commit hook - run the tool-free unit test suite before every commit.
+#
+# Enable once per clone:   git config core.hooksPath .githooks
+# Bypass for one commit:   git commit --no-verify
+# Override the interpreter: PLASVALIDATE_PYTHON=/path/to/python git commit ...
+#
+# The suite is tool-free (no bioinformatics stack, no network) and runs in well
+# under a second, so running all of it on every commit is cheap. Git invokes this
+# hook with the working-tree root as the cwd, which is where `unittest discover`
+# needs to run from (the package is importable via the repo root on sys.path).
+set -euo pipefail
+
+PY="${PLASVALIDATE_PYTHON:-}"
+if [ -z "$PY" ]; then
+  if command -v python >/dev/null 2>&1; then
+    PY=python
+  elif command -v python3 >/dev/null 2>&1; then
+    PY=python3
+  else
+    echo "pre-commit: no python interpreter found; skipping tests" >&2
+    exit 0
+  fi
+fi
+
+echo "pre-commit: running tool-free unit tests ($PY -m unittest discover -s tests)..."
+# Capture output so a clean run stays quiet (the fallback-path tests log to stderr
+# by design); dump the full log only when something actually fails.
+if out="$("$PY" -m unittest discover -s tests 2>&1)"; then
+  echo "$out" | tail -n 1 | sed 's/^/pre-commit: /'
+  echo "pre-commit: all tests passed."
+else
+  echo "$out" >&2
+  echo >&2
+  echo "pre-commit: tests FAILED - commit aborted." >&2
+  echo "            Fix them, or bypass this once with 'git commit --no-verify'." >&2
+  exit 1
+fi

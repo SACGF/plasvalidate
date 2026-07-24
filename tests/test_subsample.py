@@ -1,0 +1,343 @@
+"""Tool-free unit tests for the per-barcode subsample step.
+
+Everything here runs on pure stdlib + validation_engine: reads are real
+``FastqRecord`` objects (all we need is their ``.length``), inputs are written
+with the package's own ``write_record`` and outputs re-read with
+``iter_records`` — no aligner/assembler/network. The tests pin the two skip
+gates (too-small / low-coverage), the coverage-targeted draw budget, the honest
+unique-vs-achieved coverage signal, the ``index_offset`` append-without-overwrite
+numbering, and the two pure helpers (``_draw_order`` uniform + length-weighted,
+``_auto_bias_applies`` concatemer detection).
+
+Run:  python -m unittest tests.test_subsample -v
+"""
+
+from __future__ import annotations
+
+import random
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from validation_engine.fastq import FastqRecord, iter_records, open_text, write_record
+from validation_engine.steps.subsample import (
+    SubsampleResult,
+    _auto_bias_applies,
+    _draw_order,
+    subsample_barcode,
+)
+
+
+def make_record(length: int, i: int = 0) -> FastqRecord:
+    """A syntactically valid FASTQ record whose ``.length`` is *length*."""
+    return FastqRecord(header=f"@read{i}", seq="A" * length, plus="+", qual="I" * length)
+
+
+def write_fastq(path: Path, records) -> None:
+    with open_text(path, "wt") as fh:
+        for r in records:
+            write_record(fh, r)
+
+
+class _Tmp(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+
+class TestGates(_Tmp):
+    def test_size_gate_skips_without_opening_file(self):
+        # predicted 800 < min 1000 -> decided from the prediction alone; the file
+        # (which does not exist) must never be opened.
+        missing = self.tmp / "never_read.fastq"
+        self.assertFalse(missing.exists())
+        res = subsample_barcode(
+            "bc01", missing, self.tmp, predicted_size=800,
+            min_plasmid_size=1000, subsamples=3, compress=False,
+        )
+        self.assertIsInstance(res, SubsampleResult)
+        self.assertEqual(res.status, "too_small")
+        self.assertEqual(res.predicted_size, 800)
+        self.assertEqual(res.reads_in, 0)
+        self.assertEqual(res.outputs, [])
+        self.assertEqual(res.n_subsamples, 0)
+        self.assertEqual(res.available_coverage, 0.0)
+        self.assertFalse(res.sufficient)
+
+    def test_low_coverage_gate_records_available_and_skips(self):
+        # 10 x 1000 bp = 10000 bases over a 2000 bp plasmid -> 5.0x available,
+        # well below the 48x floor.
+        in_path = self.tmp / "bc02.fastq"
+        write_fastq(in_path, [make_record(1000, i) for i in range(10)])
+        res = subsample_barcode(
+            "bc02", in_path, self.tmp, predicted_size=2000,
+            min_plasmid_size=1000, min_coverage=48.0, subsamples=3, compress=False,
+        )
+        self.assertEqual(res.status, "low_coverage")
+        self.assertEqual(res.reads_in, 10)
+        self.assertAlmostEqual(res.available_coverage, 5.0, places=6)
+        self.assertEqual(res.outputs, [])
+        self.assertEqual(res.n_subsamples, 0)
+        self.assertFalse(res.sufficient)
+        # no output files were created
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["bc02.fastq"])
+
+
+class TestHappyPath(_Tmp):
+    def test_target_budget_stops_each_subsample_at_target_bases(self):
+        # 30 x 1000 bp = 30x available; target 10x -> target_bases=10000 -> each
+        # draw keeps exactly 10 reads and stops.
+        in_path = self.tmp / "bc03.fastq"
+        write_fastq(in_path, [make_record(1000, i) for i in range(30)])
+        res = subsample_barcode(
+            "bc03", in_path, self.tmp, predicted_size=1000,
+            target_coverage=10.0, min_coverage=5.0, subsamples=3, seed=0, compress=False,
+        )
+        self.assertEqual(res.status, "ok")
+        self.assertTrue(res.sufficient)
+        self.assertEqual(res.reads_in, 30)
+        self.assertEqual(res.n_subsamples, 3)
+        self.assertEqual(res.reads_per_subsample, [10, 10, 10])
+        self.assertAlmostEqual(res.achieved_coverage, 10.0, places=6)
+        self.assertAlmostEqual(res.available_coverage, 30.0, places=6)
+
+        # every output file re-reads as valid FASTQ with exactly 10 full-length reads
+        self.assertEqual(len(res.outputs), 3)
+        for out in res.outputs:
+            recs = list(iter_records(out))
+            self.assertEqual(len(recs), 10)
+            self.assertTrue(all(r.length == 1000 for r in recs))
+
+    def test_unique_equals_achieved_when_all_reads_fit(self):
+        # Budget bigger than the whole pool (100x target over 30x available) -> every
+        # subsample keeps ALL reads, so the honest union coverage equals the per-
+        # subsample coverage: the "subsamples reused the same reads" signal.
+        in_path = self.tmp / "bc04.fastq"
+        write_fastq(in_path, [make_record(1000, i) for i in range(30)])
+        res = subsample_barcode(
+            "bc04", in_path, self.tmp, predicted_size=1000,
+            target_coverage=100.0, min_coverage=5.0, subsamples=3, seed=0, compress=False,
+        )
+        self.assertEqual(res.status, "ok")
+        self.assertEqual(res.reads_per_subsample, [30, 30, 30])
+        self.assertAlmostEqual(res.achieved_coverage, 30.0, places=6)
+        self.assertAlmostEqual(res.unique_coverage, res.achieved_coverage, places=6)
+        self.assertEqual(res.unique_reads, res.reads_in)
+        self.assertEqual(res.unique_reads, 30)
+
+    def test_unique_coverage_exceeds_achieved_when_subsamples_draw_distinct_reads(self):
+        # 30 x 1000 bp pool, target 10x -> each of the 3 subsamples keeps a strict
+        # minority (10 reads) via an independent seeded shuffle. Because the draws
+        # differ, the UNION of reads used is larger than any single subsample, so the
+        # honest ceiling (unique_coverage) sits above the per-subsample achieved
+        # coverage. This exercises used_indices.update(kept): a bug that tracked only
+        # the last subsample (used_indices = set(kept)) would report unique_reads == 10.
+        in_path = self.tmp / "bc06.fastq"
+        write_fastq(in_path, [make_record(1000, i) for i in range(30)])
+        res = subsample_barcode(
+            "bc06", in_path, self.tmp, predicted_size=1000,
+            target_coverage=10.0, min_coverage=5.0, subsamples=3, seed=0, compress=False,
+        )
+        self.assertEqual(res.status, "ok")
+        self.assertEqual(res.reads_per_subsample, [10, 10, 10])
+        self.assertAlmostEqual(res.achieved_coverage, 10.0, places=6)
+        # union across the three distinct draws is strictly larger than one draw
+        self.assertGreater(res.unique_coverage, res.achieved_coverage)
+        self.assertGreater(res.unique_reads, res.reads_per_subsample[0])
+        self.assertLessEqual(res.unique_reads, res.reads_in)
+        # exact deterministic union for seed=0
+        self.assertEqual(res.unique_reads, 19)
+        self.assertAlmostEqual(res.unique_coverage, 19.0, places=6)
+
+    def test_index_offset_appends_without_overwrite(self):
+        # index_offset=3, subsamples=2 -> sub4, sub5 (idx+1), the adaptive
+        # append-fresh-subsamples-across-rounds contract.
+        in_path = self.tmp / "bc05.fastq"
+        write_fastq(in_path, [make_record(1000, i) for i in range(30)])
+        res = subsample_barcode(
+            "bc05", in_path, self.tmp, predicted_size=1000,
+            target_coverage=10.0, min_coverage=5.0, subsamples=2,
+            index_offset=3, seed=0, compress=False,
+        )
+        self.assertEqual(res.status, "ok")
+        self.assertEqual(res.n_subsamples, 2)
+        self.assertEqual([p.name for p in res.outputs], ["bc05.sub4.fastq", "bc05.sub5.fastq"])
+        for out in res.outputs:
+            self.assertTrue(out.exists())
+
+
+class TestWindow(_Tmp):
+    def test_length_window_applies_when_it_still_clears_coverage(self):
+        # 60 x 1000 bp (in window >= 0.8*1000=800) + 20 x 500 bp (below window).
+        # The windowed pool alone is 60x >= min_coverage(48) -> the window is applied
+        # and only the 60 in-window reads are used.
+        in_path = self.tmp / "bc07.fastq"
+        write_fastq(
+            in_path,
+            [make_record(1000, i) for i in range(60)] + [make_record(500, 100 + i) for i in range(20)],
+        )
+        res = subsample_barcode(
+            "bc07", in_path, self.tmp, predicted_size=1000,
+            target_coverage=60.0, min_coverage=48.0, subsamples=2, seed=0,
+            window_low=0.8, compress=False,
+        )
+        self.assertEqual(res.status, "ok")
+        self.assertTrue(res.windowed)
+        self.assertEqual(res.reads_in, 80)
+        self.assertEqual(res.reads_windowed, 60)   # only the in-window reads
+
+    def test_length_window_falls_back_to_all_reads_when_it_would_starve_coverage(self):
+        # 10 x 1000 bp (in window >= 0.95*1000=950) + 80 x 500 bp (below window).
+        # All reads give 50x (passes the coverage gate) but the windowed pool is only
+        # 10x < min_coverage(48) -> the window is silently dropped and every read is used.
+        in_path = self.tmp / "bc08.fastq"
+        write_fastq(
+            in_path,
+            [make_record(1000, i) for i in range(10)] + [make_record(500, 100 + i) for i in range(80)],
+        )
+        res = subsample_barcode(
+            "bc08", in_path, self.tmp, predicted_size=1000,
+            target_coverage=60.0, min_coverage=48.0, subsamples=2, seed=0,
+            window_low=0.95, compress=False,
+        )
+        self.assertEqual(res.status, "ok")
+        self.assertFalse(res.windowed)
+        self.assertAlmostEqual(res.available_coverage, 50.0, places=6)
+        self.assertEqual(res.reads_in, 90)
+        self.assertEqual(res.reads_windowed, 90)   # fallback: all reads used
+
+
+class TestAutoBiasIntegration(_Tmp):
+    @staticmethod
+    def _count_full_length(out_path) -> int:
+        return sum(1 for r in iter_records(out_path) if r.length >= 900)
+
+    def test_auto_length_bias_front_loads_full_length_reads_on_partial_draw(self):
+        # Concatemer signature: 15 x 950 bp (near-full-length, >= 0.9*1000) + 20 x 500 bp.
+        # available = 24.25x (>= min 5), target 10x forces a partial draw. auto_length_bias
+        # fires (_auto_bias_applies is True here) and front-loads the 950 bp reads, so the
+        # coverage budget is spent almost entirely on full-length spanning reads. A control
+        # with auto_length_bias=0 keeps a uniform mix. Both use the same fixed seed.
+        pool = [make_record(950, i) for i in range(15)] + [make_record(500, 100 + i) for i in range(20)]
+        bias_path = self.tmp / "bc09.fastq"
+        ctrl_path = self.tmp / "bc10.fastq"
+        write_fastq(bias_path, pool)
+        write_fastq(ctrl_path, pool)
+
+        res_bias = subsample_barcode(
+            "bc09", bias_path, self.tmp, predicted_size=1000,
+            target_coverage=10.0, min_coverage=5.0, subsamples=3, seed=0,
+            auto_length_bias=5.0, compress=False,
+        )
+        res_ctrl = subsample_barcode(
+            "bc10", ctrl_path, self.tmp, predicted_size=1000,
+            target_coverage=10.0, min_coverage=5.0, subsamples=3, seed=0,
+            auto_length_bias=0.0, compress=False,
+        )
+
+        self.assertEqual(res_bias.status, "ok")
+        self.assertEqual(res_ctrl.status, "ok")
+        # Long reads fill the 10x budget in fewer reads than a uniform mix does.
+        self.assertEqual(res_bias.reads_per_subsample, [11, 11, 12])
+        self.assertEqual(res_ctrl.reads_per_subsample, [15, 15, 15])
+
+        # Biased sub1 is dominated by full-length reads (10 of 11); control keeps only 7 of 15.
+        bias_full = self._count_full_length(res_bias.outputs[0])
+        ctrl_full = self._count_full_length(res_ctrl.outputs[0])
+        self.assertEqual(bias_full, 10)
+        self.assertEqual(ctrl_full, 7)
+        self.assertGreater(bias_full, ctrl_full)
+        # every biased subsample is dominated (>=80%) by full-length reads
+        for out, kept in zip(res_bias.outputs, res_bias.reads_per_subsample):
+            self.assertGreaterEqual(self._count_full_length(out), int(0.8 * kept))
+
+    def test_auto_length_bias_ignored_when_caller_forces_length_bias(self):
+        # The guard is `length_bias <= 0 < auto_length_bias`: if the caller already set a
+        # positive length_bias, auto-bias must NOT override it. With length_bias=5.0 the
+        # draw front-loads full-length reads regardless of auto_length_bias, so results are
+        # identical whether auto_length_bias is 0 or 5.
+        pool = [make_record(950, i) for i in range(15)] + [make_record(500, 100 + i) for i in range(20)]
+        a_path = self.tmp / "bc11.fastq"
+        b_path = self.tmp / "bc12.fastq"
+        write_fastq(a_path, pool)
+        write_fastq(b_path, pool)
+        res_a = subsample_barcode(
+            "bc11", a_path, self.tmp, predicted_size=1000,
+            target_coverage=10.0, min_coverage=5.0, subsamples=3, seed=0,
+            length_bias=5.0, auto_length_bias=0.0, compress=False,
+        )
+        res_b = subsample_barcode(
+            "bc12", b_path, self.tmp, predicted_size=1000,
+            target_coverage=10.0, min_coverage=5.0, subsamples=3, seed=0,
+            length_bias=5.0, auto_length_bias=5.0, compress=False,
+        )
+        self.assertEqual(res_a.reads_per_subsample, res_b.reads_per_subsample)
+        for out_a, out_b in zip(res_a.outputs, res_b.outputs):
+            self.assertEqual(self._count_full_length(out_a), self._count_full_length(out_b))
+
+
+class TestDrawOrder(unittest.TestCase):
+    def test_uniform_is_reproducible_permutation(self):
+        reads = [make_record(length, i) for i, length in enumerate((100, 200, 300, 400, 500))]
+        order1 = _draw_order(reads, random.Random(0), length_bias=0.0)
+        order2 = _draw_order(reads, random.Random(0), length_bias=0.0)
+        self.assertEqual(len(order1), 5)
+        self.assertEqual(sorted(order1), [0, 1, 2, 3, 4])   # a full permutation
+        self.assertEqual(order1, order2)                    # reproducible on equal seeds
+        # A dropped rng.shuffle would return the identity list(range(5)); pin the exact
+        # Random(0) permutation so an unshuffled/identity return is caught.
+        self.assertNotEqual(order1, [0, 1, 2, 3, 4])
+        self.assertEqual(order1, [2, 1, 0, 4, 3])
+
+    def test_length_bias_front_loads_long_reads_but_stays_a_permutation(self):
+        reads = [make_record(1), make_record(1000)]         # indices 0 (short), 1 (long)
+        n = 200
+        long_first = 0
+        for seed in range(n):
+            order = _draw_order(reads, random.Random(seed), length_bias=5.0)
+            self.assertEqual(sorted(order), [0, 1])          # always a valid permutation
+            if order[0] == 1:
+                long_first += 1
+        short_first = n - long_first
+        # weight = length**5 makes the 1000 bp read ~1e15x heavier: it leads nearly always
+        self.assertGreater(long_first, short_first)
+        self.assertGreaterEqual(long_first, int(0.9 * n))
+
+
+class TestAutoBias(unittest.TestCase):
+    def test_fires_on_concatemer_signature(self):
+        # 15 near-full-length (950 >= 0.9*1000) can cover target 10x on their own
+        # (14.25x) yet are a minority (15 < 0.5*35).
+        reads = [make_record(950, i) for i in range(15)] + [make_record(500, 100 + i) for i in range(20)]
+        fire, n_full, cov = _auto_bias_applies(reads, predicted_size=1000, target_coverage=10.0)
+        self.assertTrue(fire)
+        self.assertEqual(n_full, 15)
+        self.assertAlmostEqual(cov, 14.25, places=6)
+
+    def test_does_not_fire_when_full_length_reads_are_the_majority(self):
+        # Same coverage clearance (14.25x >= 10) but full-length reads are 15/20 = the
+        # majority (15 not < 0.5*20=10) -> a clean plasmid stays uniform.
+        reads = [make_record(950, i) for i in range(15)] + [make_record(500, 100 + i) for i in range(5)]
+        fire, n_full, cov = _auto_bias_applies(reads, predicted_size=1000, target_coverage=10.0)
+        self.assertFalse(fire)
+        self.assertEqual(n_full, 15)
+        self.assertAlmostEqual(cov, 14.25, places=6)
+
+    def test_negative_and_edge_cases_return_false_zero(self):
+        good = [make_record(950, i) for i in range(15)]
+        # non-positive predicted size -> early out
+        self.assertEqual(_auto_bias_applies(good, predicted_size=0, target_coverage=10.0), (False, 0, 0.0))
+        self.assertEqual(_auto_bias_applies(good, predicted_size=-5, target_coverage=10.0), (False, 0, 0.0))
+        # empty read pool -> early out
+        self.assertEqual(_auto_bias_applies([], predicted_size=1000, target_coverage=10.0), (False, 0, 0.0))
+        # no near-full-length reads at all -> full-length coverage 0 < target
+        fragments = [make_record(500, i) for i in range(10)]
+        self.assertEqual(
+            _auto_bias_applies(fragments, predicted_size=1000, target_coverage=10.0),
+            (False, 0, 0.0),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

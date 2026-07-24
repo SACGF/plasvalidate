@@ -1,0 +1,380 @@
+"""Unit tests for validation_engine/benchmark.py (EPI2ME comparison report).
+
+Tool-free. Three seams, none of which touch a real aligner or bio tool:
+
+  1. Pure classifier / dataclass props called directly: _verdict(SampleRow),
+     SampleRow.real_diff / len_delta / claim_ok, and sanitize_alias.
+  2. CIGAR-walk logic of compare_sequences / compare_detail. The ONLY mappy user
+     is the module-level _align_best (it imports mappy lazily inside its body), so
+     we monkeypatch benchmark._align_best to return a crafted (FakeHit, query) tuple
+     (or None) and assert the pure snps/indel/unaligned counting, variant list and
+     MSA construction. FakeHit carries r_st, q_st, q_en, cigar (list of (length, op)
+     with op 0=M, 1=I, 2=D), mlen and blen.
+  3. Filesystem-layout helpers (_stage_root, _find_our_final, _deliverable_dir,
+     _count_our_features, _our_circular) exercised against fixture files written
+     into a tmpdir subtree - pure path/CSV/TSV/GenBank-LOCUS parsing.
+
+Run:  python -m unittest tests.test_benchmark -v
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from validation_engine import benchmark
+from validation_engine.benchmark import (
+    SampleRow,
+    _verdict,
+    compare_detail,
+    compare_sequences,
+    sanitize_alias,
+)
+
+
+class FakeHit:
+    """Minimal stand-in for a mappy hit: only the attrs the CIGAR walk reads."""
+
+    def __init__(self, r_st, q_st, q_en, cigar, mlen=None, blen=None):
+        self.r_st = r_st
+        self.q_st = q_st
+        self.q_en = q_en
+        self.cigar = cigar
+        span = q_en - q_st
+        self.mlen = span if mlen is None else mlen
+        self.blen = span if blen is None else blen
+
+
+def fake_align(hit):
+    """Return a drop-in _align_best that yields (hit, query) for the given hit."""
+
+    def _inner(query, ref_doubled):
+        return (hit, query)
+
+    return _inner
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# Seam 1: pure classifier + dataclass properties                              #
+# --------------------------------------------------------------------------- #
+class TestVerdict(unittest.TestCase):
+    def _row(self, **kw):
+        base = dict(barcode="bc", alias="a", expected_size=None)
+        base.update(kw)
+        return SampleRow(**base)
+
+    def test_not_produced_is_missing(self):
+        self.assertEqual(_verdict(self._row(our_produced=False)), "MISSING")
+
+    def test_real_difference_is_differs(self):
+        row = self._row(our_produced=True, snps=1, our_len=10, epi_len=10)
+        self.assertEqual(_verdict(row), "DIFFERS")
+
+    def test_same_length_no_diff_is_identical(self):
+        row = self._row(our_produced=True, our_len=10, epi_len=10)
+        self.assertEqual(_verdict(row), "IDENTICAL")
+
+    def test_shorter_ours_is_cleaner(self):
+        row = self._row(our_produced=True, our_len=9, epi_len=10)
+        self.assertEqual(_verdict(row), "CLEANER")
+
+    def test_longer_ours_is_same_less_clean(self):
+        row = self._row(our_produced=True, our_len=11, epi_len=10)
+        self.assertEqual(_verdict(row), "SAME_LESS_CLEAN")
+
+
+class TestSampleRowProperties(unittest.TestCase):
+    def _row(self, **kw):
+        base = dict(barcode="bc", alias="a", expected_size=None)
+        base.update(kw)
+        return SampleRow(**base)
+
+    def test_real_diff_is_sum_of_components(self):
+        row = self._row(snps=2, indel_bp=3, unaligned_bp=5)
+        self.assertEqual(row.real_diff, 10)
+
+    def test_len_delta_value_and_none(self):
+        self.assertEqual(self._row(our_len=11, epi_len=10).len_delta, 1)
+        self.assertEqual(self._row(our_len=9, epi_len=10).len_delta, -1)
+        self.assertIsNone(self._row(our_len=None, epi_len=10).len_delta)
+        self.assertIsNone(self._row(our_len=10, epi_len=None).len_delta)
+
+    def test_claim_ok_true_when_same_seq_no_longer(self):
+        # equal length (boundary of `our_len <= epi_len`)
+        row = self._row(our_produced=True, our_len=10, epi_len=10)
+        self.assertTrue(row.claim_ok)
+        # strictly shorter (the CLEANER headline case) must also claim True;
+        # pins the `<` branch of `<=` so dropping CLEANER (== only) would fail
+        self.assertTrue(
+            self._row(our_produced=True, our_len=9, epi_len=10).claim_ok
+        )
+
+    def test_claim_ok_false_when_longer(self):
+        row = self._row(our_produced=True, our_len=11, epi_len=10)
+        self.assertFalse(row.claim_ok)
+
+    def test_claim_ok_false_on_real_diff_or_missing_length(self):
+        # real difference present -> not a clean recovery
+        self.assertFalse(
+            self._row(our_produced=True, snps=1, our_len=10, epi_len=10).claim_ok
+        )
+        # a length is unknown -> cannot claim
+        self.assertFalse(
+            self._row(our_produced=True, our_len=None, epi_len=10).claim_ok
+        )
+        # never produced -> cannot claim
+        self.assertFalse(self._row(our_produced=False, our_len=10, epi_len=10).claim_ok)
+
+
+class TestSanitizeAlias(unittest.TestCase):
+    def test_strip_then_space_to_underscore(self):
+        self.assertEqual(sanitize_alias("  AA 1 "), "AA_1")
+
+    def test_plain_passthrough(self):
+        self.assertEqual(sanitize_alias("plain"), "plain")
+
+
+# --------------------------------------------------------------------------- #
+# Seam 2: CIGAR walk in compare_sequences / compare_detail                    #
+# --------------------------------------------------------------------------- #
+class TestCompareSequences(unittest.TestCase):
+    def test_identical_full_match(self):
+        our = epi = "ACGTACGTAC"  # len 10
+        hit = FakeHit(r_st=0, q_st=0, q_en=10, cigar=[(10, 0)], mlen=10, blen=10)
+        with patch.object(benchmark, "_align_best", fake_align(hit)):
+            res = compare_sequences(our, epi)
+        self.assertEqual(res["snps"], 0)
+        self.assertEqual(res["indel_bp"], 0)
+        self.assertEqual(res["unaligned_bp"], 0)
+        self.assertEqual(res["redundancy_bp"], 0)
+        self.assertEqual(res["identity"], 1.0)
+        self.assertTrue(res["aligned"])
+
+    def test_single_mismatch_counts_one_snp(self):
+        our = "ACGTACGTAC"
+        epi = "ACGTTCGTAC"  # differs at index 4
+        hit = FakeHit(r_st=0, q_st=0, q_en=10, cigar=[(10, 0)])
+        with patch.object(benchmark, "_align_best", fake_align(hit)):
+            res = compare_sequences(our, epi)
+        self.assertEqual(res["snps"], 1)
+        self.assertEqual(res["indel_bp"], 0)
+
+    def test_insertion_op_counts_indel_bp(self):
+        our = "ACGTACGT"       # short (len 8)
+        epi = "ACGTACGTAC"     # long_ (len 10)
+        # 3M 2I 3M: the 2I contributes 2 bp of indel
+        hit = FakeHit(r_st=0, q_st=0, q_en=8, cigar=[(3, 0), (2, 1), (3, 0)])
+        with patch.object(benchmark, "_align_best", fake_align(hit)):
+            res = compare_sequences(our, epi)
+        self.assertEqual(res["indel_bp"], 2)
+        self.assertEqual(res["unaligned_bp"], 0)
+        self.assertEqual(res["redundancy_bp"], 2)  # abs(8 - 10)
+
+    def test_redundancy_bp_is_pure_length_difference(self):
+        our = "ACGTACGTAC"       # len 10
+        epi = "ACGTACGTACGT"     # len 12
+        hit = FakeHit(r_st=0, q_st=0, q_en=10, cigar=[(10, 0)])
+        with patch.object(benchmark, "_align_best", fake_align(hit)):
+            res = compare_sequences(our, epi)
+        self.assertEqual(res["redundancy_bp"], 2)
+        self.assertEqual(res["snps"], 0)
+        self.assertTrue(res["aligned"])
+
+    def test_deletion_op_counts_indel_bp(self):
+        our = "ACGTGT"          # short (len 6): 4M, 2 deleted from long_, 2M
+        epi = "ACGTACGT"        # long_ (len 8)
+        # 4M 2D 2M: the 2D contributes 2 bp of indel and advances the ref (r += 2)
+        # so the trailing 2M compares GT-vs-GT rather than sliding out of frame.
+        hit = FakeHit(r_st=0, q_st=0, q_en=6, cigar=[(4, 0), (2, 2), (2, 0)])
+        with patch.object(benchmark, "_align_best", fake_align(hit)):
+            res = compare_sequences(our, epi)
+        self.assertEqual(res["indel_bp"], 2)
+        self.assertEqual(res["snps"], 0)          # D-branch r += length keeps M in frame
+        self.assertEqual(res["unaligned_bp"], 0)
+        self.assertEqual(res["redundancy_bp"], 2)  # abs(6 - 8)
+        self.assertTrue(res["aligned"])
+
+    def test_partial_hit_leaves_uncovered_tail_unaligned(self):
+        our = "ACGTACGTAC"      # short (len 10)
+        epi = "ACGTACGTACGTAC"  # long_ (len 14) so short == our
+        # hit covers only the first 6 bases of the short seq (q_en=6 < len(short))
+        hit = FakeHit(r_st=0, q_st=0, q_en=6, cigar=[(6, 0)])
+        with patch.object(benchmark, "_align_best", fake_align(hit)):
+            res = compare_sequences(our, epi)
+        # unaligned_bp = len(short) - (q_en - q_st) = 10 - 6 = 4 (the uncovered tail)
+        self.assertEqual(res["unaligned_bp"], 4)
+        self.assertEqual(res["snps"], 0)
+        self.assertTrue(res["aligned"])
+
+    def test_no_alignment_returns_failure_shape(self):
+        our = "ACGT"            # short (len 4)
+        epi = "ACGTACGT"        # long_ (len 8)
+        with patch.object(benchmark, "_align_best", lambda q, r: None):
+            res = compare_sequences(our, epi)
+        self.assertFalse(res["aligned"])
+        # NB: on the no-alignment path the module sets BOTH snps and unaligned_bp to
+        # len(short), so the whole short sequence is reported as substitutions AND as
+        # unaligned (real_diff double-counts it). These assertions pin the module's
+        # ACTUAL behaviour; if the module is later corrected to set snps=0 here, this
+        # test must be updated deliberately rather than silently weakened now.
+        self.assertEqual(res["snps"], 4)          # len(short)
+        self.assertEqual(res["unaligned_bp"], 4)  # len(short)
+        self.assertEqual(res["identity"], 0.0)
+        self.assertEqual(res["redundancy_bp"], 4)
+
+
+class TestCompareDetail(unittest.TestCase):
+    def test_empty_input_guard_skips_align(self):
+        def boom(*a, **k):
+            raise AssertionError("_align_best must not be called on empty input")
+
+        with patch.object(benchmark, "_align_best", boom):
+            res = compare_detail("", "ACGT")
+        self.assertFalse(res["aligned"])
+        self.assertEqual(res["variants"], [])
+        self.assertIsNone(res["msa"])
+        self.assertEqual(res["our_len"], 0)
+        self.assertEqual(res["ref_len"], 4)
+
+    def test_snp_variant_and_msa(self):
+        our = "ACGTTCGT"   # differs from ref at index 4 (T vs A)
+        ref = "ACGTACGT"
+        hit = FakeHit(r_st=0, q_st=0, q_en=8, cigar=[(8, 0)], mlen=8, blen=8)
+        with patch.object(benchmark, "_align_best", fake_align(hit)):
+            res = compare_detail(our, ref)
+        self.assertEqual(res["snps"], 1)
+        self.assertEqual(
+            res["variants"][0],
+            {"pos": 5, "ref": "A", "alt": "T", "kind": "SNP"},
+        )
+        self.assertEqual(res["msa"]["ref_start"], 1)
+        # base-for-base rows, no gaps for a pure-substitution alignment
+        self.assertEqual(res["msa"]["ref"], "ACGTACGT")
+        self.assertEqual(res["msa"]["qry"], "ACGTTCGT")
+
+    def test_insertion_variant_and_gap_padding(self):
+        our = "ACGTTTACGT"  # 4M, 2 inserted (TT), 4M
+        ref = "ACGTACGT"
+        hit = FakeHit(r_st=0, q_st=0, q_en=10, cigar=[(4, 0), (2, 1), (4, 0)])
+        with patch.object(benchmark, "_align_best", fake_align(hit)):
+            res = compare_detail(our, ref)
+        self.assertEqual(res["indel_bp"], 2)
+        self.assertEqual(
+            res["variants"][0],
+            {"pos": 5, "ref": "-", "alt": "TT", "kind": "INS", "len": 2},
+        )
+        self.assertIn("--", res["msa"]["ref"])   # reference padded across the insert
+        self.assertEqual(res["msa"]["ref"], "ACGT--ACGT")
+        self.assertEqual(res["msa"]["qry"], "ACGTTTACGT")
+
+    def test_deletion_variant_and_gap_padding(self):
+        our = "ACGTGT"       # 4M, 2 deleted from ref (AC), 2M
+        ref = "ACGTACGT"
+        hit = FakeHit(r_st=0, q_st=0, q_en=6, cigar=[(4, 0), (2, 2), (2, 0)])
+        with patch.object(benchmark, "_align_best", fake_align(hit)):
+            res = compare_detail(our, ref)
+        self.assertEqual(res["indel_bp"], 2)
+        self.assertEqual(
+            res["variants"][0],
+            {"pos": 5, "ref": "AC", "alt": "-", "kind": "DEL", "len": 2},
+        )
+        self.assertIn("--", res["msa"]["qry"])   # assembly padded across the deletion
+        self.assertEqual(res["msa"]["ref"], "ACGTACGT")
+        self.assertEqual(res["msa"]["qry"], "ACGT--GT")
+
+
+# --------------------------------------------------------------------------- #
+# Seam 3: filesystem-layout helpers                                           #
+# --------------------------------------------------------------------------- #
+class TestLayoutHelpers(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_stage_root_per_barcode_layout(self):
+        run = self.root / "run"
+        (run / "bc" / "09_polish").mkdir(parents=True)
+        self.assertEqual(benchmark._stage_root(run, "bc"), run / "bc")
+
+    def test_stage_root_merged_layout(self):
+        run = self.root / "run2"
+        (run / "09_polish").mkdir(parents=True)  # no run2/bc subtree
+        self.assertEqual(benchmark._stage_root(run, "bc"), run)
+
+    def test_find_our_final_prefers_reorient_over_polish(self):
+        run = self.root / "run"
+        _write(run / "bc" / "09_polish" / "bc.fasta", ">x\nACGT\n")
+        _write(run / "bc" / "10_reorient" / "bc.fasta", ">x\nACGT\n")
+        self.assertEqual(
+            benchmark._find_our_final(run, "bc"),
+            run / "bc" / "10_reorient" / "bc.fasta",
+        )
+
+    def test_deliverable_dir_only_with_final_fasta(self):
+        run = self.root / "run"
+        self.assertIsNone(benchmark._deliverable_dir(run, "bc"))
+        _write(run / "bc_bc" / "bc.final.fasta", ">x\nACGT\n")
+        self.assertEqual(benchmark._deliverable_dir(run, "bc"), run / "bc_bc")
+
+    def test_count_our_features_handles_quoted_commas(self):
+        run = self.root / "run"
+        # First record's quoted Description carries an EMBEDDED NEWLINE, so the record
+        # spans two physical lines. csv.reader yields 2 data records (count 2), while a
+        # naive `sum(1 for _ in fh) - 1` would see 4 physical lines and return 3 - so
+        # this fixture actually exercises the CSV parser the module comment guards.
+        csv_text = (
+            "Feature,Description\n"
+            'blaTEM,"resistance,\nbeta-lactam"\n'
+            'ori,"origin, of replication"\n'
+        )
+        _write(run / "11_annotate" / "bc_pLann.csv", csv_text)
+        self.assertEqual(benchmark._count_our_features(run, "bc"), 2)
+
+    def test_count_our_features_missing_is_none(self):
+        run = self.root / "run"
+        run.mkdir()
+        self.assertIsNone(benchmark._count_our_features(run, "bc"))
+
+    def test_our_circular_from_reconcile_summary(self):
+        run = self.root / "run"
+        tsv = "barcode\tcircular\nbc\tyes\n"
+        _write(run / "08_reconcile" / "reconcile_summary.tsv", tsv)
+        self.assertEqual(benchmark._our_circular(run, "bc"), "yes")
+
+    def test_our_circular_delivered_genbank_fallback(self):
+        run = self.root / "run"
+        _write(run / "bc_bc" / "bc.final.fasta", ">x\nACGT\n")
+        _write(
+            run / "bc_bc" / "bc.annotations.gbk",
+            "LOCUS       bc  5000 bp  DNA  circular  SYN  01-JAN-2026\n//\n",
+        )
+        self.assertEqual(benchmark._our_circular(run, "bc"), "yes")
+
+    def test_our_circular_delivered_genbank_linear(self):
+        run = self.root / "run"
+        _write(run / "bc_bc" / "bc.final.fasta", ">x\nACGT\n")
+        _write(
+            run / "bc_bc" / "bc.annotations.gbk",
+            "LOCUS       bc  5000 bp  DNA  linear  SYN  01-JAN-2026\n//\n",
+        )
+        self.assertEqual(benchmark._our_circular(run, "bc"), "no")
+
+    def test_our_circular_reconcile_barcode_not_found_is_empty(self):
+        run = self.root / "run"
+        # reconcile_summary.tsv exists but carries only a DIFFERENT barcode -> "" (not
+        # a default 'yes'/'no'); pins the no-matching-row branch of the tsv path.
+        tsv = "barcode\tcircular\nother\tyes\n"
+        _write(run / "08_reconcile" / "reconcile_summary.tsv", tsv)
+        self.assertEqual(benchmark._our_circular(run, "bc"), "")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

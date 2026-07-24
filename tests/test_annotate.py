@@ -1,0 +1,285 @@
+"""Unit tests for the pLannotate annotation step (validation_engine/steps/annotate.py).
+
+These tests exercise the module's tool-free seams without ever invoking the real
+pLannotate binary:
+
+  * ``_count_features`` and ``_error_line`` are pure functions with real branching
+    (GenBank FEATURES-block column-6 parsing that excludes 'source' and stops at
+    ORIGIN; error/traceback line extraction). They are called directly against a
+    GenBank text file written to a tempdir and against captured-output strings.
+  * ``annotate_barcode`` shells out via ``subprocess.run(['plannotate', ...])`` with
+    no injected runner, so it is faked with ``mock.patch`` on the module's
+    ``subprocess.run``; the fake side_effect writes '<barcode>*.gbk'/'*.html' into
+    out_dir (which annotate_barcode globs for) and returns a stub with .returncode
+    and .stdout. FileNotFoundError exercises the RuntimeError branch.
+  * ``run``'s empty-input graceful-skip branch needs no mock at all: it is pointed
+    at an empty input_dir.
+
+Run:  python -m unittest tests.test_annotate -v
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from validation_engine.steps import annotate
+from validation_engine.steps.annotate import (
+    AnnotateResult,
+    _count_features,
+    _error_line,
+    annotate_barcode,
+    run,
+)
+
+
+def _genbank_text(feature_keys: list[str], *, with_origin: bool = True) -> str:
+    """Build a minimal GenBank record whose FEATURES block holds *feature_keys*.
+
+    Each key is emitted as a real column-6 feature-key line (5 leading spaces),
+    interleaved with a deeper-indented (21-space) qualifier line so the parser's
+    'qualifiers are not counted' branch is exercised.
+    """
+    lines = ["LOCUS       test        1000 bp    DNA     circular",
+             "FEATURES             Location/Qualifiers"]
+    start = 1
+    for key in feature_keys:
+        lines.append(f"     {key:<15} {start}..{start + 99}")
+        lines.append("                     /label=" + key)
+        start += 100
+    if with_origin:
+        lines.append("ORIGIN")
+        lines.append("        1 acgtacgtac")
+        lines.append("//")
+    return "\n".join(lines) + "\n"
+
+
+class TestCountFeatures(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_counts_keys_and_excludes_source_and_stops_at_origin(self):
+        gbk = self.tmp / "rec.gbk"
+        gbk.write_text(
+            _genbank_text(["source", "CDS", "rep_origin", "promoter"]),
+            encoding="utf-8",
+        )
+        # source is excluded; parsing stops at ORIGIN -> the three real keys remain.
+        self.assertEqual(_count_features(gbk), 3)
+
+    def test_qualifier_lines_are_not_counted(self):
+        # Two real feature keys, each followed by a deeper-indented /label qualifier.
+        gbk = self.tmp / "quals.gbk"
+        gbk.write_text(_genbank_text(["CDS", "terminator"]), encoding="utf-8")
+        # Only the two column-6 keys are tallied; the /label= qualifier lines are not.
+        self.assertEqual(_count_features(gbk), 2)
+
+    def test_no_features_block_returns_zero(self):
+        gbk = self.tmp / "nofeat.gbk"
+        gbk.write_text(
+            "LOCUS       test        1000 bp\nORIGIN\n        1 acgt\n//\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(_count_features(gbk), 0)
+
+    def test_empty_file_returns_zero(self):
+        gbk = self.tmp / "empty.gbk"
+        gbk.write_text("", encoding="utf-8")
+        self.assertEqual(_count_features(gbk), 0)
+
+
+class TestErrorLine(unittest.TestCase):
+    def test_returns_last_two_error_and_traceback_lines(self):
+        # Three error/traceback lines so that errors[-2:] (correct) yields a
+        # different result from errors[:2] (a plausible bug): the first 'Error'
+        # must be dropped and only the final two joined.
+        output = (
+            "starting pLannotate\n"
+            "Error: first\n"
+            "intermediate chatter\n"
+            "Error: second\n"
+            "Traceback (most recent call last):\n"
+        )
+        self.assertEqual(
+            _error_line(output),
+            "Error: second | Traceback (most recent call last):",
+        )
+
+    def test_returns_last_line_when_no_error_keywords(self):
+        output = "loading database\nwriting output\nall done\n\n"
+        self.assertEqual(_error_line(output), "all done")
+
+    def test_empty_output_returns_placeholder(self):
+        self.assertEqual(_error_line(""), "(no output)")
+
+    def test_whitespace_only_output_returns_placeholder(self):
+        self.assertEqual(_error_line("   \n\t\n   \n"), "(no output)")
+
+
+class TestAnnotateBarcode(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.fasta = self.tmp / "bc01.fasta"
+        self.fasta.write_text(">bc01\nACGT\n", encoding="utf-8")
+        self.out_dir = self.tmp / "out"
+
+    def _side_effect(self, *, returncode=0, write_gbk=True, write_html=True,
+                     n_features=2, stdout=""):
+        """Return a subprocess.run replacement that fakes a pLannotate run."""
+        def _run(*_args, **_kwargs):
+            if write_gbk:
+                # source key + n_features real keys -> _count_features == n_features
+                (self.out_dir / "bc01_plannotate.gbk").write_text(
+                    _genbank_text(["source"] + [f"gene{i}" for i in range(n_features)]),
+                    encoding="utf-8",
+                )
+            if write_html:
+                (self.out_dir / "bc01.html").write_text("<html></html>", encoding="utf-8")
+            return SimpleNamespace(returncode=returncode, stdout=stdout)
+        return _run
+
+    def test_success_returns_ok_with_counted_features(self):
+        with mock.patch.object(annotate.subprocess, "run",
+                               side_effect=self._side_effect(returncode=0, n_features=2)):
+            result = annotate_barcode("bc01", self.fasta, self.out_dir)
+        self.assertIsInstance(result, AnnotateResult)
+        self.assertEqual(result.status, "ok")
+        self.assertEqual(result.n_features, 2)
+        self.assertEqual(result.gbk, self.out_dir / "bc01_plannotate.gbk")
+        self.assertEqual(result.html, self.out_dir / "bc01.html")
+
+    def test_command_line_is_constructed_correctly(self):
+        # Capture the argv passed to subprocess.run and pin every load-bearing
+        # token: the program/subcommand, the paired flag values, the always-on
+        # output flags, and the threads -> --cores mapping (threads=4 -> '4').
+        with mock.patch.object(
+            annotate.subprocess, "run",
+            side_effect=self._side_effect(returncode=0, n_features=2),
+        ) as mock_run:
+            annotate_barcode("bc01", self.fasta, self.out_dir, threads=4)
+        cmd = mock_run.call_args.args[0]
+        self.assertEqual(cmd[0], "plannotate")
+        self.assertEqual(cmd[1], "batch")
+        self.assertIn("--html", cmd)
+        self.assertIn("--csv", cmd)
+        self.assertEqual(cmd[cmd.index("--input") + 1], str(self.fasta))
+        self.assertEqual(cmd[cmd.index("--output") + 1], str(self.out_dir))
+        self.assertEqual(cmd[cmd.index("--file_name") + 1], "bc01")
+        self.assertEqual(cmd[cmd.index("--cores") + 1], "4")
+
+    def test_nonzero_exit_marks_failed(self):
+        with mock.patch.object(annotate.subprocess, "run",
+                               side_effect=self._side_effect(returncode=1, n_features=2)):
+            result = annotate_barcode("bc01", self.fasta, self.out_dir)
+        self.assertEqual(result.status, "failed")
+        # The gbk was still produced, so its features are still counted.
+        self.assertEqual(result.n_features, 2)
+
+    def test_zero_exit_but_no_gbk_flips_to_failed(self):
+        with mock.patch.object(annotate.subprocess, "run",
+                               side_effect=self._side_effect(returncode=0,
+                                                             write_gbk=False,
+                                                             write_html=False)):
+            result = annotate_barcode("bc01", self.fasta, self.out_dir)
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.n_features, 0)
+        self.assertIsNone(result.gbk)
+
+    def test_missing_binary_raises_runtimeerror(self):
+        with mock.patch.object(annotate.subprocess, "run", side_effect=FileNotFoundError):
+            with self.assertRaises(RuntimeError) as ctx:
+                annotate_barcode("bc01", self.fasta, self.out_dir)
+        self.assertIn("plannotate", str(ctx.exception))
+
+
+class TestRunEmptyInput(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_empty_input_dir_skips_gracefully(self):
+        input_dir = self.tmp / "in"
+        input_dir.mkdir()
+        output_dir = self.tmp / "out"
+        # No *.fasta present -> graceful skip; no subprocess should ever be called.
+        with mock.patch.object(annotate.subprocess, "run",
+                               side_effect=AssertionError("subprocess must not run")):
+            results = run(input_dir, output_dir)
+        self.assertEqual(results, [])
+
+        summary = output_dir / annotate.SUMMARY_FILENAME
+        self.assertTrue(summary.exists())
+        # Only the header row is written when there is nothing to annotate.
+        self.assertEqual(
+            summary.read_text(encoding="utf-8"),
+            "barcode\tn_features\tgbk\thtml\tstatus\n",
+        )
+
+
+class TestRunPrimaryPath(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def _fake_run(self, feature_counts):
+        """subprocess.run replacement that reads --file_name/--output from argv.
+
+        For each barcode it writes a real '<barcode>_plannotate.gbk' whose
+        FEATURES block holds a 'source' key plus *feature_counts[barcode]* real
+        keys (so _count_features == the mapped count), and a '<barcode>.html'.
+        """
+        def _run(cmd, *_args, **_kwargs):
+            barcode = cmd[cmd.index("--file_name") + 1]
+            odir = Path(cmd[cmd.index("--output") + 1])
+            n = feature_counts[barcode]
+            (odir / f"{barcode}_plannotate.gbk").write_text(
+                _genbank_text(["source"] + [f"gene{i}" for i in range(n)]),
+                encoding="utf-8",
+            )
+            (odir / f"{barcode}.html").write_text("<html></html>", encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="")
+        return _run
+
+    def test_run_annotates_each_fasta_and_writes_data_rows(self):
+        input_dir = self.tmp / "in"
+        input_dir.mkdir()
+        output_dir = self.tmp / "out"
+        (input_dir / "bc01.fasta").write_text(">bc01\nACGT\n", encoding="utf-8")
+        (input_dir / "bc02.fasta").write_text(">bc02\nTTGG\n", encoding="utf-8")
+
+        with mock.patch.object(
+            annotate.subprocess, "run",
+            side_effect=self._fake_run({"bc01": 2, "bc02": 3}),
+        ):
+            results = run(input_dir, output_dir, processes=1)
+
+        # processes=1 walks sorted(*.fasta), so results are bc01 then bc02.
+        self.assertEqual([r.barcode for r in results], ["bc01", "bc02"])
+        self.assertEqual([r.n_features for r in results], [2, 3])
+        self.assertEqual([r.status for r in results], ["ok", "ok"])
+        self.assertEqual(results[0].gbk, output_dir / "bc01_plannotate.gbk")
+        self.assertEqual(results[0].html, output_dir / "bc01.html")
+        self.assertEqual(results[1].gbk, output_dir / "bc02_plannotate.gbk")
+        self.assertEqual(results[1].html, output_dir / "bc02.html")
+
+        summary = output_dir / annotate.SUMMARY_FILENAME
+        # Exact TSV pins field order, basename (not full-path) emission, and status.
+        self.assertEqual(
+            summary.read_text(encoding="utf-8"),
+            "barcode\tn_features\tgbk\thtml\tstatus\n"
+            "bc01\t2\tbc01_plannotate.gbk\tbc01.html\tok\n"
+            "bc02\t3\tbc02_plannotate.gbk\tbc02.html\tok\n",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
