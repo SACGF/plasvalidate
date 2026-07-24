@@ -55,23 +55,34 @@ def _login_keys(ip: str, email: str) -> tuple[str, str]:
     return f"{_LOGIN_PREFIX}ip:{ip}", f"{_LOGIN_PREFIX}acct:{(email or '').strip().lower()}"
 
 
-def login_blocked(ip: str, email: str) -> bool:
-    """True if this IP or account has reached the failed-login limit in the window.
+def _key_blocked(key: str) -> bool:
+    """True if *key*'s failed-attempt counter has reached the limit in the window.
 
     Fails OPEN (returns False) if Redis is unreachable - a broker outage shouldn't lock
     everyone out, and the queue being down is surfaced elsewhere."""
     try:
-        vals = _login_redis.mget(*_login_keys(ip, email))
+        v = _login_redis.get(key)
     except Exception:
         log.warning("login rate-limit check skipped - Redis unreachable")
         return False
-    for v in vals:
-        try:
-            if v is not None and int(v) >= LOGIN_MAX_ATTEMPTS:
-                return True
-        except (ValueError, TypeError):
-            continue
-    return False
+    try:
+        return v is not None and int(v) >= LOGIN_MAX_ATTEMPTS
+    except (ValueError, TypeError):
+        return False
+
+
+def login_blocked_ip(ip: str) -> bool:
+    """True once this SOURCE IP has burned its attempts. Used as a PRE-auth gate so one
+    address cannot hammer the password check (online brute force / bcrypt CPU)."""
+    return _key_blocked(_login_keys(ip, "")[0])
+
+
+def login_blocked_account(email: str) -> bool:
+    """True once this ACCOUNT has burned its attempts. Consulted ONLY after a failed
+    password check -- never as a pre-auth gate -- so a third party who knows only the
+    email cannot lock a victim out by burning the account counter with wrong guesses
+    while the victim's own correct password still logs them straight in."""
+    return _key_blocked(_login_keys("", email)[1])
 
 
 def record_login_failure(ip: str, email: str) -> None:

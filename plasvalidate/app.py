@@ -341,17 +341,27 @@ def login(
     db: Session = Depends(get_session),
 ):
     ip = _client_ip(request)
-    # Brute-force throttle: block once this IP/account has burned its daily attempts,
-    # before touching the password so a locked-out attacker learns nothing.
-    if auth.login_blocked(ip, email):
+    # Pre-auth gate: throttle the SOURCE IP only, so one address cannot hammer the
+    # password check. The account counter is deliberately NOT a pre-auth gate -- checking
+    # it before the password would let anyone lock a victim out by burning the account's
+    # counter with wrong guesses (a lock-out DoS on someone who knows only the email).
+    if auth.login_blocked_ip(ip):
         return templates.TemplateResponse(
             request, "login.html",
-            {"error": "Too many failed attempts. Try again tomorrow.", "next": next},
+            {"error": "Too many failed attempts from this address. Try again tomorrow.", "next": next},
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         )
     user = auth.authenticate(db, email, password)
     if user is None:
         auth.record_login_failure(ip, email)
+        # Account-dimension throttle applies ONLY to genuine failures: a valid password is
+        # verified above and always logs in, so it is never blocked by the account counter.
+        if auth.login_blocked_account(email):
+            return templates.TemplateResponse(
+                request, "login.html",
+                {"error": "Too many failed attempts on this account. Try again tomorrow.", "next": next},
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
         return templates.TemplateResponse(
             request, "login.html", {"error": "Invalid email or password.", "next": next},
             status_code=status.HTTP_401_UNAUTHORIZED,
