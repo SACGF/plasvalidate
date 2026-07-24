@@ -361,6 +361,18 @@ def _subtree_last_activity(subtree_path: str | None) -> float | None:
     return newest
 
 
+def _epoch(d: "models.dt.datetime | None") -> float | None:
+    """UTC epoch seconds for a DB datetime. Timestamps are written as aware UTC, but
+    SQLite (DateTime(timezone=True)) drops the tzinfo on read-back, so a naive value
+    would be read as LOCAL time by .timestamp() and skew the watchdog's elapsed math on
+    a non-UTC host. Treat a naive value as the UTC it was stored as."""
+    if d is None:
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=models.dt.timezone.utc)
+    return d.timestamp()
+
+
 def _active_rq_ids() -> set:
     """RQ job ids currently started or queued - used to spot a RUNNING db job whose RQ
     job has vanished (its worker crashed). Empty set if the broker is unreachable."""
@@ -390,7 +402,7 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
         active = _active_rq_ids()
         broker_up = queue_available()
         for job in running:
-            started = job.started_at.timestamp() if job.started_at else None
+            started = _epoch(job.started_at)
             last = _subtree_last_activity(job.subtree_path) or started
             reason = None
             if last is not None and now - last > stall_seconds:
