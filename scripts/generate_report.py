@@ -442,7 +442,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # Monomer/dimer/trimer % of the reads, estimated from the read-length histogram, with
     # the predict-stage 2x-peak flag as corroboration. First-class report output; a prep
     # that is mostly dimer reads is a self-ligation / concatemer signal a biologist reads.
-    _bands = _copy_number_bands(_read_hist(run_dir, barcode), predicted)
+    # Uncapped histogram: the default 20 kb cap (kept for the display chart below) drops
+    # large multimer reads, so a trimer of a >6.7 kb monomer would be missing from both
+    # the total and the higher band, mis-reporting a self-ligation prep as ~100% monomer.
+    _bands = _copy_number_bands(_read_hist(run_dir, barcode, cap=10**9), predicted)
     if _bands and _bands["total"]:
         _tot = _bands["total"]
         data["concatemers"] = {
