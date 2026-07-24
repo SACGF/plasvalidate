@@ -135,7 +135,7 @@ function applyRows(rows) {
   var runTotal = {}, stats = {};
   rows.forEach(function (r) {
     var s = document.getElementById('status-' + r.sample_id);
-    if (s) s.innerHTML = pill(r);
+    if (s) { s.innerHTML = pill(r); s.dataset.status = r.status; }   // dataset = the clean status (pill text has glyphs)
     var d = document.getElementById('deliv-' + r.sample_id);
     if (d) d.innerHTML = delivCell(r);
     var sz = document.getElementById('size-' + r.sample_id);
@@ -275,6 +275,9 @@ function sortRows(table, idx, type, dir) {
   rows.forEach(function (r) { tb.appendChild(r); });
 }
 function reapplySorts() {
+  // Don't re-sort (which detaches/re-appends rows) while an inline editor is open, or the
+  // 1.5s poll would blur and auto-commit it mid-edit. Resumes on the next poll once closed.
+  if (document.querySelector('.editin')) return;
   document.querySelectorAll('table.tbl').forEach(function (t) {
     var th = t.querySelector('th.sortable[data-dir]');
     if (th) sortRows(t, th.cellIndex, th.getAttribute('data-sort'), th.getAttribute('data-dir'));
@@ -334,8 +337,8 @@ document.addEventListener('change', function (e) {
     var sel = e.target, id = sel.getAttribute('data-sample');
     var prev = sel.getAttribute('data-prev') || '';
     var cell = document.getElementById('status-' + id);
-    var t = cell ? cell.textContent.trim().toLowerCase() : '';
-    var started = t && t !== 'pending' && t !== 'queued' && t !== 'error';
+    var t = cell ? (cell.dataset.status || '') : '';   // clean status, not the glyph-laden pill text
+    var started = t === 'running' || t === 'done';
     function revert() { sel.value = prev; sel.classList.toggle('assigned', prev !== ''); }
 
     var rerun = false;
@@ -371,8 +374,8 @@ function _started(id) {
   // "Already run" = running or done. A queued/pending/errored sample hasn't produced a
   // result yet (the worker reads config + size at job start), so an edit saves silently.
   var c = document.getElementById('status-' + id);
-  var t = c ? c.textContent.trim().toLowerCase() : '';
-  return t && t !== 'pending' && t !== 'queued' && t !== 'error';
+  var t = c ? (c.dataset.status || '') : '';   // clean status, not the glyph-laden pill text
+  return t === 'running' || t === 'done';
 }
 
 function renderApprox(ev, raw) {
