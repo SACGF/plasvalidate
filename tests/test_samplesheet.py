@@ -81,6 +81,16 @@ class TestLoadSampleSheet(_CsvTempMixin):
         self.assertEqual(entries[1], SampleEntry("barcode02", "Sample B", None))
         self.assertIsNone(entries[1].approx_size)
 
+    def test_header_matching_is_case_and_whitespace_insensitive(self):
+        # Regression: capitalised / space-padded headers (spreadsheet exports) must still
+        # match -- a 'Barcode' header previously dropped the whole sheet.
+        csv_text = (
+            " Barcode , Alias , Approx_Size \n"
+            "barcode01,Sample A,3000\n"
+        )
+        entries = load_sample_sheet(self._write(csv_text))
+        self.assertEqual(entries, [SampleEntry("barcode01", "Sample A", 3000)])
+
     def test_blank_barcode_rows_dropped(self):
         csv_text = (
             "barcode,alias,approx_size\n"
