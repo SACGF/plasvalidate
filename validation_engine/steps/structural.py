@@ -133,13 +133,19 @@ def _load_single_fasta(path: Path) -> str:
     return "".join(seq).upper()
 
 
-def _read_signatures(cigar, r_start: int, L: int, min_sv_len: int):
+def _read_signatures(cigar, r_start: int, L: int, min_sv_len: int, span_cap: int | None = None):
     """Extract large-indel signatures ``(kind, pos, length)`` from one read's CIGAR walk
     against the (doubled) recovered sequence. Positions are taken modulo *L* so a variant at
-    the circular seam is not split."""
+    the circular seam is not split.
+
+    ``span_cap`` bounds the reference bases consumed to one pass over the circle: a
+    tandem-dimer read spans ~2L and would otherwise contribute each event TWICE (once per
+    copy), inflating the SV support fraction. ``None`` = no cap (single-read unit tests)."""
     sigs = []
     r = r_start
     for length, op in cigar:
+        if span_cap is not None and (r - r_start) >= span_cap:
+            break              # one pass over the circle; drop the dimer's redundant copy
         if op == 0:            # M
             r += length
         elif op == 1:          # I - read has extra bases (insertion in the molecule)
@@ -182,7 +188,9 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
             continue
         best, q, r, qi = picked
         n_reads += 1
-        signatures.extend(_read_signatures(best.cigar, best.r_st, L, p.min_sv_len))
+        ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))   # M/D/N consume reference
+        span_cap = min(ref_span, L)
+        signatures.extend(_read_signatures(best.cigar, best.r_st, L, p.min_sv_len, span_cap))
         covered_bp += best.q_en - best.q_st
         if cap_bp is not None and covered_bp >= cap_bp:
             break
