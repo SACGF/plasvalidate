@@ -125,6 +125,21 @@ class TestFindCandidatePeaks(unittest.TestCase):
         }
         self.assertEqual(find_candidate_peaks(hist, min_size=500), [1050])
 
+    def test_dominant_peak_not_dropped_over_a_minor_fragment_multiple(self):
+        # A genuine dominant ~6000 plasmid with a MINOR ~3000 fragment (~8% height). The
+        # 6000 must NOT be dropped as a "dimer" of the tiny 3000 -- the smaller peak lacks
+        # the support to suppress it (else the true dominant size is silently lost).
+        hist = {
+            5800: 5, 5900: 25, 6000: 100, 6100: 25, 6200: 5,   # dominant 6000
+            2950: 2, 3000: 8, 3050: 2,                          # minor fragment ~8% height
+        }
+        peaks = find_candidate_peaks(hist, min_size=500)
+        self.assertTrue(peaks)                                       # not everything dropped
+        self.assertTrue(any(abs(p - 6000) <= 200 for p in peaks),   # true dominant kept (smoothed centroid)
+                        f"true dominant ~6000 was dropped: {peaks}")
+        self.assertFalse(any(p < 4000 for p in peaks),              # not collapsed onto the 3000 fragment
+                         f"dominant replaced by the fragment: {peaks}")
+
     def test_two_genuinely_distinct_peaks(self):
         # ~1000 and ~3500 are not integer multiples -> both kept, tallest first.
         hist = {
