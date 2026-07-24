@@ -43,8 +43,9 @@ class TestPureLogic(unittest.TestCase):
         predicted = 1000
         reads = ([("full%d" % i, rand_seq(1000)) for i in range(5)]
                  + [("short", rand_seq(400)), ("dimer", rand_seq(2100))])
-        picked = select_full_length(reads, predicted, P)
+        n_full, picked = select_full_length(reads, predicted, P)
         names = {n for n, _ in picked}
+        self.assertEqual(n_full, 5)                   # true count
         self.assertEqual(len(picked), 5)              # the 5 full-length only
         self.assertNotIn("short", names)              # 0.4x -> excluded
         self.assertNotIn("dimer", names)              # 2.1x -> excluded
@@ -52,10 +53,24 @@ class TestPureLogic(unittest.TestCase):
     def test_select_full_length_caps_and_sorts(self):
         p = ReadConsensusParams(max_reads=3)
         reads = [("r%d" % i, rand_seq(900 + i * 10)) for i in range(6)]   # all in-window
-        picked = select_full_length(reads, 1000, p)
-        self.assertEqual(len(picked), 3)              # capped
+        n_full, picked = select_full_length(reads, 1000, p)
+        self.assertEqual(n_full, 6)                   # TRUE count, un-capped
+        self.assertEqual(len(picked), 3)              # POA input capped
         lengths = [len(s) for _, s in picked]
         self.assertEqual(lengths, sorted(lengths, reverse=True))   # longest first
+
+    def test_full_length_gate_uses_true_count_not_capped(self):
+        # Regression: a high-depth barcode. 80 full-length reads are capped to 60 for the
+        # POA input, but the min_fraction gate must divide the TRUE 80 (80/500 = 0.16 >=
+        # 0.15), not the capped 60 (60/500 = 0.12 < 0.15) which wrongly rejected it.
+        p = ReadConsensusParams(max_reads=60, min_reads=10, min_fraction=0.15)
+        reads = ([("full%d" % i, rand_seq(1000)) for i in range(80)]
+                 + [("short%d" % i, rand_seq(300)) for i in range(420)])
+        n_full, picked = select_full_length(reads, 1000, p)
+        self.assertEqual(n_full, 80)                  # true count preserved
+        self.assertEqual(len(picked), 60)            # POA input still bounded
+        self.assertTrue(should_attempt(n_full, len(reads), p))        # accepted on true count
+        self.assertFalse(should_attempt(len(picked), len(reads), p))  # old capped count would reject
 
     def test_should_attempt_gate(self):
         p = ReadConsensusParams(min_reads=10, min_fraction=0.15)
