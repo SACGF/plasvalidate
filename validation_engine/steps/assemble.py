@@ -92,6 +92,7 @@ def assemble_barcode(
     deconcat_reads: bool = True,
     deconcat_copy_tol: float = 0.15,
     deconcat_min_identity: float = 0.8,
+    timeout: int = 0,
     progress: "BarcodeProgress | None" = None,
 ) -> AssembleResult:
     """Assemble one barcode with Flye."""
@@ -120,21 +121,42 @@ def assemble_barcode(
             dc_path.unlink(missing_ok=True)   # nothing changed; don't keep a copy
 
     contigs: list[Contig] = []
+    cmd = ["flye", "--nano-hq", str(flye_reads), "--out-dir", str(bc_dir),
+           "--threads", str(threads)]
+    # Run Flye in its own process group so a per-assembly timeout can kill the WHOLE tree
+    # (Flye spawns flye-modules; a pathological input can wedge that grandchild for hours,
+    # and with no cap it blocks the entire batch — this is the barcode45 hang). timeout<=0
+    # means no cap (the default, unchanged for CLI users who don't set it).
     try:
-        proc = subprocess.run(
-            ["flye", "--nano-hq", str(flye_reads), "--out-dir", str(bc_dir),
-             "--threads", str(threads)],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            start_new_session=True,
         )
     except FileNotFoundError as exc:
         raise RuntimeError(
             "'flye' not found on PATH (conda install -c bioconda flye)"
         ) from exc
 
-    if proc.returncode != 0:
+    try:
+        stdout, _ = proc.communicate(timeout=timeout if timeout and timeout > 0 else None)
+        returncode = proc.returncode
+    except subprocess.TimeoutExpired:
+        import os
+        import signal
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)   # kill flye + flye-modules
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
+        stdout, _ = proc.communicate()
+        returncode = -1
+        log.warning("%s: Flye exceeded the %ds timeout; killed and treating as no-assembly "
+                    "(the adaptive loop moves on to the next subsample / fallback).",
+                    barcode, timeout)
+
+    if returncode != 0:
         log.warning(
-            "%s: Flye failed (exit %d): %s", barcode, proc.returncode,
-            _flye_error(proc.stdout),
+            "%s: Flye failed (exit %d): %s", barcode, returncode,
+            _flye_error(stdout),
         )
 
     info = bc_dir / "assembly_info.txt"

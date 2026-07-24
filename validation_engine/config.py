@@ -75,6 +75,12 @@ class PipelineConfig:
     threads: int = 1
     deconcat_reads: bool = True
     deconcat_read_copy_tol: float = 0.15
+    # Per-Flye-assembly wall-clock cap (seconds). A pathological read set can wedge Flye
+    # (flye-modules) for hours; with no cap it blocks the whole batch (the barcode45 hang).
+    # A healthy plasmid assembles in well under a minute, so this only ever kills a runaway;
+    # on timeout the adaptive loop treats it as no-assembly and moves to the next
+    # subsample / fallback. 0 disables the cap.
+    flye_timeout: int = 600
 
     # -- deconcat (assembly-level) ----------------------------------------
     deconcat_tolerance: float = 0.2
@@ -130,10 +136,12 @@ class PipelineConfig:
     polish_max_overlap: int = 1000
     # Methylation-aware polishing (Feature 02): route Medaka through its bacterial
     # methylation model (medaka_consensus --bacteria), which corrects the systematic
-    # Dam/Dcm-context C->T / G->A miscalls plain models can't. OFF by default (needs the
-    # 96-benchmark to confirm no identity regression before it becomes the default); when
-    # on, `--bacteria` is used and `medaka_model` is ignored.
-    medaka_bacteria: bool = False
+    # Dam/Dcm-context miscalls plain models can't AND improves homopolymer-length accuracy.
+    # ON by default: the FBC24981 benchmark confirmed it fixes single-base homopolymer indels
+    # (e.g. barcodes 18/22/24/25) with zero regressions on any IDENTICAL/CLEANER sample.
+    # Disable with --no-bacteria; when on, the bacterial model is used and `medaka_model`
+    # is ignored.
+    medaka_bacteria: bool = True
 
     # -- refine (read-anchored consensus) ---------------------------------
     # A consensus column "agrees" when at least this fraction of the covering reads support
@@ -281,7 +289,8 @@ class PipelineConfig:
             medaka_model=args.medaka_model,
             medaka_cmd=args.medaka_cmd,
             polish_max_overlap=args.polish_max_overlap,
-            medaka_bacteria=getattr(args, "bacteria", False),
+            medaka_bacteria=not getattr(args, "no_bacteria", False),
+            flye_timeout=getattr(args, "flye_timeout", 600),
             refine_min_agreement=getattr(args, "refine_min_agreement", 0.7),
             align_min_mapq=getattr(args, "align_min_mapq", 0),
             align_min_identity=getattr(args, "align_min_identity", 0.9),

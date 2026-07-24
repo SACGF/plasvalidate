@@ -160,6 +160,7 @@ def run_adaptive(
                         threads=config.threads, predicted=predicted,
                         deconcat_reads=config.deconcat_reads,
                         deconcat_copy_tol=config.deconcat_read_copy_tol,
+                        timeout=config.flye_timeout,
                         progress=None,
                     )
                 asm_results.append(ares)
@@ -331,7 +332,8 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
             subname, out_path, assemble_dir,
             threads=config.threads, predicted=predicted,
             deconcat_reads=config.deconcat_reads,
-            deconcat_copy_tol=config.deconcat_read_copy_tol, progress=None,
+            deconcat_copy_tol=config.deconcat_read_copy_tol,
+            timeout=config.flye_timeout, progress=None,
         )
     fasta = ares.output or (assemble_dir / subname / "assembly.fasta")
     with timing.span("deconcat:retry:" + subname):
@@ -431,6 +433,11 @@ def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
                               subsample_names=names)
     else:
         consensus_len, rep, agreement, size_ok = chosen
+        # Orientation consensus (inverted-repeat fix): if the winning cluster's members split
+        # on orientation and choose_consensus picked the minority one, swap to the majority.
+        rep = reconcile_step.reorient_representative(
+            rep, subassemblies, deconcat_dir, config.reconcile_tolerance)
+        consensus_len = rep.length          # rep may have changed
         out_path = reconcile_dir / f"{barcode}.fasta"
         src = deconcat_dir / rep.subname / "assembly.fasta"
         circular = rep.circular
