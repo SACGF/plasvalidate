@@ -1358,7 +1358,11 @@ def download_example_samplesheet(op=Depends(auth.current_user)):
 # configurations (operator) - named pipeline settings assignable to samples
 # --------------------------------------------------------------------------- #
 def _config_form_values(form) -> tuple[dict, int | None]:
-    """Parse the config form: {field_key: value} overrides + default_approx_size."""
+    """Parse the config form: {field_key: value} overrides + default_approx_size.
+
+    Raises ValueError (with a friendly, field-named message) on unparseable numeric
+    input so the caller can re-render the form as a 400 instead of a 500.
+    """
     overrides: dict = {}
     for f in configs_mod.FIELDS:
         if f.kind == "bool":
@@ -1366,10 +1370,17 @@ def _config_form_values(form) -> tuple[dict, int | None]:
         else:
             raw = (form.get(f.key) or "").strip()
             if raw != "":
-                overrides[f.key] = configs_mod.coerce(f, raw)
+                try:
+                    overrides[f.key] = configs_mod.coerce(f, raw)
+                except (ValueError, TypeError):
+                    raise ValueError(f"{getattr(f, 'label', f.key)}: expected a number, got '{raw}'.")
     approx_raw = (form.get("default_approx_size") or "").strip()
-    approx = int(float(approx_raw)) if approx_raw else None
-    return overrides, approx
+    if not approx_raw:
+        return overrides, None
+    try:
+        return overrides, int(float(approx_raw))
+    except ValueError:
+        raise ValueError(f"Default approx size must be a whole number of bp, got '{approx_raw}'.")
 
 
 def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: bool = False,
@@ -1417,12 +1428,14 @@ def configurations_view(config_id: int, request: Request,
 @app.post("/configurations")
 async def create_configuration(request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
     form = await request.form()
-    overrides, approx = _config_form_values(form)
     try:
+        overrides, approx = _config_form_values(form)     # inside the try: a parse error is a 400, not a 500
         cfg = configs_mod.create_config(db, op.id, form.get("name", ""), overrides, approx, form.get("notes"))
     except ValueError as exc:
-        return _configs_view(request, op, db, is_new=True, prefill=overrides,
-                             prefill_approx=approx, error=str(exc), status_code=400)
+        # Prefill from the RAW form (overrides may be unbound if the parse itself raised).
+        return _configs_view(request, op, db, is_new=True, prefill=dict(form),
+                             prefill_approx=form.get("default_approx_size"),
+                             error=str(exc), status_code=400)
     return RedirectResponse(f"/configurations/{cfg.id}", status_code=302)
 
 
@@ -1431,12 +1444,13 @@ async def update_configuration(config_id: int, request: Request,
                                op=Depends(auth.current_user), db: Session = Depends(get_session)):
     _owned_config(db, config_id, op)
     form = await request.form()
-    overrides, approx = _config_form_values(form)
     try:
+        overrides, approx = _config_form_values(form)     # inside the try: a parse error is a 400, not a 500
         configs_mod.update_config(db, config_id, name=form.get("name"), overrides=overrides,
                                   default_approx_size=approx, notes=form.get("notes"))
     except ValueError as exc:
         return _configs_view(request, op, db, selected=db.get(models.Configuration, config_id),
+                             prefill=dict(form), prefill_approx=form.get("default_approx_size"),
                              error=str(exc), status_code=400)
     return RedirectResponse(f"/configurations/{config_id}", status_code=302)
 
