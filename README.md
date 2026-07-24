@@ -278,6 +278,5 @@ Licensed under the **Creative Commons Attribution-NonCommercial 4.0 Internationa
 Academic, research and educational use is free. Commercial use requires a separate licence;
 contact the copyright holder.
 
-Third-party components, meaning the vendored Apache-2.0 comparator script and the external
-tools the pipeline invokes as subprocesses, are listed in
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Third-party components, meaning the external tools the pipeline invokes as subprocesses, are
+listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

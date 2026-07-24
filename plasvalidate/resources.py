@@ -1,6 +1,6 @@
 """Core allocation - split the machine between the web tier and the pipeline.
 
-Model (see docs/webapp/build-instructions.md)::
+Model::
 
     cores          = detected (all by default; --cores / PLASVALIDATE_CORES override)
     web_workers    = 4 by default (Gunicorn/uvicorn processes serving FastAPI)

@@ -3,20 +3,6 @@
 PlasValidate is licensed under CC BY-NC 4.0 (see [LICENSE](LICENSE)). The
 components below are **not** covered by that licence and retain their own terms.
 
-## Redistributed source
-
-**`benchmarks/plascat/denovo_plasmid_assembly.py`**
-
-Included verbatim as a benchmark comparator.
-
-- Copyright 2019 Mark F. Rogers (rogers@genofab.com)
-- Licensed under the Apache License, Version 2.0
-- Full licence text: [`benchmarks/plascat/LICENSE`](benchmarks/plascat/LICENSE)
-
-The file is unmodified, so Apache-2.0 §4(b) (the modification-notice
-requirement) does not apply. §4(a) is satisfied by shipping the full licence
-text at the path above.
-
 ## Invoked tools
 
 The pipeline drives the following as **separate subprocesses**. They are not

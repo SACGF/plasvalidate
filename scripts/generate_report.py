@@ -4,12 +4,12 @@
 NOT part of the pipeline. Reads the stage summaries a ``validation_engine auto`` run has
 written to disk (complete or in-progress) and renders a self-contained HTML report
 for one sample. Sections whose stage hasn't produced output yet render as
-"pending", so the same extractor also drives the live host (``live_report.py``).
+"pending", so the same extractor can render a report while a run is still in progress.
 
     python scripts/generate_report.py --run data/test_full --barcode barcode33 \
         --sample-sheet <sheet.csv> -o report.html
 
-Emit just the data (for the live host) with ``--json``.
+Emit just the report data as JSON with ``--json``.
 """
 
 from __future__ import annotations
