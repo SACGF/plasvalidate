@@ -236,11 +236,16 @@ def run(
     output_dir = Path(output_dir)
     processes = max(1, processes)
 
+    output_dir.mkdir(parents=True, exist_ok=True)
     drafts = sorted(drafts_dir.glob("*.fasta"))
     if not drafts:
-        raise FileNotFoundError(f"No FASTAs found in {drafts_dir}.")
+        # A barcode whose assembly failed has no draft: that is a clean no-assembly FAIL,
+        # not a pipeline error. Emit an empty summary and return (matching run_canonical /
+        # polish.run) instead of raising and aborting the run.
+        log.warning("no FASTA to reorient in %s: skipping (no assembly for this barcode)", drafts_dir)
+        write_summary(output_dir / SUMMARY_FILENAME, [])
+        return []
 
-    output_dir.mkdir(parents=True, exist_ok=True)
     tasks = [
         (draft.stem, draft, find_reference(references, draft.stem),
          output_dir / f"{draft.stem}.fasta", min_coverage)

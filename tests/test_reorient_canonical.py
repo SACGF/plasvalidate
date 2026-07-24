@@ -207,6 +207,16 @@ class TestRunCanonical(unittest.TestCase):
         self.assertEqual(results, [])                             # no raise, no crash
         self.assertTrue((self.tmp / "out2" / reorient.SUMMARY_FILENAME).exists())
 
+    def test_reference_run_on_failed_assembly_returns_empty_not_raise(self):
+        # Regression: a barcode with no draft (failed assembly) must stay on the clean
+        # no-assembly path, not raise FileNotFoundError and abort the whole run.
+        empty = self.tmp / "empty_ref"
+        empty.mkdir()
+        out = self.tmp / "out3"
+        results = reorient.run(empty, out)                       # reference-based run(), no drafts
+        self.assertEqual(results, [])
+        self.assertTrue((out / reorient.SUMMARY_FILENAME).exists())
+
     def test_pick_reoriented_globs_variant_names(self):
         d = self.tmp / "picks"
         d.mkdir()
