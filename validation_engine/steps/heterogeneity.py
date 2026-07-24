@@ -46,6 +46,7 @@ class HetParams:
     min_covered: int = 3         # a read must cover this many variable positions to be phased
     coseg: float = 0.80          # a minority-haplotype read carries alt at >= this fraction of them
     min_fraction: float = 0.10   # the minority haplotype must be at least this share of reads
+    min_minority_reads: int = 2  # >=2 reads must co-segregate: a single noisy read is not a clone
     max_coverage: float = 300.0  # cap the alignment pass (0 = no cap); detection needs few reads
     # read-alignment gate (shared spirit with refine/support)
     min_mapq: int = 0
@@ -126,7 +127,11 @@ def classify(barcode: str, consensus: str, counts, reads, p: HetParams,
     res.reads_phased = phased
     res.minority_fraction = round(frac, 3)
     res.purity = round(1.0 - frac, 3)
-    if phased and frac >= p.min_fraction:
+    # Require the minority haplotype to carry >= min_minority_reads: at low local depth a
+    # single noisy read (its error-riddled tail hitting a few positions) otherwise reaches
+    # min_fraction (1/5 = 0.20) and manufactures a false "mixed clone" call.
+    minority_reads = round(frac * phased)
+    if phased and frac >= p.min_fraction and minority_reads >= p.min_minority_reads:
         res.verdict = "mixed"
     return res
 
