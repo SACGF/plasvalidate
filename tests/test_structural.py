@@ -75,6 +75,17 @@ class TestSignatureExtraction(unittest.TestCase):
         self.assertEqual(deln[1], 3000)                        # r advanced 1000 M from 2000
         self.assertEqual(deln[2], 1200)
 
+    def test_dimer_read_counts_each_event_once(self):
+        # A tandem-dimer read (span ~2L) whose CIGAR repeats a 900 bp DEL in each copy.
+        # With span_cap=L only the FIRST copy's DEL is recorded (no double-count).
+        L = 5000
+        one = [(2000, 0), (900, 2), (2100, 0)]      # M, DEL, M spanning ~L of reference
+        dimer = one + one                            # second copy repeats the DEL
+        capped = _read_signatures(dimer, r_start=0, L=L, min_sv_len=50, span_cap=L)
+        uncapped = _read_signatures(dimer, r_start=0, L=L, min_sv_len=50)   # no cap
+        self.assertEqual(len([s for s in capped if s[0] == "DEL"]), 1)      # one pass
+        self.assertEqual(len([s for s in uncapped if s[0] == "DEL"]), 2)    # the bug: doubled
+
 
 class TestQcWiring(unittest.TestCase):
     def test_structural_is_warn_with_reason(self):
