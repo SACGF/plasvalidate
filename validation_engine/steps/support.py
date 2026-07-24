@@ -66,9 +66,19 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
             continue
         best, q, r, qi = picked
         reads_used += 1
+        # Reference is doubled (seq+seq) for circular wrap, so a tandem-dimer read spans
+        # ~2L and would vote twice at every (r % L) position, inflating base support. Cap
+        # each read to one pass over the circle (span_cap reference bases), keeping a
+        # seam-spanning monomer (span == L) intact while dropping a dimer's second copy.
+        r_start = r
+        ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))
+        span_cap = min(ref_span, L)
         for length, op in best.cigar:
+            if (r - r_start) >= span_cap:
+                break
             if op == 0:                             # M: read base votes for this position
-                for i in range(length):
+                take = min(length, span_cap - (r - r_start))
+                for i in range(take):
                     j = _BIDX.get(q[qi + i])
                     if j is not None:
                         counts[(r + i) % L][j] += 1
@@ -77,7 +87,8 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
             elif op == 1:                           # I: read has extra bases (no final slot)
                 qi += length
             elif op in (2, 3):                      # D/N: read skips these final bases
-                for i in range(length):
+                take = min(length, span_cap - (r - r_start))
+                for i in range(take):
                     dels[(r + i) % L] += 1
                 r += length
     return counts, dels, reads_used, reads_total

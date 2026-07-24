@@ -165,6 +165,26 @@ class TestCleanPileup(_RefineHarness):
         self.assertEqual(self._out_seq(out), DRAFT40)  # written FASTA equals the draft
 
 
+class TestDimerNotDoubleCounted(_RefineHarness):
+    def test_tandem_dimer_read_counts_one_pass_over_the_circle(self):
+        # Reference is doubled (draft+draft) for circular wrap. A tandem-dimer read (~2L)
+        # aligns across the whole doubled reference; without a one-pass cap every draft
+        # position would be counted twice, inflating depth (6 reads -> depth 12) and
+        # agreement. The cap must count each dimer once (depth 6) and still reproduce L.
+        def _dimer(q0, _L):
+            return [FakeHit(1, 0, 0, len(q0), [(len(q0), 0)])]
+
+        dimers = [DRAFT40 + DRAFT40] * 6
+        res, out = self._refine(_dimer, DRAFT40, dimers)
+        self.assertEqual(res.status, "ok")
+        self.assertEqual(res.reads_used, 6)
+        self.assertEqual(res.draft_length, 40)
+        self.assertEqual(res.length, 40)                  # one pass, not doubled
+        self.assertEqual(res.mean_depth, 6.0)             # 6, not 12 (no double-count)
+        self.assertEqual(res.covered, 40)                 # every position, once
+        self.assertEqual(self._out_seq(out), DRAFT40)
+
+
 class TestSubstitution(_RefineHarness):
     def test_majority_substitution_and_negative_contrast(self):
         draft = _draft_with(20, "A")
