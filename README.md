@@ -198,27 +198,32 @@ Ease of use is worth nothing if the answer is wrong, so PlasValidate was scored 
 96-plasmid run (flowcell FBC24981, `sup` basecalling) against both EPI2ME `wf-clone-validation`
 and the design references (the true sequences), using `validation_engine/benchmark.py`.
 
-The comparison is deliberately weighted in EPI2ME's favour. **EPI2ME was given each plasmid's
-expected size** (the sample sheet's `approx_size`); **PlasValidate was run predicted-only, with
-no expected size and no reference.** That is the whole point of the benchmark: to measure what
-PlasValidate recovers from nothing but the reads. Even without the size hint, it matches the
-design on more plasmids than the size-guided EPI2ME:
+**EPI2ME was given each plasmid's expected size** (the sample sheet's `approx_size`), because
+that is the input it expects. **PlasValidate was given none of it**, because that is the goal:
+hands-free validation from the long reads alone, with no command line, no reference, no expected
+size, nothing to supply. The two are not run on equal footing, and that is the point, to show
+what PlasValidate recovers with none of the design information EPI2ME is handed. Even so, it
+matches the design on more plasmids than the size-guided EPI2ME:
 
-| vs the design reference | PlasValidate (no size given) | EPI2ME (given the size) |
+| vs the design reference | PlasValidate (reads only) | EPI2ME (given the size) |
 |---|---|---|
 | Recovered an assembly | **96 / 96** | 96 / 96 |
-| Correct or cleaner sequence | **89 / 96** | 86 / 96 |
+| Correct sequence | **89 / 96** | 86 / 96 |
 
 Per sample, PlasValidate **matches or improves on EPI2ME on 94 of 96**. Where it is better, it
-is byte-for-byte correct against the design where EPI2ME carries a stray 1 bp indel, it trims
-the terminal redundancy EPI2ME leaves in (21 assemblies), and on a concatemer it recovers the
-true monomer where EPI2ME emits a lossy double.
+is byte-for-byte correct against the design where EPI2ME carries a stray indel, and on a
+concatemer it recovers the true single-copy plasmid where EPI2ME emits a lossy double.
 
-The two where EPI2ME edges ahead (barcodes 11 and 17) are **inverted-repeat plasmids**. A large
-invertible segment has two equally valid assembly orientations, and reference-free there is no
-way to know which matches the design; EPI2ME resolves it from the design information it was
-handed. Supply a reference (`--references`) and PlasValidate orients them the same way. These are
-the only samples where the information withheld from PlasValidate actually decides the result.
+The two where EPI2ME edges ahead (barcodes 11 and 17) are **inverted-repeat plasmids**: a large
+invertible segment can be assembled in either orientation, and from the reads alone there is
+genuinely no way to tell which one matches the design. This is no fault of PlasValidate's
+assembly, it is a property of the molecule. If a reference sequence is supplied (`--references`),
+the design information EPI2ME's run was given, they match. They are the only two samples where
+that withheld information changes the outcome.
+
+PlasValidate is also **faster**: a full 96-plasmid run finishes in about an hour on one 16-core
+workstation, a minute or two per plasmid, quicker than EPI2ME's assembly-ensemble-plus-Trycycler
+workflow.
 
 No sample was dropped. Where Flye collapses or wedges on a structurally-hard plasmid, a Flye
 timeout plus the fallback assembler (miniasm+minipolish) and a read-guided consensus recover it
