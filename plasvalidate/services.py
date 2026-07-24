@@ -282,6 +282,7 @@ def _launch(db: Session, run_id: int, samples, *, force: bool) -> int:
         job.status = models.JOB_QUEUED
         job.error = None
         job.rq_id = None
+        job.queued_at = dt.datetime.now(dt.timezone.utc)   # for the watchdog's grace window
         queued.append((s.id, job))
 
     if queued:

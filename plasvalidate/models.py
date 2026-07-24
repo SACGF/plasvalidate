@@ -165,6 +165,7 @@ class Job(Base):
     error: Mapped[Optional[str]] = mapped_column(Text, default=None)
     subtree_path: Mapped[Optional[str]] = mapped_column(Text, default=None)    # scratch (tmpfs) work dir
     deliverables_path: Mapped[Optional[str]] = mapped_column(Text, default=None)  # persistent output dir
+    queued_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
     started_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
     finished_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
 

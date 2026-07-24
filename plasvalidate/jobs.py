@@ -124,6 +124,33 @@ def _worker_name() -> str:
     return f"{socket.gethostname()}:{os.getpid()}"
 
 
+def _current_rq_id() -> str | None:
+    """This worker's own RQ job id (authoritative, available immediately), or None when
+    not running inside an RQ worker (e.g. synchronous tests). Used to detect a Clear/
+    force-kill/requeue that lands mid-run without depending on when _launch commits rq_id
+    -- reading job.rq_id at start races that commit and could discard a good result."""
+    try:
+        from rq import get_current_job
+        job = get_current_job()
+        return job.id if job is not None else None
+    except Exception:
+        return None
+
+
+def _still_ours(db, job_pk, owned_rq) -> bool:
+    """True if the job is still THIS invocation's RUNNING job -- not cleared/force-killed/
+    requeued out from under us mid-run. The caller must first make the session see the
+    committed row (db.expire/rollback). ``job_pk`` None means RUNNING was never committed
+    (a genuine early failure, safe to record); ``owned_rq`` None (no RQ, e.g. sync tests)
+    falls back to a status-only check."""
+    if job_pk is None:
+        return True
+    cur = db.get(models.Job, job_pk)
+    if cur is None or cur.status != models.JOB_RUNNING:
+        return False
+    return owned_rq is None or cur.rq_id == owned_rq
+
+
 def _gzip_input_reads(raw_dir: Path) -> None:
     """Compress a barcode's persistent raw FASTQ in place to reclaim disk. Called only
     after the report is ready, so it never delays readiness; the pipeline reads ``.gz``
@@ -428,7 +455,12 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
         # left alone; an orphan is reset to PENDING for a re-launch to pick up.
         if broker_up:
             for job in queued:
-                if job.rq_id not in active:          # None (never enqueued) or gone from RQ
+                # Grace window: a job _launch just committed as QUEUED (rq_id=None) is not yet
+                # enqueued for a sub-second, so without this the watchdog would race the launch
+                # and strand it. Only reconcile an orphan that has sat past LOST_GRACE.
+                queued_epoch = _epoch(job.queued_at)
+                if (job.rq_id not in active                       # None (never enqueued) or gone from RQ
+                        and (queued_epoch is None or now - queued_epoch > LOST_GRACE)):
                     job.status = models.JOB_PENDING
                     job.rq_id = None
                     reaped += 1
@@ -660,6 +692,7 @@ def run_sample_job(sample_id: int) -> str:
 
     db: Session = SessionLocal()
     subtree = None
+    owned_rq = job_pk = None            # set once RUNNING is committed; guards the terminal writes
     try:
         sample = db.get(models.Sample, sample_id)
         if sample is None:
@@ -702,7 +735,10 @@ def run_sample_job(sample_id: int) -> str:
         job.error = None
         db.commit()
         # Remember what we own, to detect a Clear/force-kill/requeue that lands mid-run.
-        owned_rq, job_pk = job.rq_id, job.id
+        # Use our OWN RQ job id (not job.rq_id, which _launch may not have committed yet on
+        # a multi-sample run -- reading it here would race that commit and later discard a
+        # good result). It equals the rq_id _launch persists for this job.
+        owned_rq, job_pk = _current_rq_id(), job.id
 
         # Build this sample's pipeline config from its assigned configuration (or the
         # editable default), and resolve its expected size (sample's own, else the
@@ -785,8 +821,7 @@ def run_sample_job(sample_id: int) -> str:
         # committed row; if the job is no longer ours, discard the result rather than
         # resurrecting a sample the operator cleared.
         db.expire(job)
-        current = db.get(models.Job, job_pk)
-        if current is None or current.status != models.JOB_RUNNING or current.rq_id != owned_rq:
+        if not _still_ours(db, job_pk, owned_rq):
             log.info("sample %s was cleared/killed mid-run; discarding stale result", sample_id)
             _reap_scratch(subtree)
             return "superseded"
@@ -820,7 +855,11 @@ def run_sample_job(sample_id: int) -> str:
         db.rollback()
         sample = db.get(models.Sample, sample_id)
         job = sample.job if sample is not None else None
-        if job is not None:
+        # Only record the failure on a job we STILL OWN. A Clear/force-kill that landed
+        # mid-run is often exactly what raised (its rmtree yanked the scratch out); recording
+        # ERROR + re-baking a partial report here would resurrect the sample the operator just
+        # cleared (the same class the success path already guards).
+        if job is not None and _still_ours(db, job_pk, owned_rq):
             job.status = models.JOB_ERROR
             job.error = f"{type(exc).__name__}: {exc}"
             job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
