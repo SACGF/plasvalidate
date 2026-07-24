@@ -17,13 +17,16 @@ from validation_engine.config import PipelineConfig
 
 class TestSketchBudget(unittest.TestCase):
     def test_redepth_budget_is_coverage_times_sketch_length(self):
-        # subsample.py computes target_bases = target_coverage * predicted_size. When the
-        # sketch fires, draw_cov=sketch_redepth_coverage and draw_size=sketch_len, so the
-        # budget must equal sketch_redepth_coverage * sketch_len.
+        # subsample.py computes target_bases = target_coverage * draw_size. The sketch now
+        # re-depths by SCALING the coverage (draw_cov = sketch_redepth_coverage*sketch_len/
+        # predicted) while draw_size stays = predicted, so the budget is unchanged from the
+        # old draw_size=sketch_len form: draw_cov * predicted == sketch_redepth_coverage *
+        # sketch_len. (Keeping draw_size=predicted is what fixes the skip-gate denominator.)
         cfg = PipelineConfig(two_pass_sketch=True, sketch_redepth_coverage=100.0)
-        sketch_len = 7221
-        target_bases = cfg.sketch_redepth_coverage * sketch_len
-        self.assertEqual(target_bases, 722100.0)
+        predicted, sketch_len = 3600, 7221
+        draw_cov = cfg.sketch_redepth_coverage * sketch_len / predicted
+        target_bases = draw_cov * predicted
+        self.assertEqual(target_bases, 100.0 * 7221)      # == 722100.0, budget preserved
 
     def test_flag_defaults_off_and_preserves_target_coverage(self):
         cfg = PipelineConfig()
@@ -41,9 +44,10 @@ class TestDrawParamsSelection(unittest.TestCase):
     def _select(cfg, predicted, sketch_len):
         draw_size = predicted
         draw_cov = cfg.target_coverage
-        if cfg.two_pass_sketch and sketch_len:
-            draw_size = sketch_len
-            draw_cov = cfg.sketch_redepth_coverage
+        if cfg.two_pass_sketch and sketch_len and predicted:
+            # Re-depth by scaling coverage; draw_size stays = predicted so the low-coverage
+            # skip gate divides by the monomer, not the (possibly multimer) sketch length.
+            draw_cov = cfg.sketch_redepth_coverage * sketch_len / predicted
         return draw_size, draw_cov
 
     def test_flag_off_is_identical_to_pre_feature_behaviour(self):
@@ -51,9 +55,21 @@ class TestDrawParamsSelection(unittest.TestCase):
         # Even if a sketch length were somehow available, off => predicted + target_coverage.
         self.assertEqual(self._select(cfg, 7000, 6800), (7000, 60.0))
 
-    def test_flag_on_redepths_to_sketch(self):
+    def test_flag_on_redepths_by_scaling_coverage_not_size(self):
         cfg = PipelineConfig(two_pass_sketch=True, sketch_redepth_coverage=120.0)
-        self.assertEqual(self._select(cfg, 7000, 6800), (6800, 120.0))
+        draw_size, draw_cov = self._select(cfg, 7000, 6800)
+        self.assertEqual(draw_size, 7000)                     # monomer, NOT 6800 -> gate is honest
+        self.assertAlmostEqual(draw_cov, 120.0 * 6800 / 7000)
+        self.assertAlmostEqual(draw_size * draw_cov, 120.0 * 6800)   # budget preserved
+
+    def test_dimer_sketch_does_not_shrink_the_gate_denominator(self):
+        # Regression: a sketch that collapsed tandem reads to a 2x dimer (6000 for a 3000
+        # monomer) must NOT become the draw_size, or available coverage would look halved
+        # and a well-covered barcode would be wrongly skipped.
+        cfg = PipelineConfig(two_pass_sketch=True, sketch_redepth_coverage=100.0)
+        draw_size, draw_cov = self._select(cfg, 3000, 6000)
+        self.assertEqual(draw_size, 3000)                     # monomer denominator kept
+        self.assertAlmostEqual(draw_size * draw_cov, 100.0 * 6000)   # budget still 2x the redepth
 
     def test_flag_on_but_sketch_failed_falls_back_to_predicted(self):
         cfg = PipelineConfig(two_pass_sketch=True)
