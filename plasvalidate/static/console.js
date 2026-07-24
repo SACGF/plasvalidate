@@ -30,6 +30,7 @@ function delivCell(r) {
   if (r.status === 'done') {
     h += '<a href="/samples/' + r.sample_id + '/download/fasta">FASTA</a>';
     h += '<a href="/samples/' + r.sample_id + '/download/gbk">GBK</a>';
+    h += '<a href="/samples/' + r.sample_id + '/export">Export</a>';
     h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate</a>';
   }
   if (r.expires) h += '<span class="rk-clock" data-expires="' + escAttr(r.expires) + '"></span>';
