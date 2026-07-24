@@ -435,8 +435,13 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
 
     # ---- tandem duplication (concatemer) ----  a k-copy repeat of one unit
     _tc = (getattr(rec, "tandem_copies", 1) or 1) if rec is not None else 1
+    # Only banner a tandem that QC actually flagged: with qc_disable_tandem_fail the verdict
+    # is PASS, so a red tandem banner would contradict it. rec.failures already honours the
+    # disable flag (the report re-runs evaluate).
+    _tandem_flagged = any(("tandem repeat" in f or "concatemer" in f)
+                          for f in (getattr(rec, "failures", None) or []))
     data["tandem"] = ({"copies": _tc, "unit": getattr(rec, "tandem_unit", None), "length": rec.length}
-                      if (rec is not None and _tc >= 2) else None)
+                      if (rec is not None and _tc >= 2 and _tandem_flagged) else None)
 
     # ---- concatemer read-population distribution (Feature 12) ----
     # Monomer/dimer/trimer % of the reads, estimated from the read-length histogram, with
@@ -654,7 +659,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              "pass" if rec.assembled else "fail"],
             ["Not a tandem duplication",
              (f"{_tc}× repeat of ~{rec.tandem_unit:,} bp" if _tc >= 2 and rec.tandem_unit else "unique sequence"),
-             "fail" if _tc >= 2 else "pass"],
+             _sev("tandem repeat", "concatemer")],
             ["Read length supports size",
              f"reads ~{read_est:,} bp vs expected {approx:,} bp" if (read_est and approx) else "no expected size (predict)",
              _sev("reads indicate", "read-length")],
