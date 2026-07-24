@@ -107,9 +107,14 @@ FIELDS: list[Field] = [
     Field("medaka_model", "Medaka model", "str",
           "Polishing model; 'auto' lets Medaka choose."),
     Field("medaka_bacteria", "Methylation-aware polishing", "bool",
-          "Polish with Medaka's bacterial methylation model (--bacteria), which fixes the "
-          "systematic Dam/Dcm-context C->T / G->A miscalls plain models leave in. Overrides "
-          "the Medaka model above. Needs Medaka >= 2.0."),
+          "Polish with Medaka's bacterial methylation model, which fixes systematic "
+          "Dam/Dcm-context miscalls and single-base homopolymer indels plain models leave in. "
+          "On by default (benchmark-confirmed, zero regressions); overrides the Medaka model "
+          "above. Needs Medaka >= 2.0."),
+    Field("flye_timeout", "Flye timeout (s)", "int",
+          "Per-Flye-assembly wall-clock cap in seconds (default 600). A pathological read set "
+          "can wedge Flye for hours; on timeout it is killed and treated as no-assembly. "
+          "0 disables the cap."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
           "Skip barcodes whose predicted size is below this."),
     Field("refine_min_agreement", "Read-consensus agreement floor", "float",

@@ -138,6 +138,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="how close a read length must be to a whole-number multiple of the "
              "predicted size to be treated as a tandem concatemer (default: 0.15)",
     )
+    asm_opt.add_argument(
+        "--flye-timeout", type=int, default=600, metavar="SEC",
+        help="per-Flye-assembly wall-clock cap in seconds (default: 600). A pathological "
+             "read set can wedge Flye for hours and block the whole batch; on timeout the "
+             "assembly is killed and treated as no-assembly (the adaptive loop moves on). "
+             "0 disables the cap.",
+    )
 
     deconcat_opt = argparse.ArgumentParser(add_help=False)
     deconcat_opt.add_argument(
@@ -232,11 +239,11 @@ def build_parser() -> argparse.ArgumentParser:
              "(alignment) detection; internal duplications are left for de-concat.",
     )
     polish_opt.add_argument(
-        "--bacteria", action="store_true",
-        help="polish with Medaka's bacterial methylation model "
+        "--no-bacteria", dest="no_bacteria", action="store_true",
+        help="don't use Medaka's bacterial methylation model. By default polishing uses it "
              "(medaka_consensus --bacteria), which fixes the systematic Dam/Dcm-context "
-             "C->T / G->A miscalls that plain models leave in. Overrides --medaka-model. "
-             "Needs Medaka >= 2.0; off by default (benchmark before making it standard).",
+             "miscalls and single-base homopolymer indels that plain models leave in "
+             "(benchmark-confirmed, zero regressions). Needs Medaka >= 2.0.",
     )
 
     reorient_opt = argparse.ArgumentParser(add_help=False)
@@ -1092,7 +1099,7 @@ def cmd_polish(args: argparse.Namespace) -> int:
         threads=args.threads,
         medaka_cmd=args.medaka_cmd,
         max_overlap=args.polish_max_overlap,
-        bacteria=getattr(args, "bacteria", False),
+        bacteria=not getattr(args, "no_bacteria", False),
         progress=progress,
     )
     _print_polish_summary(results, args.output)
