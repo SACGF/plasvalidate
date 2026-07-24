@@ -397,5 +397,27 @@ class TestQCRecordSizeRatio(unittest.TestCase):
         self.assertIsNone(QCRecord(barcode="b", expected_size=1000, length=None).size_ratio)
 
 
+class TestReferenceCoverageVerdict(unittest.TestCase):
+    """A truncated/under-covered assembly must FAIL, not read as a perfect match."""
+
+    def test_partial_ref_status_fails_despite_high_block_identity(self):
+        rec = _rec(ref_identity=99.8, ref_variants=0, ref_status="partial")
+        out = evaluate(rec)
+        self.assertEqual(out.verdict, "FAIL")
+        self.assertTrue(any("whole reference" in f for f in out.failures))
+
+    def test_low_coverage_ref_status_fails(self):
+        out = evaluate(_rec(ref_identity=100.0, ref_variants=0, ref_status="low_coverage"))
+        self.assertEqual(out.verdict, "FAIL")
+
+    def test_identical_ref_status_passes(self):
+        out = evaluate(_rec(ref_identity=99.99, ref_variants=0, ref_status="identical"))
+        self.assertEqual(out.verdict, "PASS")
+
+    def test_ok_status_with_variants_still_only_warns(self):
+        out = evaluate(_rec(ref_identity=99.5, ref_variants=2, ref_status="ok"))
+        self.assertEqual(out.verdict, "WARN")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
