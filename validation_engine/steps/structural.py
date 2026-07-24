@@ -63,7 +63,7 @@ class StructuralResult:
     verdict: str = "clean"           # clean | structural_variant | undetermined
     n_events: int = 0
     events: list[StructuralEvent] = field(default_factory=list)
-    status: str = "ok"               # ok | no_seq | no_reads
+    status: str = "ok"               # ok | low_depth | no_seq | no_reads
 
     @property
     def top(self) -> StructuralEvent | None:
@@ -83,7 +83,12 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams) -> Struct
     enough support. No mappy: unit-testable directly."""
     res = StructuralResult("")
     if n_reads < p.min_depth:
-        res.status = "ok"
+        # Too few reads to judge: report 'undetermined', not a clean bill of health that
+        # falsely implies "no structural variant found". (n_reads == 0 is left to the
+        # caller's no_reads path.)
+        if n_reads > 0:
+            res.verdict = "undetermined"
+            res.status = "low_depth"
         return res
 
     clusters: list[dict] = []

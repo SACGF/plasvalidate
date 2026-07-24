@@ -52,9 +52,15 @@ class TestClassify(unittest.TestCase):
         res = classify_structural(sigs, n_reads=100, p=P)
         self.assertEqual(res.verdict, "clean")
 
-    def test_too_few_reads_is_undetermined_clean(self):
+    def test_too_few_reads_is_undetermined(self):
+        # Below min_depth we cannot judge: 'undetermined', not a clean bill of health.
         res = classify_structural([("DEL", 3400, 1200)] * 3, n_reads=3, p=P)  # < min_depth
-        self.assertEqual(res.verdict, "clean")
+        self.assertEqual(res.verdict, "undetermined")
+        self.assertEqual(res.status, "low_depth")
+
+    def test_zero_reads_left_to_no_reads_path(self):
+        res = classify_structural([], n_reads=0, p=P)
+        self.assertNotEqual(res.verdict, "structural_variant")   # never a false SV flag
 
 
 class TestSignatureExtraction(unittest.TestCase):
