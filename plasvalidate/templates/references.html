@@ -34,7 +34,7 @@
       <span class="hint" style="margin:0">{{ s.references|length }} reference(s){% if s.notes %} · {{ s.notes }}{% endif %}</span>
       <span class="sp"></span>
       <form method="post" action="/references/{{ s.id }}/delete" style="margin:0"
-            onsubmit="return confirm('Delete reference set “{{ s.name }}” and its files?')">
+            onsubmit="return confirm('Delete this reference set and its files?')">
         <button class="linkbtn danger" type="submit">Delete</button>
       </form>
     </div>

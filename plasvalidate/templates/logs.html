@@ -110,7 +110,7 @@
         <form method="post" action="/admin/users/{{ u.id }}/ban" style="margin:0">
           <input type="hidden" name="ban" value="{{ '0' if u.banned else '1' }}">
           <button class="ghost{{ '' if u.banned else ' danger' }}" type="submit"
-            onclick="return confirm('{{ 'Restore access for' if u.banned else 'Suspend' }} {{ u.email }}?{% if not u.banned %} They will be signed out and unable to sign in until restored. Their data is kept.{% endif %}')">
+            onclick="return confirm('{{ 'Restore access for this user' if u.banned else 'Suspend this user' }}?{% if not u.banned %} They will be signed out and unable to sign in until restored. Their data is kept.{% endif %}')">
             {{ 'Restore' if u.banned else 'Suspend' }}</button>
         </form>
         {% else %}<span class="hint">you</span>{% endif %}
