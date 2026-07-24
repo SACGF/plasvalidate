@@ -308,7 +308,11 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             f"across all subsamples vs {record.coverage:.0f}x per subsample — reads were "
             f"heavily reused (subsamples not independent)")
 
-    if record.ref_identity is not None:
+    if record.ref_status == "no_alignment":
+        # A reference was supplied but the assembly did not align to it at all -- the
+        # deliverable does not match the design; this must not pass silently.
+        fail.append("assembly does not align to the supplied reference")
+    elif record.ref_identity is not None:
         # ref_identity is the ALIGNED-BLOCK identity: for a truncated ("partial") or
         # under-covered ("low_coverage") assembly it can read ~100% while a large arc of
         # the reference is simply missing. That is not a match -- FAIL it, else a 30%
@@ -403,10 +407,11 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.target_coverage = thresholds.target_coverage
 
         var = variants.get(bc)
-        if var and var.get("status") in ("ok", "identical", "low_coverage", "partial"):
-            rec.ref_identity = _to_float(var.get("identity_pct"))
-            rec.ref_variants = _to_int(var.get("total"))
+        if var:
             rec.ref_status = var.get("status")
+            if rec.ref_status in ("ok", "identical", "low_coverage", "partial"):
+                rec.ref_identity = _to_float(var.get("identity_pct"))
+                rec.ref_variants = _to_int(var.get("total"))
 
         het = heterogeneity.get(bc, {})
         rec.heterogeneous = het.get("verdict") == "mixed"

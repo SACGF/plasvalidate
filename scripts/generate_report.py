@@ -602,7 +602,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     support = _read_base_support(run_dir, barcode)
     data["support"] = {"ready": True, **support} if support else {"ready": False}
 
-    if variants:
+    # Only show the green identity/variant panel when the assembly actually aligned to the
+    # reference. A 'no_alignment' result must NOT render as a certified reference match
+    # (the QC verdict FAILs it separately).
+    if variants and variants.get("status") in ("ok", "identical", "low_coverage", "partial"):
         data["verification"] = {
             "ready": True, "has_reference": True,
             "identity": _to_float(variants.get("identity_pct")),
