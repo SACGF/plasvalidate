@@ -577,6 +577,8 @@ _MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_MAX_DISK_PCT", "75"))
 # Max total raw upload per run (per upload session). Raw is transient - deleted once the run
 # finishes - so the limit is per-run, not a per-user store quota.
 MAX_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_RUN_GB", "20")) * 1024**3
+# Sample sheets are tiny CSVs; cap them hard so a giant ".csv" can't fill the disk.
+_MAX_SHEET_BYTES = 5 * 1024**2
 # Upload compression is ADAPTIVE: store raw as-is (fast, no CPU) while there's room, and
 # start gzipping on arrival once the volume passes this fraction full - trading speed for
 # space only when space starts to matter (uploads still stop entirely at _MAX_DISK_PCT).
@@ -793,7 +795,16 @@ async def upload_run_sheet(token: str, op=Depends(auth.current_user), file: Uplo
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     if not (file.filename or "").lower().endswith(".csv"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "sample sheet must be a .csv file")
-    await _stream_to(file, base / "sample_sheet.csv")
+    if _storage_full():
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit")
+    try:
+        # Cap the sheet so an oversized/streamed ".csv" can't fill the disk (an unbounded
+        # write here was a disk-fill DoS); _stream_to raises _UploadRejected past the cap.
+        await _stream_to(file, base / "sample_sheet.csv", max_bytes=_MAX_SHEET_BYTES)
+    except _UploadRejected as exc:
+        raise HTTPException(exc.status_code, exc.detail)
     return JSONResponse({"ok": True})
 
 
