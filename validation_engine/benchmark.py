@@ -114,7 +114,11 @@ def compare_sequences(our: str, epi: str) -> dict:
 
     res = _align_best(short, long_ + long_)
     if res is None:
-        return {"identity": 0.0, "snps": short and len(short) or 0, "indel_bp": 0,
+        # No alignment => the whole shorter sequence is unaligned; it is NOT also N
+        # substitutions. Reporting snps=len(short) double-counted those bases (they are
+        # already in unaligned_bp) and inflated the SNP total. The DIFFERS verdict is
+        # preserved by unaligned_bp; this matches compare_detail's failure branch.
+        return {"identity": 0.0, "snps": 0, "indel_bp": 0,
                 "unaligned_bp": len(short), "redundancy_bp": redundancy_bp, "aligned": False}
 
     hit, q = res

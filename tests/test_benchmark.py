@@ -219,15 +219,18 @@ class TestCompareSequences(unittest.TestCase):
         with patch.object(benchmark, "_align_best", lambda q, r: None):
             res = compare_sequences(our, epi)
         self.assertFalse(res["aligned"])
-        # NB: on the no-alignment path the module sets BOTH snps and unaligned_bp to
-        # len(short), so the whole short sequence is reported as substitutions AND as
-        # unaligned (real_diff double-counts it). These assertions pin the module's
-        # ACTUAL behaviour; if the module is later corrected to set snps=0 here, this
-        # test must be updated deliberately rather than silently weakened now.
-        self.assertEqual(res["snps"], 4)          # len(short)
+        # No alignment => the whole short sequence is unaligned; it is NOT also counted as
+        # substitutions (that double-count inflated the SNP total). snps must be 0, with
+        # the difference carried entirely by unaligned_bp.
+        self.assertEqual(res["snps"], 0)
         self.assertEqual(res["unaligned_bp"], 4)  # len(short)
         self.assertEqual(res["identity"], 0.0)
         self.assertEqual(res["redundancy_bp"], 4)
+
+    def test_no_alignment_empty_short_is_all_zero(self):
+        with patch.object(benchmark, "_align_best", lambda q, r: None):
+            res = compare_sequences("", "ACGT")
+        self.assertEqual((res["snps"], res["unaligned_bp"]), (0, 0))
 
 
 class TestCompareDetail(unittest.TestCase):
