@@ -15,12 +15,15 @@ annotation files are the pLannotate outputs, copied and renamed.
 
 from __future__ import annotations
 
+import logging
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .samplesheet import load_sample_sheet, sanitize_alias
 from .steps.reorient import _longest_seq
+
+log = logging.getLogger(__name__)
 
 _FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
 
@@ -51,8 +54,9 @@ def _write_fasta(path: Path, name: str, seq: str, width: int = 60) -> None:
             fh.write(seq[i : i + width] + "\n")
 
 
-def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path) -> ExportResult:
-    stem = sanitize_alias(alias) if alias else barcode
+def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
+                   *, stem: str | None = None) -> ExportResult:
+    stem = stem or (sanitize_alias(alias) if alias else barcode)
     fasta = _final_fasta(run_dir, barcode)
     if fasta is None:
         return ExportResult(barcode, alias, status="no_assembly")
@@ -97,10 +101,20 @@ def run(run_dir: Path, sample_sheet: Path | None, output_dir: Path) -> list[Expo
         ] if polish.is_dir() else []
 
     results: list[ExportResult] = []
+    used: set[str] = set()          # alias stems already written, to avoid silent overwrites
     for barcode, alias in entries:
-        res = export_barcode(run_dir, barcode, alias, output_dir)
+        stem = sanitize_alias(alias) if alias else barcode
+        if stem in used:
+            # Two aliases sanitized to the same stem: writing both would silently overwrite
+            # the first. Disambiguate with the (unique) barcode so both deliverables survive.
+            uniq = f"{stem}__{barcode}"
+            log.warning("export: alias stem %r collides; writing %s as %s.* instead",
+                        stem, barcode, uniq)
+            stem = uniq
+        res = export_barcode(run_dir, barcode, alias, output_dir, stem=stem)
         # Skip samples the run didn't produce (e.g. a full sheet vs a subset run).
         if res.status == "no_assembly" and not _final_fasta(run_dir, barcode):
             continue
+        used.add(stem)
         results.append(res)
     return results

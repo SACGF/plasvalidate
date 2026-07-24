@@ -271,6 +271,22 @@ class TestRun(_TmpMixin):
         self.assertTrue((out_dir / "Plasmid_A.final.fasta").exists())
         self.assertFalse((out_dir / "Missing_Sample.final.fasta").exists())
 
+    def test_colliding_aliases_do_not_overwrite(self):
+        # Two barcodes whose aliases sanitize to the same stem must both produce distinct
+        # files, not have the second silently overwrite the first.
+        self._mk("09_polish").joinpath("bc01.fasta").write_text(f">a\n{_dna(120)}\n")
+        (self.root / "09_polish").joinpath("bc02.fasta").write_text(f">b\n{_dna(150)}\n")
+        sheet = self._write_sheet(
+            "barcode,alias,approx_size\n"
+            "bc01,My/Sample,3000\n"      # -> My_Sample
+            "bc02,My_Sample,3000\n"      # -> My_Sample (collision)
+        )
+        out_dir = self.root / "out"
+        results = run(self.root, sheet, out_dir)
+        self.assertEqual(len(results), 2)
+        finals = sorted(p.name for p in out_dir.glob("*.final.fasta"))
+        self.assertEqual(finals, ["My_Sample.final.fasta", "My_Sample__bc02.final.fasta"])
+
     def test_with_sheet_retains_present_but_empty_sample(self):
         # bc01: a real assembly -> ok, retained.
         self._mk("09_polish").joinpath("bc01.fasta").write_text(f">c\n{_dna(120)}\n")
