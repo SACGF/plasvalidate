@@ -67,11 +67,15 @@ def load_sample_sheet(path: Path) -> list[SampleEntry]:
     entries: list[SampleEntry] = []
     with open(path, encoding="utf-8-sig") as fh:
         for row in csv.DictReader(fh):
-            barcode = (row.get("barcode") or "").strip()
+            # Column matching must be case/whitespace-insensitive: a 'Barcode' or
+            # 'approx_size ' header (common from spreadsheet exports) otherwise silently
+            # dropped the field -- a capitalised barcode header dropped the WHOLE sheet.
+            norm = {(k or "").strip().lower(): v for k, v in row.items()}
+            barcode = (norm.get("barcode") or "").strip()
             if not barcode:
                 continue
-            alias = (row.get("alias") or "").strip()
-            approx = _parse_approx(row.get("approx_size") or "")
+            alias = (norm.get("alias") or "").strip()
+            approx = _parse_approx(norm.get("approx_size") or "")
             entries.append(SampleEntry(barcode, alias, approx))
     return entries
 
