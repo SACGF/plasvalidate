@@ -432,7 +432,6 @@
       '<div class="sv-legend"><span><i style="background:'+svCol('A')+'"></i>A</span>'+
       '<span><i style="background:'+svCol('C')+'"></i>C</span><span><i style="background:'+svCol('G')+'"></i>G</span>'+
       '<span><i style="background:'+svCol('T')+'"></i>T</span>'+
-      '<span><i style="background:#B9C8C4"></i>read depth</span>'+
       '<span class="sv-hint">scroll to zoom · drag to pan</span></div></div>';
   }
   function svZoomAt(f,center){
@@ -466,8 +465,6 @@
     var rulerY=detail?9:11, letterY=20,
         ln0=detail?26:18, ln1=detail?88:42, ft0=detail?94:46, ft1=detail?108:62;
     var o='';
-    function yf(fr){return ln1-fr*(ln1-ln0);}          // 0..1 support fraction
-    var maxDep=1; for(var p0=s;p0<e;p0++){if(DEP[p0]>maxDep)maxDep=DEP[p0];}
     if(detail){
       // Sanger-style chromatogram: ALL four base channels drawn as continuous smoothed traces
       // with a light fill under each - the tallest at each position is the called base. Letters
