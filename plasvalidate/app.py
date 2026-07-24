@@ -1396,6 +1396,17 @@ def _config_form_values(form) -> tuple[dict, int | None]:
         raise ValueError(f"Default approx size must be a whole number of bp, got '{approx_raw}'.")
 
 
+def _form_prefill(form) -> dict:
+    """Prefill dict for re-rendering the config form after a validation error.
+
+    dict(form) alone omits UNCHECKED checkboxes (an absent checkbox isn't submitted), so
+    the template's default-on Report toggles would flip back on. Seed every bool field with
+    its actual checked state first, then let the raw submitted values win for the rest.
+    """
+    bools = {f.key: (f.key in form) for f in configs_mod.FIELDS if f.kind == "bool"}
+    return {**bools, **dict(form)}
+
+
 def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: bool = False,
                   prefill: dict | None = None, prefill_approx: int | None = None,
                   error: str | None = None, status_code: int = 200):
@@ -1446,7 +1457,7 @@ async def create_configuration(request: Request, op=Depends(auth.current_user), 
         cfg = configs_mod.create_config(db, op.id, form.get("name", ""), overrides, approx, form.get("notes"))
     except ValueError as exc:
         # Prefill from the RAW form (overrides may be unbound if the parse itself raised).
-        return _configs_view(request, op, db, is_new=True, prefill=dict(form),
+        return _configs_view(request, op, db, is_new=True, prefill=_form_prefill(form),
                              prefill_approx=form.get("default_approx_size"),
                              error=str(exc), status_code=400)
     return RedirectResponse(f"/configurations/{cfg.id}", status_code=302)
@@ -1463,7 +1474,7 @@ async def update_configuration(config_id: int, request: Request,
                                   default_approx_size=approx, notes=form.get("notes"))
     except ValueError as exc:
         return _configs_view(request, op, db, selected=db.get(models.Configuration, config_id),
-                             prefill=dict(form), prefill_approx=form.get("default_approx_size"),
+                             prefill=_form_prefill(form), prefill_approx=form.get("default_approx_size"),
                              error=str(exc), status_code=400)
     return RedirectResponse(f"/configurations/{config_id}", status_code=302)
 
