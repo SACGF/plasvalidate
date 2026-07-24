@@ -1,8 +1,8 @@
 """Report rendering - reuse the engine's data-driven report generator.
 
-The standalone ``scripts/generate_report.py`` already turns a pipeline output dir
-into the report DATA and renders the self-contained HTML (``report_template.html``).
-The portal reuses it directly rather than duplicating that logic:
+``plasvalidate.report.generate_report`` turns a pipeline output dir into the report DATA
+and renders the self-contained HTML (``report_template.html``). The portal reuses it
+directly rather than duplicating that logic:
 
   * ``extract(dir, barcode, sheet)`` -> the DATA dict (fills as the job runs).
   * ``build_live_shell(url)``        -> HTML that polls ``url`` for live DATA.
@@ -11,15 +11,9 @@ The portal reuses it directly rather than duplicating that logic:
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
-# scripts/ isn't a package; add it to the path once, like the prototype hosts do.
-_SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
-if str(_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS))
-
-import generate_report as _gr  # noqa: E402
+from .report import generate_report as _gr
 
 
 def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:

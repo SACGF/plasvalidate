@@ -13,9 +13,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import generate_report as gr  # noqa: E402
+from plasvalidate.report import generate_report as gr
 
 
 class TestOrientationLabel(unittest.TestCase):

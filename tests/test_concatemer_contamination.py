@@ -12,9 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import generate_report as gr  # noqa: E402
+from plasvalidate.report import generate_report as gr
 
 from validation_engine.steps import hostfilter  # noqa: E402
 

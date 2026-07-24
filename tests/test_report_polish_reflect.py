@@ -1,6 +1,6 @@
 """Render-smoke for the report reflecting a fail-loud polish (Feature 02, web app).
 
-Tool-free: `scripts/generate_report.py` only needs `validation_engine.qc` + `samplesheet`
+Tool-free: `plasvalidate.report.generate_report` only needs `validation_engine.qc` + `samplesheet`
 (both pure stdlib), so `extract()` runs under plain Windows Python. Verifies that a
 `polish_failed` sample (Medaka failed, un-polished draft delivered):
   * is treated as ASSEMBLED (not the old contradictory "no assembly" body),
@@ -18,9 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import generate_report as gr  # noqa: E402
+from plasvalidate.report import generate_report as gr
 
 
 def _build_run(status="polish_failed", note="Medaka exit 1: bcftools libgsl.so.25",

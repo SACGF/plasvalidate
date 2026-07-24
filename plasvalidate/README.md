@@ -39,7 +39,7 @@ by default). On a small host this is tuned down via the `PLASVALIDATE_WEB_WORKER
 | `db.py` | Engine/session setup and lightweight column migration |
 | `config.py` | Settings, paths, secrets, quotas |
 | `resources.py` | Core split: web workers vs pipeline workers vs tool threads |
-| `reporting.py` | Wraps `scripts/generate_report.py` to build the sample report |
+| `reporting.py` | Wraps `plasvalidate/report/generate_report.py` to build the sample report |
 | `cli.py` | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login` |
 | `example_data/` | Bundled ONT sample behind **Generate example run**, plus the report and deliverables served by the public `/demo` |
 
