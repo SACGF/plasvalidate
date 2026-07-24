@@ -66,11 +66,16 @@ class ReadConsensusResult:
 # Pure logic (unit-tested under Windows Python)
 # --------------------------------------------------------------------------- #
 def select_full_length(records, predicted: int, p: ReadConsensusParams):
-    """Return ``[(name, seq), ...]`` for reads whose length is one full turn of the circle.
+    """Return ``(n_full_length, [(name, seq), ...])`` for reads one full turn of the circle.
+
+    The first element is the TRUE number of full-length reads found; the list is those
+    reads sorted longest-first and capped at ``max_reads`` so the POA input is bounded.
+    The gate in :func:`build_read_consensus` must use the true count, not the capped
+    length -- otherwise a high-depth barcode (total reads >> max_reads) fails the
+    ``min_fraction`` test on ``max_reads / n_total`` and is wrongly rejected.
 
     *records* is any iterable of objects with ``.seq`` and ``.length`` (FastqRecord) OR
-    plain ``(name, seq)`` tuples (for tests). Sorted longest-first and capped at
-    ``max_reads`` so the POA input is bounded.
+    plain ``(name, seq)`` tuples (for tests).
     """
     lo, hi = p.window_low * predicted, p.window_high * predicted
     picked: list[tuple[str, str]] = []
@@ -84,7 +89,7 @@ def select_full_length(records, predicted: int, p: ReadConsensusParams):
             picked.append((name, seq))
     # Longest first (most likely to span the full molecule), then bound the POA input.
     picked.sort(key=lambda ns: len(ns[1]), reverse=True)
-    return picked[: p.max_reads]
+    return len(picked), picked[: p.max_reads]
 
 
 def should_attempt(n_full_length: int, n_total: int, p: ReadConsensusParams) -> bool:
@@ -197,25 +202,25 @@ def build_read_consensus(
     if not records:
         return ReadConsensusResult(barcode, None, None, False, 0, 0, "no_reads")
 
-    full_length = select_full_length(records, predicted, p)
-    if not should_attempt(len(full_length), len(records), p):
-        return ReadConsensusResult(barcode, None, None, False, len(full_length), 0,
+    n_full_length, full_length = select_full_length(records, predicted, p)
+    if not should_attempt(n_full_length, len(records), p):
+        return ReadConsensusResult(barcode, None, None, False, n_full_length, 0,
                                    "too_few_full_length")
 
     seed = pick_seed(full_length)
     if seed is None:
-        return ReadConsensusResult(barcode, None, None, False, len(full_length), 0, "no_seed")
+        return ReadConsensusResult(barcode, None, None, False, n_full_length, 0, "no_seed")
 
     oriented = orient(full_length, seed[1], p)
     if not oriented:
-        return ReadConsensusResult(barcode, None, None, False, len(full_length), 0,
+        return ReadConsensusResult(barcode, None, None, False, n_full_length, 0,
                                    "orient_failed")
 
     cons = poa(oriented)
     if not cons:
-        return ReadConsensusResult(barcode, None, None, False, len(full_length),
+        return ReadConsensusResult(barcode, None, None, False, n_full_length,
                                    len(oriented), "poa_failed")
 
     seq, circular = circularize(cons, p.overlap_cap)
     return ReadConsensusResult(barcode, seq, len(seq), circular,
-                               len(full_length), len(oriented), "ok")
+                               n_full_length, len(oriented), "ok")
