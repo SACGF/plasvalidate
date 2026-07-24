@@ -61,6 +61,20 @@ def _count_features(gbk_path: Path) -> int:
     return n
 
 
+def _own_output(out_dir: Path, barcode: str, suffix: str) -> Path | None:
+    """First ``out_dir/{barcode}...{suffix}`` that actually belongs to *barcode*.
+
+    A bare ``glob(f"{barcode}*{suffix}")`` also matches a longer prefix-sharing barcode
+    (``barcode10_pLann.gbk`` for ``barcode1``), mis-assigning its feature counts. Anchor
+    the match at a name boundary: the stem must equal ``barcode`` or start with
+    ``barcode + "_"`` (pLannotate emits ``{file_name}_pLann.*``). Suffix-agnostic so both
+    the ``_pLann`` and ``_plannotate`` naming variants are handled.
+    """
+    hits = sorted(p for p in out_dir.glob(f"{barcode}*{suffix}")
+                  if p.stem == barcode or p.stem.startswith(barcode + "_"))
+    return hits[0] if hits else None
+
+
 def _error_line(output: str) -> str:
     lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
     errors = [ln for ln in lines if "error" in ln.lower() or "traceback" in ln.lower()]
@@ -105,10 +119,8 @@ def annotate_barcode(
         log.warning("%s: pLannotate failed (exit %d): %s", barcode, proc.returncode, _error_line(proc.stdout))
         status = "failed"
 
-    gbks = sorted(out_dir.glob(f"{barcode}*.gbk"))
-    htmls = sorted(out_dir.glob(f"{barcode}*.html"))
-    gbk = gbks[0] if gbks else None
-    html = htmls[0] if htmls else None
+    gbk = _own_output(out_dir, barcode, ".gbk")
+    html = _own_output(out_dir, barcode, ".html")
     n_features = _count_features(gbk) if gbk else 0
     if status == "ok" and gbk is None:
         status = "failed"

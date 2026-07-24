@@ -31,9 +31,33 @@ from validation_engine.steps.annotate import (
     AnnotateResult,
     _count_features,
     _error_line,
+    _own_output,
     annotate_barcode,
     run,
 )
+
+
+class TestOwnOutput(unittest.TestCase):
+    """The output picker must not steal a prefix-sharing barcode's files."""
+
+    def _dir(self, *names):
+        d = Path(tempfile.mkdtemp())
+        for n in names:
+            (d / n).write_text("", encoding="utf-8")
+        return d
+
+    def test_does_not_match_longer_prefix_sharing_barcode(self):
+        d = self._dir("barcode1_pLann.gbk", "barcode10_pLann.gbk")
+        self.assertEqual(_own_output(d, "barcode1", ".gbk"), d / "barcode1_pLann.gbk")
+        self.assertEqual(_own_output(d, "barcode10", ".gbk"), d / "barcode10_pLann.gbk")
+
+    def test_matches_exact_stem_and_underscore_variant(self):
+        d = self._dir("bc01.html", "bc01_plannotate.gbk")
+        self.assertEqual(_own_output(d, "bc01", ".html"), d / "bc01.html")
+        self.assertEqual(_own_output(d, "bc01", ".gbk"), d / "bc01_plannotate.gbk")
+
+    def test_returns_none_when_absent(self):
+        self.assertIsNone(_own_output(self._dir("other_pLann.gbk"), "bc01", ".gbk"))
 
 
 def _genbank_text(feature_keys: list[str], *, with_origin: bool = True) -> str:
