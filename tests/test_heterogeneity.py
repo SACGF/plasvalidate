@@ -45,6 +45,18 @@ class TestHeterogeneity(unittest.TestCase):
         self.assertGreaterEqual(r.n_variable, 8)
         self.assertIn("30%", r.label)
 
+    def test_single_noisy_read_is_not_a_mixed_clone(self):
+        # Low local depth (5 reads); ONE read carries 3 clustered errors (its low-quality
+        # tail) at 3 positions. Each is 1/5 = 20% (minority band) and co-segregates on that
+        # one read -- but a single read is not a second clone, so it must stay homogeneous.
+        vpos = [10, 30, 50]
+        reads = [(0, 200, {}) for _ in range(4)]                     # 4 clean reads
+        reads += [(0, 200, {p: "T" for p in vpos})]                  # 1 noisy read
+        r = run(reads)
+        self.assertEqual(r.verdict, "homogeneous")
+        self.assertGreaterEqual(r.n_variable, 3)                     # the positions ARE variable...
+        self.assertEqual(r.reads_phased, 5)                          # ...but only 1 read carries them
+
     def test_random_error_stays_homogeneous(self):
         # Same TOTAL minority disagreement, but scattered (each read a few random sites) ->
         # no position reaches the 20% band, and no read co-segregates -> HOMOGENEOUS.
