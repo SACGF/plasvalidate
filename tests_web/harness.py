@@ -1,0 +1,113 @@
+"""Shared harness for the PORTAL job-lifecycle tests.
+
+These are NOT tool-free: they need the web stack (fastapi/sqlalchemy/rq), so they live in
+``tests_web/`` (discovered by a separate CI job that installs ``.[web]``) and never run in
+the base tool-free ``tests/`` suite. They exercise the concurrency-critical job lifecycle
+(``services._launch`` / ``clear`` / ``delete`` / ``force_kill`` and ``jobs.reap_stalled_jobs``
+/ the ``run_sample_job`` ownership guards) against a REAL temp SQLite database with a FAKE
+queue -- no Redis and no Flye. This is the regression net that the three audit rounds could
+only approximate by hand.
+
+Run (from the repo root, in the web env):
+    python -m unittest discover -s tests_web -v
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+
+# The engine + settings are built at import time from the environment, so force a throwaway
+# SQLite DB and temp dirs BEFORE importing any plasvalidate module.
+_TMP = tempfile.mkdtemp(prefix="pv-web-test-")
+os.environ["DATABASE_URL"] = f"sqlite:///{_TMP}/test.db"
+os.environ["PLASVALIDATE_DATA_DIR"] = f"{_TMP}/data"
+os.environ["PLASVALIDATE_SCRATCH_DIR"] = f"{_TMP}/scratch"
+os.environ["PLASVALIDATE_SECRET_KEY"] = "test-secret-key"
+os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/0")   # never actually connected
+
+from plasvalidate import db, jobs, models, services  # noqa: E402
+
+
+class PortalTest(unittest.TestCase):
+    """Fresh schema + a fake queue per test. The fake queue records enqueue/stop/cancel and
+    tracks a controllable 'active RQ ids' set, so the lifecycle can be driven deterministically
+    without Redis. run_sample_job itself (which needs the pipeline) is not run here; its
+    ownership guard is covered via ``jobs._still_ours``."""
+
+    def setUp(self):
+        models.Base.metadata.drop_all(db.engine)
+        db.init_db()
+        self.db = db.SessionLocal()
+        self.addCleanup(self.db.close)
+
+        # Fake RQ state.
+        self.active: set[str] = set()      # rq ids RQ currently knows about (started|queued)
+        self.enqueued: list = []           # (sample_id, rq_id) in enqueue order
+        self.stopped: list = []            # rq ids force-stopped (running-job kill)
+        self.cancelled: list = []          # rq ids cancelled (queued-job cancel)
+        self._enqueue_fail_at = None       # index at which fake enqueue starts raising
+
+        self._orig: dict = {}
+        self._patch(jobs, "queue_available", lambda: True)
+        self._patch(jobs, "_active_rq_ids", lambda: set(self.active))
+        self._patch(jobs, "enqueue_sample", self._fake_enqueue)
+        self._patch(jobs, "_stop_rq_job", self._fake_stop)
+        self._patch(jobs, "cancel_job", self._fake_cancel)
+        self.addCleanup(self._unpatch)
+
+    # -- fake queue callables -------------------------------------------------
+    def _fake_enqueue(self, sample_id: int) -> str:
+        if self._enqueue_fail_at is not None and len(self.enqueued) >= self._enqueue_fail_at:
+            raise RuntimeError("broker down (simulated)")
+        rid = f"rq-{sample_id}-{len(self.enqueued)}"
+        self.enqueued.append((sample_id, rid))
+        self.active.add(rid)
+        return rid
+
+    def _fake_stop(self, rq_id):
+        if rq_id:
+            self.stopped.append(rq_id)
+            self.active.discard(rq_id)
+
+    def _fake_cancel(self, rq_id):
+        if rq_id:
+            self.cancelled.append(rq_id)
+            self.active.discard(rq_id)
+
+    def _patch(self, mod, name, fn):
+        self._orig[(mod, name)] = getattr(mod, name)
+        setattr(mod, name, fn)
+
+    def _unpatch(self):
+        for (mod, name), fn in self._orig.items():
+            setattr(mod, name, fn)
+
+    # -- fixtures -------------------------------------------------------------
+    def make_run(self, n_samples: int = 1, *, job_status: str = models.JOB_PENDING):
+        """Create a user + run + ``n_samples`` samples, each with a Job in ``job_status``.
+        Returns (run, [samples])."""
+        self._seq = getattr(self, "_seq", 0) + 1          # unique email per call within a test
+        user = models.User(email=f"op{self._seq}@t.test", password_hash="x")
+        self.db.add(user)
+        self.db.flush()
+        run = models.Run(name="test run", raw_path=f"{_TMP}/raw", owner_id=user.id, status="registered")
+        self.db.add(run)
+        self.db.flush()
+        samples = []
+        for i in range(n_samples):
+            s = models.Sample(run_id=run.id, barcode=f"barcode{i + 1:02d}", alias=f"s{i + 1}")
+            self.db.add(s)
+            self.db.flush()
+            job = models.Job(sample_id=s.id, status=job_status)
+            self.db.add(job)
+            samples.append(s)
+        self.db.commit()
+        return run, samples
+
+    def reload(self, obj):
+        """Re-read an object from the DB after a function that committed in ANOTHER session
+        (e.g. reap_stalled_jobs opens its own SessionLocal)."""
+        self.db.expire_all()
+        return self.db.get(type(obj), obj.id)

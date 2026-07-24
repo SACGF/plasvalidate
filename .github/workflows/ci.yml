@@ -25,3 +25,18 @@ jobs:
       # resolve (the report generator now lives at plasvalidate/report/generate_report.py).
       - name: Run test suites
         run: python -m unittest discover -s tests -v
+
+  # Portal job-lifecycle tests: need the web stack (fastapi/sqlalchemy/rq) but no Redis or
+  # Flye -- they run against a temp SQLite DB with a stubbed queue. Kept separate so the
+  # tool-free suite above stays dependency-light.
+  portal-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install package with the web extra
+        run: pip install -e ".[web]"
+      - name: Run portal test suite
+        run: python -m unittest discover -s tests_web -v
