@@ -155,18 +155,19 @@ def find_candidate_peaks(
                 if w else bins[i] + bin_size // 2)
         raw.append((smoothed[i], size))
 
-    raw.sort(reverse=True)                            # tallest first
-    sizes_all = [size for _, size in raw]
+    raw.sort(reverse=True)                            # (height, size), tallest first
     kept: list[int] = []
-    for _, size in raw:
+    for height, size in raw:
         if any(abs(size - s) <= 2 * bin_size for s in kept):
             continue                                  # merge near-equal peaks
-        # Drop a concatemer of ANY smaller genuine peak (kept or not). Comparing only
-        # against already-kept peaks missed the case where the dimer peak is TALLER than
-        # the monomer: the dimer was kept first, and the monomer is not a multiple of it,
-        # so nothing ever excluded the dimer and prediction picked 2x the true size.
-        if any(s < size and abs(size - k * s) <= max(2 * bin_size, int(0.02 * size))
-               for s in sizes_all for k in (2, 3, 4)):
+        # Drop a concatemer of a smaller SUBSTANTIAL peak (kept or not, so a dimer taller
+        # than its monomer is still caught). The smaller peak must carry real support --
+        # at least a quarter of this peak's height -- so a genuine dominant plasmid that is
+        # merely coincidentally ~k× a minor fragment/noise peak is NOT dropped, while a true
+        # monomer still suppresses its dimer.
+        if any(sh >= 0.25 * height and s < size
+               and abs(size - k * s) <= max(2 * bin_size, int(0.02 * size))
+               for sh, s in raw for k in (2, 3, 4)):
             continue
         kept.append(size)
         if len(kept) >= max_candidates:
