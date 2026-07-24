@@ -4,6 +4,8 @@
 # Shell scripts must check out LF even on Windows (core.autocrlf=true): a CRLF
 # shebang fails under Linux/WSL with  env: 'bash\r': No such file or directory
 *.sh text eol=lf
+# The git hooks are bash but extensionless (so *.sh doesn't catch them); pin LF too.
+.githooks/** text eol=lf
 
 # Never newline-normalise compressed data (e.g. bundled example FASTQ)
 *.gz binary

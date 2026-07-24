@@ -24,8 +24,22 @@ from .resources import Resources, plan
 
 log = logging.getLogger("plasvalidate")
 
+
+def _env_int(name: str, default: int) -> int:
+    """Integer env var, falling back to *default* (with a warning) on a bad value -- a
+    typo in one env var must not crash the whole portal at import time."""
+    raw = os.environ.get(name)
+    if raw in (None, ""):
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        log.warning("invalid %s=%r; using default %d", name, raw, default)
+        return default
+
+
 # Per-user persistent-storage quota. Configurable via env; defaults to 5 GB.
-USER_QUOTA_BYTES = int(os.environ.get("PLASVALIDATE_USER_QUOTA_BYTES", str(5 * 1024**3)))
+USER_QUOTA_BYTES = _env_int("PLASVALIDATE_USER_QUOTA_BYTES", 5 * 1024**3)
 
 
 def _env(name: str, default: str) -> str:

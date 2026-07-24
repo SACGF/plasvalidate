@@ -635,13 +635,24 @@ def _session_bytes(session_dir: Path) -> int:
 
 
 def _add_session_bytes(session_dir: Path, n: int) -> None:
+    import fcntl
     counter = session_dir / ".uploaded_bytes"
     try:
-        cur = int(counter.read_text())
-    except (OSError, ValueError):
-        cur = 0
-    try:
-        counter.write_text(str(cur + max(0, n)))
+        # Serialize the read-modify-write across concurrent uploads (separate worker
+        # processes share this counter file) with an exclusive advisory lock -- an
+        # unguarded read+add+write loses increments under parallel uploads, undercounting
+        # the session total so the per-run cap can be overshot.
+        with open(counter, "a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            fh.seek(0)
+            raw = fh.read().strip()
+            try:
+                cur = int(raw) if raw else 0
+            except ValueError:
+                cur = 0
+            fh.seek(0)
+            fh.truncate()
+            fh.write(str(cur + max(0, n)))
     except OSError:
         pass
 
