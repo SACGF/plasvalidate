@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass, fields as dc_fields
 from typing import Any, Callable
 
@@ -201,10 +202,13 @@ def coerce(field: Field, raw: str):
         return raw.lower() in ("1", "true", "on", "yes")
     if raw == "":
         return None
-    if field.kind == "int":
-        return int(float(raw))
-    if field.kind == "float":
-        return float(raw)
+    if field.kind in ("int", "float"):
+        v = float(raw)                       # ValueError on non-numeric -> caller renders a 400
+        # Reject nan/inf: for int, int(float('inf')) raises OverflowError (an uncaught 500);
+        # for float, nan/inf would silently poison the run (e.g. inf coverage / nan window).
+        if not math.isfinite(v):
+            raise ValueError(f"{field.label}: expected a finite number")
+        return int(v) if field.kind == "int" else v
     return raw          # str / choice
 
 

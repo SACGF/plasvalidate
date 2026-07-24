@@ -22,6 +22,7 @@ import datetime as dt
 import io
 import json
 import logging
+import math
 import os
 import re
 import uuid
@@ -1391,8 +1392,11 @@ def _config_form_values(form) -> tuple[dict, int | None]:
     if not approx_raw:
         return overrides, None
     try:
-        return overrides, int(float(approx_raw))
-    except ValueError:
+        approx = float(approx_raw)
+        if not math.isfinite(approx):                # int(float('inf')) OverflowErrors -> 500
+            raise ValueError
+        return overrides, int(approx)
+    except (ValueError, OverflowError):
         raise ValueError(f"Default approx size must be a whole number of bp, got '{approx_raw}'.")
 
 
