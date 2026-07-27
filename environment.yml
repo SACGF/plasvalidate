@@ -3,15 +3,6 @@
 #   mamba env create -f environment.yml      # (or: conda env create -f environment.yml)
 #   conda activate plasvalidate
 #   pip install -e ".[web]"                   # install the project itself (both CLIs)
-#
-# Notes
-#  * Bioinformatics tools (Flye, Medaka, pLannotate, minimap2, samtools) come from
-#    bioconda; the web/portal libs are pip (pure Python). Prefer `mamba` — the solve
-#    is much faster and less likely to conflict on the heavy medaka/plannotate stack.
-#  * Medaka downloads its model (r1041_e82_400bps_sup_v5.0.0) on first run — nothing
-#    to package here.
-#  * For an EXACT clone of a working machine instead of this curated list, run on the
-#    source PC:  conda env export --no-builds > environment.lock.yml
 name: plasvalidate
 
 channels:
