@@ -21,6 +21,12 @@ jobs:
       - name: Install package (no dependencies)
         run: pip install --no-deps -e .
 
+      # The report template is a build artifact generated from plasvalidate/report/src/
+      # (see report/README.md). Assert it is in sync with its sources — std-lib only, so
+      # it runs in this dependency-light job.
+      - name: Check report template is in sync with its sources
+        run: python -m plasvalidate.report.build_template --check
+
       # Plain unittest, not pytest. Run from the repository root so the package imports
       # resolve (the report generator now lives at plasvalidate/report/generate_report.py).
       - name: Run test suites

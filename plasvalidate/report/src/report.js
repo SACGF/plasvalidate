@@ -1,0 +1,675 @@
+// PlasValidate report — RENDER SCRIPT (readable source)
+// Source of truth for the report's client-side render(). Do NOT hand-edit
+// report_template.html; run `python -m plasvalidate.report.build_template`
+// to regenerate it. The /*__BOOT__*/ sentinel (kept verbatim by the build)
+// is where generate_report.py injects the render({...}) / live-poll bootstrap.
+(function(){
+  var C={cds:'#0B6E64',prom:'#B7791F',ori:'#7A4FB0',rna:'#C0392B',bind:'#2A7DAE',misc:'#7C8A87'};
+  var FONT='system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+  function tkey(t){t=(t||'').toLowerCase();
+    if(t.indexOf('cds')>=0)return'cds'; if(t.indexOf('promoter')>=0)return'prom';
+    if(t.indexOf('origin')>=0||t.indexOf('rep_')>=0)return'ori'; if(t.indexOf('rna')>=0)return'rna';
+    if(t.indexOf('bind')>=0)return'bind'; return'misc';}
+  function esc(s){return String(s==null?'':s).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
+  function n(v){return v==null?'-':Number(v).toLocaleString();}
+  function p2(v){var f=parseFloat(v);return isNaN(f)?null:f.toFixed(2);}   // percent -> ##.##
+  function dur(s){s=Math.round(s);if(s<60)return s+'s';var m=Math.floor(s/60),r=s%60;return m+'m '+(r<10?'0':'')+r+'s';}
+  function durf(s){if(s==null)return '-';if(s<1)return Math.round(s*1000)+'ms';if(s<60)return (Math.round(s*10)/10)+'s';return dur(s);}
+  function wfColor(name){var n=String(name).split(':')[0].split('.')[0];
+    return {concat:'#7A4FB0',trim:'#2A7DAE',predict:'#B7791F',subsample:'#2A7DAE',assemble:'#0B6E64',
+      flye:'#0B6E64',deconcat:'#5AA79F',reconcile:'#0A544C',polish:'#7A4FB0',reorient:'#B7791F',
+      annotate:'#2A7DAE',variants:'#C0392B'}[n]||'#7C8A87';}
+  function buildWaterfall(tl){
+    if(!tl||!tl.spans||!tl.spans.length)return '';
+    var total=tl.total||1,rows='';
+    tl.spans.forEach(function(s){
+      var left=Math.max(0,s.off/total*100),w=Math.max(s.dur/total*100,0.5);
+      rows+='<div class="wf-row"><span class="wf-name" style="padding-left:'+((s.depth||0)*14)+'px" title="'+esc(s.name)+'">'+esc(s.name)+'</span>'+
+        '<span class="wf-track"><span class="wf-bar" style="left:'+left.toFixed(2)+'%;width:'+w.toFixed(2)+'%;background:'+wfColor(s.name)+'"></span></span>'+
+        '<span class="wf-dur">'+durf(s.dur)+'</span></div>';
+    });
+    return '<div class="wf-head">Step profile - total '+durf(total)+' · '+tl.spans.length+' steps</div>'+rows;
+  }
+  function spin(label){return '<div class="pending"><span class="sp"></span>'+esc(label)+'</div>';}
+
+  var CHK='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#1E8A5A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke="#1E8A5A22" stroke-width="2"/><path d="M8 12l2.5 2.5L16 9"/></svg>';
+  var CROSS='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#C0392B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke="#C0392B22" stroke-width="2"/><path d="M15 9l-6 6M9 9l6 6"/></svg>';
+  var WARNIC='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#B7791F" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.9 3.6 1.9 19a1.3 1.3 0 0 0 1.1 2h18a1.3 1.3 0 0 0 1.1-2L13.1 3.6a1.3 1.3 0 0 0-2.2 0z" stroke="#B7791F22" stroke-width="2"/><path d="M12 9.5v4.2M12 17.3h.01"/></svg>';
+  // 3-state check icon: green tick (pass) · amber triangle (warn) · red cross (fail).
+  // Accepts the string state or a legacy boolean.
+  function ckIcon(s){return (s===true||s==='pass')?CHK:(s==='warn'?WARNIC:CROSS);}
+
+  function sec(num,title,hint,body){
+    return '<section><div class="sec-h"><span class="n">'+num+'</span><h2>'+title+'</h2>'+
+      (hint?'<span class="hint">'+esc(hint)+'</span>':'')+'</div>'+body+'</section>';
+  }
+
+  /* ---------- histogram ---------- */
+  function niceCeil(v){if(v<=0)return 1;var e=Math.pow(10,Math.floor(Math.log10(v))),f=v/e,nf=f<=1?1:f<=1.5?1.5:f<=2?2:f<=3?3:f<=5?5:f<=7.5?7.5:10;return nf*e;}
+  function kLab(v){return v>=1000?(Math.round(v/100)/10)+'k':(''+Math.round(v));}
+  function histSVG(reads,band,zoom){
+    var H=reads.hist||[]; if(!H.length)return spin('waiting for reads');
+    var W=520,HT=200,padL=36,padR=8,padB=22,padT=12;
+    var xmin=0,xmax=0;
+    H.forEach(function(d){if(d[1]>0&&d[0]>xmax)xmax=d[0];});
+    xmax=Math.max(xmax+300,1200);
+    if(zoom&&band){var wp=Math.max((band[1]-band[0])*0.22,150);xmin=Math.max(0,band[0]-wp);xmax=band[1]+wp;}
+    var maxC=0,tot=0,ctot=0;
+    H.forEach(function(d){
+      if(d[0]>=xmin&&d[0]<=xmax){if(d[1]>maxC)maxC=d[1];tot+=d[1];}
+      if(band&&d[0]>=band[0]&&d[0]<=band[1])ctot+=d[1];});
+    var yMax=niceCeil(maxC),span=xmax-xmin;
+    function xx(v){return padL+((v-xmin)/span)*(W-padL-padR);}
+    function yy(c){return padT+(1-c/yMax)*(HT-padT-padB);}
+    var bw=Math.max((W-padL-padR)/(span/100)-0.4,0.7),s='';
+    // y-axis gridlines + labels (true linear scale)
+    for(var i=0;i<=3;i++){var val=yMax*i/3,gy=yy(val);
+      s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="#EDF3F1" stroke-width="1"/>';
+      s+='<text x="'+(padL-5)+'" y="'+(gy+3).toFixed(1)+'" class="axis" text-anchor="end">'+kLab(val)+'</text>';}
+    // full-length window band (behind bars)
+    if(band){var b0=xx(Math.max(band[0],xmin)),b1=xx(Math.min(band[1],xmax));
+      if(b1>b0)s+='<rect x="'+b0.toFixed(1)+'" y="'+padT+'" width="'+(b1-b0).toFixed(1)+'" height="'+(HT-padB-padT)+'" fill="#0B6E64" opacity="0.09"/>';}
+    // bars
+    H.forEach(function(d){if(d[0]<xmin||d[0]>xmax||d[1]<=0)return;var y=yy(d[1]);
+      s+='<rect x="'+xx(d[0]).toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+(HT-padB-y).toFixed(1)+'" fill="'+(d[1]===maxC?'#0B6E64':'#93C1BA')+'"/>';});
+    // predicted-size marker
+    if(reads.predicted&&reads.predicted>=xmin&&reads.predicted<=xmax){var mx=xx(reads.predicted);
+      s+='<line x1="'+mx.toFixed(1)+'" y1="'+(padT-2)+'" x2="'+mx.toFixed(1)+'" y2="'+(HT-padB)+'" stroke="#7A4FB0" stroke-width="2.2" stroke-dasharray="5 3"/>';}
+    // expected-size marker (operator approx_size)
+    if(reads.expected&&reads.expected>=xmin&&reads.expected<=xmax){var ex=xx(reads.expected);
+      s+='<line x1="'+ex.toFixed(1)+'" y1="'+(padT-2)+'" x2="'+ex.toFixed(1)+'" y2="'+(HT-padB)+'" stroke="#B7791F" stroke-width="2.2"/>';}
+    // x ticks
+    var step=span<=2500?500:span<=9000?1000:span<=22000?2000:5000,t0=Math.ceil(xmin/step)*step;
+    for(var v=t0;v<=xmax;v+=step){s+='<text x="'+xx(v).toFixed(1)+'" y="'+(HT-6)+'" class="axis" text-anchor="middle">'+(v>=1000?(v/1000)+'k':v)+'</text>';}
+    s+='<line x1="'+padL+'" y1="'+(HT-padB)+'" x2="'+(W-padR)+'" y2="'+(HT-padB)+'" stroke="#C7D6D2" stroke-width="1"/>';
+    var capL=zoom?('Full-length window · '+n(band?ctot:tot)+' reads'):('Read-length distribution · '+n(tot)+' reads');
+    return '<div class="chart"><div class="cap"><span>'+capL+'</span><span>bin 100&nbsp;bp</span></div>'+
+      '<svg viewBox="0 0 520 200">'+s+'</svg><div class="legend">'+
+      '<span><i style="background:var(--accent)"></i> read counts</span>'+
+      (reads.predicted?'<span><i style="background:var(--ori)"></i> predicted ('+n(reads.predicted)+'&nbsp;bp)</span>':'')+
+      (reads.expected?'<span><i style="background:var(--prom)"></i> expected ('+n(reads.expected)+'&nbsp;bp)</span>':'')+
+      (band?'<span><i style="background:#BFDBD6"></i> full-length window</span>':'')+
+      '</div></div>';
+  }
+
+  /* ---------- circular map ---------- */
+  function mapSVG(m){
+    var L=m.length,F=m.features||[]; if(!L||!F.length)return spin('waiting for annotation');
+    var cx=200,cy=200;
+    function ang(p){return (p/L)*2*Math.PI-Math.PI/2;}
+    function pt(r,a){return [cx+r*Math.cos(a),cy+r*Math.sin(a)];}
+    function arc(r,p1,p2,w,col,id){var a1=ang(p1),a2=ang(p2);if(p2<p1)a2+=2*Math.PI;if(a2-a1<0.02)a2=a1+0.02;
+      var A=pt(r,a1),B=pt(r,a2),lg=(a2-a1)>Math.PI?1:0;
+      return '<path id="'+id+'" class="farc" d="M'+A[0].toFixed(1)+' '+A[1].toFixed(1)+' A'+r+' '+r+' 0 '+lg+' 1 '+B[0].toFixed(1)+' '+B[1].toFixed(1)+'" fill="none" stroke="'+col+'" stroke-width="'+w+'"/>';}
+    var s='<circle cx="200" cy="200" r="132" fill="none" stroke="#E4ECEA" stroke-width="13"/>'+
+      '<path id="sv-window-arc" fill="none" stroke="#12201E" stroke-opacity="0.17" stroke-width="15" stroke-linecap="butt"/>';
+    for(var p=0;p<L;p+=Math.max(500,Math.round(L/6/500)*500)){var a=ang(p),o=pt(140,a),i=pt(124,a),lp=pt(150,a);
+      s+='<line x1="'+o[0].toFixed(1)+'" y1="'+o[1].toFixed(1)+'" x2="'+i[0].toFixed(1)+'" y2="'+i[1].toFixed(1)+'" stroke="#C7D6D2" stroke-width="1"/>';
+      s+='<text x="'+lp[0].toFixed(1)+'" y="'+lp[1].toFixed(1)+'" class="axis" text-anchor="middle" dominant-baseline="middle">'+(p/1000).toFixed(1)+'k</text>';}
+    F.forEach(function(f){if(f.s==null||f.e==null)return;var c=C[tkey(f.t)];var r=f.str>0?139:125;s+=arc(r,f.s,f.e,9,c,'feat-'+f._i);});
+    F.forEach(function(f){if(f.s==null||f.e==null)return;var a1=ang(f.s),a2=ang(f.e);if(f.e<f.s)a2+=2*Math.PI;var am=(a1+a2)/2;
+      var p0=pt(f.str>0?146:130,am),p1=pt(170,am),tp=pt(178,am),right=Math.cos(am)>=0;
+      s+='<line x1="'+p0[0].toFixed(1)+'" y1="'+p0[1].toFixed(1)+'" x2="'+p1[0].toFixed(1)+'" y2="'+p1[1].toFixed(1)+'" stroke="#B9C8C4" stroke-width="1"/>';
+      s+='<text id="flbl-'+f._i+'" x="'+tp[0].toFixed(1)+'" y="'+tp[1].toFixed(1)+'" text-anchor="'+(right?'start':'end')+'" dominant-baseline="middle" font-size="10.5" font-family="'+FONT+'" fill="#20302E" font-weight="500">'+esc(f.n)+'</text>';});
+    s+='<text x="200" y="194" text-anchor="middle" font-size="15" font-weight="650" fill="#12201E">'+n(L)+' bp</text>';
+    s+='<text x="200" y="213" text-anchor="middle" font-size="10.5" fill="#5C6E6B" letter-spacing="0.05em">CIRCULAR</text>';
+    return '<svg class="pmap" viewBox="0 0 400 400">'+s+'</svg>';
+  }
+
+  function ftable(m){
+    var F=(m.features||[]).slice().filter(function(f){return f.s!=null;}).sort(function(a,b){return a.s-b.s;});
+    if(!F.length)return spin('waiting for annotation');
+    var r='<table class="ftbl"><thead><tr><th>Feature</th><th>Type</th><th style="text-align:right">Position</th><th style="text-align:right">Length</th><th style="text-align:right">Match</th><th style="text-align:right">Identity</th></tr></thead><tbody>';
+    F.forEach(function(f){var c=C[tkey(f.t)];
+      var bp=(f.bp!=null?n(f.bp)+'&nbsp;bp':(f.s!=null&&f.e!=null?n(Math.abs(f.e-f.s)+1)+'&nbsp;bp':'-'));
+      var ml=(p2(f.ml)!=null?p2(f.ml)+'%':'-');
+      var desc=f.desc?'<div class="fdesc">'+esc(f.desc)+'</div>':'';
+      r+='<tr id="frow-'+f._i+'" onmouseover="hl('+f._i+',1)" onmouseout="hl('+f._i+',0)"><td class="fname"><span class="swatch" style="background:'+c+'"></span>'+esc(f.n)+desc+'</td>'+
+        '<td style="color:var(--muted)">'+esc(f.t)+'</td>'+
+        '<td style="text-align:right"><span class="strand">'+(f.str>0?'▸':'◂')+'</span> '+n(f.s)+'–'+n(f.e)+'</td>'+
+        '<td style="text-align:right">'+bp+'</td>'+
+        '<td style="text-align:right">'+ml+'</td>'+
+        '<td style="text-align:right">'+(p2(f.id)!=null?p2(f.id):esc(f.id))+'%</td></tr>';});
+    return r+'</tbody></table>';
+  }
+
+  /* ---------- consensus agreement (read-anchored) ---------- */
+  function agreementSVG(rf){
+    var T=rf.track||[]; if(!T.length)return spin('waiting for read consensus');
+    var W=520,H=180,padL=36,padR=8,padB=22,padT=12;
+    var L=rf.length||(T[T.length-1][0]||1);
+    function xx(p){return padL+(p/L)*(W-padL-padR);}
+    function ya(a){return padT+(1-a)*(H-padT-padB);}          // 0..1 agreement
+    var s='';
+    [1,0.9,0.7,0.5].forEach(function(v){var gy=ya(v);
+      s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="#EDF3F1" stroke-width="1"/>';
+      s+='<text x="'+(padL-5)+'" y="'+(gy+3).toFixed(1)+'" class="axis" text-anchor="end">'+(v*100).toFixed(0)+'%</text>';});
+    // read depth (how many reads cover each base) - faint line on a secondary scale
+    var maxD=1; T.forEach(function(t){if(t[1]>maxD)maxD=t[1];});
+    function yd(v){return padT+(1-v/maxD)*(H-padT-padB);}
+    var dp=T.map(function(t){return [xx(t[0]),yd(t[1])];});
+    if(dp.length){var dd='M'+dp[0][0].toFixed(1)+' '+dp[0][1].toFixed(1)+' ';
+      dp.forEach(function(p){dd+='L'+p[0].toFixed(1)+' '+p[1].toFixed(1)+' ';});
+      s+='<path d="'+dd+'" fill="none" stroke="#93C1BA" stroke-width="1" opacity="0.8"/>';
+      s+='<text x="'+(W-padR)+'" y="'+(padT+3)+'" class="axis" text-anchor="end">'+n(maxD)+'&nbsp;reads</text>';}
+    // agreement (main) - how many reads agree with the consensus base, as a fraction
+    var pts=[]; T.forEach(function(t){if(t[2]!=null)pts.push([xx(t[0]),ya(t[2])]);});
+    if(pts.length){
+      var d='M'+pts[0][0].toFixed(1)+' '+(H-padB)+' ';
+      pts.forEach(function(p){d+='L'+p[0].toFixed(1)+' '+p[1].toFixed(1)+' ';});
+      d+='L'+pts[pts.length-1][0].toFixed(1)+' '+(H-padB)+' Z';
+      s+='<path d="'+d+'" fill="#0B6E64" opacity="0.13"/>';
+      var dl='M'+pts[0][0].toFixed(1)+' '+pts[0][1].toFixed(1)+' ';
+      pts.forEach(function(p){dl+='L'+p[0].toFixed(1)+' '+p[1].toFixed(1)+' ';});
+      s+='<path d="'+dl+'" fill="none" stroke="#0B6E64" stroke-width="1.4"/>';
+    }
+    T.forEach(function(t){if(t[2]!=null&&t[2]<0.7)s+='<circle cx="'+xx(t[0]).toFixed(1)+'" cy="'+ya(t[2]).toFixed(1)+'" r="2.3" fill="#C0392B"/>';});
+    var gy=ya(0.7); s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="#B7791F" stroke-width="1.1" stroke-dasharray="5 3"/>';
+    var step=L<=3000?500:L<=9000?1000:2000;
+    for(var v=0;v<=L;v+=step){s+='<text x="'+xx(v).toFixed(1)+'" y="'+(H-6)+'" class="axis" text-anchor="middle">'+(v>=1000?(v/1000)+'k':v)+'</text>';}
+    s+='<line x1="'+padL+'" y1="'+(H-padB)+'" x2="'+(W-padR)+'" y2="'+(H-padB)+'" stroke="#C7D6D2" stroke-width="1"/>';
+    return '<div class="chart"><div class="cap"><span>Per-base agreement of '+n(rf.reads_used)+' reads with the consensus</span><span>mean '+(rf.mean_agreement!=null?(rf.mean_agreement*100).toFixed(1)+'%':'-')+'</span></div>'+
+      '<svg viewBox="0 0 520 180">'+s+'</svg><div class="legend">'+
+      '<span><i style="background:var(--accent)"></i> reads agreeing (%)</span>'+
+      '<span><i style="background:#93C1BA"></i> read depth</span>'+
+      '<span><i style="background:var(--prom)"></i> 70% floor</span>'+
+      '<span><i style="background:var(--fail)"></i> low-support base</span></div></div>';
+  }
+
+  /* ---------- base-support viewer (pileup vs the final sequence) ---------- */
+  function svCol(ch){return {A:'#2E9B4E',C:'#2A7DAE',G:'#141414',T:'#C0392B'}[ch]||'#7C8A87';}
+  var SV_DETAIL=420;                                    // widest span (bp) that still shows peaks+letters
+  var SV_DEFAULT=50;                                    // span (bp) shown on load / reset
+  function svSmooth(pts,f){                              // Catmull-Rom → Bézier: passes through
+    if(!pts.length)return '';                           // every point, just rounds the joins (f
+    if(pts.length<3)return 'M'+pts.map(function(p){return p[0].toFixed(1)+' '+p[1].toFixed(1);}).join(' L');
+    f=f||0.4;                                            // small f = miniscule smoothing
+    var d='M'+pts[0][0].toFixed(1)+' '+pts[0][1].toFixed(1);
+    for(var i=0;i<pts.length-1;i++){var p0=pts[i-1]||pts[i],p1=pts[i],p2=pts[i+1],p3=pts[i+2]||p2;
+      var c1x=p1[0]+(p2[0]-p0[0])/6*f,c1y=p1[1]+(p2[1]-p0[1])/6*f;
+      var c2x=p2[0]-(p3[0]-p1[0])/6*f,c2y=p2[1]-(p3[1]-p1[1])/6*f;
+      d+=' C'+c1x.toFixed(1)+' '+c1y.toFixed(1)+' '+c2x.toFixed(1)+' '+c2y.toFixed(1)+' '+p2[0].toFixed(1)+' '+p2[1].toFixed(1);}
+    return d;
+  }
+  function supportViewer(D){
+    var sup=D.support||{};
+    if(!sup.ready||!sup.length)return '';
+    var md=(sup.mean_depth!=null)?sup.mean_depth:(sup.dep&&sup.dep.length?Math.round(sup.dep.reduce(function(a,b){return a+b;},0)/sup.dep.length):null);
+    var info=(sup.reads_used!=null?(n(sup.reads_used)+(sup.reads_total?' / '+n(sup.reads_total):'')+' reads'):'')+
+             (md!=null?(sup.reads_used!=null?' · ':'')+Math.round(md)+'× avg depth':'');
+    return '<div class="sv"><div class="sv-bar"><span class="sv-title">Read support · per-base</span>'+
+      (info?'<span class="sv-info">'+info+'</span>':'')+
+      '<span class="sv-pos" id="sv-pos"></span><span class="sv-sp"></span>'+
+      '<button type="button" title="Zoom out" onclick="svZoom(0.5)">&minus;</button>'+
+      '<button type="button" title="Zoom in" onclick="svZoom(2)">+</button>'+
+      '<button type="button" onclick="svReset()">Reset</button></div>'+
+      '<svg id="sv-svg" viewBox="0 0 900 200" preserveAspectRatio="xMidYMid meet"></svg>'+
+      '<div class="sv-legend"><span><i style="background:'+svCol('A')+'"></i>A</span>'+
+      '<span><i style="background:'+svCol('C')+'"></i>C</span><span><i style="background:'+svCol('G')+'"></i>G</span>'+
+      '<span><i style="background:'+svCol('T')+'"></i>T</span>'+
+      '<span class="sv-hint">scroll to zoom · drag to pan</span></div></div>';
+  }
+  function svZoomAt(f,center){
+    var st=window.__sv; if(!st)return;
+    var span=st.win[1]-st.win[0], ns=Math.max(24,Math.min(st.L,Math.round(span/f)));
+    var frac=span?((center-st.win[0])/span):0.5, s=Math.round(center-ns*frac);
+    s=Math.max(0,Math.min(st.L-ns,s)); st.win=[s,s+ns]; window.svDraw();
+  }
+  window.svZoom=function(f){var st=window.__sv;if(st)svZoomAt(f,(st.win[0]+st.win[1])/2);};
+  window.svReset=function(){var st=window.__sv;if(st){st.win=[0,Math.min(st.L,SV_DEFAULT)];window.svDraw();}};
+  window.svArc=function(s,e,L){                       // darken the current window on the map ring
+    var el=document.getElementById('sv-window-arc'); if(!el)return;
+    if(e-s>=L){el.setAttribute('d','');return;}
+    var cx=200,cy=200,r=132;
+    function ang(p){return (p/L)*2*Math.PI-Math.PI/2;}
+    function pt(a){return [cx+r*Math.cos(a),cy+r*Math.sin(a)];}
+    var a1=ang(s),a2=ang(e); if(a2<a1)a2+=2*Math.PI;
+    var big=(a2-a1)>Math.PI?1:0,p1=pt(a1),p2=pt(a2);
+    el.setAttribute('d','M'+p1[0].toFixed(1)+' '+p1[1].toFixed(1)+' A'+r+' '+r+' 0 '+big+' 1 '+p2[0].toFixed(1)+' '+p2[1].toFixed(1));
+  };
+  window.svDraw=function(){
+    var st=window.__sv; if(!st)return;
+    var svg=document.getElementById('sv-svg'); if(!svg)return;
+    var L=st.L,s=st.win[0],e=st.win[1],span=Math.max(1,e-s);
+    var W=900,padL=46,padR=14,pw=W-padL-padR;
+    function xx(p){return padL+((p-s)/span)*pw;}
+    var Aa=st.a,Cc=st.c,Gg=st.g,Tt=st.t,DEP=st.dep,SEQ=st.seq;
+    var detail=span<=SV_DETAIL;                         // per-base peaks + letters + line graph
+    var H=detail?110:70;                               // detail ~half height · overview short
+    svg.setAttribute('viewBox','0 0 900 '+H);
+    var rulerY=detail?9:11, letterY=20,
+        ln0=detail?26:18, ln1=detail?88:42, ft0=detail?94:46, ft1=detail?108:62;
+    var o='';
+    if(detail){
+      // Sanger-style chromatogram: ALL four base channels drawn as continuous smoothed traces
+      // with a light fill under each - the tallest at each position is the called base. Letters
+      // on top. (Like a real Sanger read: every channel present, not just the consensus.)
+      function yt(fr){return ln1-Math.min(1,fr)*(ln1-ln0);}
+      [0,0.5,1].forEach(function(v){var y=yt(v);
+        o+='<line x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'" stroke="#EDF3F1"/>';
+        o+='<text x="'+(padL-5)+'" y="'+(y+3).toFixed(1)+'" class="axis" text-anchor="end">'+(v*100)+'%</text>';});
+      var lfs=Math.max(3,Math.min(11,pw/span*1.6)), chan={A:Aa,C:Cc,G:Gg,T:Tt};
+      ['A','C','G','T'].forEach(function(b){var arr=chan[b],pts=[];
+        for(var q=s;q<e;q++){var d=DEP[q]||0; pts.push([xx(q+0.5),yt(d?arr[q]/d:0)]);}
+        if(pts.length<2)return;
+        var dl=svSmooth(pts,0.5);
+        o+='<path d="'+dl+' L'+pts[pts.length-1][0].toFixed(1)+' '+ln1+' L'+pts[0][0].toFixed(1)+' '+ln1+' Z" fill="'+svCol(b)+'" opacity="0.13"/>';
+        o+='<path d="'+dl+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1.2" opacity="0.9"/>';});
+      for(var q2=s;q2<e;q2++)o+='<text x="'+xx(q2+0.5).toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="600" fill="'+svCol(SEQ[q2])+'">'+esc(SEQ[q2])+'</text>';
+    } else {
+      // zoomed-out: Geneious-style sequence track. While bases are still wide enough, draw the
+      // consensus as solid colour blocks (each base its own colour, no stacking); once they'd
+      // be sub-pixel, collapse to a single black line. Annotation sits below either way.
+      var cw=pw/span, by0=ln0+1, bh=ln1-ln0;
+      if(cw>=0.55){
+        for(var p2=s;p2<e;p2++)o+='<rect x="'+xx(p2).toFixed(2)+'" y="'+by0+'" width="'+Math.max(0.5,cw).toFixed(2)+'" height="'+bh+'" fill="'+svCol(SEQ[p2])+'"/>';
+      } else {
+        var my=by0+bh/2;
+        o+='<line x1="'+padL+'" y1="'+my.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+my.toFixed(1)+'" stroke="#141414" stroke-width="1.6"/>';
+      }
+    }
+    var ts=span<=60?10:span<=200?50:span<=1000?200:span<=4000?1000:span<=12000?2000:5000,t0=Math.ceil(s/ts)*ts;
+    for(var v=t0;v<e;v+=ts){var xv=xx(v);
+      o+='<line x1="'+xv.toFixed(1)+'" y1="'+(rulerY+2)+'" x2="'+xv.toFixed(1)+'" y2="'+(rulerY+7)+'" stroke="#C7D6D2"/>';
+      o+='<text x="'+xv.toFixed(1)+'" y="'+rulerY+'" class="axis" text-anchor="middle">'+(v>=1000?(v/1000)+'k':v)+'</text>';}
+    // Features are in the MAP's coordinate length; scale them so their FRACTION matches the
+    // circular map exactly (viewer axis = support length), and split any feature that wraps
+    // the origin (f.e < f.s) into two segments so it isn't drawn as one giant bar.
+    var mapL=st.mapL||L, sc=mapL?L/mapL:1;
+    function svFeat(lo,hi,col,nm){var a1=Math.max(s,lo*sc),a2=Math.min(e,hi*sc);if(a2<=a1)return;
+      var x1=xx(a1),x2=xx(a2);
+      o+='<rect x="'+x1.toFixed(1)+'" y="'+ft0+'" width="'+Math.max(1,x2-x1).toFixed(1)+'" height="'+(ft1-ft0)+'" rx="3" fill="'+col+'" opacity="0.85"/>';
+      if(x2-x1>44)o+='<text x="'+((x1+x2)/2).toFixed(1)+'" y="'+((ft0+ft1)/2+3).toFixed(1)+'" text-anchor="middle" font-size="9.5" font-family="'+FONT+'" fill="#fff">'+esc(nm)+'</text>';}
+    (st.feats||[]).forEach(function(f){if(f.s==null||f.e==null)return;var col=C[tkey(f.t)];
+      if(f.e>=f.s){svFeat(f.s,f.e,col,f.n);}else{svFeat(f.s,mapL,col,f.n);svFeat(0,f.e,col,f.n);}});
+    svg.innerHTML=o;
+    var pe=document.getElementById('sv-pos');
+    if(pe)pe.textContent=(span>=L?'whole plasmid · '+n(L)+' bp':n(s+1)+'–'+n(e)+' bp');
+    window.svArc(s,e,L);
+  };
+  window.svInit=function(D){
+    var sup=D.support; if(!sup||!sup.ready){window.__sv=null;return;}
+    var prev=window.__sv, win=(prev&&prev.L===sup.length)?prev.win:[0,Math.min(sup.length,SV_DEFAULT)];
+    window.__sv={L:sup.length,mapL:((D.map&&D.map.length)||sup.length),
+                 seq:sup.seq,a:sup.a,c:sup.c,g:sup.g,t:sup.t,dep:sup.dep,
+                 feats:(D.map&&D.map.features)||[],win:win};
+    var svg=document.getElementById('sv-svg'); if(!svg)return;
+    var drag=false,lastX=0;
+    svg.onwheel=function(ev){ev.preventDefault();var st=window.__sv;var r=svg.getBoundingClientRect();
+      var fx=(ev.clientX-r.left)/r.width,span=st.win[1]-st.win[0];svZoomAt(ev.deltaY<0?1.3:1/1.3,st.win[0]+fx*span);};
+    svg.onpointerdown=function(ev){drag=true;lastX=ev.clientX;try{svg.setPointerCapture(ev.pointerId);}catch(_){}};
+    svg.onpointermove=function(ev){if(!drag)return;var st=window.__sv;var r=svg.getBoundingClientRect();
+      var span=st.win[1]-st.win[0],dbp=-(ev.clientX-lastX)/r.width*span;lastX=ev.clientX;
+      var s2=Math.max(0,Math.min(st.L-span,Math.round(st.win[0]+dbp)));st.win=[s2,s2+span];window.svDraw();};
+    svg.onpointerup=svg.onpointercancel=function(){drag=false;};
+    window.svDraw();
+  };
+
+  /* ---------- main render ---------- */
+  window.render=function(D){
+    var s=D.sample||{}, html='';
+    var errored=!!D.error, terminal=errored||!!D._done;
+    // A step's section shows a spinner while the run is still going; but once the run has
+    // stopped - errored partway, or finished without ever producing this step's output -
+    // say so plainly instead of spinning on data that will never arrive.
+    function waiting(spinLabel,stepName){
+      if(!terminal)return spin(spinLabel);
+      return '<div class="stepfail">'+CROSS+'<div><div class="t">'+esc(stepName||'This step')+' did not complete</div>'+
+        '<div class="d">'+(errored?'The run stopped before this step produced results - see the error above.'
+          :'The run finished without producing this step’s output - see the QC checklist for why.')+'</div></div></div>';
+    }
+    // header
+    var v=D.verdict||{}, chip;
+    // A multi-size fan-out still running takes precedence over the baseline size's outcome:
+    // a failed dominant size must not read as "failed" while the other sizes are still going.
+    var msRun=!!D.multisize_running && !D._done;
+    if(msRun){ chip='<span class="chip run"><span class="sp"></span>Processing</span>'; }
+    else if(D.error){
+      chip='<span class="chip fail"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>Error</span>';}
+    else if(v.ready){var cls=v.status==='PASS'?'':(v.status==='WARN'?'warn':'fail');
+      var gl=v.status==='PASS'?'<path d="M20 6 9 17l-5-5"/>':(v.status==='WARN'?'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>':'<circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/>');
+      chip='<span class="chip '+cls+'"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+gl+'</svg>'+v.status+'</span>';}
+    else chip='<span class="chip run"><span class="sp"></span>Processing</span>';
+    var errBanner=(D.error&&!msRun)?('<div class="errbanner"><b>Pipeline error - the run stopped before finishing.</b> The sections below show how far it got.<pre>'+esc(D.error)+'</pre></div>'):'';
+    var nchk=(D.checks&&D.checks.items)?D.checks.items.length:0;
+    var passchk=(D.checks&&D.checks.items)?D.checks.items.filter(function(i){return i[2]===true||i[2]==='pass';}).length:0;
+    html+='<header class="head"><div class="head-top"><div class="brand"><span class="dot"></span> PlasValidate <small>· Nanopore clone validation</small></div><span class="tag">'+esc(s.barcode||'')+'</span></div>'+
+      '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report</div><h1>'+esc(s.alias||s.barcode||'-')+'</h1>'+
+      '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads - results will populate below as each step completes.')+'</p></div>'+
+      '<div class="verdict">'+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress')))+'</span></div></div></header>';
+    html+=errBanner;
+    // multi-size fan-out still running - several read-length peaks, no expected size, so the
+    // pipeline is validating each candidate size. Shown instead of the baseline's frozen
+    // spinner so a stuck-looking dominant size doesn't read as a failure.
+    if(msRun){
+      var msN=D.multisize_running.n||0;
+      html+='<div class="candbanner"><b><span class="sp"></span> Multiple possible sizes - still running.</b> '+
+        'No expected size was given and the read-length peaks pointed to '+(msN>1?msN+' candidate plasmid sizes':'several candidate plasmid sizes')+
+        ', so the pipeline is validating each one. The best result will appear here once the reports finish.</div>';
+    }
+    // tandem-repeat flag - the assembly is k identical copies of one unit (a concatemer);
+    // offer a one-click re-run at the monomer (unit) size to recover the single copy.
+    var tan=D.tandem;
+    if(tan&&tan.copies>=2){
+      var rr=(tan.rerun_url&&location.protocol!=='file:')?
+        '<button type="button" class="tan-rerun" onclick="pvRerun(\''+esc(tan.rerun_url)+'\')">Re-run at ~'+n(tan.unit)+'&nbsp;bp</button>':'';
+      html+='<div class="tanbanner"><b>⚠ Tandem repeat - the same plasmid duplicated.</b> This '+n(tan.length)+
+        '&nbsp;bp assembly is '+tan.copies+'× a ~'+n(tan.unit)+'&nbsp;bp unit (every feature appears '+tan.copies+
+        '×) - almost certainly a concatemer / self-ligation, not a unique '+n(tan.length)+'&nbsp;bp plasmid. '+
+        'Likely true size <b>~'+n(tan.unit)+'&nbsp;bp</b>. '+rr+'</div>';
+    }
+    // mixed clone - two plasmid populations co-segregate in the reads, so the single consensus
+    // averages them and is a faithful copy of NEITHER. The retraction-grade silent failure.
+    var het=D.heterogeneity;
+    if(het&&het.mixed){
+      html+='<div class="mixbanner"><b>⚠ Mixed clone - two plasmid populations.</b> The reads split into two co-segregating haplotypes ('+esc(het.label||'mixed')+')'+
+        (het.n_variable?(' across '+n(het.n_variable)+' positions'):'')+', so this single consensus <b>averages</b> them and is not a faithful copy of either.</div>';
+    }
+    // structural variant - a read subpopulation carries a large deletion/insertion (a
+    // recombinant) that the single consensus averaged away.
+    var svv=D.structural;
+    if(svv&&svv.detected){
+      html+='<div class="svbanner"><b>⚠ Structural variant - a read subpopulation differs.</b> '+
+        esc(svv.label||'a large indel')+
+        (svv.fraction?(' is carried by ~'+(svv.fraction*100).toFixed(0)+'% of reads'):'')+
+        ', so a recombinant/rearranged molecule is present that this single consensus does not represent.</div>';
+    }
+    // polish failure - Medaka failed, so we delivered the un-polished read-anchored draft.
+    // Say so loudly: the sequence may carry residual basecalling errors (fail-loud polish).
+    var pol=D.polish;
+    if(pol&&pol.failed){
+      html+='<div class="polbanner"><b>⚠ Un-polished draft.</b> Medaka polishing failed'+
+        (pol.note?' ('+esc(pol.note)+')':'')+', so this sequence is the read-anchored consensus '+
+        '<b>before</b> Medaka polishing - it may carry residual basecalling errors and is not '+
+        'final-polished quality. Re-run once the polishing environment is fixed.</div>';
+    }
+    // concatemer read-length populations (Feature 12) - monomer/dimer/trimer % of the reads.
+    // Shown only when the dimer/trimer fraction is non-trivial (a self-ligation signal); a
+    // clean monomer prep needs no banner.
+    var cc=D.concatemers;
+    if(cc&&cc.ready&&cc.total&&cc.pct&&(cc.pct.dimer>=5||cc.pct.trimer>=5||cc.multimer_flag)){
+      html+='<div class="infobanner"><b>Read-length populations.</b> '+
+        cc.pct.monomer.toFixed(0)+'% monomer · '+cc.pct.dimer.toFixed(0)+'% dimer · '+
+        cc.pct.trimer.toFixed(0)+'% trimer'+
+        (cc.pct.higher>=1?(' · '+cc.pct.higher.toFixed(0)+'% ≥4×'):'')+
+        (cc.multimer_flag?' — a multimer peak was detected in the read lengths':'')+
+        ' (estimated from read lengths; concatemers/self-ligation read as dimer+).</div>';
+    }
+    // host contamination (Feature 12) - only present when a host reference was supplied.
+    var con=D.contamination;
+    if(con&&con.ready&&con.frac_host!=null){
+      html+='<div class="infobanner"><b>Host contamination.</b> '+(con.frac_host*100).toFixed(1)+
+        '% of reads'+((con.removed!=null&&con.reads_in!=null)?(' ('+n(con.removed)+'/'+n(con.reads_in)+')'):'')+
+        ' were host-derived and removed before assembly.</div>';
+    }
+    // multiple candidate sizes (no approx, several read peaks) - ran the pipeline per size.
+    // Shown only in the live portal: the row links point at portal routes that don't resolve
+    // from a downloaded/exported file, and an exported report is a single plasmid - so an
+    // offline (file://) report drops the cross-size table entirely.
+    // only candidates that actually assembled - don't list "no assembly" rows
+    var cands=(D.size_candidates||[]).filter(function(c){return c.produced&&c.length!=null;});
+    // dedup rows by recovered size (two predicted peaks can recover the same plasmid)
+    var seenLen={}; cands=cands.filter(function(c){var k=Math.round(c.length/25);
+      if(seenLen[k])return false; seenLen[k]=1; return true;});
+    if(cands.length>1 && location.protocol!=='file:'){
+      var crows=cands.map(function(c){
+        // main = RECOVERED size; sub-heading = the predicted (approx) size that was tried
+        var rec=n(c.length)+'&nbsp;bp';
+        var lbl=c.url?('<a href="'+esc(c.url)+'" target="_blank">'+rec+'</a>'):rec;
+        var sub=(c.size!=null)?'<div class="candsub">predicted '+n(c.size)+'&nbsp;bp</div>':'';
+        // read-anchored consensus base changes for this recovered size
+        var chg='<div class="candsub">'+n(c.ins||0)+' ins · '+n(c.subs||0)+' sub · '+n(c.dels||0)+' del</div>';
+        var ag=(c.agreement!=null?(c.agreement*100).toFixed(1)+'%':'-');
+        var topo=(c.circular?'circular':'linear');
+        if(c.tandem>=2)topo+=' · <span style="color:var(--warn);font-weight:600">tandem '+c.tandem+'×</span>';
+        return '<tr'+(c.chosen?' class="chosen"':'')+'><td>'+lbl+(c.chosen?' ✓':'')+sub+chg+'</td>'+
+          '<td>'+topo+'</td>'+
+          '<td class="num">'+ag+'</td><td class="num">'+n(c.features)+'</td></tr>';
+      }).join('');
+      html+='<div class="candbanner"><b>Multiple possible sizes.</b> No expected size was given and the '+
+        'read-length peaks pointed to more than one size, so the pipeline was run for each; they produced '+
+        cands.length+' distinct plasmids (sizes that converged on the same molecule are merged). The best '+
+        'result (circular → read agreement → genes) is shown below; open a row for that size’s own report.'+
+        '<table class="candtbl"><thead><tr><th>Recovered size</th><th>Topology</th><th>Agreement</th><th>Genes</th></tr></thead><tbody>'+
+        crows+'</tbody></table></div>';
+    }
+    // pipeline progress - vertical stepper (green done · teal active · grey pending).
+    // The active step shows a live-ticking timer in its own time slot: it counts up
+    // from 0 (elapsed minus the summed durations of the finished steps), so when it
+    // completes its time freezes there and the next step starts ticking from 0.
+    var doneSum=0,hasActive=false;
+    if(D.progress&&D.progress.length){var st='',act=true,past=false,failed=false;
+      D.progress.forEach(function(s){
+        // On a hard error D._done is set, but the steps didn't really all finish: show green
+        // up to the last completed step, RED at the step it died on, and grey the rest as
+        // "not reached" - instead of falsely painting everything done.
+        var isDone=s.done||(D._done&&!errored);
+        var c;
+        if(isDone)c='done';
+        else if(errored)c=failed?'skipped':(failed=true,'failed');
+        else if(act&&!s.done){act=false;c='active';}
+        else c='pending';
+        var tm='';
+        if(c==='active'){tm='<span class="stime" id="pv-steptime"></span>';hasActive=true;past=true;}
+        else if(c==='failed'){tm='<span class="stime">failed here</span>';past=true;}
+        else if(isDone&&s.seconds!=null){tm='<span class="stime">'+dur(s.seconds)+'</span>';}
+        if(!past&&isDone&&s.seconds!=null)doneSum+=s.seconds;
+        st+='<div class="step '+c+'"><i class="node"></i><span class="lbl">'+esc(s.label)+'</span>'+tm+'</div>';});
+      var eta=(D.eta!=null)?' <span class="etaline">· ETA <b id="pv-eta">'+dur(D.eta)+'</b> left</span>':'';
+      // Step-timing waterfall (profiling) - offered as an icon once the run is done.
+      var wf=(D.timeline&&D._done)?buildWaterfall(D.timeline):'';
+      var wfBtn=wf?'<button type="button" class="wf-toggle" title="Step timing profile" onclick="pvToggleWaterfall()"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="1" y="2" width="9" height="2.4" rx="1"/><rect x="3" y="6.8" width="12" height="2.4" rx="1"/><rect x="1" y="11.6" width="6" height="2.4" rx="1"/></svg></button>':'';
+      var tot=(D.elapsed!=null)?'<div class="steptotal"><span>Total elapsed'+eta+'</span><span class="steptotal-r">'+wfBtn+'<b id="pv-elapsed">'+dur(D.elapsed)+'</b></span></div>':'';
+      html+='<div class="steps"><h3>Pipeline progress</h3><div class="stepgrid">'+st+'</div>'+tot+
+        (wf?'<div class="waterfall" id="pv-waterfall" style="display:none">'+wf+'</div>':'')+'</div>';}
+    // meta
+    var vd=D.verdict||{};
+    var vtxt=vd.ready?(vd.status||'-'):'In progress';
+    var vcol=vd.status==='PASS'?'#1E8A5A':vd.status==='WARN'?'#B7791F':vd.status==='FAIL'?'#C0392B':'#5C6E6B';
+    html+='<div class="meta">'+
+      '<div class="cell"><div class="k">Sample</div><div class="v">'+esc(s.alias||s.barcode||'-')+'</div></div>'+
+      '<div class="cell"><div class="k">Barcode</div><div class="v">'+esc(s.barcode||'-')+'</div></div>'+
+      '<div class="cell"><div class="k">QC verdict</div><div class="v" style="color:'+vcol+';font-weight:700">'+esc(vtxt)+'</div></div>'+
+      '<div class="cell"><div class="k">Expected size</div><div class="v">'+(s.expected_size?n(s.expected_size)+' bp':'-')+'</div></div>'+
+      '<div class="cell"><div class="k">Run</div><div class="v">'+esc(s.run||'-')+'</div></div></div>';
+    // which report sections to render (display follows the config selection; a stage may
+    // have run for another section's sake yet still be hidden here)
+    var SEC=D.sections||{read_qc:true,assembly:true,annotation:true,base_support:true};
+    // glance (assembly summary metrics)
+    var g=D.glance||{};
+    if(SEC.assembly){ if(g.ready){
+      var ratio=(g.length&&g.expected)?((g.length/g.expected-1)*100):null;
+      html+='<div class="glance">'+
+        stat('Assembled length',n(g.length)+' <small>bp</small>',ratio!=null?(ratio>=0?'+':'')+ratio.toFixed(1)+'% vs expected':'',ratio!=null&&Math.abs(ratio)<=20)+
+        stat('Topology',g.circular?'Circular':'Linear','',g.circular)+
+        stat('Sequencing depth',(g.depth?g.depth.toFixed(0):'-')+'<small>×</small>','')+
+        stat('Expected size',g.expected?n(g.expected)+' <small>bp</small>':'-','')+
+        stat('Read quality','Q'+(g.mean_q?g.mean_q.toFixed(1):'-'),'mean')+
+        stat('Features',g.features_n!=null?n(g.features_n):'-','')+
+        stat('Copy number',(g.copies||1)+'<small>×</small>',(g.copies||1)>=2?'tandem':'single unit',(g.copies||1)<2)+
+        stat('Orientation',esc(g.orientation||'as assembled'),'')+'</div>';
+    } else html+='<div style="padding:22px 34px 4px">'+waiting('assembling - summary metrics pending','Assembly')+'</div>'; }
+    // Build sections into an array so numbers stay contiguous when one is omitted.
+    var secs=[];
+    // reads
+    var rd=D.reads||{};
+    if(SEC.read_qc) secs.push(['Sequencing summary','basecalled reads, after quality filter', rd.ready?
+      ('<div class="grid2">'+histSVG(rd)+'<div class="rows">'+
+        row('Reads passing filter',n(rd.reads_out)+' / '+n(rd.reads_in)+(rd.frac_kept?'  ('+(rd.frac_kept*100).toFixed(1)+'%)':''))+
+        row('Mean read quality','Q'+(rd.mean_q?rd.mean_q.toFixed(1):'-'))+
+        row('Mean read length',(rd.mean_len?rd.mean_len.toFixed(0):'-')+' bp')+
+        row('Total yield',(rd.yield_mb||'-')+' Mb')+
+        row('Predicted plasmid size',rd.predicted?n(rd.predicted)+' bp':'-')+
+      '</div></div>'):waiting('waiting for read QC','Read QC')]);
+    // subsampling - full-length window, coverage, predicted vs expected
+    var ss=D.subsampling||{};
+    if(SEC.assembly) secs.push(['Subsampling','coverage-targeted draw from the full-length reads', ss.ready?
+      ('<div class="grid2">'+histSVG(rd,ss.band,true)+'<div class="rows">'+
+        row('Predicted size',ss.predicted?n(ss.predicted)+' bp':'-')+
+        row('Expected size',ss.expected?n(ss.expected)+' bp':'<span style="color:var(--muted)">not provided</span>')+
+        row('Full-length reads in window',n(ss.reads_in_window)+' of '+n(ss.reads_out))+
+        row('Coverage available',ss.cov_available!=null?ss.cov_available.toFixed(0)+'× ('+n(ss.reads_in)+' passing reads)':'-',
+          'The maximum depth from all usable reads (total read bases ÷ plasmid size) - the ceiling, not a target.')+
+        row('Coverage used / subsample',ss.cov_used!=null?ss.cov_used.toFixed(0)+'×':'-',
+          'The fold-depth each independent subsample is downsampled to (the assembly target).')+
+        (function(){var d=ss.cov_distinct,u=ss.cov_used;var lo=(d!=null&&u!=null&&d<2*u);
+          return row('Distinct coverage (all subsamples)',d!=null?('<span style="'+(lo?'color:var(--warn);font-weight:600':'')+'">'+d.toFixed(0)+'×'+(lo?' - reads reused':'')+'</span>'+(ss.unique_reads!=null?' <span style="color:var(--muted)">('+n(ss.unique_reads)+' distinct reads)</span>':'')):'-',
+            'Depth of the UNION of reads across all subsamples - the honest independent-support ceiling. If it barely exceeds the per-subsample figure, the subsamples reused the same reads.');})()+
+        row('Subsamples',(ss.subsamples||'-')+' × '+(ss.coverage?ss.coverage.toFixed(0):'-')+'× (independent draws, overlapping)')+
+        row('Reads per subsample',esc(ss.reads_per_sub||'-'))+
+      '</div></div>'):waiting('waiting for subsampling','Subsampling')]);
+    // assembly
+    var a=D.assembly||{};
+    if(SEC.assembly) secs.push(['Assembly &amp; consensus','de novo Flye assemblies · reconciled to a consensus', a.ready?
+      ('<div class="grid2"><div class="rows">'+
+        row('Assembler',esc(D.assembler||'Flye (nano-hq)'))+row('Length agreement',esc(a.agreement||'-'))+
+        row('Consensus polishing',(D.polish&&D.polish.failed)?('<span style="color:var(--warn);font-weight:600">failed — un-polished draft</span>'+(D.polish.note?' ('+esc(D.polish.note)+')':'')):('Medaka · '+esc((D.polish&&D.polish.model)||'r1041 sup v5')))+
+        row('Terminal overlap trimmed',(a.trimmed||0)+' bp')+
+        row('Final topology',a.circular?'<span class="pill g">circular</span>':'<span class="pill">linear</span>')+
+      '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+
+        (a.sub_lengths||[]).map(function(x,i){var win=parseInt(x,10)===a.length;var nm=(a.sub_names||[])[i]||('#'+(i+1));return '<span class="sub'+(win?' win':'')+'" title="'+esc(nm)+'">'+esc(nm)+' · '+esc(x)+' bp'+(win?' ✓':'')+'</span>';}).join('')+
+      '</div><div class="sublegend"><span class="ck">✓</span> length matches the reconciled consensus ('+n(a.length)+'&nbsp;bp) · each chip is one subsample (hover for its id)</div></div></div></div>'):waiting('waiting for assembly','Assembly')]);
+    // read-anchored consensus - every window read realigned to the consensus
+    var rf=D.refinement||{};
+    var grew=(rf.draft_length!=null&&rf.length!=null)?(rf.length-rf.draft_length):null;
+    var lenStr=(rf.draft_length!=null?n(rf.draft_length):'-')+' → '+(rf.length!=null?n(rf.length):'-')+' bp'+
+      (grew!=null&&grew!==0?' <span style="color:'+(grew>0?'var(--accent-ink)':'var(--warn)')+'">('+(grew>0?'grew '+n(grew):'shrank '+n(-grew))+' bp)</span>':'');
+    if(SEC.assembly) secs.push(['Read-anchored consensus','the reconciled draft realigned against every full-length read, majority-called with indels (can grow/shrink) - then handed to Medaka polishing', rf.ready?
+      ('<div class="grid2">'+agreementSVG(rf)+'<div class="rows">'+
+        row('Consensus length',lenStr)+
+        row('Reads realigned',n(rf.reads_used)+' of '+n(rf.reads_in_window)+' in window')+
+        row('Mean agreement',rf.mean_agreement!=null?(rf.mean_agreement*100).toFixed(1)+'%':'-')+
+        row('Lowest agreement',rf.min_agreement!=null?(rf.min_agreement*100).toFixed(1)+'%':'-')+
+        row('Base changes',n(rf.subs)+' sub · +'+n(rf.inserted_bp)+' ins · −'+n(rf.deleted_bp)+' del bp')+
+        row('Average coverage',rf.mean_depth!=null?rf.mean_depth.toFixed(0)+'× across the consensus':'-')+
+        row('Seam trimmed',n(rf.trimmed)+' bp')+
+      '</div></div>'):waiting('waiting for read consensus','Read-anchored consensus')]);
+    // sequence verification - ONLY when a reference was supplied (variants ran); omitted otherwise.
+    var vf=D.verification||{};
+    if(vf.ready && vf.has_reference){var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);var covOk=vf.coverage_ok!==false;var ok=(nvar===0&&covOk);
+      secs.push(['Comparison to expected construct','circular-aware alignment',
+        '<div class="grid2"><div class="rows">'+
+        row('Reference identity',(vf.identity!=null?vf.identity.toFixed(2):'-')+'%  '+((vf.identity||0)>=99?'<span class="pill g">≥ 99%</span>':''))+
+        row('Substitutions (SNP)',n(vf.snp))+row('Insertions',n(vf.ins))+row('Deletions',n(vf.del))+
+        (vf.likely_artifact?row('Likely ONT artifacts',n(vf.likely_artifact)+' of '+n(nvar)+' <span class="prov">(homopolymer / Dam-Dcm context)</span>'):'')+
+        '</div><div style="align-self:center"><div class="verify '+(ok?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+(ok?'var(--pass)':'var(--warn)')+'">'+(ok?'Meets acceptance criteria':(!covOk?'Does not cover the full reference':nvar+' difference(s) from design'))+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+(ok?'Identical to the expected reference across its full length.':(!covOk?'The aligned region matches, but the assembly does not span the whole reference.':'Review the variant report for details.'))+'</p></div></div></div></div>']);
+    }
+    // plasmid map + annotation (annotation section)
+    if(D.map&&D.map.features)D.map.features.forEach(function(f,i){f._i=i;});
+    if(SEC.annotation){
+      var mapBody;
+      if(D.map&&D.map.ready){
+        // circular map · then the feature table
+        mapBody='<div style="max-width:460px;margin:0 auto 22px">'+mapSVG(D.map)+'</div><div style="overflow-x:auto">'+ftable(D.map)+'</div>';
+      } else if(D.map&&D.map.done){
+        // annotation finished but found nothing - a clear "no genes" state, not a spinner
+        mapBody='<div class="nogenes"><b>No genes annotated.</b> pLannotate found no recognisable features in the recovered sequence - it is likely not a valid plasmid (a mis-assembly, or not a plasmid at all). See the QC checklist.</div>';
+      } else {
+        mapBody=waiting('waiting for annotation','Annotation');
+      }
+      secs.push(['Plasmid map &amp; annotation','pLannotate · SnapGene · hover a row to locate it on the map', mapBody]);
+    }
+    // base-support viewer (base-support section) - its own panel, independent of annotation
+    if(SEC.base_support){
+      secs.push(['Base support','per-base read support across the recovered sequence',
+        (D.support&&D.support.ready)?('<div style="overflow-x:auto">'+supportViewer(D)+'</div>'):waiting('waiting for base support','Base support')]);
+    }
+    // qc checklist
+    var ck=D.checks||{};
+    secs.push(['QC checklist', vf.has_reference?'automated - assembly quality + sequence identity':'automated - assembly quality (sequence checks need a reference)',
+      ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+ckIcon(i[2])+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):waiting('pending assembly','QC checklist')]);
+    // deliverables - omitted when the report is opened as a downloaded/local file
+    // (file://): the download links only resolve inside the portal, so they'd break.
+    // Shown with working links when the report is served live by the portal.
+    var dl=D.deliverables||{};
+    if(location.protocol!=='file:'){
+      secs.push(['Deliverables','alias-named, ready for SnapGene / Benchling',
+        dl.ready?('<div class="dls">'+dl.files.map(function(f){var a=f.url?(' href="'+esc(f.url)+'" target="_blank"'):'';return '<a class="dl"'+a+'><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'):waiting('files generated on completion','Deliverables')]);
+    }
+
+    secs.forEach(function(sc,i){ html+=sec(('0'+(i+1)).slice(-2), sc[0], sc[1], sc[2]); });
+    // footer
+    var polOk=!(D.polish&&D.polish.failed);
+    var asmLabel=esc(D.assembler||'Flye (nano-hq)');
+    var polModel=esc((D.polish&&D.polish.model)||'r1041 sup');
+    var P=D.params||{};
+    // Real values from the config that ran (not hardcoded); fall back to a generic phrase
+    // when a value isn't available (e.g. an older run without qc_config).
+    var qtxt=(P.min_quality!=null)?('min Q'+(+P.min_quality).toFixed(0)):'a read-quality floor';
+    var covtxt=(P.target_coverage)?('subsampled to '+(+P.target_coverage).toFixed(0)+'×'):'using all reads';
+    var nsub=P.n_subsamples||0;
+    var repl=nsub?(' in '+nsub+' independent replicate'+(nsub===1?'':'s')):' across independent subsamples';
+    var polClause=polOk?('polished with Medaka ('+polModel+'), and annotated with pLannotate')
+                       :('annotated with pLannotate, and delivered WITHOUT Medaka polishing (polishing failed - the read-anchored draft was shipped)');
+    var verClause=P.has_reference?' The assembly was compared against the supplied reference sequence.'
+                                 :' Base-level sequence verification is available on request when a design sequence is supplied.';
+    html+='<div class="foot-note"><b>Methods &amp; provenance.</b> Reads were concatenated, quality-filtered ('+qtxt+'), size-predicted from the read-length distribution, '+covtxt+', assembled with '+asmLabel+repl+', de-concatenated, reconciled by majority consensus, '+polClause+'.'+verClause+
+      '<div class="grid">'+
+      '<span><b>Pipeline</b> · <span class="prov">PlasValidate</span></span>'+
+      '<span><b>Assembler</b> · <span class="prov">'+asmLabel+'</span></span>'+
+      '<span><b>Polisher</b> · <span class="prov">'+(polOk?'Medaka · '+polModel:'none - un-polished draft')+'</span></span>'+
+      '<span><b>Annotation</b> · <span class="prov">pLannotate</span></span>'+
+      '<span><b>Verification</b> · <span class="prov">'+(P.has_reference?'reference supplied':'on request (reference required)')+'</span></span>'+
+      '</div></div>';
+
+    document.getElementById('sheet').innerHTML=html;
+
+    // Wire up the base-support viewer (zoom/pan + the map's window arc) once the DOM is in.
+    if(window.svInit)window.svInit(D);
+
+    // Annotation descriptions clamp to 3 lines; add a "view more" toggle only where the
+    // text actually overflows (re-runs each render, so re-check after every innerHTML set).
+    document.querySelectorAll('.ftbl .fdesc').forEach(function(el){
+      if(el.scrollHeight<=el.clientHeight+2)return;
+      var b=document.createElement('button');b.type='button';b.className='fmore';b.textContent='view more';
+      b.onclick=function(){var ex=el.classList.toggle('expanded');b.textContent=ex?'view less':'view more';};
+      el.parentNode.insertBefore(b,el.nextSibling);
+    });
+
+    // Live clocks: re-base from the server's real elapsed on every render, then
+    // advance locally each second (drift-corrected - no clock-sync needed). Drives
+    // the total, the active step's ticking timer, and the ETA countdown; all freeze
+    // once the pipeline is done.
+    window.__pv={e:D.elapsed,t:(window.performance&&performance.now)?performance.now():Date.now(),
+      done:!!D._done,doneSum:doneSum,hasActive:hasActive,eta:D.eta};
+    function pvTick(){
+      var s=window.__pv; if(!s||s.e==null) return;
+      var mono=(window.performance&&performance.now)?performance.now():Date.now();
+      var live=s.done?s.e:(s.e+(mono-s.t)/1000);
+      var el=document.getElementById('pv-elapsed'); if(el)el.textContent=dur(live);
+      var stp=document.getElementById('pv-steptime'); if(stp&&s.hasActive)stp.textContent=dur(Math.max(0,live-(s.doneSum||0)));
+      var et=document.getElementById('pv-eta');
+      if(et){var e2=(s.done||s.eta==null)?null:Math.max(0,s.eta-(live-s.e));et.textContent=e2==null?'-':dur(e2);}
+    }
+    pvTick();
+    if(!window.__pvTick)window.__pvTick=setInterval(pvTick,1000);
+  };
+
+  function stat(lab,big,foot,ok){return '<div class="stat"><div class="lab">'+esc(lab)+'</div><div class="big num'+(ok?' ok':'')+'">'+big+'</div>'+(foot?'<div class="foot'+(ok?' ok':'')+'">'+esc(foot)+'</div>':'<div class="foot"></div>')+'</div>';}
+  function row(k,v,tip){return '<div class="row"><span class="k'+(tip?' rk-tip':'')+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(k)+'</span><span class="v">'+v+'</span></div>';}
+
+  // hover a feature table row -> spotlight its arc+label, dim the rest so
+  // overlapping labels become readable
+  window.pvToggleWaterfall=function(){
+    var w=document.getElementById('pv-waterfall'); if(!w)return;
+    w.style.display=(!w.style.display||w.style.display==='none')?'block':'none';
+  };
+
+  // Tandem re-run: set the monomer size + re-queue this sample (portal only).
+  window.pvRerun=function(url){
+    if(!confirm('Re-queue this sample at the corrected (monomer) size?'))return;
+    fetch(url,{method:'POST'}).then(function(r){return r.json().catch(function(){return {ok:r.ok};});})
+      .then(function(d){if(d&&d.ok){location.reload();}else{alert('Re-run failed'+(d&&d.error?': '+d.error:''));}})
+      .catch(function(){alert('Re-run failed');});
+  };
+
+  window.hl=function(i,on){
+    document.querySelectorAll('.pmap .farc').forEach(function(e){e.style.opacity=on?'0.15':'';});
+    document.querySelectorAll('.pmap text[id^="flbl-"]').forEach(function(e){e.style.opacity=on?'0.12':'';});
+    var a=document.getElementById('feat-'+i); if(a){a.style.opacity=on?'1':'';a.setAttribute('stroke-width',on?15:9);}
+    var l=document.getElementById('flbl-'+i); if(l){l.style.opacity=on?'1':'';l.setAttribute('font-weight',on?'700':'500');l.setAttribute('fill',on?'#0B6E64':'#20302E');}
+    var r=document.getElementById('frow-'+i); if(r)r.style.background=on?'var(--accent-soft)':'';
+  };
+
+  /*__BOOT__*/
+})();

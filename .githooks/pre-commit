@@ -23,6 +23,18 @@ if [ -z "$PY" ]; then
   fi
 fi
 
+# The report template is generated from plasvalidate/report/src/ (see report/README.md).
+# Fail fast if the committed report_template.html has drifted from its sources.
+echo "pre-commit: checking the report template is in sync with its sources..."
+if ! sync_out="$("$PY" -m plasvalidate.report.build_template --check 2>&1)"; then
+  echo "$sync_out" >&2
+  echo >&2
+  echo "pre-commit: report_template.html is OUT OF SYNC with report/src/ - commit aborted." >&2
+  echo "            Run '$PY -m plasvalidate.report.build_template' and commit the result," >&2
+  echo "            or bypass this once with 'git commit --no-verify'." >&2
+  exit 1
+fi
+
 echo "pre-commit: running tool-free unit tests ($PY -m unittest discover -s tests)..."
 # Capture output so a clean run stays quiet (the fallback-path tests log to stderr
 # by design); dump the full log only when something actually fails.
