@@ -28,14 +28,10 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path
 
+from .samplesheet import sanitize_alias
 from .steps.reorient import _longest_seq, revcomp
 
 _FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
-
-
-def sanitize_alias(alias: str) -> str:
-    """EPI2ME filenames replace spaces with underscores (e.g. 'AA 1' -> 'AA_1')."""
-    return alias.strip().replace(" ", "_")
 
 
 @dataclass
