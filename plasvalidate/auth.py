@@ -225,6 +225,14 @@ def _authenticate_local(db: Session, email: str, password: str) -> models.User |
     if user is None:
         verify_password(password, _DUMMY_HASH)      # equalize timing; ignore result
         return None
+    # An OAuth-only account (e.g. GitHub) carries the unverifiable sentinel, not a real hash, so
+    # it must never authenticate via the password form. verify_password already fails closed on
+    # it (bcrypt.checkpw raises on a non-hash and is caught), but reject it explicitly - and
+    # still spend the timing budget - so the intent is unmistakable and no future refactor of
+    # verify_password can accidentally let a sentinel through.
+    if user.password_hash == models.OAUTH_NO_PASSWORD_SENTINEL:
+        verify_password(password, _DUMMY_HASH)      # equalize timing; ignore result
+        return None
     if not verify_password(password, user.password_hash):
         return None
     return user

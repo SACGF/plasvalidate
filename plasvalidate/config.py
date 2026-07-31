@@ -112,6 +112,16 @@ class Settings:
     secret_is_ephemeral: bool
     auth_backend: str         # "local" (default) | "ldap" | "oauth" - the pluggable auth seam
     session_https_only: bool  # mark the session cookie Secure (set True behind HTTPS in deploy)
+    # "Sign in with GitHub" OAuth. This COEXISTS with the email/password backend above - it is
+    # NOT selected by ``auth_backend``. GitHub login is enabled purely by whether both an OAuth
+    # app client id and secret are configured (``github_oauth_enabled``); the password form and
+    # the GitHub button can both be live at once. Secrets come from the environment only.
+    github_oauth_client_id: str
+    github_oauth_client_secret: str
+    # Optional absolute base URL (scheme://host[:port]) for building the OAuth redirect URL. Left
+    # empty by default: the callback URL is derived from the request (``request.url_for``), so no
+    # base URL is required. Set it only when the app sits behind a proxy that rewrites the host.
+    base_url: str
 
     # Persistent storage is now namespaced PER USER: data_dir/user/<uid>/{uploads,
     # deliverables, samplesheets, references, refvalidations}. A user only ever reads or
@@ -159,6 +169,14 @@ class Settings:
         for d in (self.data_dir, self.scratch_dir, self.data_dir / "user"):
             d.mkdir(parents=True, exist_ok=True)
 
+    @property
+    def github_oauth_enabled(self) -> bool:
+        """True when "Sign in with GitHub" is available: both the OAuth client id and secret
+        are configured. Independent of ``auth_backend`` (the password backend) - GitHub is an
+        ADDITIONAL login method, so a deployment can run local passwords AND GitHub at once. The
+        login page shows the GitHub button only when this is True."""
+        return bool(self.github_oauth_client_id and self.github_oauth_client_secret)
+
 
 def load_settings() -> Settings:
     data_dir = Path(_env("PLASVALIDATE_DATA_DIR", "data/plasvalidate")).resolve()
@@ -184,6 +202,12 @@ def load_settings() -> Settings:
     session_https_only = _env("PLASVALIDATE_HTTPS_ONLY", "").strip().lower() in (
         "1", "true", "yes", "on")
 
+    # "Sign in with GitHub" credentials - read from the environment, never hard-coded. Both
+    # must be set for GitHub login to switch on (see Settings.github_oauth_enabled).
+    github_oauth_client_id = _env("PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID", "").strip()
+    github_oauth_client_secret = _env("PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET", "").strip()
+    base_url = _env("PLASVALIDATE_BASE_URL", "").strip().rstrip("/")
+
     return Settings(
         database_url=database_url,
         redis_url=redis_url,
@@ -194,6 +218,9 @@ def load_settings() -> Settings:
         secret_is_ephemeral=ephemeral,
         auth_backend=auth_backend,
         session_https_only=session_https_only,
+        github_oauth_client_id=github_oauth_client_id,
+        github_oauth_client_secret=github_oauth_client_secret,
+        base_url=base_url,
     )
 
 

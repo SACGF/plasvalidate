@@ -52,6 +52,17 @@ def _public_id() -> str:
 PUBLIC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
 
 
+# An OAuth-only user (e.g. "Sign in with GitHub") has no local password, but ``password_hash``
+# is a non-nullable column and the additive migration mechanism only ADDs columns (it never
+# alters nullability), so for cross-DB safety we store this UNVERIFIABLE sentinel instead of a
+# real bcrypt hash. It is deliberately NOT a valid bcrypt hash: ``auth.verify_password`` runs
+# ``bcrypt.checkpw`` against it, which raises on a non-hash string and is caught to return
+# False - so local password login against an OAuth-only account always fails closed, never
+# errors and never succeeds. Any password the user submits (including the empty string) is
+# rejected. See ``auth._authenticate_local``.
+OAUTH_NO_PASSWORD_SENTINEL = "!oauth:no-local-password!"
+
+
 class Client(Base):
     """Optional label a user may tag their own samples with (e.g. an end customer). Purely
     descriptive now - access control is by run owner, not by client."""
@@ -74,7 +85,15 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)     # this is the per-user uid
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    # ``email`` stays the unique handle for every account. ``password_hash`` holds a bcrypt hash
+    # for local accounts, or ``OAUTH_NO_PASSWORD_SENTINEL`` for an OAuth-only user (no password).
     password_hash: Mapped[str] = mapped_column(String(255))
+    # Optional social-login identity. NULL for a plain email/password account. ``oauth_provider``
+    # is the provider name ("github") and ``oauth_sub`` is that provider's STABLE subject id
+    # (GitHub's numeric user id, stored as a string) - the immutable key we find-or-create on,
+    # so a user renaming their GitHub handle or email still resolves to the same local account.
+    oauth_provider: Mapped[Optional[str]] = mapped_column(String(20), default=None)
+    oauth_sub: Mapped[Optional[str]] = mapped_column(String(64), default=None, index=True)
     is_superuser: Mapped[bool] = mapped_column(default=False)
     banned: Mapped[bool] = mapped_column(default=False)    # reversible sign-in block (superuser-set)
     last_login: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
