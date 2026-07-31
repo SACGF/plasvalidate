@@ -164,6 +164,46 @@ def clear_all_login_throttles() -> int:
         return 0
 
 
+# --------------------------------------------------------------------------- #
+# Share-link lookup throttle - per-IP cap on ``/r/<public_id>`` requests, reusing the same
+# Redis counter approach as the login throttle. With a 128-bit token this is defence in
+# depth (the space can't realistically be swept anyway), so the default cap is generous and
+# it fails OPEN if Redis is unreachable - a broker outage must never break a shared link.
+# --------------------------------------------------------------------------- #
+SHARE_MAX_LOOKUPS = int(os.environ.get("PLASVALIDATE_SHARE_MAX_LOOKUPS", "600"))
+SHARE_WINDOW_SECONDS = int(os.environ.get("PLASVALIDATE_SHARE_WINDOW_SECONDS", "60"))
+_SHARE_PREFIX = "pv:share:"
+
+
+def share_lookup_blocked(ip: str) -> bool:
+    """True once this IP has exceeded the share-lookup cap in the current window. Fails OPEN
+    (returns False) if Redis is unreachable, and if the cap is <= 0 (disabled)."""
+    if SHARE_MAX_LOOKUPS <= 0:
+        return False
+    try:
+        v = _login_redis.get(f"{_SHARE_PREFIX}ip:{ip}")
+    except Exception:
+        return False
+    try:
+        return v is not None and int(v) >= SHARE_MAX_LOOKUPS
+    except (ValueError, TypeError):
+        return False
+
+
+def record_share_lookup(ip: str) -> None:
+    """Count one ``/r/`` lookup from *ip*; the counter expires ``SHARE_WINDOW_SECONDS`` after
+    the first hit (fixed window). Best-effort - a Redis outage just skips counting."""
+    if SHARE_MAX_LOOKUPS <= 0:
+        return
+    try:
+        key = f"{_SHARE_PREFIX}ip:{ip}"
+        n = _login_redis.incr(key)
+        if n == 1:
+            _login_redis.expire(key, SHARE_WINDOW_SECONDS)
+    except Exception:
+        pass
+
+
 def hash_password(password: str) -> str:
     # bcrypt hashes at most 72 bytes; truncate explicitly (its own behaviour) so a
     # long passphrase can't raise. Use the maintained bcrypt lib directly (passlib
@@ -280,5 +320,42 @@ def authorize_sample(sample: "models.Sample | None", user: models.User) -> "mode
     """Return *sample* if *user* owns the run it belongs to (or is a superuser), else 404.
     Access is by RUN OWNER now - a user sees only what they uploaded."""
     if sample is None or not owns_run(sample.run, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return sample
+
+
+# --------------------------------------------------------------------------- #
+# Login-free sharing - capability tokens (Run.public_id)
+#
+# A run's ``public_id`` is an unguessable 128-bit token (see models._public_id). Possession
+# of it grants READ/DOWNLOAD access to the run via the ``/r/<public_id>`` routes, with no
+# session. This is privacy-by-unguessable-URL, not access control: anyone with the link can
+# view and download the run (stated plainly in the UI). Mutation is NEVER reachable this way.
+#
+# Both authorisers raise the SAME opaque 404 the owner-gated path uses (authorize_sample),
+# so a token/id miss is indistinguishable from an unknown resource and the space can't be
+# probed. The token shape is validated before any DB hit.
+# --------------------------------------------------------------------------- #
+def resolve_run_public(db: Session, public_id: str) -> "models.Run":
+    """Return the run whose ``public_id`` is *public_id*, else 404.
+
+    Validates the token shape first (a malformed token is a cheap 404, never a query), then
+    looks it up on the indexed unique column. 404 - not 403 - so an unknown or malformed
+    token is indistinguishable from a real one that isn't yours to see."""
+    if not public_id or not models.PUBLIC_ID_RE.match(public_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    run = db.scalar(select(models.Run).where(models.Run.public_id == public_id))
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return run
+
+
+def authorize_sample_public(sample: "models.Sample | None", public_id: str) -> "models.Sample":
+    """Return *sample* only if it belongs to the run named by *public_id*, else 404.
+
+    The integer ``sample_id`` in the URL is honoured ONLY when it belongs to the token's run,
+    so it's the token - not the guessable id - that grants access. Mirrors the opaque-404
+    behaviour of :func:`authorize_sample`."""
+    if sample is None or sample.run is None or sample.run.public_id != public_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return sample
