@@ -164,8 +164,11 @@ def _wants_html(request: Request) -> bool:
 
 
 def _safe_next(target: str | None, default: str) -> str:
-    """Only allow same-site relative paths as a redirect target (no open redirect)."""
-    if target and target.startswith("/") and not target.startswith("//"):
+    """Only allow same-site relative paths as a redirect target (no open redirect).
+
+    Rejects protocol-relative ``//host`` and its backslash variant ``/\\host`` (browsers
+    normalise ``\\`` to ``/``, so ``/\\evil.com`` would otherwise redirect off-site)."""
+    if target and target.startswith("/") and not target.startswith("//") and "\\" not in target:
         return target
     return default
 
