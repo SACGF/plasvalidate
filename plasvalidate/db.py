@@ -79,7 +79,10 @@ def _ensure_columns() -> None:
                 ("refine_deleted_bp", "INTEGER"), ("queued_at", ts)],
         "sample": [("configuration_id", "INTEGER")],
         "user": [("is_superuser", "BOOLEAN DEFAULT FALSE"), ("banned", "BOOLEAN DEFAULT FALSE"),
-                 ("last_login", ts), ("last_ip", "VARCHAR(64)")],
+                 ("last_login", ts), ("last_ip", "VARCHAR(64)"),
+                 # Social-login identity (nullable): provider name + its stable subject id.
+                 # Additive only - existing local accounts get NULLs and are unaffected.
+                 ("oauth_provider", "VARCHAR(20)"), ("oauth_sub", "VARCHAR(64)")],
         "reference_set": [("owner_id", "INTEGER")],
         "configuration": [("owner_id", "INTEGER")],
         "run": [
