@@ -51,6 +51,9 @@ web = [
     "redis>=5.0",
     "rq>=1.16",
     "bcrypt>=4.0",
+    "zipstream-ng>=1.7",          # streamed download-zip archives (export endpoints)
+    "authlib>=1.3",               # GitHub OAuth redirect-flow client (state/CSRF)
+    "httpx>=0.27",                # async HTTP client Authlib uses for token + API calls
 ]
 
 [tool.setuptools.packages.find]
