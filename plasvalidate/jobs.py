@@ -22,6 +22,8 @@ from urllib.parse import urlparse
 import redis
 from rq import Queue
 
+from validation_engine.samplesheet import sanitize_alias
+
 from . import models
 from .config import settings
 
@@ -210,7 +212,11 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     # variant calls, if a reference was supplied
     vcf = subtree / "12_variants" / f"{sample.barcode}.vcf"
     if vcf.exists():
-        shutil.copyfile(vcf, deliv / f"{sample.alias or sample.barcode}.variants.vcf")
+        # Sanitise the user-editable alias before it becomes a filename (matches the
+        # engine exporter and the download route's _alias_stem, so an alias with a space
+        # produces the same name on both sides and can't escape the deliverables dir).
+        stem = sanitize_alias(sample.alias) or sample.barcode
+        shutil.copyfile(vcf, deliv / f"{stem}.variants.vcf")
 
     # QC summary row
     qc = subtree / "qc_summary.tsv"
@@ -628,7 +634,8 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
             export_mod.export_barcode(sub, barcode, alias, sd)
             vcf = sub / "12_variants" / f"{barcode}.vcf"
             if vcf.exists():
-                shutil.copyfile(vcf, sd / f"{alias or barcode}.variants.vcf")
+                stem = sanitize_alias(alias) or barcode
+                shutil.copyfile(vcf, sd / f"{stem}.variants.vcf")
             data = reporting.extract(sub, barcode, sheet)
             (sd / "report.html").write_text(reporting.build_static(data), encoding="utf-8")
         except Exception:
