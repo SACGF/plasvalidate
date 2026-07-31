@@ -78,7 +78,8 @@ dependencies:
       # Directory bind (backend: ldap — deployment); pure-Python. Uncomment when the
       # ldap auth backend is implemented (it currently raises NotImplementedError):
       #   - ldap3>=2.9
-      # OAuth (backend: oauth — Google/GitHub, for the published service). Uncomment when
-      # the callback routes are added:
-      #   - authlib>=1.3
-      #   - httpx>=0.27
+      # OAuth ("Sign in with GitHub", additive to the email/password backend). Enabled at
+      # runtime when PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID + _SECRET are set; the callback routes
+      # (/auth/github/login, /auth/github/callback) live in app.py.
+      - authlib>=1.3              # OAuth redirect-flow client (state/CSRF handling)
+      - httpx>=0.27              # async HTTP client Authlib uses for token + API calls
