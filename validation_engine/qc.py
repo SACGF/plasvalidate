@@ -19,6 +19,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .tsv import read_tsv
+
 # EPI2ME wf-clone-validation acceptance thresholds (params.json).
 EXPECTED_IDENTITY = 99.0     # percent identity to the reference
 EXPECTED_COVERAGE = 95.0     # percent of the query aligned to the reference
@@ -126,13 +128,11 @@ def _read_tsv(path: Path) -> dict[str, dict[str, str]]:
     rows: dict[str, dict[str, str]] = {}
     if not path.exists():
         return rows
-    with open(path, encoding="utf-8") as fh:
-        header = fh.readline().rstrip("\n").split("\t")
-        for line in fh:
-            parts = line.rstrip("\n").split("\t")
-            if not parts or not parts[0]:
-                continue
-            rows[parts[0]] = dict(zip(header, parts))
+    header, records = read_tsv(path)
+    for parts in records:
+        if not parts or not parts[0]:
+            continue
+        rows[parts[0]] = dict(zip(header, parts))
     return rows
 
 

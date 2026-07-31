@@ -32,6 +32,7 @@ from . import adaptive
 from . import timing
 from .config import PipelineConfig
 from .fastq import is_fastq
+from .tsv import read_tsv
 from .steps import annotate as annotate_step
 from .steps import concat as concat_step
 from .steps import heterogeneity as heterogeneity_step
@@ -447,18 +448,16 @@ def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool, s
     agreement = ""
     rec = subtree / "08_reconcile" / "reconcile_summary.tsv"
     if rec.exists():
-        with open(rec, encoding="utf-8") as fh:
-            header = fh.readline().rstrip("\n").split("\t")
-            ci = header.index("circular") if "circular" in header else None
-            ai = header.index("agreement") if "agreement" in header else None
-            for line in fh:
-                parts = line.rstrip("\n").split("\t")
-                if parts and parts[0] == barcode:
-                    if ci is not None and ci < len(parts):
-                        circular = parts[ci].strip().lower() == "yes"
-                    if ai is not None and ai < len(parts):
-                        agreement = parts[ai].strip()
-                    break
+        header, rows = read_tsv(rec)
+        ci = header.index("circular") if "circular" in header else None
+        ai = header.index("agreement") if "agreement" in header else None
+        for parts in rows:
+            if parts and parts[0] == barcode:
+                if ci is not None and ci < len(parts):
+                    circular = parts[ci].strip().lower() == "yes"
+                if ai is not None and ai < len(parts):
+                    agreement = parts[ai].strip()
+                break
 
     if final is None:
         return False, None, circular, agreement

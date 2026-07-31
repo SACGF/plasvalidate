@@ -23,6 +23,7 @@ from pathlib import Path
 
 from validation_engine import qc as qc_mod
 from validation_engine.samplesheet import load_sample_sheet, sanitize_alias
+from validation_engine.tsv import read_tsv
 
 
 # --------------------------------------------------------------------------- #
@@ -31,12 +32,10 @@ from validation_engine.samplesheet import load_sample_sheet, sanitize_alias
 def _tsv_row(path: Path, key: str) -> dict | None:
     if not path.exists():
         return None
-    with open(path, encoding="utf-8") as fh:
-        header = fh.readline().rstrip("\n").split("\t")
-        for line in fh:
-            parts = line.rstrip("\n").split("\t")
-            if parts and parts[0] == key:
-                return dict(zip(header, parts))
+    header, rows = read_tsv(path)
+    for parts in rows:
+        if parts and parts[0] == key:
+            return dict(zip(header, parts))
     return None
 
 
@@ -166,21 +165,19 @@ def _read_size_candidates(run_dir: Path):
     if not path.exists():
         return []
     out = []
-    with open(path, encoding="utf-8") as fh:
-        header = fh.readline().rstrip("\n").split("\t")
-        for line in fh:
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) == len(header):
-                r = dict(zip(header, parts))
-                out.append({
-                    "size": _to_int(r.get("size")), "produced": r.get("produced") == "yes",
-                    "circular": r.get("circular") == "yes", "length": _to_int(r.get("length")),
-                    "agreement": _to_float(r.get("agreement")), "features": _to_int(r.get("features")),
-                    "chosen": r.get("chosen") == "yes", "tandem": _to_int(r.get("tandem")) or 1,
-                    # read-anchored consensus base changes for this size (0 if pre-column runs)
-                    "subs": _to_int(r.get("subs")) or 0, "ins": _to_int(r.get("ins")) or 0,
-                    "dels": _to_int(r.get("del")) or 0,
-                })
+    header, rows = read_tsv(path)
+    for parts in rows:
+        if len(parts) == len(header):
+            r = dict(zip(header, parts))
+            out.append({
+                "size": _to_int(r.get("size")), "produced": r.get("produced") == "yes",
+                "circular": r.get("circular") == "yes", "length": _to_int(r.get("length")),
+                "agreement": _to_float(r.get("agreement")), "features": _to_int(r.get("features")),
+                "chosen": r.get("chosen") == "yes", "tandem": _to_int(r.get("tandem")) or 1,
+                # read-anchored consensus base changes for this size (0 if pre-column runs)
+                "subs": _to_int(r.get("subs")) or 0, "ins": _to_int(r.get("ins")) or 0,
+                "dels": _to_int(r.get("del")) or 0,
+            })
     return out
 
 
