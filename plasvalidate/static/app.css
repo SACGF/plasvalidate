@@ -354,6 +354,15 @@ i.info:hover::after,i.info:hover::before{opacity:1;visibility:visible}
 .auth-ghostbtn:hover{border-color:var(--accent);background:var(--soft);text-decoration:none}
 .auth-alt{margin-top:20px;padding-top:18px;border-top:1px solid var(--line);font-size:13px;color:var(--muted);text-align:center}
 .auth-alt a{font-weight:600}
+/* "or" divider + social sign-in buttons (shown only when a provider is configured) */
+.oauth-divider{display:flex;align-items:center;gap:12px;margin:18px 0;color:var(--muted);font-size:12px}
+.oauth-divider::before,.oauth-divider::after{content:"";flex:1;height:1px;background:var(--line)}
+.oauth-btn{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;padding:11px;
+  border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);font-weight:600;font-size:14px}
+.oauth-btn:hover{border-color:var(--accent);background:var(--soft);text-decoration:none}
+.oauth-btn svg{flex:none}
+.oauth-btn.github{background:#1f2328;border-color:#1f2328;color:#fff}
+.oauth-btn.github:hover{background:#32383f;border-color:#32383f}
 .auth-ok{background:var(--pass-soft);color:var(--pass);border:1px solid #bfe3cd;padding:11px 13px;border-radius:10px;
   font-size:13px;margin-bottom:16px}
 @media (max-width:880px){

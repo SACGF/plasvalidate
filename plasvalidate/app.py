@@ -29,6 +29,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
+from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response,
@@ -63,6 +64,40 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static")
 templates = Jinja2Templates(directory=str(_HERE / "templates"))
+
+# --- "Sign in with GitHub" OAuth ------------------------------------------------------- #
+# This COEXISTS with the email/password backend - it is not selected by PLASVALIDATE_AUTH_BACKEND.
+# The GitHub button and the /auth/github/* routes go live only when both OAuth credentials are
+# configured (settings.github_oauth_enabled); the password form works regardless. OAuth is a
+# redirect flow and does NOT go through auth.authenticate - the callback calls auth.login_session
+# directly (see the github_callback route below).
+oauth = OAuth()
+_GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
+_GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
+_GITHUB_API_BASE = "https://api.github.com/"
+
+
+def _github_client():
+    """The registered GitHub OAuth client, or None when GitHub login isn't configured.
+
+    Registered lazily from the CURRENT settings (so a deployment that sets the credentials -
+    and the tests - can switch it on without an import-order dance) and cached in the Authlib
+    registry thereafter."""
+    if not settings.github_oauth_enabled:
+        return None
+    client = oauth.create_client("github")
+    if client is None:
+        oauth.register(
+            name="github",
+            client_id=settings.github_oauth_client_id,
+            client_secret=settings.github_oauth_client_secret,
+            access_token_url=_GITHUB_TOKEN_URL,
+            authorize_url=_GITHUB_AUTHORIZE_URL,
+            api_base_url=_GITHUB_API_BASE,
+            client_kwargs={"scope": "read:user user:email"},
+        )
+        client = oauth.create_client("github")
+    return client
 
 
 @app.middleware("http")
@@ -363,11 +398,35 @@ def index(request: Request, user=Depends(auth.optional_user)):
     return RedirectResponse("/dashboard", status_code=302)
 
 
+# Fixed messages for the ?oauth_error=<code> flag the GitHub callback redirects back with, so
+# the callback never has to reflect arbitrary text into the login page (it maps a known code to
+# a curated message, or falls back to the generic one).
+_OAUTH_LOGIN_ERRORS = {
+    "failed": "GitHub sign-in didn't complete. Please try again.",
+    "email": ("GitHub didn't share a verified email address, so we couldn't sign you in. "
+              "Verify an email on GitHub, or sign in with a password."),
+    "banned": "This account has been suspended. Contact an administrator.",
+}
+_OAUTH_ERROR_FALLBACK = _OAUTH_LOGIN_ERRORS["failed"]
+
+
+def _login_view(request: Request, *, error: str | None = None, next: str = "",
+                status_code: int = 200):
+    """Render the sign-in page with the GitHub button shown iff GitHub OAuth is enabled."""
+    return templates.TemplateResponse(
+        request, "login.html",
+        {"error": error, "next": next, "github_oauth_enabled": settings.github_oauth_enabled},
+        status_code=status_code)
+
+
 @app.get("/login", response_class=HTMLResponse)
-def login_form(request: Request, next: str = "", user=Depends(auth.optional_user)):
+def login_form(request: Request, next: str = "", oauth_error: str = "",
+               user=Depends(auth.optional_user)):
     if user is not None:
         return RedirectResponse(_safe_next(next, "/"), status_code=302)
-    return templates.TemplateResponse(request, "login.html", {"error": None, "next": next})
+    error = (_OAUTH_LOGIN_ERRORS.get(oauth_error, _OAUTH_ERROR_FALLBACK)
+             if oauth_error else None)
+    return _login_view(request, error=error, next=next)
 
 
 @app.post("/login", response_class=HTMLResponse)
@@ -386,9 +445,9 @@ def login(
     # it before the password would let anyone lock a victim out by burning the account's
     # counter with wrong guesses (a lock-out DoS on someone who knows only the email).
     if auth.login_blocked_ip(ip):
-        return templates.TemplateResponse(
-            request, "login.html",
-            {"error": "Too many failed attempts from this address. Try again tomorrow.", "next": next},
+        return _login_view(
+            request,
+            error="Too many failed attempts from this address. Try again tomorrow.", next=next,
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         )
     try:
@@ -396,29 +455,27 @@ def login(
     except (NotImplementedError, ValueError):
         # A non-local / mis-typed PLASVALIDATE_AUTH_BACKEND leaves authenticate() unwired;
         # show a clear message instead of an opaque 500 on every login (register already does).
-        return templates.TemplateResponse(
-            request, "login.html",
-            {"error": "Password login is not configured on this deployment.", "next": next},
+        return _login_view(
+            request, error="Password login is not configured on this deployment.", next=next,
             status_code=status.HTTP_400_BAD_REQUEST)
     if user is None:
         auth.record_login_failure(ip, email)
         # Account-dimension throttle applies ONLY to genuine failures: a valid password is
         # verified above and always logs in, so it is never blocked by the account counter.
         if auth.login_blocked_account(email):
-            return templates.TemplateResponse(
-                request, "login.html",
-                {"error": "Too many failed attempts on this account. Try again tomorrow.", "next": next},
+            return _login_view(
+                request,
+                error="Too many failed attempts on this account. Try again tomorrow.", next=next,
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             )
-        return templates.TemplateResponse(
-            request, "login.html", {"error": "Invalid email or password.", "next": next},
+        return _login_view(
+            request, error="Invalid email or password.", next=next,
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
     auth.reset_login_failures(ip, email)
     if user.banned:
-        return templates.TemplateResponse(
-            request, "login.html",
-            {"error": "This account has been suspended. Contact an administrator.", "next": next},
+        return _login_view(
+            request, error="This account has been suspended. Contact an administrator.", next=next,
             status_code=status.HTTP_403_FORBIDDEN,
         )
     # Record the sign-in (shown in the admin per-user view) before establishing the session.
@@ -437,6 +494,138 @@ def logout(request: Request):
     # withholds the session cookie from a cross-site form POST too.
     auth.logout_session(request)
     return RedirectResponse("/login", status_code=302)
+
+
+# --------------------------------------------------------------------------- #
+# "Sign in with GitHub" - OAuth redirect flow, ADDITIVE to email/password.
+#
+# Not a password backend: this bypasses auth.authenticate entirely. /auth/github/login bounces
+# the browser to GitHub with a CSRF `state` (Authlib stores + validates it in the session);
+# GitHub redirects back to /auth/github/callback with a code we exchange for a token, then we
+# fetch the profile + verified email, find-or-create a local User, and call auth.login_session
+# directly. Everything downstream only ever sees a local User, so the session/role/ownership
+# machinery is unchanged.
+#
+# CSRF note: the callback is a GET (top-level browser navigation from GitHub), which SameSite=Lax
+# permits the session cookie on, so Authlib's state check works. It is NOT one of the
+# state-changing POSTs guarded by _same_origin, so that check doesn't apply - nothing to relax.
+# --------------------------------------------------------------------------- #
+def _github_redirect_uri(request: Request) -> str:
+    """Absolute callback URL GitHub redirects back to. Derived from the request by default
+    (request.url_for), so no base-URL config is needed; PLASVALIDATE_BASE_URL overrides the
+    scheme+host for a deployment behind a proxy that rewrites them. This exact URL must be
+    registered as the GitHub OAuth App's 'Authorization callback URL'."""
+    if settings.base_url:
+        return f"{settings.base_url}/auth/github/callback"
+    return str(request.url_for("github_callback"))
+
+
+@app.get("/auth/github/login")
+async def github_login(request: Request, next: str = ""):
+    client = _github_client()
+    if client is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "GitHub sign-in is not enabled")
+    # Remember where to land after login (same-site only). Authlib stores its CSRF `state` in
+    # the session alongside this and validates it on the callback.
+    request.session["oauth_next"] = _safe_next(next, "/")
+    return await client.authorize_redirect(request, _github_redirect_uri(request))
+
+
+def _github_primary_verified_email(emails) -> str | None:
+    """The GitHub account's primary VERIFIED email (lower-cased), or None.
+
+    ``/user/emails`` lists every address with ``primary``/``verified`` flags. Only VERIFIED
+    addresses are eligible - an unverified address must never drive account matching or
+    creation - and the primary one is preferred, else the first verified one."""
+    if not isinstance(emails, list):
+        return None
+    verified = [e for e in emails
+                if isinstance(e, dict) and e.get("verified") and e.get("email")]
+    for e in verified:
+        if e.get("primary"):
+            return str(e["email"]).strip().lower()
+    return str(verified[0]["email"]).strip().lower() if verified else None
+
+
+def _find_or_create_github_user(db: Session, gh_sub, email: str | None):
+    """Resolve the local ``User`` for a GitHub identity. Returns ``(user, None)`` on success or
+    ``(None, reason)`` when it can't (``reason`` maps to an ``oauth_error`` code).
+
+    1. Match on the STABLE ``(provider='github', oauth_sub)`` identity first - a returning
+       GitHub user resolves here regardless of any email/handle change.
+    2. Else, if a local account already has the VERIFIED primary email, LINK GitHub onto it
+       (the caller only passes a GitHub-verified email, so this is password-reset-grade
+       assurance over that inbox).
+    3. Else create a new OAuth-only account (email = the verified primary email;
+       ``password_hash`` = the unverifiable sentinel, so it can never password-login).
+    A verified email is REQUIRED for 2 and 3; without one we refuse rather than guess."""
+    from sqlalchemy.exc import IntegrityError
+
+    gh_sub = str(gh_sub)
+    user = db.scalar(select(models.User).where(
+        models.User.oauth_provider == "github", models.User.oauth_sub == gh_sub))
+    if user is not None:
+        return user, None
+    if not email:
+        return None, "email"
+    existing = db.scalar(select(models.User).where(models.User.email == email))
+    if existing is not None:
+        existing.oauth_provider = "github"
+        existing.oauth_sub = gh_sub
+        db.commit()
+        return existing, None
+    user = models.User(email=email, password_hash=models.OAUTH_NO_PASSWORD_SENTINEL,
+                       oauth_provider="github", oauth_sub=gh_sub, is_superuser=False)
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        # Lost a race with a sibling worker on the unique email (or the same identity). Re-read
+        # the winning row and reuse it rather than erroring.
+        db.rollback()
+        user = db.scalar(select(models.User).where(
+            models.User.oauth_provider == "github", models.User.oauth_sub == gh_sub))
+        if user is None:
+            user = db.scalar(select(models.User).where(models.User.email == email))
+        if user is None:
+            return None, "failed"
+    return user, None
+
+
+@app.get("/auth/github/callback", name="github_callback")
+async def github_callback(request: Request, db: Session = Depends(get_session)):
+    client = _github_client()
+    if client is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "GitHub sign-in is not enabled")
+    try:
+        token = await client.authorize_access_token(request)     # validates the CSRF state
+    except OAuthError:
+        return RedirectResponse("/login?oauth_error=failed", status_code=302)
+    # Profile gives the stable numeric id; the verified primary email comes from /user/emails
+    # (GitHub may withhold the email on /user, and only a verified address is trustworthy).
+    try:
+        profile = (await client.get("user", token=token)).json()
+        emails = (await client.get("user/emails", token=token)).json()
+    except Exception:
+        return RedirectResponse("/login?oauth_error=failed", status_code=302)
+    gh_sub = profile.get("id") if isinstance(profile, dict) else None
+    if gh_sub is None:
+        return RedirectResponse("/login?oauth_error=failed", status_code=302)
+    email = _github_primary_verified_email(emails)
+    user, reason = _find_or_create_github_user(db, gh_sub, email)
+    if user is None:
+        return RedirectResponse(f"/login?oauth_error={reason or 'failed'}", status_code=302)
+    if user.banned:
+        # A suspended account can't be re-entered via GitHub either.
+        return RedirectResponse("/login?oauth_error=banned", status_code=302)
+    # Record the sign-in like the password path does (shown in the admin per-user view).
+    user.last_login = models.dt.datetime.now(models.dt.timezone.utc)
+    user.last_ip = _client_ip(request)
+    db.commit()
+    nxt = _safe_next(request.session.get("oauth_next"), "/")
+    request.session.clear()             # drop the OAuth state + any pre-login session
+    auth.login_session(request, user)
+    return RedirectResponse(nxt, status_code=302)
 
 
 @app.get("/guide", response_class=HTMLResponse)
@@ -514,7 +703,9 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 def _register_view(request: Request, error: str | None = None, email: str = "",
                    status_code: int = 200):
     return templates.TemplateResponse(
-        request, "register.html", {"error": error, "email": email}, status_code=status_code)
+        request, "register.html",
+        {"error": error, "email": email, "github_oauth_enabled": settings.github_oauth_enabled},
+        status_code=status_code)
 
 
 @app.get("/register", response_class=HTMLResponse)
