@@ -9,6 +9,8 @@ Relationships mirror the real workflow:
 from __future__ import annotations
 
 import datetime as dt
+import re
+import secrets
 import uuid
 from typing import Optional
 
@@ -32,6 +34,22 @@ def _utcnow() -> dt.datetime:
 def _short_token() -> str:
     """A short, human-quotable public id for a run (e.g. 'a1b2c3d4')."""
     return uuid.uuid4().hex[:8]
+
+
+def _public_id() -> str:
+    """An unguessable, URL-safe capability token for a run's share link.
+
+    128 bits of entropy from :mod:`secrets` (``token_urlsafe(16)`` -> ~22 URL-safe
+    chars). Unlike :func:`_short_token` (32-bit, cosmetic, non-unique) this IS the
+    security-bearing value: possession of the token grants read/download access to
+    the run via the ``/r/<public_id>`` routes, so it must never be guessable.
+    """
+    return secrets.token_urlsafe(16)
+
+
+# Shape of a valid ``Run.public_id`` (mirrors ``app._TOKEN_RE``). Authorisers validate
+# against this before touching the DB so a malformed token is a cheap 404, never a query.
+PUBLIC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
 
 
 class Client(Base):
@@ -71,6 +89,13 @@ class Run(Base):
     # Short public identifier, shown in the UI and used to name archive copies, so a run
     # is quotable ("run a1b2c3d4") without leaning on the autoincrement id.
     token: Mapped[str] = mapped_column(String(32), default=_short_token, index=True)
+    # Unguessable capability token for login-free sharing: every run gets one, and the
+    # read/download-only ``/r/<public_id>`` routes resolve a run by it. Distinct from the
+    # cosmetic ``token`` above (32-bit, non-unique, baked into filenames) - this is 128-bit,
+    # from ``secrets``, and unique. Nullable during migration, then always populated.
+    public_id: Mapped[str] = mapped_column(
+        String(64), default=_public_id, unique=True, index=True
+    )
     name: Mapped[str] = mapped_column(String(300))
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None, index=True)
     raw_path: Mapped[str] = mapped_column(Text)                         # fastq_pass on persistent disk

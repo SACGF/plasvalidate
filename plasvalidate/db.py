@@ -45,6 +45,10 @@ def init_db() -> None:
     Base.metadata.create_all(engine)
     _ensure_columns()
     _backfill_run_tokens()
+    _backfill_run_public_ids()
+    # The UNIQUE index goes on AFTER the backfill: a unique constraint can't be added while
+    # the freshly-ALTERed column still holds NULLs on pre-existing rows.
+    _ensure_run_public_id_unique_index()
     from . import configs
     configs.ensure_default()
 
@@ -80,6 +84,7 @@ def _ensure_columns() -> None:
         "configuration": [("owner_id", "INTEGER")],
         "run": [
             ("token", "VARCHAR(32)"),
+            ("public_id", "VARCHAR(64)"),   # unguessable share token (backfilled + uniqued below)
             ("is_archived", "BOOLEAN DEFAULT FALSE"),
             ("archived_of", "INTEGER"),
             ("archived_at", ts),
@@ -138,3 +143,69 @@ def _backfill_run_tokens() -> None:
                              {"t": _short_token(), "i": rid})
     except (OperationalError, ProgrammingError):
         pass
+
+
+def _backfill_run_public_ids() -> None:
+    """Give any run still missing a ``public_id`` an unguessable share token.
+
+    The column is added NULL by ALTER on an existing DB, so pre-existing runs need one
+    minted. Like :func:`_backfill_run_tokens` this is idempotent and safe under concurrent
+    workers - it only fills rows still NULL/empty, and each gets its own 128-bit token.
+    """
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    from .models import _public_id
+
+    insp = inspect(engine)
+    if "run" not in set(insp.get_table_names()):
+        return
+    if "public_id" not in {c["name"] for c in insp.get_columns("run")}:
+        return
+    try:
+        with engine.begin() as conn:
+            ids = [r[0] for r in conn.execute(
+                text("SELECT id FROM run WHERE public_id IS NULL OR public_id = ''")).all()]
+            for rid in ids:
+                conn.execute(text("UPDATE run SET public_id = :t WHERE id = :i"),
+                             {"t": _public_id(), "i": rid})
+    except (OperationalError, ProgrammingError):
+        pass
+
+
+def _ensure_run_public_id_unique_index() -> None:
+    """Add the UNIQUE index on ``run.public_id`` once every row has one.
+
+    Split out from :func:`_ensure_columns` because a UNIQUE constraint can't be applied
+    while the just-added column still holds NULLs - so it runs only after
+    :func:`_backfill_run_public_ids`. Idempotent and race-safe: a fresh DB built by
+    ``create_all`` already carries a unique constraint (from the model's ``unique=True``),
+    and a prior run / sibling worker having made the index is harmless.
+    """
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    insp = inspect(engine)
+    if "run" not in set(insp.get_table_names()):
+        return
+    if "public_id" not in {c["name"] for c in insp.get_columns("run")}:
+        return
+    # Already covered by a unique index or constraint? (fresh create_all, or a prior run.)
+    for ix in insp.get_indexes("run"):
+        if ix.get("unique") and ix.get("column_names") == ["public_id"]:
+            return
+    try:
+        for uc in insp.get_unique_constraints("run"):
+            if uc.get("column_names") == ["public_id"]:
+                return
+    except (NotImplementedError, OperationalError, ProgrammingError):
+        pass
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(
+                'CREATE UNIQUE INDEX "ix_run_public_id_unique" ON "run" ("public_id")'))
+    except (OperationalError, ProgrammingError) as exc:
+        # A concurrent worker beat us to it, or a duplicate slipped in before the index -
+        # log rather than crash startup (the app still works; uniqueness is belt-and-braces
+        # over a 128-bit token that is already effectively unique).
+        log.warning("could not add unique index on run.public_id (%s)", exc.__class__.__name__)
