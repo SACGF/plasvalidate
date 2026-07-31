@@ -97,35 +97,35 @@ def build_parser() -> argparse.ArgumentParser:
 
     filt_opt = argparse.ArgumentParser(add_help=False)
     filt_opt.add_argument(
-        "--min-length", type=int, default=0, metavar="BP",
-        help="drop reads shorter than this (default: 0 = off)",
+        "--min-length", type=int, default=PipelineConfig.min_length, metavar="BP",
+        help="drop reads shorter than this (default: %(default)s = off)",
     )
     filt_opt.add_argument(
-        "--max-length", type=int, default=0, metavar="BP",
-        help="drop reads longer than this (default: 0 = off)",
+        "--max-length", type=int, default=PipelineConfig.max_length, metavar="BP",
+        help="drop reads longer than this (default: %(default)s = off)",
     )
     filt_opt.add_argument(
-        "--min-quality", type=float, default=9.0, metavar="Q",
-        help="drop reads with mean quality below this (default: 9)",
+        "--min-quality", type=float, default=PipelineConfig.min_quality, metavar="Q",
+        help="drop reads with mean quality below this (default: %(default)s)",
     )
 
     host_opt = argparse.ArgumentParser(add_help=False)
     host_opt.add_argument(
-        "--host-min-coverage", type=float, default=0.5, metavar="F",
+        "--host-min-coverage", type=float, default=PipelineConfig.host_min_coverage, metavar="F",
         help="drop reads whose best host alignment covers >= this fraction of the "
-             "read (default: 0.5; use 0 for EPI2ME's any-alignment-drops behaviour)",
+             "read (default: %(default)s; use 0 for EPI2ME's any-alignment-drops behaviour)",
     )
 
     hist_opt = argparse.ArgumentParser(add_help=False)
     hist_opt.add_argument(
-        "--hist-bin", type=int, default=100, metavar="BP",
-        help="read-length histogram bin width in bp (default: 100)",
+        "--hist-bin", type=int, default=PipelineConfig.hist_bin, metavar="BP",
+        help="read-length histogram bin width in bp (default: %(default)s)",
     )
 
     asm_opt = argparse.ArgumentParser(add_help=False)
     asm_opt.add_argument(
-        "--threads", type=int, default=1, metavar="N",
-        help="assembler threads per barcode (default: 1; combine with -p for "
+        "--threads", type=int, default=PipelineConfig.threads, metavar="N",
+        help="assembler threads per barcode (default: %(default)s; combine with -p for "
              "barcode-level parallelism)",
     )
     asm_opt.add_argument(
@@ -134,13 +134,13 @@ def build_parser() -> argparse.ArgumentParser:
              "reads to a monomer before Flye). Requires predicted sizes; on by default.",
     )
     asm_opt.add_argument(
-        "--deconcat-read-copy-tol", type=float, default=0.15, metavar="F",
+        "--deconcat-read-copy-tol", type=float, default=PipelineConfig.deconcat_read_copy_tol, metavar="F",
         help="how close a read length must be to a whole-number multiple of the "
-             "predicted size to be treated as a tandem concatemer (default: 0.15)",
+             "predicted size to be treated as a tandem concatemer (default: %(default)s)",
     )
     asm_opt.add_argument(
-        "--flye-timeout", type=int, default=600, metavar="SEC",
-        help="per-Flye-assembly wall-clock cap in seconds (default: 600). A pathological "
+        "--flye-timeout", type=int, default=PipelineConfig.flye_timeout, metavar="SEC",
+        help="per-Flye-assembly wall-clock cap in seconds (default: %(default)s). A pathological "
              "read set can wedge Flye for hours and block the whole batch; on timeout the "
              "assembly is killed and treated as no-assembly (the adaptive loop moves on). "
              "0 disables the cap.",
@@ -148,31 +148,31 @@ def build_parser() -> argparse.ArgumentParser:
 
     deconcat_opt = argparse.ArgumentParser(add_help=False)
     deconcat_opt.add_argument(
-        "--deconcat-tolerance", type=float, default=0.2, metavar="F",
+        "--deconcat-tolerance", type=float, default=PipelineConfig.deconcat_tolerance, metavar="F",
         help="collapse a concatemer only if its implied unit is within this "
-             "fraction of the predicted size (default: 0.2)",
+             "fraction of the predicted size (default: %(default)s)",
     )
 
     reconcile_opt = argparse.ArgumentParser(add_help=False)
     reconcile_opt.add_argument(
-        "--reconcile-tolerance", type=float, default=0.02, metavar="F",
+        "--reconcile-tolerance", type=float, default=PipelineConfig.reconcile_tolerance, metavar="F",
         help="relative length tolerance for treating two subsample assembly "
-             "lengths as the same size (default: 0.02 = 2%%). A strict >50%% "
+             "lengths as the same size (default: %(default)s = 2%%). A strict >50%% "
              "cluster within this tolerance is required for a size consensus; "
              "loosen it if genuine same-plasmid subsamples vary more.",
     )
     reconcile_opt.add_argument(
-        "--size-anchor-tol", type=float, default=0.03, metavar="F",
+        "--size-anchor-tol", type=float, default=PipelineConfig.size_anchor_tol, metavar="F",
         help="how close a subsample-length cluster must be to a size anchor "
              "(operator approx_size, or the read-length prediction) to count as "
-             "size-concordant (default: 0.03 = 3%%). Reconcile prefers a concordant "
+             "size-concordant (default: %(default)s = 3%%). Reconcile prefers a concordant "
              "cluster over a mere count-majority; beyond this from every anchor the "
              "consensus is flagged size_conflict.",
     )
     reconcile_opt.add_argument(
-        "--anchor-confirm", type=int, default=3, metavar="N",
+        "--anchor-confirm", type=int, default=PipelineConfig.anchor_confirm, metavar="N",
         help="stop the adaptive assembly loop early once N subsamples land within the "
-             "reconcile tolerance of the expected/predicted size (default: 3) — "
+             "reconcile tolerance of the expected/predicted size (default: %(default)s) — "
              "conclusive without waiting for a >50%% majority. 0 disables the early stop.",
     )
     reconcile_opt.add_argument(
@@ -181,17 +181,17 @@ def build_parser() -> argparse.ArgumentParser:
              "cluster matches the expected size (a hard/failed plasmid).",
     )
     reconcile_opt.add_argument(
-        "--hard-retry-coverage", type=float, default=3.0, metavar="X",
+        "--hard-retry-coverage", type=float, default=PipelineConfig.hard_retry_coverage, metavar="X",
         help="coverage multiple (of --target-coverage) for the hard-retry draw "
-             "(default: 3.0).",
+             "(default: %(default)s).",
     )
     reconcile_opt.add_argument(
-        "--fallback-assembler", default="miniasm", choices=["miniasm", "none"],
+        "--fallback-assembler", default=PipelineConfig.fallback_assembler, choices=["miniasm", "none"],
         metavar="NAME",
         help="assembler to retry a barcode with when Flye yields no on-size (or no) "
              "assembly after the hard-retry: 'miniasm' (miniasm+minipolish, which "
              "circularises where Flye collapses) or 'none' to disable (default: "
-             "miniasm). Fires only on failure, so the common Flye path is unchanged. "
+             "%(default)s). Fires only on failure, so the common Flye path is unchanged. "
              "Needs miniasm + minipolish on PATH (conda install -c bioconda miniasm "
              "minipolish); a missing tool is a non-fatal no-op.",
     )
@@ -209,33 +209,33 @@ def build_parser() -> argparse.ArgumentParser:
              "off-size result stays size_conflict, so it never ships the collapsed length.",
     )
     reconcile_opt.add_argument(
-        "--read-consensus-min-reads", type=int, default=10, metavar="N",
+        "--read-consensus-min-reads", type=int, default=PipelineConfig.read_consensus_min_reads, metavar="N",
         help="minimum full-length reads required to attempt the read-guided consensus "
-             "(default: 10).",
+             "(default: %(default)s).",
     )
     reconcile_opt.add_argument(
-        "--read-consensus-min-fraction", type=float, default=0.15, metavar="F",
+        "--read-consensus-min-fraction", type=float, default=PipelineConfig.read_consensus_min_fraction, metavar="F",
         help="the full-length reads must also be at least this fraction of all reads to "
-             "attempt the read-guided consensus (default: 0.15).",
+             "attempt the read-guided consensus (default: %(default)s).",
     )
 
     polish_opt = argparse.ArgumentParser(add_help=False)
     polish_opt.add_argument(
-        "--medaka-model", default="r1041_e82_400bps_sup_v5.0.0", metavar="MODEL",
-        help="Medaka model (default: r1041_e82_400bps_sup_v5.0.0, matching "
+        "--medaka-model", default=PipelineConfig.medaka_model, metavar="MODEL",
+        help="Medaka model (default: %(default)s, matching "
              "basecaller dna_r10.4.1_e8.2_400bps_sup@v5.0.0). Change for other "
              "chemistries, or set to 'auto' to let Medaka choose.",
     )
     polish_opt.add_argument(
-        "--medaka-cmd", default="medaka_consensus", metavar="CMD",
-        help="command to invoke Medaka (default: medaka_consensus). Use e.g. "
+        "--medaka-cmd", default=PipelineConfig.medaka_cmd, metavar="CMD",
+        help="command to invoke Medaka (default: %(default)s). Use e.g. "
              "'conda run -n medaka medaka_consensus' to run it from a separate env.",
     )
     polish_opt.add_argument(
-        "--polish-max-overlap", type=int, default=1000, metavar="BP",
+        "--polish-max-overlap", type=int, default=PipelineConfig.polish_max_overlap, metavar="BP",
         help="trim terminal self-overlap (wrap-around circular redundancy: the "
              "sequence's end repeating its start) up to this many bp from the "
-             "polished output (default: 1000; 0 disables). Exact + tolerant "
+             "polished output (default: %(default)s; 0 disables). Exact + tolerant "
              "(alignment) detection; internal duplications are left for de-concat.",
     )
     polish_opt.add_argument(
@@ -253,9 +253,9 @@ def build_parser() -> argparse.ArgumentParser:
              "reorient assemblies to. Skipped if omitted (matches EPI2ME).",
     )
     reorient_opt.add_argument(
-        "--reorient-min-coverage", type=float, default=0.5, metavar="F",
+        "--reorient-min-coverage", type=float, default=PipelineConfig.reorient_min_coverage, metavar="F",
         help="skip reorientation if the reference aligns to less than this "
-             "fraction of its length (default: 0.5, like EPI2ME)",
+             "fraction of its length (default: %(default)s, like EPI2ME)",
     )
     reorient_opt.add_argument(
         "--no-canonical-rotation", dest="no_canonical_rotation", action="store_true",
@@ -269,26 +269,26 @@ def build_parser() -> argparse.ArgumentParser:
              "indel-prone old breakpoint mid-contig; this disables that extra pass.",
     )
     reorient_opt.add_argument(
-        "--variants-backend", choices=("python", "clair3"), default="python",
+        "--variants-backend", choices=("python", "clair3"), default=PipelineConfig.variants_backend,
         metavar="NAME",
-        help="variant caller (needs --references): 'python' (default) diffs the assembly "
+        help="variant caller (needs --references): '%(default)s' (default) diffs the assembly "
              "vs the reference; 'clair3' calls read-level variants with Clair3 (per-call "
              "quality/depth). Clair3 is opt-in and falls back to python if not installed.",
     )
     reorient_opt.add_argument(
-        "--clair3-model", type=str, default=None, metavar="PATH",
+        "--clair3-model", type=str, default=PipelineConfig.clair3_model, metavar="PATH",
         help="--variants-backend clair3: Clair3 --model_path (default: Clair3's own).",
     )
     reorient_opt.add_argument(
-        "--clair3-cmd", type=str, default="run_clair3.sh", metavar="CMD",
-        help="--variants-backend clair3: the Clair3 entry command (default: run_clair3.sh).",
+        "--clair3-cmd", type=str, default=PipelineConfig.clair3_cmd, metavar="CMD",
+        help="--variants-backend clair3: the Clair3 entry command (default: %(default)s).",
     )
 
     predict_opt = argparse.ArgumentParser(add_help=False)
     predict_opt.add_argument(
-        "--min-size", type=int, default=500, metavar="BP",
+        "--min-size", type=int, default=PipelineConfig.min_size, metavar="BP",
         help="ignore read lengths below this when predicting plasmid size "
-             "(default: 500)",
+             "(default: %(default)s)",
     )
     predict_opt.add_argument(
         "--sample-sheet", type=Path, default=None, metavar="PATH",
@@ -299,51 +299,51 @@ def build_parser() -> argparse.ArgumentParser:
 
     subsample_opt = argparse.ArgumentParser(add_help=False)
     subsample_opt.add_argument(
-        "--min-plasmid-size", type=int, default=1000, metavar="BP",
+        "--min-plasmid-size", type=int, default=PipelineConfig.min_plasmid_size, metavar="BP",
         help="skip barcodes whose predicted size is below this, before assembly "
-             "(default: 1000; filters empty/non-sample barcodes)",
+             "(default: %(default)s; filters empty/non-sample barcodes)",
     )
     subsample_opt.add_argument(
-        "--target-coverage", type=float, default=60.0, metavar="X",
+        "--target-coverage", type=float, default=PipelineConfig.target_coverage, metavar="X",
         help="downsample each subsample to this fold coverage of the predicted "
-             "size (default: 60; 0 = keep all)",
+             "size (default: %(default)s; 0 = keep all)",
     )
     subsample_opt.add_argument(
-        "--subsamples", type=int, default=4, metavar="N",
-        help="independent subsamples per barcode (default: 4; EPI2ME uses 3). In "
+        "--subsamples", type=int, default=PipelineConfig.subsamples, metavar="N",
+        help="independent subsamples per barcode (default: %(default)s; EPI2ME uses 3). In "
              "'auto' this is also the batch size added per adaptive round.",
     )
     subsample_opt.add_argument(
-        "--max-subsamples", type=int, default=12, metavar="N",
+        "--max-subsamples", type=int, default=PipelineConfig.max_subsamples, metavar="N",
         help="'auto' only: cap on adaptive subsampling. If the first --subsamples "
              "assemblies don't reach a majority size consensus, keep drawing more "
              "(in batches of --subsamples) until a majority is reached or this many "
-             "have been assembled (default: 12).",
+             "have been assembled (default: %(default)s).",
     )
     subsample_opt.add_argument(
-        "--min-coverage-frac", type=float, default=0.8, metavar="F",
+        "--min-coverage-frac", type=float, default=PipelineConfig.min_coverage_frac, metavar="F",
         help="skip (flag insufficient) barcodes below this fraction of "
-             "--target-coverage, before assembly (default: 0.8, like EPI2ME's "
+             "--target-coverage, before assembly (default: %(default)s, like EPI2ME's "
              "0.8 x assm_coverage)",
     )
     subsample_opt.add_argument(
-        "--seed", type=int, default=0, metavar="N",
-        help="random seed for subsampling (default: 0)",
+        "--seed", type=int, default=PipelineConfig.seed, metavar="N",
+        help="random seed for subsampling (default: %(default)s)",
     )
     subsample_opt.add_argument(
-        "--read-window-low", type=float, default=0.0, metavar="F",
+        "--read-window-low", type=float, default=PipelineConfig.read_window_low, metavar="F",
         help="EXPERIMENTAL, default OFF (0). Keep only reads at least this fraction "
              "of the predicted plasmid size before the coverage draw. Benchmarked as "
              "a REGRESSION for small circular plasmids (removing shorter reads makes "
              "Flye fail to circularise -> dimers), so left off; set e.g. 0.5 to try it.",
     )
     subsample_opt.add_argument(
-        "--read-window-high", type=float, default=0.0, metavar="F",
+        "--read-window-high", type=float, default=PipelineConfig.read_window_high, metavar="F",
         help="also drop reads longer than this fraction of the predicted size "
-             "(default: 0 = no upper bound; concatemers are monomerised at assembly).",
+             "(default: %(default)s = no upper bound; concatemers are monomerised at assembly).",
     )
     subsample_opt.add_argument(
-        "--length-bias", type=float, default=0.0, metavar="P",
+        "--length-bias", type=float, default=PipelineConfig.length_bias, metavar="P",
         help="soft preference for longer reads in the coverage draw (weight = "
              "length**P; 0 = uniform, the default). Unlike --read-window it doesn't "
              "drop short reads, so it's safe for small circular plasmids; raise it "
@@ -352,11 +352,11 @@ def build_parser() -> argparse.ArgumentParser:
              "detected, so the global default stays 0.",
     )
     subsample_opt.add_argument(
-        "--auto-length-bias", type=float, default=2.0, metavar="P",
+        "--auto-length-bias", type=float, default=PipelineConfig.auto_length_bias, metavar="P",
         help="auto-apply this length bias to the main draw ONLY when the reads show the "
              "concatemer/tandem signature — abundant near-full-length reads that are a "
              "minority of the pool, which a uniform draw would dilute and let Flye "
-             "collapse (default: 2). 0 disables; well-behaved plasmids stay uniform "
+             "collapse (default: %(default)s). 0 disables; well-behaved plasmids stay uniform "
              "regardless.",
     )
     subsample_opt.add_argument(
@@ -368,20 +368,20 @@ def build_parser() -> argparse.ArgumentParser:
              "reconcile — the sketch sets only the coverage budget.",
     )
     subsample_opt.add_argument(
-        "--sketch-coverage", type=float, default=40.0, metavar="X",
-        help="--two-pass-sketch: coverage of the cheap miniasm sketch draw (default: 40).",
+        "--sketch-coverage", type=float, default=PipelineConfig.sketch_coverage, metavar="X",
+        help="--two-pass-sketch: coverage of the cheap miniasm sketch draw (default: %(default)s).",
     )
     subsample_opt.add_argument(
-        "--sketch-redepth-coverage", type=float, default=100.0, metavar="X",
+        "--sketch-redepth-coverage", type=float, default=PipelineConfig.sketch_redepth_coverage, metavar="X",
         help="--two-pass-sketch: re-depth the real pool draw to this fold-coverage of the "
-             "sketch length before Flye (default: 100).",
+             "sketch length before Flye (default: %(default)s).",
     )
 
     refine_opt = argparse.ArgumentParser(add_help=False)
     refine_opt.add_argument(
-        "--refine-max-coverage", type=float, default=1000.0, metavar="X",
+        "--refine-max-coverage", type=float, default=PipelineConfig.refine_max_coverage, metavar="X",
         help="cap the read-anchored consensus (refine) pileup at this fold-coverage of the "
-             "draft (default: 1000). Realigning every read is the slow part and past a few "
+             "draft (default: %(default)s). Realigning every read is the slow part and past a few "
              "hundred x the consensus doesn't change, so this bounds refine runtime on "
              "high-read barcodes. 0 (or negative) = no cap (use all reads).",
     )
@@ -394,14 +394,14 @@ def build_parser() -> argparse.ArgumentParser:
              "them into one confident-but-wrong consensus.",
     )
     het_opt.add_argument(
-        "--het-purity", type=float, default=0.90, metavar="F",
+        "--het-purity", type=float, default=PipelineConfig.het_purity, metavar="F",
         help="flag a sample 'mixed' when the majority-species purity drops below this fraction "
-             "(default: 0.90 = a >=10%% second population).",
+             "(default: %(default)s = a >=10%% second population).",
     )
     het_opt.add_argument(
-        "--het-min-variable", type=int, default=3, metavar="N",
+        "--het-min-variable", type=int, default=PipelineConfig.het_min_variable, metavar="N",
         help="minimum co-segregating variable positions required to call a sample mixed "
-             "(default: 3; guards against a single SNP or noise).",
+             "(default: %(default)s; guards against a single SNP or noise).",
     )
 
     structural_opt = argparse.ArgumentParser(add_help=False)
@@ -412,14 +412,14 @@ def build_parser() -> argparse.ArgumentParser:
              "consensus averaged away) with an approximate breakpoint and fraction.",
     )
     structural_opt.add_argument(
-        "--structural-min-len", type=int, default=50, metavar="BP",
-        help="minimum indel length (bp) to treat as a structural event (default: 50; below "
+        "--structural-min-len", type=int, default=PipelineConfig.structural_min_len, metavar="BP",
+        help="minimum indel length (bp) to treat as a structural event (default: %(default)s; below "
              "this is per-base variant territory).",
     )
     structural_opt.add_argument(
-        "--structural-min-fraction", type=float, default=0.15, metavar="F",
+        "--structural-min-fraction", type=float, default=PipelineConfig.structural_min_fraction, metavar="F",
         help="a structural variant must be carried by at least this fraction of reads to be "
-             "called (default: 0.15).",
+             "called (default: %(default)s).",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -558,9 +558,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="predicted_sizes.tsv (predict output), for the monomer size per barcode",
     )
     deconcat_reads.add_argument(
-        "--copy-tol", type=float, default=0.15, metavar="F",
+        "--copy-tol", type=float, default=PipelineConfig.deconcat_read_copy_tol, metavar="F",
         help="how close a read length must be to a whole-number multiple of the "
-             "predicted size to be treated as a tandem concatemer (default: 0.15)",
+             "predicted size to be treated as a tandem concatemer (default: %(default)s)",
     )
     deconcat_reads.set_defaults(func=cmd_deconcat_reads)
 

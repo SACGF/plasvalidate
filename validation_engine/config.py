@@ -10,7 +10,7 @@ process pool today and a Celery broker tomorrow.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any
 
 
@@ -242,84 +242,58 @@ class PipelineConfig:
         recovered sequence is selected."""
         return bool(self.report_assembly or self.report_annotation or self.report_base_support)
 
+    # Config fields whose value comes from a differently-named argparse attribute — the
+    # CLI's opt-out flags (--uncompressed, --no-<feature>). Everything else is taken from
+    # a same-named namespace attribute (see ``from_args``). ``compress`` and the eight
+    # ``--no-<feature>`` negations are opt-in-guarded (an absent flag falls back to the
+    # field default); ``deconcat_reads`` mirrors the original's REQUIRED bare read of
+    # ``args.no_deconcat_reads`` (a namespace missing it raises, as before).
+    _SPECIAL_ARGS = {
+        "compress": lambda a: not getattr(a, "uncompressed", False),
+        "deconcat_reads": lambda a: not a.no_deconcat_reads,
+        "hard_retry": lambda a: not getattr(a, "no_hard_retry", False),
+        "read_consensus_enabled": lambda a: not getattr(a, "no_read_consensus", False),
+        "medaka_bacteria": lambda a: not getattr(a, "no_bacteria", False),
+        "refine_use_all_reads": lambda a: not getattr(a, "no_all_reads", False),
+        "het_enabled": lambda a: not getattr(a, "no_heterogeneity", False),
+        "structural_enabled": lambda a: not getattr(a, "no_structural", False),
+        "canonical_rotation": lambda a: not getattr(a, "no_canonical_rotation", False),
+        "repolish": lambda a: not getattr(a, "no_repolish", False),
+    }
+
+    # Fields the original read as a REQUIRED bare attribute (``args.<field>``, no getattr
+    # guard): a namespace missing one is a programming error and must surface as
+    # AttributeError, exactly as before — the CLI always supplies these for auto/run-barcode.
+    _REQUIRED_ARGS = frozenset({
+        "min_length", "max_length", "min_quality", "hist_bin", "host_min_coverage",
+        "min_size", "min_plasmid_size", "target_coverage", "min_coverage_frac",
+        "subsamples", "max_subsamples", "seed", "read_window_low", "read_window_high",
+        "threads", "deconcat_read_copy_tol", "deconcat_tolerance", "reconcile_tolerance",
+        "medaka_model", "medaka_cmd", "polish_max_overlap", "reorient_min_coverage",
+    })
+
     @classmethod
     def from_args(cls, args: Any) -> "PipelineConfig":
         """Build a config from an ``auto`` argparse namespace.
+
+        Each dataclass field is sourced in one of three ways: a ``_SPECIAL_ARGS`` entry
+        (the CLI's --uncompressed / --no-<feature> opt-outs), a required same-named
+        attribute (``_REQUIRED_ARGS`` — raises if absent, as the original did), or a
+        same-named attribute falling back to the field's own dataclass default when the
+        optional flag was not supplied. Keeping the dataclass the single source of truth
+        for defaults, this is byte-identical to the previous hand-written mapping.
 
         Orchestration-level options (run, output, processes, start,
         host_reference, references, sample_sheet, include_unclassified) are read
         by the orchestrator, not carried in the config.
         """
-        return cls(
-            compress=not getattr(args, "uncompressed", False),
-            min_length=args.min_length,
-            max_length=args.max_length,
-            min_quality=args.min_quality,
-            hist_bin=args.hist_bin,
-            host_min_coverage=args.host_min_coverage,
-            min_size=args.min_size,
-            min_plasmid_size=args.min_plasmid_size,
-            target_coverage=args.target_coverage,
-            min_coverage_frac=args.min_coverage_frac,
-            subsamples=args.subsamples,
-            max_subsamples=args.max_subsamples,
-            seed=args.seed,
-            read_window_low=args.read_window_low,
-            read_window_high=args.read_window_high,
-            length_bias=getattr(args, "length_bias", 0.0),
-            hard_retry_length_bias=getattr(args, "hard_retry_length_bias", 2.0),
-            auto_length_bias=getattr(args, "auto_length_bias", 2.0),
-            two_pass_sketch=getattr(args, "two_pass_sketch", False),
-            sketch_coverage=getattr(args, "sketch_coverage", 40.0),
-            sketch_redepth_coverage=getattr(args, "sketch_redepth_coverage", 100.0),
-            threads=args.threads,
-            deconcat_reads=not args.no_deconcat_reads,
-            deconcat_read_copy_tol=args.deconcat_read_copy_tol,
-            deconcat_tolerance=args.deconcat_tolerance,
-            reconcile_tolerance=args.reconcile_tolerance,
-            size_anchor_tol=getattr(args, "size_anchor_tol", 0.03),
-            anchor_confirm=getattr(args, "anchor_confirm", 3),
-            hard_retry=not getattr(args, "no_hard_retry", False),
-            hard_retry_coverage=getattr(args, "hard_retry_coverage", 3.0),
-            fallback_assembler=getattr(args, "fallback_assembler", "miniasm"),
-            ensemble=getattr(args, "ensemble", False),
-            read_consensus_enabled=not getattr(args, "no_read_consensus", False),
-            read_consensus_min_reads=getattr(args, "read_consensus_min_reads", 10),
-            read_consensus_min_fraction=getattr(args, "read_consensus_min_fraction", 0.15),
-            medaka_model=args.medaka_model,
-            medaka_cmd=args.medaka_cmd,
-            polish_max_overlap=args.polish_max_overlap,
-            medaka_bacteria=not getattr(args, "no_bacteria", False),
-            flye_timeout=getattr(args, "flye_timeout", 600),
-            refine_min_agreement=getattr(args, "refine_min_agreement", 0.7),
-            align_min_mapq=getattr(args, "align_min_mapq", 0),
-            align_min_identity=getattr(args, "align_min_identity", 0.9),
-            align_min_read_frac=getattr(args, "align_min_read_frac", 0.8),
-            refine_use_all_reads=not getattr(args, "no_all_reads", False),
-            refine_max_coverage=getattr(args, "refine_max_coverage", 1000.0),
-            het_enabled=not getattr(args, "no_heterogeneity", False),
-            het_purity=getattr(args, "het_purity", 0.90),
-            het_min_variable=getattr(args, "het_min_variable", 3),
-            het_minor_lo=getattr(args, "het_minor_lo", 0.20),
-            het_minor_hi=getattr(args, "het_minor_hi", 0.50),
-            support_min_identity=getattr(args, "support_min_identity", 0.7),
-            support_min_read_frac=getattr(args, "support_min_read_frac", 0.4),
-            structural_enabled=not getattr(args, "no_structural", False),
-            structural_min_len=getattr(args, "structural_min_len", 50),
-            structural_min_fraction=getattr(args, "structural_min_fraction", 0.15),
-            reorient_min_coverage=args.reorient_min_coverage,
-            canonical_rotation=not getattr(args, "no_canonical_rotation", False),
-            repolish=not getattr(args, "no_repolish", False),
-            variants_backend=getattr(args, "variants_backend", "python"),
-            clair3_model=getattr(args, "clair3_model", None),
-            clair3_cmd=getattr(args, "clair3_cmd", "run_clair3.sh"),
-            qc_predict_size_warn=getattr(args, "qc_predict_size_warn", 0.30),
-            qc_size_window_lo=getattr(args, "qc_size_window_lo", 0.8),
-            qc_size_window_hi=getattr(args, "qc_size_window_hi", 1.5),
-            qc_min_agree_columns=getattr(args, "qc_min_agree_columns", 0.9),
-            qc_disable_tandem_fail=getattr(args, "qc_disable_tandem_fail", False),
-            report_read_qc=getattr(args, "report_read_qc", True),
-            report_assembly=getattr(args, "report_assembly", True),
-            report_annotation=getattr(args, "report_annotation", True),
-            report_base_support=getattr(args, "report_base_support", True),
-        )
+        values = {}
+        for f in fields(cls):
+            special = cls._SPECIAL_ARGS.get(f.name)
+            if special is not None:
+                values[f.name] = special(args)
+            elif f.name in cls._REQUIRED_ARGS:
+                values[f.name] = getattr(args, f.name)  # bare: raises if absent (as before)
+            else:
+                values[f.name] = getattr(args, f.name, f.default)
+        return cls(**values)
