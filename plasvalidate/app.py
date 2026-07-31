@@ -19,14 +19,12 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import io
 import json
 import logging
 import math
 import os
 import re
 import uuid
-import zipfile
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -34,6 +32,7 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response,
+    StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -41,6 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
+from zipstream import ZIP_DEFLATED, ZipStream
 
 from . import auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
 from .config import settings
@@ -1923,6 +1923,28 @@ def size_candidate_report(sample_id: int, size: int, user=Depends(auth.current_u
     return HTMLResponse(_inject_report_nav(path.read_text(encoding="utf-8"), sample, user, size=size))
 
 
+def _zip_download(zs: ZipStream, filename: str) -> StreamingResponse:
+    """Stream a ZipStream to the client as it is produced - first byte goes out fast and
+    server RAM stays bounded no matter how big the archive is - with the same attachment
+    headers and application/zip media type the old in-memory zips used."""
+    return StreamingResponse(
+        zs, media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str) -> None:
+    """Add one sample's baked report + its other deliverables under `folder/` in the stream.
+    Members are registered lazily (files are read during streaming, not now), mirroring the
+    old writestr(report.html)+write(deliverables) pairing exactly."""
+    zs.add(_static_report_html(sample).encode("utf-8"), f"{folder}/report.html")
+    ddir = _deliverables_dir(sample)
+    if ddir:
+        for f in sorted(ddir.iterdir()):
+            if f.is_file() and f.name != "report.html":
+                zs.add_path(f, f"{folder}/{f.name}")
+
+
 @app.get("/samples/{sample_id}/size/{size}/export")
 def size_candidate_export(sample_id: int, size: int, user=Depends(auth.current_user),
                           db: Session = Depends(get_session)):
@@ -1935,16 +1957,11 @@ def size_candidate_export(sample_id: int, size: int, user=Depends(auth.current_u
     if not sdir.is_dir() or not any(sdir.iterdir()):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "size export not found")
     stem = f"{_safe_filename(sample.alias or sample.barcode)}.{size}bp"
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted(sdir.iterdir()):
-            if f.is_file():
-                z.write(f, f"{stem}/{f.name}")
-    buf.seek(0)
-    return Response(
-        buf.getvalue(), media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{stem}_validation.zip"'},
-    )
+    zs = ZipStream(compress_type=ZIP_DEFLATED)
+    for f in sorted(sdir.iterdir()):
+        if f.is_file():
+            zs.add_path(f, f"{stem}/{f.name}")
+    return _zip_download(zs, f"{stem}_validation.zip")
 
 
 @app.get("/samples/{sample_id}/report.html", response_class=HTMLResponse)
@@ -1965,20 +1982,9 @@ def export_bundle(sample_id: int, user=Depends(auth.current_user), db: Session =
     sample = _sample_or_404(db, sample_id)
     auth.authorize_sample(sample, user)
     stem = _safe_filename(sample.alias or sample.barcode)
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f"{stem}/report.html", _static_report_html(sample))
-        ddir = _deliverables_dir(sample)
-        if ddir:
-            for f in sorted(ddir.iterdir()):
-                if f.is_file() and f.name != "report.html":
-                    z.write(f, f"{stem}/{f.name}")
-    buf.seek(0)
-    return Response(
-        buf.getvalue(), media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{stem}_validation.zip"'},
-    )
+    zs = ZipStream(compress_type=ZIP_DEFLATED)
+    _add_sample_bundle(zs, sample, stem)
+    return _zip_download(zs, f"{stem}_validation.zip")
 
 
 @app.get("/runs/{run_id}/export")
@@ -1987,33 +1993,23 @@ def export_run_bundle(run_id: int, op=Depends(auth.current_user),
     """Export every finished sample in a run - each sample's report + deliverables - as one zip,
     one folder per sample."""
     run = _owned_run(db, run_id, op)
-    buf = io.BytesIO()
+    zs = ZipStream(compress_type=ZIP_DEFLATED)
     n = 0
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for sample in run.samples:
-            job = sample.job
-            if job is None or not job.is_viewable:
-                continue
-            alias = _safe_filename(sample.alias) if sample.alias else ""
-            folder = f"{sample.barcode}_{alias}" if alias else sample.barcode
-            try:
-                z.writestr(f"{folder}/report.html", _static_report_html(sample))
-                ddir = _deliverables_dir(sample)
-                if ddir:
-                    for f in sorted(ddir.iterdir()):
-                        if f.is_file() and f.name != "report.html":
-                            z.write(f, f"{folder}/{f.name}")
-                n += 1
-            except Exception:
-                log.warning("run export: skipped sample %s", sample.id)
+    for sample in run.samples:
+        job = sample.job
+        if job is None or not job.is_viewable:
+            continue
+        alias = _safe_filename(sample.alias) if sample.alias else ""
+        folder = f"{sample.barcode}_{alias}" if alias else sample.barcode
+        try:
+            _add_sample_bundle(zs, sample, folder)
+            n += 1
+        except Exception:
+            log.warning("run export: skipped sample %s", sample.id)
     if n == 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "no finished samples to export")
-    buf.seek(0)
     rname = _safe_filename(run.name or f"run{run.id}")
-    return Response(
-        buf.getvalue(), media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{rname}_all_validations.zip"'},
-    )
+    return _zip_download(zs, f"{rname}_all_validations.zip")
 
 
 @app.get("/api/samples/{sample_id}/report-data")
