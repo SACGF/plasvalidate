@@ -29,12 +29,42 @@
 {{ run_section(run, clients, request, configs, proc[run.id], configure=configure, expires=(expiry.get(run.id) if not configure else None), input_expires=(input_expiry.get(run.id) if not configure else None)) }}
 
 {% if not configure %}
+<div class="sharebox" id="sharebox">
+  <div class="sharehd"><b>Share link</b> <span class="hint">Anyone with this link can view and
+    download these results - no sign-in needed.</span></div>
+  <div class="sharerow">
+    <input id="sharelink" class="shareinput mono" type="text" readonly
+           value="/r/{{ run.public_id }}" aria-label="Public share link">
+    <button type="button" class="btn" id="sharecopy">Copy link</button>
+  </div>
+</div>
+
 <div class="hint">Results are kept for 7 days, then removed. To re-run at a different size or
   configuration, upload the reads again.</div>
 {% endif %}
 {% endblock %}
 
 {% block script %}<script src="/static/console.js"></script>
+{% if not configure %}
+<script>
+(function () {
+  var inp = document.getElementById('sharelink');
+  var btn = document.getElementById('sharecopy');
+  if (!inp || !btn) return;
+  // Show the full, absolute URL (path only is stored server-side so it works behind any host).
+  inp.value = window.location.origin + inp.value;
+  btn.addEventListener('click', function () {
+    inp.focus(); inp.select();
+    var done = function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy link'; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(inp.value).then(done, function () { try { document.execCommand('copy'); done(); } catch (e) {} });
+    } else {
+      try { document.execCommand('copy'); done(); } catch (e) {}
+    }
+  });
+})();
+</script>
+{% endif %}
 {% if configure %}
 <script>
 (function () {
