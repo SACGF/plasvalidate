@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  {# Belt-and-braces over the X-Robots-Tag header the /r/ middleware sets: a shared link
+     must never be indexed. #}
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ run.name }} · Shared results · PlasValidate</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <nav class="topnav">
+    <a class="brand" href="/"><span class="dot"></span> PlasValidate</a>
+    <span class="sp"></span>
+    <span class="who">Shared results</span>
+  </nav>
+  <main class="wrap">
+    <div class="head">
+      <h1>{{ run.name }}</h1>
+    </div>
+
+    <div class="cfgbanner">
+      <b>Shared link.</b> Anyone with this link can view and download these results - no
+      account needed. Treat it like a password: forwarding it shares the data.
+      {% if expires %} Results auto-delete after the retention window.{% endif %}
+    </div>
+
+    {% if rows %}
+    <div class="head" style="margin-top:18px">
+      <span class="sp"></span>
+      <a class="linkbtn" href="/r/{{ public_id }}/export"
+         title="Download every finished sample's report + deliverables as one zip">Export all ↓</a>
+    </div>
+    <table class="tbl">
+      <thead><tr>
+        <th>Sample</th>
+        <th style="text-align:right">Recovered size</th>
+        <th>Status</th>
+        <th>Report</th>
+      </tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td class="al">
+            <span class="ev">{{ r.alias }}</span>
+            <div class="bc sub">{{ r.barcode }}</div>
+          </td>
+          <td class="ln mono" style="text-align:right">{% if r.length %}{{ '{:,}'.format(r.length) }} bp{% else %}-{% endif %}</td>
+          <td>
+            {% if r.status == 'running' %}<span class="pl run"><span class="sp-ring"></span>Running</span>
+            {% elif r.status == 'error' %}<span class="pl fail" title="{{ r.reason or '' }}">Error</span>
+            {% else %}<span class="pl {{ 'pass' if r.verdict=='PASS' else ('warn' if r.verdict=='WARN' else 'fail') }}"
+              {% if r.verdict in ['WARN','FAIL'] and r.reason %}title="{{ r.reason }}"{% endif %}>{{ r.verdict or 'Done' }}</span>{% endif %}
+          </td>
+          <td>
+            <span class="dl">
+              <a href="/r/{{ public_id }}/s/{{ r.id }}/report" target="_blank">Report</a>
+              {% if r.done %}<a href="/r/{{ public_id }}/s/{{ r.id }}/export">Export</a>{% endif %}
+            </span>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="hint" style="margin-top:18px">No results are available for this run yet.</div>
+    {% endif %}
+  </main>
+</body>
+</html>

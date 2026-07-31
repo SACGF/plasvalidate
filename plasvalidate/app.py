@@ -65,6 +65,22 @@ app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static"
 templates = Jinja2Templates(directory=str(_HERE / "templates"))
 
 
+@app.middleware("http")
+async def _share_link_hardening(request: Request, call_next):
+    """Security headers for the login-free share routes (``/r/<public_id>/...``).
+
+    Every response under ``/r/`` - including the opaque 404s - is marked un-indexable and
+    strips the Referer, so a shared link can't leak into a search index or bleed its token
+    to anything the report links out to (see the auth-and-sharing design, section 6). Cheap
+    prefix check; no effect on any other route."""
+    response = await call_next(request)
+    p = request.url.path
+    if p == "/r" or p.startswith("/r/"):
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 @app.on_event("startup")
 def _startup() -> None:
     settings.ensure_dirs()
@@ -322,6 +338,13 @@ def _scope_to_run(run: models.Run, sample_ids: list[int]) -> list[int]:
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "version": app.version}
+
+
+@app.get("/robots.txt")
+def robots_txt() -> Response:
+    """Keep crawlers out of the login-free share routes: a shared ``/r/<public_id>`` link is
+    private-by-unguessable-URL and must never end up in a search index."""
+    return Response("User-agent: *\nDisallow: /r/\n", media_type="text/plain")
 
 
 @app.get("/api/resources")
@@ -1831,28 +1854,55 @@ def _deliverables_dir(sample: models.Sample) -> Path | None:
     return p if p.is_dir() else None
 
 
-def _inject_report_nav(html: str, sample: models.Sample, user: models.User,
-                       size: int | None = None) -> str:
+def _sample_link_base(sample_id: int, public_id: str | None) -> str:
+    """The URL prefix for a sample's report/download routes: the owner-gated ``/samples/<id>``
+    for a logged-in view, or the token-scoped ``/r/<public_id>/s/<id>`` for a share link."""
+    return f"/r/{public_id}/s/{sample_id}" if public_id else f"/samples/{sample_id}"
+
+
+def _publicise_html(html: str, sample_id: int, public_id: str | None) -> str:
+    """Rewrite a baked report's own in-page links to the token routes for a share view.
+
+    A finished ``report.html`` is baked with ``/samples/<id>/...`` links (download +
+    size-candidate). On a share link there's no session, so those owner-gated URLs would
+    404; rewriting the exact ``/samples/<id>/`` prefix to ``/r/<public_id>/s/<id>/`` points
+    them at the read/download-only token routes instead. Scoped to this one sample id, so it
+    never touches another sample's links. No-op for the owner view (``public_id is None``)."""
+    if not public_id:
+        return html
+    return html.replace(f"/samples/{sample_id}/", f"/r/{public_id}/s/{sample_id}/")
+
+
+def _inject_report_nav(html: str, sample: models.Sample, size: int | None = None,
+                       public_id: str | None = None) -> str:
     """Prepend a portal nav bar (with export actions) to a self-contained report.
 
     The report is its own HTML document, so we inject a sticky bar + styles right
     after <body>. Hidden when printing. When ``size`` is given the report is one
     candidate size from the multi-size fan-out, so the export actions scope to THAT
     size (its own report) rather than the sample's chosen-plasmid bundle.
-    """
-    back = "/dashboard"
+
+    ``public_id`` renders the login-free SHARE variant: actions point at the token routes,
+    the back-link goes to the public run view (not the owner's dashboard), and a ``noindex``
+    meta is injected so the shared page is never search-indexed (belt-and-braces over the
+    ``X-Robots-Tag`` header the ``/r/`` middleware sets)."""
     sid = sample.id
+    base = _sample_link_base(sid, public_id)
     name = escape(sample.alias or sample.barcode) + (f" · {size:,} bp" if size is not None else "")
     if size is not None:
         # Export just THIS candidate size - its own deliverables bundle, not the sample's
         # chosen-plasmid bundle.
-        actions = f'<a href="/samples/{sid}/size/{size}/export">Export</a>'
+        actions = f'<a href="{base}/size/{size}/export">Export</a>'
     else:
-        actions = (f'<a href="/samples/{sid}/report.html">Save HTML</a>'
-                   f'<a href="/samples/{sid}/export">Export all</a>')
+        actions = (f'<a href="{base}/report.html">Save HTML</a>'
+                   f'<a href="{base}/export">Export all</a>')
+    if public_id:
+        back_href, back_label = f"/r/{public_id}", "&larr; Run"
+    else:
+        back_href, back_label = "/dashboard", "&larr; Back"
     nav = (
         '<div class="pv-rnav">'
-        f'<a class="pv-back" href="{back}">&larr; Back</a>'
+        f'<a class="pv-back" href="{back_href}">{back_label}</a>'
         f'<span class="pv-name">{name}</span>'
         '<span class="pv-sp"></span>'
         '<button type="button" onclick="window.print()">Print / PDF</button>'
@@ -1870,6 +1920,12 @@ def _inject_report_nav(html: str, sample: models.Sample, user: models.User,
         '@media print{.pv-rnav{display:none!important}}'
         '</style>'
     )
+    if public_id:
+        meta = '<meta name="robots" content="noindex, nofollow">'
+        if "</head>" in html:
+            html = html.replace("</head>", meta + "</head>", 1)
+        else:
+            nav = meta + nav
     return html.replace("<body>", "<body>" + nav, 1) if "<body>" in html else nav + html
 
 
@@ -1894,20 +1950,41 @@ def _static_report_html(sample: models.Sample) -> str:
                                    "progress": [], "_done": False})
 
 
+def _render_report(sample: models.Sample, *, public_id: str | None = None) -> HTMLResponse:
+    """Serve a sample's report - baked file if finished, else a live-polling shell. Shared by
+    the owner route and the ``/r/`` share route; ``public_id`` scopes every link + the live
+    poll URL to the token routes and switches on the un-indexable share chrome."""
+    job = sample.job
+    if job is None or not job.is_viewable:
+        raise HTTPException(status.HTTP_409_CONFLICT, "report not ready")
+    ddir = _deliverables_dir(sample)
+    if job.status in (models.JOB_DONE, models.JOB_ERROR) and ddir and (ddir / "report.html").exists():
+        html = (ddir / "report.html").read_text(encoding="utf-8")
+        html = _publicise_html(html, sample.id, public_id)
+    else:
+        live_url = (f"/r/{public_id}/s/{sample.id}/report-data" if public_id
+                    else f"/api/samples/{sample.id}/report-data")
+        html = reporting.build_live_shell(live_url)
+    return HTMLResponse(_inject_report_nav(html, sample, public_id=public_id))
+
+
+def _render_size_report(sample: models.Sample, size: int, *,
+                        public_id: str | None = None) -> HTMLResponse:
+    """One candidate size's own baked report (from the multi-size fan-out). Owner-keyed
+    storage: the file is read from the run owner's deliverables tree regardless of path."""
+    path = (settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}"
+            / sample.barcode / f"size_{size}" / "report.html")
+    if not path.exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "size report not found")
+    html = _publicise_html(path.read_text(encoding="utf-8"), sample.id, public_id)
+    return HTMLResponse(_inject_report_nav(html, sample, size=size, public_id=public_id))
+
+
 @app.get("/samples/{sample_id}/report", response_class=HTMLResponse)
 def report(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
     sample = _sample_or_404(db, sample_id)
     auth.authorize_sample(sample, user)
-    job = sample.job
-    if job is None or not job.is_viewable:
-        raise HTTPException(status.HTTP_409_CONFLICT, "report not ready")
-
-    ddir = _deliverables_dir(sample)
-    if job.status in (models.JOB_DONE, models.JOB_ERROR) and ddir and (ddir / "report.html").exists():
-        html = (ddir / "report.html").read_text(encoding="utf-8")
-    else:
-        html = reporting.build_live_shell(f"/api/samples/{sample_id}/report-data")
-    return HTMLResponse(_inject_report_nav(html, sample, user))
+    return _render_report(sample)
 
 
 @app.get("/samples/{sample_id}/size/{size}/report", response_class=HTMLResponse)
@@ -1916,11 +1993,7 @@ def size_candidate_report(sample_id: int, size: int, user=Depends(auth.current_u
     """One candidate size's own baked report (from the multi-size fan-out)."""
     sample = _sample_or_404(db, sample_id)
     auth.authorize_sample(sample, user)
-    path = (settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}"
-            / sample.barcode / f"size_{size}" / "report.html")
-    if not path.exists():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "size report not found")
-    return HTMLResponse(_inject_report_nav(path.read_text(encoding="utf-8"), sample, user, size=size))
+    return _render_size_report(sample, size)
 
 
 def _zip_download(zs: ZipStream, filename: str) -> StreamingResponse:
@@ -1945,13 +2018,8 @@ def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str) -> Non
                 zs.add_path(f, f"{folder}/{f.name}")
 
 
-@app.get("/samples/{sample_id}/size/{size}/export")
-def size_candidate_export(sample_id: int, size: int, user=Depends(auth.current_user),
-                          db: Session = Depends(get_session)):
-    """Export ONE candidate size on its own - its report + that size's deliverables
-    (FASTA, GenBank, map, CSV, VCF) as a zip. Not the sample's chosen-plasmid bundle."""
-    sample = _sample_or_404(db, sample_id)
-    auth.authorize_sample(sample, user)
+def _export_size(sample: models.Sample, size: int) -> StreamingResponse:
+    """Zip ONE candidate size's report + deliverables. Owner-keyed storage."""
     sdir = (settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}"
             / sample.barcode / f"size_{size}")
     if not sdir.is_dir() or not any(sdir.iterdir()):
@@ -1964,11 +2032,8 @@ def size_candidate_export(sample_id: int, size: int, user=Depends(auth.current_u
     return _zip_download(zs, f"{stem}_validation.zip")
 
 
-@app.get("/samples/{sample_id}/report.html", response_class=HTMLResponse)
-def report_html_download(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
-    """Download the self-contained, interactive report (data baked in, works offline)."""
-    sample = _sample_or_404(db, sample_id)
-    auth.authorize_sample(sample, user)
+def _download_report_html(sample: models.Sample) -> HTMLResponse:
+    """The self-contained, interactive report as an attachment (data baked in, works offline)."""
     fn = f"{_safe_filename(sample.alias or sample.barcode)}.report.html"
     return HTMLResponse(
         _static_report_html(sample),
@@ -1976,23 +2041,17 @@ def report_html_download(sample_id: int, user=Depends(auth.current_user), db: Se
     )
 
 
-@app.get("/samples/{sample_id}/export")
-def export_bundle(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
-    """Export the report + all deliverables (FASTA, annotations, VCF, QC) as one zip."""
-    sample = _sample_or_404(db, sample_id)
-    auth.authorize_sample(sample, user)
+def _export_sample(sample: models.Sample) -> StreamingResponse:
+    """Zip a sample's report + all deliverables (FASTA, annotations, VCF, QC)."""
     stem = _safe_filename(sample.alias or sample.barcode)
     zs = ZipStream(compress_type=ZIP_DEFLATED)
     _add_sample_bundle(zs, sample, stem)
     return _zip_download(zs, f"{stem}_validation.zip")
 
 
-@app.get("/runs/{run_id}/export")
-def export_run_bundle(run_id: int, op=Depends(auth.current_user),
-                      db: Session = Depends(get_session)):
-    """Export every finished sample in a run - each sample's report + deliverables - as one zip,
-    one folder per sample."""
-    run = _owned_run(db, run_id, op)
+def _export_run(run: models.Run) -> StreamingResponse:
+    """Zip every finished sample in a run - each sample's report + deliverables, one folder
+    per sample."""
     zs = ZipStream(compress_type=ZIP_DEFLATED)
     n = 0
     for sample in run.samples:
@@ -2012,10 +2071,31 @@ def export_run_bundle(run_id: int, op=Depends(auth.current_user),
     return _zip_download(zs, f"{rname}_all_validations.zip")
 
 
-@app.get("/api/samples/{sample_id}/report-data")
-def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
-    sample = _sample_or_404(db, sample_id)
-    auth.authorize_sample(sample, user)
+def _publicise_data_urls(data: dict, sample_id: int, public_id: str) -> None:
+    """Rewrite the report-data deliverable links for a share view (see :func:`_publicise_html`).
+
+    Points the deliverable download + size-candidate report URLs at the token routes, and
+    DROPS the tandem-repeat ``rerun_url`` entirely - a re-run is a mutation and must never be
+    reachable from a share link."""
+    old, new = f"/samples/{sample_id}/", f"/r/{public_id}/s/{sample_id}/"
+    d = data.get("deliverables")
+    if d:
+        for f in d.get("files", []):
+            u = f.get("url")
+            if isinstance(u, str) and u.startswith(old):
+                f["url"] = new + u[len(old):]
+    for c in data.get("size_candidates", []):
+        u = c.get("url")
+        if isinstance(u, str) and u.startswith(old):
+            c["url"] = new + u[len(old):]
+    t = data.get("tandem")
+    if isinstance(t, dict):
+        t.pop("rerun_url", None)
+
+
+def _report_data_payload(sample: models.Sample, *, public_id: str | None = None) -> JSONResponse:
+    """Live report DATA for the polling shell. Shared by the owner ``/api`` route and the
+    ``/r/`` share route; ``public_id`` rewrites deliverable links onto the token routes."""
     job = sample.job
     sheet = Path(sample.run.sample_sheet_path) if sample.run.sample_sheet_path else None
     subtree = Path(job.subtree_path) if (job and job.subtree_path) else None
@@ -2023,6 +2103,8 @@ def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = D
         try:
             data = reporting.extract(subtree, sample.barcode, sheet)
             reporting.add_download_urls(data, sample.id)
+            if public_id:
+                _publicise_data_urls(data, sample.id, public_id)
             # Multi-size fan-out in progress: tell the live report so it shows "validating N
             # sizes - still running" instead of the baseline subtree's frozen spinner.
             ms = subtree / "_multisize.json"
@@ -2056,6 +2138,48 @@ def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = D
                          "_done": bool(job and job.status in (models.JOB_DONE, models.JOB_ERROR))})
 
 
+@app.get("/samples/{sample_id}/size/{size}/export")
+def size_candidate_export(sample_id: int, size: int, user=Depends(auth.current_user),
+                          db: Session = Depends(get_session)):
+    """Export ONE candidate size on its own - its report + that size's deliverables
+    (FASTA, GenBank, map, CSV, VCF) as a zip. Not the sample's chosen-plasmid bundle."""
+    sample = _sample_or_404(db, sample_id)
+    auth.authorize_sample(sample, user)
+    return _export_size(sample, size)
+
+
+@app.get("/samples/{sample_id}/report.html", response_class=HTMLResponse)
+def report_html_download(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Download the self-contained, interactive report (data baked in, works offline)."""
+    sample = _sample_or_404(db, sample_id)
+    auth.authorize_sample(sample, user)
+    return _download_report_html(sample)
+
+
+@app.get("/samples/{sample_id}/export")
+def export_bundle(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Export the report + all deliverables (FASTA, annotations, VCF, QC) as one zip."""
+    sample = _sample_or_404(db, sample_id)
+    auth.authorize_sample(sample, user)
+    return _export_sample(sample)
+
+
+@app.get("/runs/{run_id}/export")
+def export_run_bundle(run_id: int, op=Depends(auth.current_user),
+                      db: Session = Depends(get_session)):
+    """Export every finished sample in a run - each sample's report + deliverables - as one zip,
+    one folder per sample."""
+    run = _owned_run(db, run_id, op)
+    return _export_run(run)
+
+
+@app.get("/api/samples/{sample_id}/report-data")
+def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
+    sample = _sample_or_404(db, sample_id)
+    auth.authorize_sample(sample, user)
+    return _report_data_payload(sample)
+
+
 def _alias_stem(s: models.Sample) -> str:
     """Deliverable filename stem - MUST match the engine's ``sanitize_alias`` (spaces →
     underscores, path separators / '..' neutralised), which is how the files were written;
@@ -2079,10 +2203,10 @@ _ARTIFACTS = {
 }
 
 
-@app.get("/samples/{sample_id}/download/{artifact}")
-def download(sample_id: int, artifact: str, user=Depends(auth.current_user), db: Session = Depends(get_session)):
-    sample = _sample_or_404(db, sample_id)
-    auth.authorize_sample(sample, user)
+def _serve_artifact(sample: models.Sample, artifact: str) -> Response:
+    """Serve one deliverable file for a sample. Shared by the owner route and the ``/r/``
+    share route; storage stays owner-keyed (files are read from the run owner's tree and the
+    X-Accel internal path is the same owner-keyed location)."""
     if artifact not in _ARTIFACTS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown artifact")
     ddir = _deliverables_dir(sample)
@@ -2100,3 +2224,130 @@ def download(sample_id: int, artifact: str, user=Depends(auth.current_user), db:
         headers = {"X-Accel-Redirect": internal, "Content-Disposition": f'attachment; filename="{filename}"'}
         return Response(headers=headers)
     return FileResponse(path, filename=filename)
+
+
+@app.get("/samples/{sample_id}/download/{artifact}")
+def download(sample_id: int, artifact: str, user=Depends(auth.current_user), db: Session = Depends(get_session)):
+    sample = _sample_or_404(db, sample_id)
+    auth.authorize_sample(sample, user)
+    return _serve_artifact(sample, artifact)
+
+
+# --------------------------------------------------------------------------- #
+# login-free sharing: the token-addressed READ/DOWNLOAD-ONLY family (no session)
+#
+# Every route resolves the run by its unguessable ``public_id`` (auth.resolve_run_public),
+# then constrains the sample to that run (auth.authorize_sample_public), so the integer
+# sample_id grants nothing on its own. These reuse the exact same handler bodies as the
+# owner-gated routes above - only the resolver differs. Storage stays owner-keyed: the run's
+# owner_id (always set in this phase) still keys the deliverables path. NO mutation route
+# (submit/requeue/delete/set-config/admin/rerun) is ever exposed here.
+# --------------------------------------------------------------------------- #
+def _throttle_share(request: Request) -> None:
+    """Per-IP rate-limit on share-link lookups (defence in depth over the 128-bit token, so
+    the space can't be swept). Fails open if Redis is down - a broker outage must never break
+    a shared link."""
+    ip = _client_ip(request)
+    if auth.share_lookup_blocked(ip):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many requests")
+    auth.record_share_lookup(ip)
+
+
+def _public_run_or_404(db: Session, public_id: str, request: Request) -> models.Run:
+    _throttle_share(request)
+    return auth.resolve_run_public(db, public_id)
+
+
+def _public_sample_or_404(db: Session, public_id: str, sample_id: int,
+                          request: Request) -> models.Sample:
+    """Resolve + authorise a sample reached by a share link. Validates the token shape and
+    resolves the run BEFORE the sample lookup, then constrains the sample to that run."""
+    _throttle_share(request)
+    auth.resolve_run_public(db, public_id)              # 404 on a bad/unknown token, before the id
+    sample = _sample_or_404(db, sample_id)
+    return auth.authorize_sample_public(sample, public_id)
+
+
+@app.get("/r/{public_id}", response_class=HTMLResponse)
+def public_run(public_id: str, request: Request, db: Session = Depends(get_session)):
+    """A minimal, login-free run view: the run's viewable samples with links to their reports
+    and downloads. Stripped of every management control - it's read/download-only."""
+    run = _public_run_or_404(db, public_id, request)
+    rows = []
+    for s in run.samples:
+        job = s.job
+        if not (job and job.is_viewable):
+            continue
+        rows.append({
+            "id": s.id,
+            "alias": s.alias or s.barcode,
+            "barcode": s.barcode,
+            "status": job.status,
+            "verdict": job.verdict,
+            "reason": job.verdict_reason,
+            "length": job.length,
+            "done": job.status == models.JOB_DONE,
+        })
+    return templates.TemplateResponse(
+        request, "public_run.html",
+        {"run": run, "public_id": public_id, "rows": rows,
+         "expires": _run_expiry_iso(run)},
+    )
+
+
+@app.get("/r/{public_id}/export")
+def public_export_run(public_id: str, request: Request, db: Session = Depends(get_session)):
+    run = _public_run_or_404(db, public_id, request)
+    return _export_run(run)
+
+
+@app.get("/r/{public_id}/s/{sample_id}/report", response_class=HTMLResponse)
+def public_report(public_id: str, sample_id: int, request: Request,
+                  db: Session = Depends(get_session)):
+    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    return _render_report(sample, public_id=public_id)
+
+
+@app.get("/r/{public_id}/s/{sample_id}/report.html", response_class=HTMLResponse)
+def public_report_html(public_id: str, sample_id: int, request: Request,
+                       db: Session = Depends(get_session)):
+    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    return _download_report_html(sample)
+
+
+@app.get("/r/{public_id}/s/{sample_id}/report-data")
+def public_report_data(public_id: str, sample_id: int, request: Request,
+                       db: Session = Depends(get_session)):
+    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    return _report_data_payload(sample, public_id=public_id)
+
+
+@app.get("/r/{public_id}/s/{sample_id}/export")
+def public_export_sample(public_id: str, sample_id: int, request: Request,
+                         db: Session = Depends(get_session)):
+    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    return _export_sample(sample)
+
+
+@app.get("/r/{public_id}/s/{sample_id}/size/{size}/report", response_class=HTMLResponse)
+def public_size_report(public_id: str, sample_id: int, size: int, request: Request,
+                       db: Session = Depends(get_session)):
+    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    return _render_size_report(sample, size, public_id=public_id)
+
+
+@app.get("/r/{public_id}/s/{sample_id}/size/{size}/export")
+def public_size_export(public_id: str, sample_id: int, size: int, request: Request,
+                       db: Session = Depends(get_session)):
+    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    return _export_size(sample, size)
+
+
+@app.get("/r/{public_id}/s/{sample_id}/download/{artifact}")
+def public_download(public_id: str, sample_id: int, artifact: str, request: Request,
+                    db: Session = Depends(get_session)):
+    """Serve one deliverable via a share link. Read/download-only, reusing the owner handler
+    body; added so the shared report's own baked download links (rewritten by
+    :func:`_publicise_html`) resolve - the report + export routes alone would leave them 404."""
+    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    return _serve_artifact(sample, artifact)
