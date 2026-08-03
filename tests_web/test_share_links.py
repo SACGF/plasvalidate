@@ -201,16 +201,24 @@ class ShareLinkTest(PortalTest):
         self.assertIn("Disallow: /r/", r.text)
 
     # -- owner's run page surfaces PER-REPORT share links --------------------
-    def test_owner_run_page_shows_per_report_share_link(self):
+    def test_owner_run_page_report_link_is_the_public_hash(self):
         run, [s1, s2] = self._finished_run(2)
         user = self.db.get(models.User, run.owner_id)
         app_mod.app.dependency_overrides[auth.current_user] = lambda: user
         self.addCleanup(app_mod.app.dependency_overrides.clear)
         r = self.client.get(f"/runs/{run.id}")
         self.assertEqual(r.status_code, 200)
-        # Each finished sample carries its OWN share link (the token, in a data-share attr).
+        # The report's canonical link IS the public hash now - opening it and sharing it are the
+        # same /r/{public_id} URL. The owner-route report link is no longer emitted on the row.
+        self.assertIn(f'href="/r/{s1.public_id}" target="_blank">Report', r.text)
+        self.assertIn(f'href="/r/{s2.public_id}" target="_blank">Report', r.text)
+        self.assertNotIn(f'href="/samples/{s1.id}/report"', r.text)
+        self.assertNotIn(f'href="/samples/{s2.id}/report"', r.text)
+        # A compact "Copy link" convenience action still surfaces the same hash link.
         self.assertIn(f'data-share="/r/{s1.public_id}"', r.text)
         self.assertIn(f'data-share="/r/{s2.public_id}"', r.text)
+        # Management stays owner-gated on the run page (downloads keep the owner routes).
+        self.assertIn(f'/samples/{s1.id}/download/fasta', r.text)
         # The retired run-level share affordance is gone (no run token surfaced anywhere).
         self.assertNotIn(run.public_id, r.text)
         self.assertNotIn('id="sharelink"', r.text)
