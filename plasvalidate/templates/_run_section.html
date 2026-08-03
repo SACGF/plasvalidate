@@ -15,7 +15,7 @@
 
 {% macro deliv_cell(s, expires=None, share=True) %}
 {%- if s.job and s.job.is_viewable -%}
-<span class="dl"><a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a><a href="/samples/{{ s.id }}/export">Export</a>{% if not readonly %}<a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}{% if share %}<a href="#" class="sharebtn" data-share="/r/{{ s.public_id }}" title="Copy a link to share just this report - anyone with the link can view this report">Share</a>{% endif %}{% endif %}{% if expires %}<span class="rk-clock" data-expires="{{ expires }}" title="Working out time left...">🕒</span>{% endif %}</span>
+<span class="dl">{% if s.public_id %}<a href="/r/{{ s.public_id }}" target="_blank">Report</a>{% else %}<a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% endif %}{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a><a href="/samples/{{ s.id }}/export">Export</a>{% if not readonly %}<a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}{% if share and s.public_id %}<a href="#" class="sharebtn" data-share="/r/{{ s.public_id }}" title="Copy this report's public link - anyone with it can view this one report">Copy link</a>{% endif %}{% endif %}{% if expires %}<span class="rk-clock" data-expires="{{ expires }}" title="Working out time left...">🕒</span>{% endif %}</span>
 {%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
