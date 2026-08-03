@@ -1126,18 +1126,8 @@ def create_example_run(op=Depends(auth.current_user), db: Session = Depends(get_
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
 def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db: Session = Depends(get_session)):
     run = _owned_run(db, run_id, op)
-    clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
     return templates.TemplateResponse(
-        request, "run_detail.html",
-        {"user": op, "run": run, "clients": clients,
-         # a draft (unsubmitted) run renders as the configure screen: set sizes/configs,
-         # apply-to-all, then Submit; leaving without submitting discards it.
-         "configure": (not run.submitted and not run.is_archived),
-         "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
-         "proc": {run.id: _fmt_dur(_run_processing_seconds(run))},
-         "expiry": {run.id: _run_expiry_iso(run)},
-         "input_expiry": {run.id: _input_expiry_iso(run)}, "error": None},
-    )
+        request, "run_detail.html", _run_detail_context(op, db, run))
 
 
 @app.post("/runs/{run_id}/submit")
@@ -1318,12 +1308,32 @@ def purge_queue(op=Depends(auth.require_superuser)):
     return RedirectResponse("/logs", status_code=302)
 
 
+def _run_detail_context(op, db: Session, run: models.Run, error: str | None = None) -> dict:
+    """Full template context for run_detail.html, shared by the run view and the inline
+    error render so the two can never drift. A key missing here renders as a 500 -- which is
+    exactly how the raw-expiry error used to surface: the friendly error page itself failed to
+    build (it was missing ``proc``), so the operator got an internal server error instead of
+    the 'raw input has expired, upload again' message."""
+    clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
+    return {
+        "user": op, "run": run, "clients": clients,
+        # a draft (unsubmitted) run renders as the configure screen: set sizes/configs,
+        # apply-to-all, then Submit; leaving without submitting discards it.
+        "configure": (not run.submitted and not run.is_archived),
+        "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
+        "proc": {run.id: _fmt_dur(_run_processing_seconds(run))},
+        "expiry": {run.id: _run_expiry_iso(run)},
+        "input_expiry": {run.id: _input_expiry_iso(run)},
+        "error": error,
+    }
+
+
 def _run_detail_error(request: Request, op, db: Session, run_id: int, msg: str):
     run = db.get(models.Run, run_id)
-    clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
+    if run is None:
+        return RedirectResponse("/dashboard", status_code=303)
     return templates.TemplateResponse(
-        request, "run_detail.html",
-        {"user": op, "run": run, "clients": clients, "error": msg},
+        request, "run_detail.html", _run_detail_context(op, db, run, error=msg),
         status_code=status.HTTP_400_BAD_REQUEST,
     )
 
@@ -1343,7 +1353,8 @@ def run_batch(
         return _run_detail_error(request, op, db, run_id, "This run is archived (read-only).")
     if not services.run_has_raw(run):
         return _run_detail_error(request, op, db, run_id,
-            "the raw reads for this run have expired (kept 24h after a run) - upload again to run")
+            "The raw reads for this run have expired and been removed (kept 24 hours after a run). "
+            "Please upload them again to re-run.")
     try:
         n = services.run_samples(db, run_id, None if run_all else (sample_ids or None))
     except ValueError as exc:
@@ -1364,7 +1375,8 @@ def requeue_batch(
     run = _owned_run(db, run_id, op)
     if not services.run_has_raw(run):
         return _run_detail_error(request, op, db, run_id,
-            "the raw reads for this run have expired (kept 24h after a run) - upload again to re-run")
+            "The raw reads for this run have expired and been removed (kept 24 hours after a run). "
+            "Please upload them again to re-run.")
     try:
         n = services.requeue_samples(db, run_id, sample_ids)
     except ValueError as exc:
@@ -1533,8 +1545,9 @@ def _rerun_after_edit(db: Session, sample: models.Sample) -> JSONResponse | None
     raw = Path(sample.run.raw_path) / sample.barcode
     if not (raw.is_dir() and any(raw.iterdir())):
         return JSONResponse(
-            {"ok": False, "error": "the raw reads for this sample have expired (kept 24h after "
-             "a run) - upload it again to re-run at a new size or configuration"},
+            {"ok": False, "error": "The raw reads for this sample have expired and been removed "
+             "(kept 24 hours after a run). Please upload them again to re-run at a new size or "
+             "configuration."},
             status_code=400)
     try:
         # inline edit: discard the old result, don't archive it
