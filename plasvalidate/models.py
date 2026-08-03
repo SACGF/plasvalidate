@@ -37,18 +37,20 @@ def _short_token() -> str:
 
 
 def _public_id() -> str:
-    """An unguessable, URL-safe capability token for a run's share link.
+    """An unguessable, URL-safe capability token for a share link.
 
     128 bits of entropy from :mod:`secrets` (``token_urlsafe(16)`` -> ~22 URL-safe
     chars). Unlike :func:`_short_token` (32-bit, cosmetic, non-unique) this IS the
     security-bearing value: possession of the token grants read/download access to
-    the run via the ``/r/<public_id>`` routes, so it must never be guessable.
+    the resource via the ``/r/<public_id>`` routes, so it must never be guessable.
+    Minted per :class:`Sample` (the share unit is a single report), and also carried on
+    :class:`Run` from the earlier run-level scheme (kept but no longer surfaced/routed).
     """
     return secrets.token_urlsafe(16)
 
 
-# Shape of a valid ``Run.public_id`` (mirrors ``app._TOKEN_RE``). Authorisers validate
-# against this before touching the DB so a malformed token is a cheap 404, never a query.
+# Shape of a valid ``public_id`` (mirrors ``app._TOKEN_RE``). Authorisers validate against
+# this before touching the DB so a malformed token is a cheap 404, never a query.
 PUBLIC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{22,64}$")
 
 
@@ -108,10 +110,10 @@ class Run(Base):
     # Short public identifier, shown in the UI and used to name archive copies, so a run
     # is quotable ("run a1b2c3d4") without leaning on the autoincrement id.
     token: Mapped[str] = mapped_column(String(32), default=_short_token, index=True)
-    # Unguessable capability token for login-free sharing: every run gets one, and the
-    # read/download-only ``/r/<public_id>`` routes resolve a run by it. Distinct from the
-    # cosmetic ``token`` above (32-bit, non-unique, baked into filenames) - this is 128-bit,
-    # from ``secrets``, and unique. Nullable during migration, then always populated.
+    # RETIRED run-level share token. Sharing is now PER REPORT (see ``Sample.public_id``), so
+    # nothing surfaces or routes this any more. The column is KEPT (the additive migration
+    # can't cleanly drop it, and it stays populated + unique) but grants no access - there are
+    # no run-level ``/r/`` routes. Distinct from the cosmetic ``token`` above.
     public_id: Mapped[str] = mapped_column(
         String(64), default=_public_id, unique=True, index=True
     )
@@ -170,6 +172,14 @@ class Sample(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("run.id"))
+    # Unguessable capability token for login-free sharing of THIS ONE report: every sample
+    # gets its own, and the read/download-only ``/r/<public_id>`` routes resolve a sample by
+    # it. The share unit is a single report - a sample's token exposes only that sample's
+    # report + its own downloads, never its siblings in the same run. 128-bit, from
+    # ``secrets``, unique. Nullable during migration, then always populated (see db.py).
+    public_id: Mapped[str] = mapped_column(
+        String(64), default=_public_id, unique=True, index=True
+    )
     barcode: Mapped[str] = mapped_column(String(50))
     alias: Mapped[str] = mapped_column(String(300))
     client_id: Mapped[Optional[int]] = mapped_column(ForeignKey("client.id"), default=None)

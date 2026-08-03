@@ -46,9 +46,11 @@ def init_db() -> None:
     _ensure_columns()
     _backfill_run_tokens()
     _backfill_run_public_ids()
+    _backfill_sample_public_ids()
     # The UNIQUE index goes on AFTER the backfill: a unique constraint can't be added while
     # the freshly-ALTERed column still holds NULLs on pre-existing rows.
     _ensure_run_public_id_unique_index()
+    _ensure_sample_public_id_unique_index()
     from . import configs
     configs.ensure_default()
 
@@ -77,7 +79,8 @@ def _ensure_columns() -> None:
         "job": [("rq_id", "VARCHAR(64)"), ("verdict_reason", "TEXT"),
                 ("refine_subs", "INTEGER"), ("refine_inserted_bp", "INTEGER"),
                 ("refine_deleted_bp", "INTEGER"), ("queued_at", ts)],
-        "sample": [("configuration_id", "INTEGER")],
+        "sample": [("configuration_id", "INTEGER"),
+                   ("public_id", "VARCHAR(64)")],   # per-report share token (backfilled + uniqued below)
         "user": [("is_superuser", "BOOLEAN DEFAULT FALSE"), ("banned", "BOOLEAN DEFAULT FALSE"),
                  ("last_login", ts), ("last_ip", "VARCHAR(64)"),
                  # Social-login identity (nullable): provider name + its stable subject id.
@@ -176,6 +179,35 @@ def _backfill_run_public_ids() -> None:
         pass
 
 
+def _backfill_sample_public_ids() -> None:
+    """Give any sample still missing a ``public_id`` an unguessable per-report share token.
+
+    The column is added NULL by ALTER on an existing DB, so pre-existing samples need one
+    minted. Mirrors :func:`_backfill_run_public_ids` exactly: idempotent and safe under
+    concurrent workers - it only fills rows still NULL/empty, and each gets its own 128-bit
+    token.
+    """
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    from .models import _public_id
+
+    insp = inspect(engine)
+    if "sample" not in set(insp.get_table_names()):
+        return
+    if "public_id" not in {c["name"] for c in insp.get_columns("sample")}:
+        return
+    try:
+        with engine.begin() as conn:
+            ids = [r[0] for r in conn.execute(
+                text("SELECT id FROM sample WHERE public_id IS NULL OR public_id = ''")).all()]
+            for sid in ids:
+                conn.execute(text("UPDATE sample SET public_id = :t WHERE id = :i"),
+                             {"t": _public_id(), "i": sid})
+    except (OperationalError, ProgrammingError):
+        pass
+
+
 def _ensure_run_public_id_unique_index() -> None:
     """Add the UNIQUE index on ``run.public_id`` once every row has one.
 
@@ -212,3 +244,39 @@ def _ensure_run_public_id_unique_index() -> None:
         # log rather than crash startup (the app still works; uniqueness is belt-and-braces
         # over a 128-bit token that is already effectively unique).
         log.warning("could not add unique index on run.public_id (%s)", exc.__class__.__name__)
+
+
+def _ensure_sample_public_id_unique_index() -> None:
+    """Add the UNIQUE index on ``sample.public_id`` once every row has one.
+
+    Mirrors :func:`_ensure_run_public_id_unique_index`: split from :func:`_ensure_columns`
+    because a UNIQUE constraint can't be applied while the just-added column still holds
+    NULLs, so it runs only after :func:`_backfill_sample_public_ids`. Idempotent and
+    race-safe: a fresh DB built by ``create_all`` already carries the unique constraint (from
+    the model's ``unique=True``), and a prior run / sibling worker having made the index is
+    harmless.
+    """
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    insp = inspect(engine)
+    if "sample" not in set(insp.get_table_names()):
+        return
+    if "public_id" not in {c["name"] for c in insp.get_columns("sample")}:
+        return
+    # Already covered by a unique index or constraint? (fresh create_all, or a prior run.)
+    for ix in insp.get_indexes("sample"):
+        if ix.get("unique") and ix.get("column_names") == ["public_id"]:
+            return
+    try:
+        for uc in insp.get_unique_constraints("sample"):
+            if uc.get("column_names") == ["public_id"]:
+                return
+    except (NotImplementedError, OperationalError, ProgrammingError):
+        pass
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(
+                'CREATE UNIQUE INDEX "ix_sample_public_id_unique" ON "sample" ("public_id")'))
+    except (OperationalError, ProgrammingError) as exc:
+        log.warning("could not add unique index on sample.public_id (%s)", exc.__class__.__name__)
