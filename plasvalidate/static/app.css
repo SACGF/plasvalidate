@@ -85,13 +85,9 @@ button.ghost.danger:hover{background:var(--fail-soft);color:var(--fail)}
 .cfgbanner b{color:var(--accent-dark)}
 .hint{margin-top:16px;font-size:12px;color:var(--muted)}
 .sharebox{margin-top:18px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px}
-.sharebox .sharehd{font-size:13px;margin-bottom:10px}
+.sharebox .sharehd{font-size:13px}
 .sharebox .sharehd b{color:var(--accent-dark)}
 .sharebox .sharehd .hint{margin:0 0 0 4px;display:inline}
-.sharerow{display:flex;gap:10px;align-items:center}
-.shareinput{flex:1;min-width:0;margin:0;padding:9px 11px;font-size:12.5px;
-  border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink)}
-.sharerow .btn{flex:none;white-space:nowrap}
 .sumbar{font-size:13.5px;color:var(--muted);margin-bottom:16px}
 .sumbar b{color:var(--ink)}.sumbar .run{color:var(--accent);font-weight:600}
 

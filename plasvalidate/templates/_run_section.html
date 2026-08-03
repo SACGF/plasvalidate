@@ -13,9 +13,9 @@
 {%- endif -%}
 {% endmacro %}
 
-{% macro deliv_cell(s, expires=None) %}
+{% macro deliv_cell(s, expires=None, share=True) %}
 {%- if s.job and s.job.is_viewable -%}
-<span class="dl"><a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a><a href="/samples/{{ s.id }}/export">Export</a>{% if not readonly %}<a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}{% endif %}{% if expires %}<span class="rk-clock" data-expires="{{ expires }}" title="Working out time left...">🕒</span>{% endif %}</span>
+<span class="dl"><a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a><a href="/samples/{{ s.id }}/export">Export</a>{% if not readonly %}<a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}{% if share %}<a href="#" class="sharebtn" data-share="/r/{{ s.public_id }}" title="Copy a link to share just this report - anyone with the link can view this report">Share</a>{% endif %}{% endif %}{% if expires %}<span class="rk-clock" data-expires="{{ expires }}" title="Working out time left...">🕒</span>{% endif %}</span>
 {%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
@@ -143,7 +143,7 @@
           <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% if job.refine_subs is not none %}<div class="bc sub">{{ job.refine_inserted_bp or 0 }} ins · {{ job.refine_subs }} sub · {{ job.refine_deleted_bp or 0 }} del</div>{% endif %}{% else %}-{% endif %}</td>
           <td id="status-{{ s.id }}" data-status="{{ st }}">{{ status_pill(job, st) }}{% if not readonly and st in ['running','queued'] %}<button type="button" class="killbtn" data-sample="{{ s.id }}" title="Force-kill this pipeline run">✕</button>{% endif %}</td>
           <td class="mono time" id="time-{{ s.id }}">-</td>
-          <td id="deliv-{{ s.id }}">{{ deliv_cell(s, expires) }}</td>
+          <td id="deliv-{{ s.id }}">{{ deliv_cell(s, expires, share=not readonly) }}</td>
         </tr>
       {% endfor %}
       </tbody>

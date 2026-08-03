@@ -32,6 +32,11 @@ function delivCell(r) {
     h += '<a href="/samples/' + r.sample_id + '/download/gbk">GBK</a>';
     h += '<a href="/samples/' + r.sample_id + '/export">Export</a>';
     h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate</a>';
+    // Per-report share link: anyone with it can view just this one report. Mirrors the
+    // server-rendered deliv_cell so a live poll doesn't wipe the Share affordance.
+    if (r.public_id)
+      h += '<a href="#" class="sharebtn" data-share="/r/' + escAttr(r.public_id) +
+           '" title="Copy a link to share just this report - anyone with the link can view this report">Share</a>';
   }
   if (r.expires) h += '<span class="rk-clock" data-expires="' + escAttr(r.expires) + '"></span>';
   return h + '</span>';
@@ -204,6 +209,25 @@ document.addEventListener('click', function (e) {
   if (!t) return;
   var sec = document.getElementById('runsec-' + t.getAttribute('data-run'));
   if (sec) sec.classList.toggle('collapsed');
+});
+
+// "Share" on a finished report: copy that ONE report's /r/<public_id> link (absolute, so it
+// works behind any host) to the clipboard. The token addresses a single report - it never
+// exposes a sibling sample or a run-wide listing.
+document.addEventListener('click', function (e) {
+  var t = e.target.closest('.sharebtn');
+  if (!t) return;
+  e.preventDefault();
+  var url = window.location.origin + t.getAttribute('data-share');
+  var label = t.textContent;
+  var done = function () { t.textContent = 'Copied'; setTimeout(function () { t.textContent = label; }, 1500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(done, function () {
+      try { window.prompt('Copy this report\'s share link:', url); } catch (err) {}
+    });
+  } else {
+    try { window.prompt('Copy this report\'s share link:', url); } catch (err) {}
+  }
 });
 
 // error popup - click an "Error" pill to read the failure message
