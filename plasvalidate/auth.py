@@ -333,37 +333,30 @@ def authorize_sample(sample: "models.Sample | None", user: models.User) -> "mode
 
 
 # --------------------------------------------------------------------------- #
-# Login-free sharing - capability tokens (Run.public_id)
+# Login-free sharing - PER-REPORT capability tokens (Sample.public_id)
 #
-# A run's ``public_id`` is an unguessable 128-bit token (see models._public_id). Possession
-# of it grants READ/DOWNLOAD access to the run via the ``/r/<public_id>`` routes, with no
-# session. This is privacy-by-unguessable-URL, not access control: anyone with the link can
-# view and download the run (stated plainly in the UI). Mutation is NEVER reachable this way.
+# The share unit is a single report. A sample's ``public_id`` is an unguessable 128-bit token
+# (see models._public_id). Possession of it grants READ/DOWNLOAD access to THAT ONE report -
+# and only its own downloads - via the ``/r/<public_id>`` routes, with no session. A token
+# exposes exactly one sample: there is no run-wide listing, and a sibling sample in the same
+# run is unreachable through it (each sibling has its own, separate token). This is
+# privacy-by-unguessable-URL, not access control: anyone with the link can view and download
+# that report (stated plainly in the UI). Mutation is NEVER reachable this way.
 #
-# Both authorisers raise the SAME opaque 404 the owner-gated path uses (authorize_sample),
-# so a token/id miss is indistinguishable from an unknown resource and the space can't be
-# probed. The token shape is validated before any DB hit.
+# The resolver raises the SAME opaque 404 the owner-gated path uses (authorize_sample), so a
+# token miss is indistinguishable from an unknown resource and the space can't be probed. The
+# token shape is validated before any DB hit.
 # --------------------------------------------------------------------------- #
-def resolve_run_public(db: Session, public_id: str) -> "models.Run":
-    """Return the run whose ``public_id`` is *public_id*, else 404.
+def resolve_sample_public(db: Session, public_id: str) -> "models.Sample":
+    """Return the sample whose ``public_id`` is *public_id*, else 404.
 
     Validates the token shape first (a malformed token is a cheap 404, never a query), then
     looks it up on the indexed unique column. 404 - not 403 - so an unknown or malformed
-    token is indistinguishable from a real one that isn't yours to see."""
+    token is indistinguishable from a real one that isn't yours to see. The lookup is BY the
+    sample's own token, so nothing but that one sample is ever reachable through it."""
     if not public_id or not models.PUBLIC_ID_RE.match(public_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    run = db.scalar(select(models.Run).where(models.Run.public_id == public_id))
-    if run is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    return run
-
-
-def authorize_sample_public(sample: "models.Sample | None", public_id: str) -> "models.Sample":
-    """Return *sample* only if it belongs to the run named by *public_id*, else 404.
-
-    The integer ``sample_id`` in the URL is honoured ONLY when it belongs to the token's run,
-    so it's the token - not the guessable id - that grants access. Mirrors the opaque-404
-    behaviour of :func:`authorize_sample`."""
-    if sample is None or sample.run is None or sample.run.public_id != public_id:
+    sample = db.scalar(select(models.Sample).where(models.Sample.public_id == public_id))
+    if sample is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return sample

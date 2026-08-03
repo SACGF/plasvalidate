@@ -237,6 +237,9 @@ def _job_row(sample: models.Sample) -> dict:
     return {
         "sample_id": sample.id,
         "run_id": sample.run_id,
+        # Per-report share token, so the console/run-detail poll can keep each finished row's
+        # "Share" affordance live without wiping it. Only ever sent to the owner-gated poll.
+        "public_id": sample.public_id,
         "barcode": sample.barcode,
         "alias": sample.alias,
         "client": sample.client.name if sample.client else None,
@@ -2050,8 +2053,9 @@ def _deliverables_dir(sample: models.Sample) -> Path | None:
 
 def _sample_link_base(sample_id: int, public_id: str | None) -> str:
     """The URL prefix for a sample's report/download routes: the owner-gated ``/samples/<id>``
-    for a logged-in view, or the token-scoped ``/r/<public_id>/s/<id>`` for a share link."""
-    return f"/r/{public_id}/s/{sample_id}" if public_id else f"/samples/{sample_id}"
+    for a logged-in view, or the per-report token root ``/r/<public_id>`` for a share link.
+    The share token addresses one sample directly, so there is no ``/s/<id>`` segment."""
+    return f"/r/{public_id}" if public_id else f"/samples/{sample_id}"
 
 
 def _publicise_html(html: str, sample_id: int, public_id: str | None) -> str:
@@ -2059,12 +2063,13 @@ def _publicise_html(html: str, sample_id: int, public_id: str | None) -> str:
 
     A finished ``report.html`` is baked with ``/samples/<id>/...`` links (download +
     size-candidate). On a share link there's no session, so those owner-gated URLs would
-    404; rewriting the exact ``/samples/<id>/`` prefix to ``/r/<public_id>/s/<id>/`` points
-    them at the read/download-only token routes instead. Scoped to this one sample id, so it
-    never touches another sample's links. No-op for the owner view (``public_id is None``)."""
+    404; rewriting the exact ``/samples/<id>/`` prefix to ``/r/<public_id>/`` points them at
+    the read/download-only per-report token routes instead. Scoped to this one sample id, so
+    it never rewrites another sample's links (and the token exposes only this sample anyway).
+    No-op for the owner view (``public_id is None``)."""
     if not public_id:
         return html
-    return html.replace(f"/samples/{sample_id}/", f"/r/{public_id}/s/{sample_id}/")
+    return html.replace(f"/samples/{sample_id}/", f"/r/{public_id}/")
 
 
 def _inject_report_nav(html: str, sample: models.Sample, size: int | None = None,
@@ -2076,10 +2081,11 @@ def _inject_report_nav(html: str, sample: models.Sample, size: int | None = None
     candidate size from the multi-size fan-out, so the export actions scope to THAT
     size (its own report) rather than the sample's chosen-plasmid bundle.
 
-    ``public_id`` renders the login-free SHARE variant: actions point at the token routes,
-    the back-link goes to the public run view (not the owner's dashboard), and a ``noindex``
-    meta is injected so the shared page is never search-indexed (belt-and-braces over the
-    ``X-Robots-Tag`` header the ``/r/`` middleware sets)."""
+    ``public_id`` renders the login-free SHARE variant: actions point at the per-report token
+    routes, the owner's dashboard back-link is dropped (a share link exposes ONE report - it
+    has no parent listing to return to), and a ``noindex`` meta is injected so the shared page
+    is never search-indexed (belt-and-braces over the ``X-Robots-Tag`` header the ``/r/``
+    middleware sets)."""
     sid = sample.id
     base = _sample_link_base(sid, public_id)
     name = escape(sample.alias or sample.barcode) + (f" · {size:,} bp" if size is not None else "")
@@ -2090,13 +2096,12 @@ def _inject_report_nav(html: str, sample: models.Sample, size: int | None = None
     else:
         actions = (f'<a href="{base}/report.html">Save HTML</a>'
                    f'<a href="{base}/export">Export all</a>')
-    if public_id:
-        back_href, back_label = f"/r/{public_id}", "&larr; Run"
-    else:
-        back_href, back_label = "/dashboard", "&larr; Back"
+    # Share view: a per-report token has no run listing to go "back" to, so drop the back-link
+    # entirely. Owner view keeps the dashboard back-link.
+    back = '' if public_id else '<a class="pv-back" href="/dashboard">&larr; Back</a>'
     nav = (
         '<div class="pv-rnav">'
-        f'<a class="pv-back" href="{back_href}">{back_label}</a>'
+        f'{back}'
         f'<span class="pv-name">{name}</span>'
         '<span class="pv-sp"></span>'
         '<button type="button" onclick="window.print()">Print / PDF</button>'
@@ -2156,7 +2161,7 @@ def _render_report(sample: models.Sample, *, public_id: str | None = None) -> HT
         html = (ddir / "report.html").read_text(encoding="utf-8")
         html = _publicise_html(html, sample.id, public_id)
     else:
-        live_url = (f"/r/{public_id}/s/{sample.id}/report-data" if public_id
+        live_url = (f"/r/{public_id}/report-data" if public_id
                     else f"/api/samples/{sample.id}/report-data")
         html = reporting.build_live_shell(live_url)
     return HTMLResponse(_inject_report_nav(html, sample, public_id=public_id))
@@ -2271,7 +2276,7 @@ def _publicise_data_urls(data: dict, sample_id: int, public_id: str) -> None:
     Points the deliverable download + size-candidate report URLs at the token routes, and
     DROPS the tandem-repeat ``rerun_url`` entirely - a re-run is a mutation and must never be
     reachable from a share link."""
-    old, new = f"/samples/{sample_id}/", f"/r/{public_id}/s/{sample_id}/"
+    old, new = f"/samples/{sample_id}/", f"/r/{public_id}/"
     d = data.get("deliverables")
     if d:
         for f in d.get("files", []):
@@ -2428,13 +2433,14 @@ def download(sample_id: int, artifact: str, user=Depends(auth.current_user), db:
 
 
 # --------------------------------------------------------------------------- #
-# login-free sharing: the token-addressed READ/DOWNLOAD-ONLY family (no session)
+# login-free sharing: the PER-REPORT token-addressed READ/DOWNLOAD-ONLY family (no session)
 #
-# Every route resolves the run by its unguessable ``public_id`` (auth.resolve_run_public),
-# then constrains the sample to that run (auth.authorize_sample_public), so the integer
-# sample_id grants nothing on its own. These reuse the exact same handler bodies as the
-# owner-gated routes above - only the resolver differs. Storage stays owner-keyed: the run's
-# owner_id (always set in this phase) still keys the deliverables path. NO mutation route
+# The share unit is ONE report. Every route resolves the sample directly by its own
+# unguessable ``public_id`` (auth.resolve_sample_public), so a token exposes exactly that one
+# sample - never a sibling in the same run, and never a run-wide listing (there is none). The
+# integer sample_id no longer appears in these URLs at all. These reuse the exact same handler
+# bodies as the owner-gated routes above - only the resolver differs. Storage stays
+# owner-keyed: the sample's run owner_id still keys the deliverables path. NO mutation route
 # (submit/requeue/delete/set-config/admin/rerun) is ever exposed here.
 # --------------------------------------------------------------------------- #
 def _throttle_share(request: Request) -> None:
@@ -2447,101 +2453,58 @@ def _throttle_share(request: Request) -> None:
     auth.record_share_lookup(ip)
 
 
-def _public_run_or_404(db: Session, public_id: str, request: Request) -> models.Run:
+def _public_sample_or_404(db: Session, public_id: str, request: Request) -> models.Sample:
+    """Resolve the one sample a share link addresses. Validates the token shape, then looks
+    the sample up by its OWN unique ``public_id`` - so nothing but that sample is reachable."""
     _throttle_share(request)
-    return auth.resolve_run_public(db, public_id)
-
-
-def _public_sample_or_404(db: Session, public_id: str, sample_id: int,
-                          request: Request) -> models.Sample:
-    """Resolve + authorise a sample reached by a share link. Validates the token shape and
-    resolves the run BEFORE the sample lookup, then constrains the sample to that run."""
-    _throttle_share(request)
-    auth.resolve_run_public(db, public_id)              # 404 on a bad/unknown token, before the id
-    sample = _sample_or_404(db, sample_id)
-    return auth.authorize_sample_public(sample, public_id)
+    return auth.resolve_sample_public(db, public_id)
 
 
 @app.get("/r/{public_id}", response_class=HTMLResponse)
-def public_run(public_id: str, request: Request, db: Session = Depends(get_session)):
-    """A minimal, login-free run view: the run's viewable samples with links to their reports
-    and downloads. Stripped of every management control - it's read/download-only."""
-    run = _public_run_or_404(db, public_id, request)
-    rows = []
-    for s in run.samples:
-        job = s.job
-        if not (job and job.is_viewable):
-            continue
-        rows.append({
-            "id": s.id,
-            "alias": s.alias or s.barcode,
-            "barcode": s.barcode,
-            "status": job.status,
-            "verdict": job.verdict,
-            "reason": job.verdict_reason,
-            "length": job.length,
-            "done": job.status == models.JOB_DONE,
-        })
-    return templates.TemplateResponse(
-        request, "public_run.html",
-        {"run": run, "public_id": public_id, "rows": rows,
-         "expires": _run_expiry_iso(run)},
-    )
-
-
-@app.get("/r/{public_id}/export")
-def public_export_run(public_id: str, request: Request, db: Session = Depends(get_session)):
-    run = _public_run_or_404(db, public_id, request)
-    return _export_run(run)
-
-
-@app.get("/r/{public_id}/s/{sample_id}/report", response_class=HTMLResponse)
-def public_report(public_id: str, sample_id: int, request: Request,
-                  db: Session = Depends(get_session)):
-    sample = _public_sample_or_404(db, public_id, sample_id, request)
+def public_report(public_id: str, request: Request, db: Session = Depends(get_session)):
+    """The login-free view of ONE shared report - its own report only, no siblings, no run
+    listing, and stripped of every management control (read/download-only)."""
+    sample = _public_sample_or_404(db, public_id, request)
     return _render_report(sample, public_id=public_id)
 
 
-@app.get("/r/{public_id}/s/{sample_id}/report.html", response_class=HTMLResponse)
-def public_report_html(public_id: str, sample_id: int, request: Request,
-                       db: Session = Depends(get_session)):
-    sample = _public_sample_or_404(db, public_id, sample_id, request)
+@app.get("/r/{public_id}/report.html", response_class=HTMLResponse)
+def public_report_html(public_id: str, request: Request, db: Session = Depends(get_session)):
+    sample = _public_sample_or_404(db, public_id, request)
     return _download_report_html(sample)
 
 
-@app.get("/r/{public_id}/s/{sample_id}/report-data")
-def public_report_data(public_id: str, sample_id: int, request: Request,
-                       db: Session = Depends(get_session)):
-    sample = _public_sample_or_404(db, public_id, sample_id, request)
+@app.get("/r/{public_id}/report-data")
+def public_report_data(public_id: str, request: Request, db: Session = Depends(get_session)):
+    sample = _public_sample_or_404(db, public_id, request)
     return _report_data_payload(sample, public_id=public_id)
 
 
-@app.get("/r/{public_id}/s/{sample_id}/export")
-def public_export_sample(public_id: str, sample_id: int, request: Request,
-                         db: Session = Depends(get_session)):
-    sample = _public_sample_or_404(db, public_id, sample_id, request)
+@app.get("/r/{public_id}/export")
+def public_export_sample(public_id: str, request: Request, db: Session = Depends(get_session)):
+    sample = _public_sample_or_404(db, public_id, request)
     return _export_sample(sample)
 
 
-@app.get("/r/{public_id}/s/{sample_id}/size/{size}/report", response_class=HTMLResponse)
-def public_size_report(public_id: str, sample_id: int, size: int, request: Request,
+@app.get("/r/{public_id}/size/{size}/report", response_class=HTMLResponse)
+def public_size_report(public_id: str, size: int, request: Request,
                        db: Session = Depends(get_session)):
-    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    sample = _public_sample_or_404(db, public_id, request)
     return _render_size_report(sample, size, public_id=public_id)
 
 
-@app.get("/r/{public_id}/s/{sample_id}/size/{size}/export")
-def public_size_export(public_id: str, sample_id: int, size: int, request: Request,
+@app.get("/r/{public_id}/size/{size}/export")
+def public_size_export(public_id: str, size: int, request: Request,
                        db: Session = Depends(get_session)):
-    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    sample = _public_sample_or_404(db, public_id, request)
     return _export_size(sample, size)
 
 
-@app.get("/r/{public_id}/s/{sample_id}/download/{artifact}")
-def public_download(public_id: str, sample_id: int, artifact: str, request: Request,
+@app.get("/r/{public_id}/download/{artifact}")
+def public_download(public_id: str, artifact: str, request: Request,
                     db: Session = Depends(get_session)):
     """Serve one deliverable via a share link. Read/download-only, reusing the owner handler
     body; added so the shared report's own baked download links (rewritten by
     :func:`_publicise_html`) resolve - the report + export routes alone would leave them 404."""
-    sample = _public_sample_or_404(db, public_id, sample_id, request)
+    sample = _public_sample_or_404(db, public_id, request)
     return _serve_artifact(sample, artifact)
