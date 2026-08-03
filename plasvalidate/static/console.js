@@ -26,17 +26,21 @@ function pill(r) {
 
 function delivCell(r) {
   if (!r.viewable) return '<span class="bc">-</span>';
-  var h = '<span class="dl"><a href="/samples/' + r.sample_id + '/report" target="_blank">Report</a>';
+  // The report opens at its own public hash link (the same link you'd share). Fall back to the
+  // owner route only if a public_id somehow isn't present, so we never emit a broken /r/ link.
+  var reportHref = r.public_id ? '/r/' + escAttr(r.public_id) : '/samples/' + r.sample_id + '/report';
+  var h = '<span class="dl"><a href="' + reportHref + '" target="_blank">Report</a>';
   if (r.status === 'done') {
     h += '<a href="/samples/' + r.sample_id + '/download/fasta">FASTA</a>';
     h += '<a href="/samples/' + r.sample_id + '/download/gbk">GBK</a>';
     h += '<a href="/samples/' + r.sample_id + '/export">Export</a>';
     h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate</a>';
-    // Per-report share link: anyone with it can view just this one report. Mirrors the
-    // server-rendered deliv_cell so a live poll doesn't wipe the Share affordance.
+    // Convenience copy of the report's public hash link (same URL the Report link opens), so
+    // you can grab it without opening. Mirrors the server-rendered deliv_cell so a live poll
+    // doesn't wipe it.
     if (r.public_id)
       h += '<a href="#" class="sharebtn" data-share="/r/' + escAttr(r.public_id) +
-           '" title="Copy a link to share just this report - anyone with the link can view this report">Share</a>';
+           '" title="Copy this report\'s public link - anyone with it can view this one report">Copy link</a>';
   }
   if (r.expires) h += '<span class="rk-clock" data-expires="' + escAttr(r.expires) + '"></span>';
   return h + '</span>';
