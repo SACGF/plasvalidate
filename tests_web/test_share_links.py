@@ -1,14 +1,17 @@
 """Portal share-link tests: the login-free ``/r/<public_id>`` read/download-only family.
 
-Exercises the real FastAPI app over a temp SQLite DB (via the shared harness) with a
-``TestClient`` and NO session, covering:
-  * a valid public_id serves report / report.html / export / report-data / download,
-  * the report's baked links are rewritten onto the token routes,
+Sharing is PER REPORT (per sample): a sample's own ``public_id`` addresses exactly that one
+report and its own downloads - never a sibling sample in the same run, and never a run-wide
+listing (there is none). Exercises the real FastAPI app over a temp SQLite DB (via the shared
+harness) with a ``TestClient`` and NO session, covering:
+  * a valid sample public_id serves report / report.html / export / report-data / download,
+  * the report's baked links are rewritten onto the per-report token routes,
   * a wrong / malformed / absent token is an opaque 404,
-  * a sample_id from a DIFFERENT run under a valid token is 404 (the token, not the id,
-    grants access),
+  * a sample's token exposes ONLY that sample: a sibling in the SAME run (and its id/token) is
+    unreachable through it, and there is no run listing (the IDOR guarantee),
   * no mutation route is reachable under ``/r/`` (the whole family is GET-only),
   * the security hardening (X-Robots-Tag, Referrer-Policy, robots.txt, noindex meta),
+  * the owner's run page surfaces each report's own share link, not a run-level one,
   * and that the owner-gated routes still require a session.
 
 Run (web env, repo root):  python -m unittest discover -s tests_web -v
@@ -37,95 +40,125 @@ class ShareLinkTest(PortalTest):
         self.client = TestClient(app_mod.app, follow_redirects=False)
         self.addCleanup(self.client.close)
 
-    def _finished_run(self):
-        """A submitted run with one finished (DONE) sample whose baked report + a FASTA
-        deliverable sit in the owner-keyed deliverables tree, exactly as the pipeline leaves
-        them. Returns (run, sample)."""
-        run, [s] = self.make_run(1, job_status=models.JOB_DONE)
-        run.submitted = True
+    def _bake(self, run, s):
+        """Lay down one sample's baked report + a FASTA deliverable in the owner-keyed
+        deliverables tree, exactly as the pipeline leaves them, with per-sample content so the
+        tests can tell one report's bytes from another's."""
         job = s.job
         job.verdict = "PASS"
         job.length = 5000
         ddir = settings.user_deliverables_dir(run.owner_id) / f"run{run.id}" / s.barcode
         ddir.mkdir(parents=True, exist_ok=True)
         # A baked report carries owner-gated /samples/<id>/... links (download + size); the
-        # share view must rewrite them onto the token routes.
+        # share view must rewrite them onto the per-report token routes.
         (ddir / "report.html").write_text(
-            "<html><head><title>r</title></head><body><h1>Report body</h1>"
+            "<html><head><title>r</title></head><body>"
+            f"<h1>Report body for {s.alias}</h1>"
             f"<a href='/samples/{s.id}/download/fasta'>FASTA</a></body></html>",
             encoding="utf-8",
         )
-        (ddir / f"{s.alias}.final.fasta").write_text(">x\nACGT\n", encoding="utf-8")
+        (ddir / f"{s.alias}.final.fasta").write_text(f">{s.alias}\nACGT{s.id}\n", encoding="utf-8")
         job.deliverables_path = str(ddir)
+
+    def _finished_run(self, n=1):
+        """A submitted run with *n* finished (DONE) samples, each with a baked report + FASTA.
+        Returns (run, [samples])."""
+        run, samples = self.make_run(n, job_status=models.JOB_DONE)
+        run.submitted = True
+        for s in samples:
+            self._bake(run, s)
         self.db.commit()
-        return run, s
+        return run, samples
 
     # -- happy path: no session needed ---------------------------------------
     def test_report_served_without_session(self):
-        run, s = self._finished_run()
-        r = self.client.get(f"/r/{run.public_id}/s/{s.id}/report")
+        run, [s] = self._finished_run()
+        r = self.client.get(f"/r/{s.public_id}")
         self.assertEqual(r.status_code, 200)
-        self.assertIn("Report body", r.text)
-        # The baked /samples/<id>/ link is rewritten onto the token route; the raw owner link
-        # is gone (it would 404 for an anonymous viewer).
-        self.assertIn(f"/r/{run.public_id}/s/{s.id}/download/fasta", r.text)
+        self.assertIn(f"Report body for {s.alias}", r.text)
+        # The baked /samples/<id>/ link is rewritten onto the per-report token route; the raw
+        # owner link is gone (it would 404 for an anonymous viewer).
+        self.assertIn(f"/r/{s.public_id}/download/fasta", r.text)
         self.assertNotIn(f"/samples/{s.id}/download/fasta", r.text)
-        # Share chrome: un-indexable meta + the public back-link to the run view.
+        # Share chrome: un-indexable meta; no dashboard/back-link leaks the owner's console.
         self.assertIn('name="robots"', r.text)
-        self.assertIn(f'href="/r/{run.public_id}"', r.text)
+        self.assertNotIn('href="/dashboard"', r.text)
 
-    def test_report_html_export_report_data_without_session(self):
-        run, s = self._finished_run()
-        rh = self.client.get(f"/r/{run.public_id}/s/{s.id}/report.html")
+    def test_report_html_export_report_data_download_without_session(self):
+        run, [s] = self._finished_run()
+        rh = self.client.get(f"/r/{s.public_id}/report.html")
         self.assertEqual(rh.status_code, 200)
         self.assertIn("attachment", rh.headers.get("content-disposition", ""))
 
-        ex = self.client.get(f"/r/{run.public_id}/s/{s.id}/export")
+        ex = self.client.get(f"/r/{s.public_id}/export")
         self.assertEqual(ex.status_code, 200)
         self.assertEqual(ex.headers.get("content-type"), "application/zip")
 
-        rd = self.client.get(f"/r/{run.public_id}/s/{s.id}/report-data")
+        rd = self.client.get(f"/r/{s.public_id}/report-data")
         self.assertEqual(rd.status_code, 200)
         self.assertTrue(rd.json().get("_done"))
 
-        dl = self.client.get(f"/r/{run.public_id}/s/{s.id}/download/fasta")
+        dl = self.client.get(f"/r/{s.public_id}/download/fasta")
         self.assertEqual(dl.status_code, 200)
-        self.assertIn("ACGT", dl.text)
-
-        whole = self.client.get(f"/r/{run.public_id}/export")
-        self.assertEqual(whole.status_code, 200)
-        self.assertEqual(whole.headers.get("content-type"), "application/zip")
-
-    def test_public_run_view_lists_sample(self):
-        run, s = self._finished_run()
-        r = self.client.get(f"/r/{run.public_id}")
-        self.assertEqual(r.status_code, 200)
-        self.assertIn(s.alias, r.text)
-        self.assertIn(f"/r/{run.public_id}/s/{s.id}/report", r.text)
-        # honest, plain-language notice
-        self.assertIn("Anyone with this link", r.text)
+        self.assertIn(f"ACGT{s.id}", dl.text)
 
     # -- opaque 404s ---------------------------------------------------------
     def test_wrong_and_malformed_tokens_404(self):
-        run, s = self._finished_run()
-        # A well-formed but wrong token: no such run.
+        run, [s] = self._finished_run()
+        # A well-formed but wrong token: no such sample.
         wrong = "A" * 22
         self.assertEqual(self.client.get(f"/r/{wrong}").status_code, 404)
-        self.assertEqual(self.client.get(f"/r/{wrong}/s/{s.id}/report").status_code, 404)
+        self.assertEqual(self.client.get(f"/r/{wrong}/export").status_code, 404)
+        self.assertEqual(self.client.get(f"/r/{wrong}/download/fasta").status_code, 404)
         # A malformed token (too short / bad chars) is rejected before any DB hit -> 404.
         self.assertEqual(self.client.get("/r/short").status_code, 404)
-        self.assertEqual(self.client.get(f"/r/bad*token!!/s/{s.id}/report").status_code, 404)
+        self.assertEqual(self.client.get("/r/bad*token!!/export").status_code, 404)
 
-    def test_sample_from_other_run_404(self):
-        run_a, _sa = self._finished_run()
-        run_b, sb = self._finished_run()
-        # A valid token for run A + a real sample id that belongs to run B -> 404. The token,
-        # not the guessable integer id, is what grants access.
-        r = self.client.get(f"/r/{run_a.public_id}/s/{sb.id}/report")
-        self.assertEqual(r.status_code, 404)
-        # sanity: sb IS reachable under its own token
-        self.assertEqual(
-            self.client.get(f"/r/{run_b.public_id}/s/{sb.id}/report").status_code, 200)
+    # -- the IDOR guarantee: a token exposes ONLY its own report -------------
+    def test_sibling_in_same_run_unreachable_via_token(self):
+        """A sample's token must not expose any other sample in the SAME run. Because every
+        share URL is addressed by the sample's OWN token (no sample_id in the path), a sibling
+        is reachable only by its own separate token - and there is no run-wide listing."""
+        run, [s1, s2] = self._finished_run(2)
+        self.assertEqual(s1.run_id, s2.run_id)                 # same run
+
+        r1 = self.client.get(f"/r/{s1.public_id}")
+        self.assertEqual(r1.status_code, 200)
+        self.assertIn(f"Report body for {s1.alias}", r1.text)
+        # s1's page never mentions s2: not its report, not its token, not a link to it.
+        self.assertNotIn(f"Report body for {s2.alias}", r1.text)
+        self.assertNotIn(s2.public_id, r1.text)
+        self.assertNotIn(f"/r/{s2.public_id}", r1.text)
+        # s1's token serves s1's OWN FASTA, and there is no way to pull s2's bytes through it.
+        d1 = self.client.get(f"/r/{s1.public_id}/download/fasta")
+        self.assertIn(f"ACGT{s1.id}", d1.text)
+        self.assertNotIn(f"ACGT{s2.id}", d1.text)
+        # s2 is reachable ONLY by its own token (which serves s2's report, not s1's).
+        r2 = self.client.get(f"/r/{s2.public_id}")
+        self.assertEqual(r2.status_code, 200)
+        self.assertIn(f"Report body for {s2.alias}", r2.text)
+        self.assertNotIn(f"Report body for {s1.alias}", r2.text)
+
+    def test_no_run_scoped_sample_route(self):
+        """The retired run-then-sample URL shape (`/r/<token>/s/<id>/...`) is gone: a raw
+        integer sample id grants nothing, whether appended to a real token or not."""
+        run, [s1, s2] = self._finished_run(2)
+        for path in (
+            f"/r/{s1.public_id}/s/{s2.id}/report",
+            f"/r/{s1.public_id}/s/{s1.id}/report",
+            f"/r/{s1.public_id}/s/{s2.id}/download/fasta",
+        ):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+
+    def test_sample_from_other_run_only_via_own_token(self):
+        run_a, [sa] = self._finished_run()
+        run_b, [sb] = self._finished_run()
+        # sa's token never serves sb, and vice versa; each is reachable only by its own token.
+        ra = self.client.get(f"/r/{sa.public_id}")
+        self.assertEqual(ra.status_code, 200)
+        self.assertIn(f"Report body for {sa.alias}", ra.text)
+        self.assertNotIn(sb.public_id, ra.text)
+        self.assertEqual(self.client.get(f"/r/{sb.public_id}").status_code, 200)
 
     # -- no mutation via a token route ---------------------------------------
     def test_share_family_is_get_only(self):
@@ -139,24 +172,24 @@ class ShareLinkTest(PortalTest):
                                 f"{path} exposes non-GET methods: {methods}")
 
     def test_mutation_urls_not_reachable_via_token(self):
-        run, s = self._finished_run()
+        run, [s] = self._finished_run()
         # POST to a share route -> 405 (method not allowed); the mutation verbs aren't wired.
-        self.assertEqual(
-            self.client.post(f"/r/{run.public_id}/s/{s.id}/report").status_code, 405)
-        # A would-be mutation path under the token has no route at all -> 404.
+        self.assertEqual(self.client.post(f"/r/{s.public_id}").status_code, 405)
+        self.assertEqual(self.client.post(f"/r/{s.public_id}/export").status_code, 405)
+        # A would-be mutation path under the token has no route at all -> 404/405.
         for path in (
-            f"/r/{run.public_id}/s/{s.id}/rerun-size/5000",
-            f"/r/{run.public_id}/s/{s.id}/set-config",
-            f"/r/{run.public_id}/delete",
-            f"/r/{run.public_id}/submit",
+            f"/r/{s.public_id}/rerun-size/5000",
+            f"/r/{s.public_id}/set-config",
+            f"/r/{s.public_id}/delete",
+            f"/r/{s.public_id}/submit",
         ):
             self.assertIn(self.client.get(path).status_code, (404, 405), path)
             self.assertIn(self.client.post(path).status_code, (404, 405), path)
 
     # -- security hardening --------------------------------------------------
     def test_security_headers_on_share_responses(self):
-        run, s = self._finished_run()
-        for url in (f"/r/{run.public_id}", f"/r/{run.public_id}/s/{s.id}/report",
+        run, [s] = self._finished_run()
+        for url in (f"/r/{s.public_id}", f"/r/{s.public_id}/export",
                     f"/r/{'A' * 22}"):   # even the 404 is marked un-indexable
             resp = self.client.get(url)
             self.assertEqual(resp.headers.get("x-robots-tag"), "noindex, nofollow", url)
@@ -167,9 +200,24 @@ class ShareLinkTest(PortalTest):
         self.assertEqual(r.status_code, 200)
         self.assertIn("Disallow: /r/", r.text)
 
+    # -- owner's run page surfaces PER-REPORT share links --------------------
+    def test_owner_run_page_shows_per_report_share_link(self):
+        run, [s1, s2] = self._finished_run(2)
+        user = self.db.get(models.User, run.owner_id)
+        app_mod.app.dependency_overrides[auth.current_user] = lambda: user
+        self.addCleanup(app_mod.app.dependency_overrides.clear)
+        r = self.client.get(f"/runs/{run.id}")
+        self.assertEqual(r.status_code, 200)
+        # Each finished sample carries its OWN share link (the token, in a data-share attr).
+        self.assertIn(f'data-share="/r/{s1.public_id}"', r.text)
+        self.assertIn(f'data-share="/r/{s2.public_id}"', r.text)
+        # The retired run-level share affordance is gone (no run token surfaced anywhere).
+        self.assertNotIn(run.public_id, r.text)
+        self.assertNotIn('id="sharelink"', r.text)
+
     # -- owner routes unchanged: still gated ---------------------------------
     def test_owner_routes_still_require_session(self):
-        run, s = self._finished_run()
+        run, [s] = self._finished_run()
         # No session -> not 200 (401 JSON or a 302 to /login, depending on Accept).
         r = self.client.get(f"/samples/{s.id}/report")
         self.assertNotEqual(r.status_code, 200)
