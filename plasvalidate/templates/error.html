@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ code }} · PlasValidate</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <style>
+    .errwrap{min-height:68vh;display:flex;align-items:center;justify-content:center;padding:40px 20px}
+    .errcard{max-width:520px;text-align:center}
+    .errcode{font-size:64px;font-weight:700;line-height:1;color:var(--accent,#0B6E64);margin:0 0 6px}
+    .errcard h1{margin:0 0 10px;font-size:22px}
+    .errmsg{color:var(--muted,#5b6b67);margin:0 0 26px;font-size:16px;line-height:1.5}
+  </style>
+</head>
+<body>
+  <nav class="topnav">
+    <a class="brand" href="/"><span class="dot"></span> PlasValidate</a>
+  </nav>
+  <div class="errwrap"><div class="errcard">
+    <p class="errcode">{{ code }}</p>
+    <h1>{% if code == 404 %}We couldn't find that{% else %}Something went wrong{% endif %}</h1>
+    <p class="errmsg">
+      {% if code == 404 %}That report or page doesn't exist, or its link has expired and the
+      underlying data has been removed. Reports are kept for a limited time after a run.
+      {% else %}{{ detail or 'An unexpected error occurred. Please try again.' }}{% endif %}
+    </p>
+    <a class="btn" href="{{ home_url }}">{{ home_label }}</a>
+  </div></div>
+</body>
+</html>

@@ -26,17 +26,27 @@
 
   {% if sample_available %}
   <div class="card">
-    <p style="margin:0 0 12px"><strong>Run it yourself, no account.</strong> Assemble a real
+    <p style="margin:0 0 14px"><strong>Run it yourself, no account.</strong> Assemble a real
       Oxford Nanopore plasmid through the live pipeline in one click. The run is queued at the
-      lowest priority so it never delays other users, and the finished report opens at its own
-      shareable link.</p>
-    <form method="post" action="/demo/run" style="display:inline">
-      <button class="btn" type="submit">Run sample data</button>
-    </form>
-    <p class="hint" style="margin:16px 0 0">Want the input? <a href="/demo/reads">Download the
-      raw reads</a> (FASTQ) that this run assembles. To validate your <em>own</em> reads,
+      lowest priority so it never delays other users; a live progress page opens straight away
+      and becomes the finished report, at its own shareable link, once the run completes.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <form method="post" action="/demo/run" onsubmit="return startSampleRun(this)" style="margin:0">
+        <button class="btn" type="submit">Run sample data</button>
+      </form>
+      <a class="btn ghost" href="/demo/reads" download>⬇ Download the example reads (FASTQ)</a>
+    </div>
+    <p class="hint" style="margin:14px 0 0">The FASTQ above is exactly the input this run
+      assembles, so you can inspect the raw data yourself. To validate your <em>own</em> reads,
       <a href="/register">create a free account</a>.</p>
   </div>
+  <script>
+    function startSampleRun(f){
+      var b = f.querySelector('button[type=submit]');
+      if (b){ b.disabled = true; b.innerHTML = '<span class="sp-ring"></span> Starting run…'; }
+      return true;   // let the POST proceed; the server redirects to the live report page
+    }
+  </script>
   {% endif %}
 
   <div class="card">
