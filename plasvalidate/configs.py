@@ -41,8 +41,8 @@ SECTIONS = ["Report", "Pipeline", "QC"]
 
 # The curated knobs a configuration may override. ``key`` matches a
 # ``validation_engine.PipelineConfig`` field EXCEPT ``default_approx_size`` (a
-# Configuration column, handled separately) - so unknown/future keys (e.g. an
-# assembler choice before the engine supports it) are stored but ignored on merge.
+# Configuration column, handled separately) - so unknown/future keys (a forward-looking key
+# the engine does not yet have) are stored but ignored on merge.
 FIELDS: list[Field] = [
     # -- Report sections (Report section) - what the report includes for this run --------
     # A section that's OFF is hidden and its stage is skipped, unless another selected
@@ -62,8 +62,10 @@ FIELDS: list[Field] = [
           "The Sanger-style per-base read-support / chromatogram viewer. Off skips the support "
           "pileup step.", section="Report"),
     Field("assembler", "Assembler", "choice",
-          "Assembly backend. Flye is the default; others are added in a later step.",
-          choices=("flye",)),
+          "Primary assembly backend for each subsample. Flye (the default) is what the "
+          "adaptive size logic is tuned around; Canu is an alternative (needs the canu binary "
+          "on PATH, not supported on ARM). The fallback assembler below still applies on failure.",
+          choices=("flye", "canu")),
     Field("fallback_assembler", "Fallback assembler", "choice",
           "Assembler retried ONLY when Flye can't produce an on-size (or any) assembly: "
           "'miniasm' (miniasm+minipolish) or 'canu' (Canu), both of which circularise where "
@@ -222,8 +224,8 @@ def overrides_of(config: "models.Configuration") -> dict:
 def merge_pipeline_config(config: "models.Configuration | None", *, threads: int):
     """Build a ``PipelineConfig`` = engine defaults + this config's overrides + threads.
 
-    Only keys that are genuine PipelineConfig fields are applied (so an assembler choice
-    or other forward-looking key is safely ignored until the engine grows that field).
+    Only keys that are genuine PipelineConfig fields are applied (so a forward-looking key the
+    engine does not yet have is safely ignored until it grows that field).
     """
     from validation_engine.config import PipelineConfig
 
@@ -306,8 +308,6 @@ def engine_defaults() -> dict:
     for f in FIELDS:
         if hasattr(pc, f.key):
             out[f.key] = getattr(pc, f.key)
-        elif f.key == "assembler":
-            out[f.key] = f.choices[0] if f.choices else "flye"
     return out
 
 

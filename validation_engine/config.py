@@ -68,7 +68,12 @@ class PipelineConfig:
     sketch_coverage: float = 40.0            # coverage of the cheap miniasm sketch draw
     sketch_redepth_coverage: float = 100.0   # re-depth the real pool draw to this x sketch_len
 
-    # -- assemble (Flye) --------------------------------------------------
+    # -- assemble ---------------------------------------------------------
+    # Primary assembler for each subsample. "flye" (--nano-hq) is the default and what the
+    # adaptive size-reconcile logic is tuned around; "canu" routes the primary assembly
+    # through Canu instead (same result shape; needs canu on PATH; not supported on ARM). The
+    # fallback_assembler below still applies on failure regardless of this choice.
+    assembler: str = "flye"
     # threads is the ONLY per-stage parallelism: handed to the external
     # multi-threaded tools (Flye, Medaka). Everything else stays single-threaded
     # Python, so one barcode = one CPU-bound thread + optional tool threads.

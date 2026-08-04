@@ -139,8 +139,24 @@ def assemble_barcode(
     deconcat_min_identity: float = 0.8,
     timeout: int = 0,
     progress: "BarcodeProgress | None" = None,
+    assembler: str = "flye",
 ) -> AssembleResult:
-    """Assemble one barcode with Flye."""
+    """Assemble one barcode. Flye (``--nano-hq``) by default; ``assembler="canu"`` routes the
+    primary assembly through Canu instead, returning the same :class:`AssembleResult` shape.
+    ``timeout`` applies to the Flye path only."""
+    if assembler != "flye":
+        # Non-Flye primary: reuse the generic (canu/miniasm) path, which already produces the
+        # same AssembleResult shape and handles a missing tool as a non-fatal empty result.
+        if progress is not None:
+            progress.start(barcode, 0)
+        res = assemble_barcode_fallback(
+            barcode, reads_path, out_dir, assembler,
+            threads=threads, predicted=predicted, deconcat_reads=deconcat_reads,
+            deconcat_copy_tol=deconcat_copy_tol, deconcat_min_identity=deconcat_min_identity,
+        )
+        if progress is not None:
+            progress.finish()
+        return res if res is not None else AssembleResult(barcode, None, [], 0.0, 0)
     if progress is not None:
         progress.start(barcode, 0)
     start = time.perf_counter()

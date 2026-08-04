@@ -146,6 +146,21 @@ class TestInvalidChoices(unittest.TestCase):
         )
         self.assertEqual(args.fallback_assembler, "canu")
 
+    def test_primary_assembler_flows_into_config(self):
+        from validation_engine.config import PipelineConfig
+        parser = cli.build_parser()
+        args = parser.parse_args(["auto", "r", "-o", "o", "--assembler", "canu"])
+        self.assertEqual(PipelineConfig.from_args(args).assembler, "canu")
+        # absent flag -> the dataclass default (flye)
+        args2 = parser.parse_args(["auto", "r", "-o", "o"])
+        self.assertEqual(PipelineConfig.from_args(args2).assembler, "flye")
+
+    def test_invalid_primary_assembler(self):
+        parser = cli.build_parser()
+        with self.assertRaises(SystemExit) as ctx:
+            parser.parse_args(["auto", "r", "-o", "o", "--assembler", "spades"])
+        self.assertEqual(ctx.exception.code, 2)
+
 
 class TestMissingRequired(unittest.TestCase):
     """Missing required args / subcommand -> exit code 2."""
