@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..assembly import Contig, miniasm_minipolish_assemble, write_fasta
+from ..assembly import Contig, canu_assemble, miniasm_minipolish_assemble, write_fasta
 from ..fastq import find_barcode_files
 from .readdeconcat import deconcatenate_fastq
 from .reconcile import base_barcode
@@ -227,13 +227,13 @@ def assemble_barcode_fallback(
 ) -> "AssembleResult | None":
     """Assemble one subsample with a NON-Flye fallback assembler.
 
-    Currently only ``miniasm`` (miniasm + minipolish) is implemented. Returns an
+    ``miniasm`` (miniasm + minipolish) and ``canu`` are implemented. Returns an
     :class:`AssembleResult` in the *same shape* as :func:`assemble_barcode` (so the
     downstream de-concat -> reconcile path consumes it unchanged), or ``None`` if the
     assembler is unknown/unavailable or produced no usable contig. Missing tools are
     non-fatal: the caller keeps the original Flye result.
     """
-    if assembler != "miniasm":
+    if assembler not in ("miniasm", "canu"):
         log.warning("%s: unknown fallback assembler %r; skipping", barcode, assembler)
         return None
 
@@ -259,9 +259,15 @@ def assemble_barcode_fallback(
         else:
             dc_path.unlink(missing_ok=True)
 
-    contigs, seqs = miniasm_minipolish_assemble(
-        asm_reads, bc_dir, barcode, threads=threads,
-    )
+    if assembler == "canu":
+        contigs, seqs = canu_assemble(
+            asm_reads, bc_dir, barcode,
+            genome_size=predicted or 0, threads=threads,
+        )
+    else:
+        contigs, seqs = miniasm_minipolish_assemble(
+            asm_reads, bc_dir, barcode, threads=threads,
+        )
 
     fasta = bc_dir / "assembly.fasta"
     output = None

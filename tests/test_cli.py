@@ -139,6 +139,13 @@ class TestInvalidChoices(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.code, 2)
 
+    def test_valid_canu_fallback_assembler(self):
+        parser = cli.build_parser()
+        args = parser.parse_args(
+            ["auto", "r", "-o", "o", "--fallback-assembler", "canu"]
+        )
+        self.assertEqual(args.fallback_assembler, "canu")
+
 
 class TestMissingRequired(unittest.TestCase):
     """Missing required args / subcommand -> exit code 2."""

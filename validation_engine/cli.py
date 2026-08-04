@@ -186,14 +186,15 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: %(default)s).",
     )
     reconcile_opt.add_argument(
-        "--fallback-assembler", default=PipelineConfig.fallback_assembler, choices=["miniasm", "none"],
+        "--fallback-assembler", default=PipelineConfig.fallback_assembler,
+        choices=["miniasm", "canu", "none"],
         metavar="NAME",
         help="assembler to retry a barcode with when Flye yields no on-size (or no) "
-             "assembly after the hard-retry: 'miniasm' (miniasm+minipolish, which "
-             "circularises where Flye collapses) or 'none' to disable (default: "
-             "%(default)s). Fires only on failure, so the common Flye path is unchanged. "
-             "Needs miniasm + minipolish on PATH (conda install -c bioconda miniasm "
-             "minipolish); a missing tool is a non-fatal no-op.",
+             "assembly after the hard-retry: 'miniasm' (miniasm+minipolish) or 'canu' "
+             "(Canu), both of which circularise where Flye collapses, or 'none' to "
+             "disable (default: %(default)s). Fires only on failure, so the common Flye "
+             "path is unchanged. Needs the chosen tool on PATH (conda install -c bioconda "
+             "miniasm minipolish canu); a missing tool is a non-fatal no-op.",
     )
     reconcile_opt.add_argument(
         "--ensemble", action="store_true",
