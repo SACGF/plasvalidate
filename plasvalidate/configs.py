@@ -66,10 +66,10 @@ FIELDS: list[Field] = [
           choices=("flye",)),
     Field("fallback_assembler", "Fallback assembler", "choice",
           "Assembler retried ONLY when Flye can't produce an on-size (or any) assembly: "
-          "'miniasm' (miniasm+minipolish, which circularises where Flye collapses) recovers "
-          "the hard failures; 'none' disables the fallback. Fires only on failure, so the "
-          "common Flye path is unchanged.",
-          choices=("miniasm", "none")),
+          "'miniasm' (miniasm+minipolish) or 'canu' (Canu), both of which circularise where "
+          "Flye collapses; 'none' disables the fallback. Fires only on failure, so the "
+          "common Flye path is unchanged. Canu needs the canu binary on PATH.",
+          choices=("miniasm", "canu", "none")),
     Field("read_consensus_enabled", "Read-guided consensus (last resort)", "bool",
           "On a persistent size_conflict where Flye collapsed but the reads are full-length, "
           "orient the full-length reads and take an abPOA consensus as the draft (then "
