@@ -34,7 +34,7 @@ def run_tool(cmd: list[str], stdout) -> None:
         subprocess.run(cmd, stdout=stdout, stderr=subprocess.DEVNULL, check=True)
     except FileNotFoundError as exc:
         raise RuntimeError(
-            f"'{cmd[0]}' not found on PATH (conda install -c bioconda minimap2 miniasm flye)"
+            f"'{cmd[0]}' not found on PATH (conda install -c bioconda {cmd[0]})"
         ) from exc
 
 
@@ -128,4 +128,89 @@ def miniasm_minipolish_assemble(
         except OSError:
             pass
 
+    return contigs, seqs
+
+
+def _parse_canu_contigs(fasta_path: Path) -> tuple[list[Contig], dict[str, str]]:
+    """Parse a canu ``*.contigs.fasta`` into ``(contigs, {name: sequence})``.
+
+    Canu records length and circularity in each FASTA header, e.g.
+    ``>tig00000001 len=6361 reads=1200 class=contig ... suggestCircular=yes``, so
+    circularity comes from ``suggestCircular=yes`` and length from ``len=`` (falling
+    back to the sequence length).
+    """
+    seqs: dict[str, str] = {}
+    header_len: dict[str, int] = {}
+    circular: dict[str, bool] = {}
+    name: str | None = None
+    with open(fasta_path, encoding="utf-8") as fh:
+        for line in fh:
+            if line.startswith(">"):
+                fields = line[1:].split()
+                name = fields[0]
+                seqs[name] = ""
+                header_len[name] = 0
+                circular[name] = False
+                for tok in fields[1:]:
+                    if tok.startswith("len="):
+                        try:
+                            header_len[name] = int(tok[4:])
+                        except ValueError:
+                            pass
+                    elif tok == "suggestCircular=yes":
+                        circular[name] = True
+            elif name is not None:
+                seqs[name] += line.strip()
+
+    contigs = [Contig(n, header_len[n] or len(seqs[n]), circular[n]) for n in seqs]
+    return contigs, seqs
+
+
+def canu_assemble(
+    reads_path: Path, workdir: Path, name: str, *,
+    genome_size: int, threads: int = 1, fast: bool = True,
+) -> tuple[list[Contig], dict[str, str]]:
+    """Assemble one read set with Canu, an alternative to the miniasm fallback.
+
+    Canu is the other assembler EPI2ME ``wf-clone-validation`` offers; like miniasm it
+    circularises small plasmids that Flye can collapse. Returns ``(contigs, seqs)`` in
+    the same shape as :func:`miniasm_minipolish_assemble`, and is **empty** if canu is
+    missing or fails, so the optional fallback stays non-fatal and the caller keeps
+    Flye's result. ``genome_size`` (bp, the pipeline's predicted plasmid length) sets
+    canu's ``genomeSize``; the low-coverage guards let canu run on a single
+    high-coverage plasmid subsample without aborting.
+
+    ``canu`` must be on PATH (``conda install -c bioconda canu``).
+    """
+    if not genome_size or genome_size <= 0:
+        log.warning("%s: canu needs a genome size; none available, skipping", name)
+        return [], {}
+
+    workdir.mkdir(parents=True, exist_ok=True)
+    out = workdir / f"canu_{name}"
+    cmd = [
+        "canu",
+        "-p", name,
+        "-d", str(out),
+        f"-maxThreads={threads}",
+        f"genomeSize={genome_size}",
+        # A single plasmid subsample is deliberately high-coverage, so switch off canu's
+        # default low-coverage guards that would otherwise abort a small assembly.
+        "minInputCoverage=0",
+        "stopOnLowCoverage=0",
+        "useGrid=false",
+    ]
+    if fast:
+        cmd.append("-fast")
+    cmd += ["-nanopore", str(reads_path)]
+
+    contigs: list[Contig] = []
+    seqs: dict[str, str] = {}
+    try:
+        run_tool(cmd, subprocess.DEVNULL)
+        contigs_fa = out / f"{name}.contigs.fasta"
+        if contigs_fa.exists() and contigs_fa.stat().st_size > 0:
+            contigs, seqs = _parse_canu_contigs(contigs_fa)
+    except (RuntimeError, subprocess.CalledProcessError) as exc:
+        log.warning("%s: canu fallback assembly failed: %s", name, exc)
     return contigs, seqs

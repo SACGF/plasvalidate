@@ -149,6 +149,23 @@ class TestAssembleBarcodeFallback(unittest.TestCase):
         self.assertEqual(res.length, 4690)
         self.assertEqual(_fasta_len(res.output), 4690)
 
+    def test_canu_result_shape(self):
+        import validation_engine.steps.assemble as step
+        orig = step.canu_assemble
+        step.canu_assemble = lambda *a, **k: (
+            [Contig("bc", 6361, True)], {"bc": "A" * 6361})
+        try:
+            res = assemble_barcode_fallback(
+                "bc", Path("r.fq"), Path(tempfile.mkdtemp()), "canu",
+                predicted=6361, deconcat_reads=False)
+        finally:
+            step.canu_assemble = orig
+        self.assertIsInstance(res, AssembleResult)
+        self.assertIsNotNone(res.output)
+        self.assertTrue(res.circular)
+        self.assertEqual(res.length, 6361)
+        self.assertEqual(_fasta_len(res.output), 6361)
+
 
 # --------------------------------------------------------------------------
 # 5. adaptive TRIGGER: does the fallback fire (only) when it should, and win?

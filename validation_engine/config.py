@@ -111,8 +111,8 @@ class PipelineConfig:
     # -- fallback / ensemble assembly (Feature 01) ------------------------
     # When Flye (even after the hard-retry) yields no on-size assembly (size_conflict)
     # or nothing usable, retry that barcode with a DIFFERENT assembler that circularises
-    # where Flye collapses. "miniasm" = miniasm+minipolish; "none" disables. Fires only
-    # on failure, so the common Flye path is unchanged.
+    # where Flye collapses. "miniasm" = miniasm+minipolish; "canu" = Canu (needs canu on
+    # PATH); "none" disables. Fires only on failure, so the common Flye path is unchanged.
     fallback_assembler: str = "miniasm"
     # Opt-in multi-assembler consensus: run the fallback on EVERY barcode and reconcile
     # across assemblers as well as subsamples (Autocycler-style). WIRED but NOT YET
