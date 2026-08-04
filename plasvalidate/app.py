@@ -207,6 +207,17 @@ async def _auth_aware_errors(request: Request, exc: StarletteHTTPException):
             return RedirectResponse(f"/login?next={quote(nxt, safe='')}", status_code=302)
         if exc.status_code == status.HTTP_403_FORBIDDEN:
             return RedirectResponse("/", status_code=302)
+        # Any other error on a browser page (404 report-not-found, 409, 5xx) gets a friendly
+        # page with a way back, instead of a raw JSON blob. Logged-in users go to their
+        # console; anonymous visitors (e.g. an expired /r/ share link) go home.
+        logged_in = bool(request.session.get("user_id"))
+        return templates.TemplateResponse(
+            request, "error.html",
+            {"code": exc.status_code, "detail": exc.detail,
+             "home_url": "/dashboard" if logged_in else "/",
+             "home_label": "Return to dashboard" if logged_in else "Back to home"},
+            status_code=exc.status_code,
+        )
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
 
 
@@ -2240,13 +2251,17 @@ def _render_report(sample: models.Sample, *, public_id: str | None = None) -> HT
     the owner route and the ``/r/`` share route; ``public_id`` scopes every link + the live
     poll URL to the token routes and switches on the un-indexable share chrome."""
     job = sample.job
-    if job is None or not job.is_viewable:
-        raise HTTPException(status.HTTP_409_CONFLICT, "report not ready")
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "report not found")
     ddir = _deliverables_dir(sample)
     if job.status in (models.JOB_DONE, models.JOB_ERROR) and ddir and (ddir / "report.html").exists():
         html = (ddir / "report.html").read_text(encoding="utf-8")
         html = _publicise_html(html, sample.id, public_id)
     else:
+        # Queued or running (or a finished job whose bake is missing): serve the live-polling
+        # shell, which shows progress and swaps itself to the full report the moment it is
+        # ready. A freshly queued sample run lands here, so the visitor sees a progress page
+        # rather than a raw "report not ready" error.
         live_url = (f"/r/{public_id}/report-data" if public_id
                     else f"/api/samples/{sample.id}/report-data")
         html = reporting.build_live_shell(live_url)
