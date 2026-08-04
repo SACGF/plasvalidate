@@ -24,6 +24,21 @@
     {% endif %}
   </div>
 
+  {% if sample_available %}
+  <div class="card">
+    <p style="margin:0 0 12px"><strong>Run it yourself, no account.</strong> Assemble a real
+      Oxford Nanopore plasmid through the live pipeline in one click. The run is queued at the
+      lowest priority so it never delays other users, and the finished report opens at its own
+      shareable link.</p>
+    <form method="post" action="/demo/run" style="display:inline">
+      <button class="btn" type="submit">Run sample data</button>
+    </form>
+    <p class="hint" style="margin:16px 0 0">Want the input? <a href="/demo/reads">Download the
+      raw reads</a> (FASTQ) that this run assembles. To validate your <em>own</em> reads,
+      <a href="/register">create a free account</a>.</p>
+  </div>
+  {% endif %}
+
   <div class="card">
     <p style="margin:0 0 12px"><strong>What this example shows.</strong> The plasmid was
       assembled de novo from the reads alone, with no reference sequence and no expected

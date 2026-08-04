@@ -252,7 +252,7 @@ def _select_samples(db: Session, run_id: int, sample_ids: list[int] | None):
     return db.scalars(q).all()
 
 
-def _launch(db: Session, run_id: int, samples, *, force: bool) -> int:
+def _launch(db: Session, run_id: int, samples, *, force: bool, low_priority: bool = False) -> int:
     """Queue the given samples.
 
     ``force`` (requeue) resets results and re-runs any non-running job; otherwise
@@ -295,7 +295,7 @@ def _launch(db: Session, run_id: int, samples, *, force: bool) -> int:
     db.commit()                      # status + rq_id + queued_at all visible before enqueue
     for i, (sid, job) in enumerate(queued):
         try:
-            jobs.enqueue_sample(sid, job_id=job.rq_id)
+            jobs.enqueue_sample(sid, job_id=job.rq_id, low_priority=low_priority)
         except Exception:
             # Broker down / enqueue failed mid-launch: roll THIS and every remaining
             # not-yet-enqueued job back to PENDING so they don't hang QUEUED forever
@@ -308,9 +308,12 @@ def _launch(db: Session, run_id: int, samples, *, force: bool) -> int:
     return len(queued)
 
 
-def run_samples(db: Session, run_id: int, sample_ids: list[int] | None = None) -> int:
-    """Queue not-yet-run / errored samples (safe to re-click). None = all in the run."""
-    return _launch(db, run_id, _select_samples(db, run_id, sample_ids), force=False)
+def run_samples(db: Session, run_id: int, sample_ids: list[int] | None = None,
+                *, low_priority: bool = False) -> int:
+    """Queue not-yet-run / errored samples (safe to re-click). None = all in the run.
+    ``low_priority`` routes to the sample lane (anonymous demo runs)."""
+    return _launch(db, run_id, _select_samples(db, run_id, sample_ids),
+                   force=False, low_priority=low_priority)
 
 
 def requeue_samples(db: Session, run_id: int, sample_ids: list[int], *, archive: bool = False) -> int:
@@ -671,15 +674,16 @@ def delete_run(db: Session, run_id: int) -> bool:
     return True
 
 
-def submit_run(db: Session, run_id: int) -> int:
+def submit_run(db: Session, run_id: int, *, low_priority: bool = False) -> int:
     """Submit a DRAFT run from the configure screen: mark it submitted (so it appears on the
-    console) and queue all its samples. Returns the number queued."""
+    console) and queue all its samples. Returns the number queued. ``low_priority`` routes
+    the samples to the low-priority lane (anonymous demo runs)."""
     run = db.get(models.Run, run_id)
     if run is None:
         raise ValueError("run not found")
     run.submitted = True
     db.commit()
-    return run_samples(db, run_id, None)          # queue every sample
+    return run_samples(db, run_id, None, low_priority=low_priority)   # queue every sample
 
 
 def purge_expired_runs(retention_days: int = 7) -> int:

@@ -225,7 +225,7 @@ def _elapsed(start, end) -> float | None:
     return max(0.0, (end - start).total_seconds())
 
 
-def _job_row(sample: models.Sample) -> dict:
+def _job_row(sample: models.Sample, positions: dict | None = None) -> dict:
     job = sample.job
     stage = ""
     elapsed = None
@@ -244,6 +244,9 @@ def _job_row(sample: models.Sample) -> dict:
         "alias": sample.alias,
         "client": sample.client.name if sample.client else None,
         "status": job.status if job else "pending",
+        # 1-based place in the shared waiting line (both lanes), set only while queued.
+        "queue_pos": (positions.get(job.rq_id)
+                      if (positions and job and job.status == models.JOB_QUEUED) else None),
         "verdict": job.verdict if job else None,
         "reason": job.verdict_reason if job else None,   # WARN/FAIL explanation for the pill tooltip
         "length": job.length if job else None,
@@ -659,7 +662,8 @@ def demo_page(request: Request, user=Depends(auth.optional_user)):
     # than advertising a link that 404s.
     return templates.TemplateResponse(
         request, "demo.html",
-        {"user": user, "report_available": _DEMO_REPORT.is_file()},
+        {"user": user, "report_available": _DEMO_REPORT.is_file(),
+         "sample_available": _SAMPLE_READS.is_file()},
     )
 
 
@@ -701,6 +705,74 @@ def demo_download(kind: str):
     if kind == "map":
         return HTMLResponse(path.read_text(encoding="utf-8"))
     return FileResponse(path, media_type=media_type, filename=name)
+
+
+# One-click, no-account SAMPLE RUN: assemble a bundled real barcode through the actual
+# pipeline (unlike /demo/report, which is pre-generated) so a visitor can watch a live run
+# and read the resulting report, without an account. It is flood-guarded to one active run
+# per client IP and runs at LOWEST priority, so it can never delay a signed-in user's work.
+# Uploading your OWN reads still requires an account (every /runs* route is auth-gated).
+_SAMPLE_READS = _HERE / "example_data" / "sample" / "barcode01.sample.fastq.gz"
+_SAMPLE_USER_EMAIL = "sample@plasvalidate.internal"
+
+
+def _sample_user(db: Session) -> models.User:
+    """The internal owner for anonymous sample runs. Not a login-able account (its password
+    hash is the OAuth 'no local password' sentinel) and never surfaced in any dashboard; it
+    just gives sample runs a normal per-owner storage bucket, and their reports are served
+    through the existing public ``/r/<public_id>`` route like any shared report."""
+    u = db.scalar(select(models.User).where(models.User.email == _SAMPLE_USER_EMAIL))
+    if u is None:
+        u = models.User(email=_SAMPLE_USER_EMAIL,
+                        password_hash=models.OAUTH_NO_PASSWORD_SENTINEL,
+                        is_superuser=False)
+        db.add(u)
+        db.commit()
+    return u
+
+
+@app.get("/demo/reads")
+def demo_reads():
+    """Download the raw sample reads the one-click demo run assembles, so a reviewer can
+    inspect the actual input. Public: no account, no state."""
+    if not _SAMPLE_READS.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "sample reads are not bundled")
+    return FileResponse(_SAMPLE_READS, media_type="application/gzip",
+                        filename=_SAMPLE_READS.name)
+
+
+@app.post("/demo/run")
+def demo_run(request: Request, db: Session = Depends(get_session)):
+    """Queue a live pipeline run on the bundled sample reads at LOWEST priority and hand back
+    the public report link. No account. One active run per client IP."""
+    import shutil
+    if not _SAMPLE_READS.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "sample reads are not bundled")
+    if not jobs.queue_available():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "the job queue is temporarily unavailable; please try again shortly")
+    ip = _client_ip(request)
+    acquired, existing = jobs.sample_run_guard(ip)
+    if not acquired:
+        # A sample run is already in flight for this IP: send them to it (or back to /demo).
+        return RedirectResponse(f"/r/{existing}" if existing else "/demo", status_code=303)
+
+    su = _sample_user(db)
+    settings.ensure_user_dirs(su.id)
+    base = settings.user_uploads_dir(su.id) / f"sample-{uuid.uuid4().hex}"
+    bc_dir = base / "fastq_pass" / "barcode01"
+    bc_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(_SAMPLE_READS, bc_dir / _SAMPLE_READS.name)
+    try:
+        run, _n = services.register_run(db, name="Sample plasmid run", raw_path=str(base),
+                                        sample_sheet=None, owner=su)
+        services.submit_run(db, run.id, low_priority=True)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    sample = run.samples[0]
+    jobs.store_sample_run(ip, sample.public_id)
+    log.info("anonymous sample run %s queued (low priority) for ip=%s", run.id, ip)
+    return RedirectResponse(f"/r/{sample.public_id}", status_code=303)
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -1164,7 +1236,8 @@ def api_jobs(op=Depends(auth.current_user), db: Session = Depends(get_session)):
     if not op.is_superuser:          # a user's console shows only their own samples
         q = q.where(models.Run.owner_id == op.id)
     samples = db.scalars(q).all()
-    rows = [_job_row(s) for s in samples]
+    positions = jobs.queue_positions()
+    rows = [_job_row(s, positions) for s in samples]
     eta = _augment_eta(rows, settings.resources.pipeline_workers)
     summary = {
         "total": len(rows),

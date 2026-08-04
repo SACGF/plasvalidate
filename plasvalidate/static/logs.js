@@ -72,7 +72,7 @@ function render(d) {
 
   document.getElementById('qc').textContent = c.queued;
   document.getElementById('queued').innerHTML = d.queued.length
-    ? d.queued.map(function (x) { return '<tr><td>' + sampleLabel(x) + '</td></tr>'; }).join('')
+    ? d.queued.map(function (x) { return '<tr><td><span class="bc">#' + (x.pos || '?') + '</span> ' + sampleLabel(x) + '</td></tr>'; }).join('')
     : '<tr><td class="hint">Queue empty.</td></tr>';
 
   document.getElementById('fc').textContent = c.failed;

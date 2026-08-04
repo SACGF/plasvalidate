@@ -13,7 +13,7 @@ function killBtn(id) {
 
 function pill(r) {
   if (r.status === 'pending') return '<span class="pl pend">Pending</span>';
-  if (r.status === 'queued')  return '<span class="pl pend">Queued</span>' + killBtn(r.sample_id);
+  if (r.status === 'queued')  return '<span class="pl pend">Queued' + (r.queue_pos ? ' · #' + r.queue_pos : '') + '</span>' + killBtn(r.sample_id);
   if (r.status === 'running') return '<span class="pl run"><span class="sp-ring"></span>' + (r.stage || 'Running') + '</span>' + killBtn(r.sample_id);
   if (r.status === 'error')   return '<span class="pl fail err-pill" title="click for the error" data-err="' + escAttr(r.error) + '">Error ⓘ</span>';
   var v = r.verdict || 'Done';

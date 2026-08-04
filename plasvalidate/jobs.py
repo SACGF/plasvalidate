@@ -31,6 +31,13 @@ log = logging.getLogger("plasvalidate.jobs")
 
 _redis = redis.from_url(settings.redis_url)
 queue = Queue("plasvalidate", connection=_redis)
+# Lowest-priority lane for anonymous one-click sample runs. The worker listens to
+# [queue, queue_low] IN THAT ORDER, and RQ drains an earlier lane before a later one, so a
+# signed-in user's job is always taken before a queued sample run (a sample run already on
+# the single worker still finishes; only the waiting line is reordered). Every RQ
+# introspection below spans both lanes via QUEUES.
+queue_low = Queue("plasvalidate-low", connection=_redis)
+QUEUES = [queue, queue_low]
 
 # Pipelines take minutes (Flye + Medaka); give jobs plenty of headroom.
 JOB_TIMEOUT = int(os.environ.get("PLASVALIDATE_JOB_TIMEOUT", "7200"))
@@ -93,13 +100,16 @@ def ensure_redis(timeout: float = 6.0) -> bool:
     return False
 
 
-def enqueue_sample(sample_id: int, job_id: str | None = None) -> str:
+def enqueue_sample(sample_id: int, job_id: str | None = None, *, low_priority: bool = False) -> str:
     """Queue one barcode's pipeline job. Returns the RQ job id.
 
     A precomputed *job_id* lets the caller persist the DB row's ``rq_id`` in the SAME commit
     as ``status='queued'`` (before enqueue), so a worker can never pop a job whose DB rq_id
-    is not yet set -- closing the launch race at the source."""
-    job = queue.enqueue(run_sample_job, sample_id, job_timeout=JOB_TIMEOUT, job_id=job_id)
+    is not yet set -- closing the launch race at the source. ``low_priority`` routes the job
+    to the ``plasvalidate-low`` lane (anonymous sample runs), so signed-in work is always
+    dequeued first."""
+    q = queue_low if low_priority else queue
+    job = q.enqueue(run_sample_job, sample_id, job_timeout=JOB_TIMEOUT, job_id=job_id)
     return job.id
 
 
@@ -107,6 +117,54 @@ def enqueue_reference_validation(validation_id: int) -> str:
     """Queue an on-demand reference validation. Returns the RQ job id."""
     job = queue.enqueue(run_reference_validation, validation_id, job_timeout=JOB_TIMEOUT)
     return job.id
+
+
+def queue_positions() -> dict:
+    """Map each QUEUED RQ job id to its 1-based place in the waiting line, spanning both
+    lanes in dequeue order (normal lane first, then the low-priority sample lane). Running
+    jobs aren't included -- they've already left the queue. Empty dict if the broker is down."""
+    pos: dict = {}
+    try:
+        i = 1
+        for q in QUEUES:
+            for jid in q.job_ids:
+                pos[jid] = i
+                i += 1
+    except Exception:
+        return {}
+    return pos
+
+
+# --- anonymous sample-run flood guard (one active demo run per client IP) --------------
+_SAMPLE_GUARD_TTL = JOB_TIMEOUT   # a slot auto-frees after the run's max lifetime
+
+
+def sample_run_guard(ip: str) -> tuple[bool, "str | None"]:
+    """Atomically reserve the one-sample-run-at-a-time slot for *ip*.
+
+    Returns ``(acquired, existing_public_id)``. ``acquired`` True means the caller may start a
+    sample run and must then call :func:`store_sample_run`. False means one is already in
+    flight for this IP; ``existing_public_id`` is its report token (or None if it hasn't been
+    stored yet). Fails OPEN (acquired True) if Redis is unreachable -- a broker blip must not
+    break the public demo."""
+    key = f"pv:sample:{ip}"
+    try:
+        if _redis.set(key, "1", nx=True, ex=_SAMPLE_GUARD_TTL):
+            return True, None
+        v = _redis.get(key)
+        pid = v.decode() if isinstance(v, (bytes, bytearray)) else v
+        return False, (pid if pid and pid != "1" else None)
+    except Exception:
+        return True, None
+
+
+def store_sample_run(ip: str, public_id: str) -> None:
+    """Record the report token for this IP's active sample run, so a repeat click within the
+    window is redirected to the same report instead of queuing another."""
+    try:
+        _redis.set(f"pv:sample:{ip}", public_id, ex=_SAMPLE_GUARD_TTL)
+    except Exception:
+        pass
 
 
 def cancel_job(rq_id: str | None) -> None:
@@ -277,17 +335,18 @@ def purge_queue() -> dict:
 
     removed = {"queued": 0, "failed": 0, "finished": 0}
     try:
-        removed["queued"] = queue.count
-        queue.empty()
-        for key, reg in (("failed", FailedJobRegistry(queue=queue)),
-                         ("finished", FinishedJobRegistry(queue=queue))):
-            ids = reg.get_job_ids()
-            removed[key] = len(ids)
-            for jid in ids:
-                try:
-                    reg.remove(jid, delete_job=True)
-                except Exception:
-                    pass
+        for q in QUEUES:
+            removed["queued"] += q.count
+            q.empty()
+            for key, reg in (("failed", FailedJobRegistry(queue=q)),
+                             ("finished", FinishedJobRegistry(queue=q))):
+                ids = reg.get_job_ids()
+                removed[key] += len(ids)
+                for jid in ids:
+                    try:
+                        reg.remove(jid, delete_job=True)
+                    except Exception:
+                        pass
     except Exception:
         pass
     return removed
@@ -331,10 +390,11 @@ def system_status(resolve=None) -> dict:
         })
     workers.sort(key=lambda x: x["name"])
 
-    started = StartedJobRegistry(queue=queue)
-    finished = FinishedJobRegistry(queue=queue)
-    failed = FailedJobRegistry(queue=queue)
-    deferred = DeferredJobRegistry(queue=queue)
+    # Registries are per-queue, so aggregate across both lanes.
+    started = [StartedJobRegistry(queue=q) for q in QUEUES]
+    finished = [FinishedJobRegistry(queue=q) for q in QUEUES]
+    failed = [FailedJobRegistry(queue=q) for q in QUEUES]
+    deferred = [DeferredJobRegistry(queue=q) for q in QUEUES]
 
     def sample_list(job_ids, limit=40, with_error=False):
         out = []
@@ -349,19 +409,32 @@ def system_status(resolve=None) -> dict:
             out.append(item)
         return out
 
+    # Waiting line spans both lanes in dequeue order (normal first, then the sample lane),
+    # so each queued row carries its true 1-based position.
+    queued = []
+    for i, jid in enumerate([j for q in QUEUES for j in q.job_ids][:40]):
+        try:
+            j = RQJob.fetch(jid, connection=_redis)
+        except Exception:
+            continue
+        item = dict(resolve(arg0(j)) or {"sample_id": arg0(j)})
+        item["pos"] = i + 1
+        queued.append(item)
+    failed_ids = [jid for reg in failed for jid in reg.get_job_ids()]
+
     return {
         "ok": True,
         "workers": workers,
         "counts": {
-            "queued": queue.count,
-            "running": started.count,
-            "finished": finished.count,
-            "failed": failed.count,
-            "deferred": deferred.count,
+            "queued": sum(q.count for q in QUEUES),
+            "running": sum(r.count for r in started),
+            "finished": sum(r.count for r in finished),
+            "failed": sum(r.count for r in failed),
+            "deferred": sum(r.count for r in deferred),
             "workers": len(workers),
         },
-        "queued": sample_list(queue.job_ids),
-        "failed": sample_list(failed.get_job_ids(), with_error=True),
+        "queued": queued,
+        "failed": sample_list(failed_ids, with_error=True),
     }
 
 
@@ -415,8 +488,11 @@ def _active_rq_ids() -> set:
     job has vanished (its worker crashed). Empty set if the broker is unreachable."""
     try:
         from rq.registry import StartedJobRegistry
-        started = set(StartedJobRegistry(queue=queue).get_job_ids())
-        return started | set(queue.job_ids)
+        active: set = set()
+        for q in QUEUES:
+            active |= set(StartedJobRegistry(queue=q).get_job_ids())
+            active |= set(q.job_ids)
+        return active
     except Exception:
         return set()
 
