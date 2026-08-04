@@ -45,6 +45,7 @@ class PortalTest(unittest.TestCase):
         # Fake RQ state.
         self.active: set[str] = set()      # rq ids RQ currently knows about (started|queued)
         self.enqueued: list = []           # (sample_id, rq_id) in enqueue order
+        self.enqueued_low: list = []       # sample_ids routed to the low-priority lane
         self.stopped: list = []            # rq ids force-stopped (running-job kill)
         self.cancelled: list = []          # rq ids cancelled (queued-job cancel)
         self._enqueue_fail_at = None       # index at which fake enqueue starts raising
@@ -58,11 +59,13 @@ class PortalTest(unittest.TestCase):
         self.addCleanup(self._unpatch)
 
     # -- fake queue callables -------------------------------------------------
-    def _fake_enqueue(self, sample_id: int, job_id=None) -> str:
+    def _fake_enqueue(self, sample_id: int, job_id=None, *, low_priority: bool = False) -> str:
         if self._enqueue_fail_at is not None and len(self.enqueued) >= self._enqueue_fail_at:
             raise RuntimeError("broker down (simulated)")
         rid = job_id or f"rq-{sample_id}-{len(self.enqueued)}"   # honour the precomputed id
         self.enqueued.append((sample_id, rid))
+        if low_priority:
+            self.enqueued_low.append(sample_id)
         self.active.add(rid)
         return rid
 

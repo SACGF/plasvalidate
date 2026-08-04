@@ -171,8 +171,11 @@ def cmd_worker(args) -> int:
     # 127.0.0.1 loopback) - don't keep a second hardcoded "localhost" default here.
     url = settings.redis_url
     conn = redis.from_url(url)
-    worker = Worker([Queue("plasvalidate", connection=conn)], connection=conn)
-    print(f"pipeline worker {worker.name} - queue 'plasvalidate' @ {url}")
+    # Listen to the normal lane first, then the low-priority sample lane: RQ dequeues the
+    # queues in order, so a signed-in user's job is always taken before an anonymous sample run.
+    worker = Worker([Queue("plasvalidate", connection=conn),
+                     Queue("plasvalidate-low", connection=conn)], connection=conn)
+    print(f"pipeline worker {worker.name} - queues 'plasvalidate','plasvalidate-low' @ {url}")
     worker.work(with_scheduler=False)
     return 0
 
