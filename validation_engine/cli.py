@@ -186,6 +186,14 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: %(default)s).",
     )
     reconcile_opt.add_argument(
+        "--assembler", default=PipelineConfig.assembler, choices=["flye", "canu"],
+        metavar="NAME",
+        help="primary assembler for each subsample: 'flye' (--nano-hq, the default, and what "
+             "the adaptive size logic is tuned around) or 'canu' (Canu; needs canu on PATH, "
+             "not supported on ARM). The --fallback-assembler still applies on failure "
+             "regardless (default: %(default)s).",
+    )
+    reconcile_opt.add_argument(
         "--fallback-assembler", default=PipelineConfig.fallback_assembler,
         choices=["miniasm", "canu", "none"],
         metavar="NAME",

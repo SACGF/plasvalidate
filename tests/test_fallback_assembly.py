@@ -21,7 +21,9 @@ from pathlib import Path
 
 from validation_engine import assembly as asm
 from validation_engine.assembly import Contig
-from validation_engine.steps.assemble import AssembleResult, assemble_barcode_fallback
+from validation_engine.steps.assemble import (
+    AssembleResult, assemble_barcode, assemble_barcode_fallback,
+)
 from validation_engine.steps.deconcat import DeconcatResult
 from validation_engine.steps.subsample import SubsampleResult
 from validation_engine import adaptive
@@ -165,6 +167,24 @@ class TestAssembleBarcodeFallback(unittest.TestCase):
         self.assertTrue(res.circular)
         self.assertEqual(res.length, 6361)
         self.assertEqual(_fasta_len(res.output), 6361)
+
+    def test_assemble_barcode_canu_primary_delegates(self):
+        # assemble_barcode(assembler="canu") routes the PRIMARY assembly through canu,
+        # returning the same shape as the Flye path.
+        import validation_engine.steps.assemble as step
+        orig = step.canu_assemble
+        step.canu_assemble = lambda *a, **k: (
+            [Contig("bc", 6361, True)], {"bc": "A" * 6361})
+        try:
+            res = assemble_barcode(
+                "bc", Path("r.fq"), Path(tempfile.mkdtemp()),
+                assembler="canu", predicted=6361, deconcat_reads=False)
+        finally:
+            step.canu_assemble = orig
+        self.assertIsInstance(res, AssembleResult)
+        self.assertIsNotNone(res.output)
+        self.assertTrue(res.circular)
+        self.assertEqual(res.length, 6361)
 
 
 # --------------------------------------------------------------------------
