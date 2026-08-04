@@ -207,24 +207,24 @@ def _read_base_support(run_dir: Path, barcode: str):
     path = run_dir / "13_support" / f"{barcode}.base_support.tsv"
     if not path.exists():
         return None
-    seq, dep, a, c, g, t = [], [], [], [], [], []
-    with open(path, encoding="utf-8") as fh:
-        next(fh, None)
-        for line in fh:
-            p = line.rstrip("\n").split("\t")
-            if len(p) != 7:
-                continue
-            seq.append(p[1])
-            dep.append(_to_int(p[2]) or 0)
-            a.append(_to_int(p[3]) or 0)
-            c.append(_to_int(p[4]) or 0)
-            g.append(_to_int(p[5]) or 0)
-            t.append(_to_int(p[6]) or 0)
+    seq, dep, a, c, g, t, md = [], [], [], [], [], [], []
+    for line in path.read_text(encoding="utf-8").splitlines()[1:]:   # skip header
+        p = line.split("\t")
+        if len(p) < 7:                          # 7 cols (legacy) or 8 (with the md flag)
+            continue
+        seq.append(p[1])
+        dep.append(_to_int(p[2]) or 0)
+        a.append(_to_int(p[3]) or 0)
+        c.append(_to_int(p[4]) or 0)
+        g.append(_to_int(p[5]) or 0)
+        t.append(_to_int(p[6]) or 0)
+        md.append((_to_int(p[7]) or 0) if len(p) >= 8 else 0)
     if not seq:
         return None
     summ = _tsv_row(run_dir / "13_support" / "support_summary.tsv", barcode)
     return {"length": len(seq), "seq": "".join(seq),
             "dep": dep, "a": a, "c": c, "g": g, "t": t,
+            "md": md,               # 1 where Medaka changed the base from the pre-polish draft
             "reads_used": _to_int(summ.get("reads_used")) if summ else None,
             "reads_total": _to_int(summ.get("reads_total")) if summ else None,
             "mean_depth": _to_float(summ.get("mean_depth")) if summ else None}

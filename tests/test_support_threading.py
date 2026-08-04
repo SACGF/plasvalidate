@@ -90,7 +90,7 @@ class TestSupportThreading(unittest.TestCase):
         lines = [ln for ln in t1.splitlines()[1:] if ln]
         self.assertEqual(len(lines), len(seq))
         for i, ln in enumerate(lines):
-            pos, base, depth, a, c, g, t = ln.split("\t")
+            pos, base, depth, a, c, g, t, md = ln.split("\t")   # md = Medaka-changed flag column
             self.assertEqual(int(depth), nreads)
             col = {"A": a, "C": c, "G": g, "T": t}[seq[i]]
             self.assertEqual(int(col), nreads)          # every read voted this base here

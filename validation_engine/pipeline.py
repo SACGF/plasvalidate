@@ -324,6 +324,7 @@ def run_barcode(
             if active("support") and config.report_base_support:
                 with timing.span("support"):
                     support_step.run(final_dir, d("trim"), d("support"),
+                                     draft_dir=polish_input,   # pre-Medaka draft -> flag changes
                                      min_mapq=config.align_min_mapq,
                                      min_identity=config.support_min_identity,
                                      min_read_frac=config.support_min_read_frac,

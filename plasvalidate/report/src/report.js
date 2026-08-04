@@ -204,10 +204,12 @@
       '<button type="button" title="Zoom in" onclick="svZoom(2)">+</button>'+
       '<button type="button" onclick="svReset()">Reset</button></div>'+
       '<svg id="sv-svg" viewBox="0 0 900 200" preserveAspectRatio="xMidYMid meet"></svg>'+
+      '<div class="sv-inspect" id="sv-inspect"><span class="sv-inspect-hint">Click a base to see its per-read A/C/G/T counts.</span></div>'+
       '<div class="sv-legend"><span><i style="background:'+svCol('A')+'"></i>A</span>'+
       '<span><i style="background:'+svCol('C')+'"></i>C</span><span><i style="background:'+svCol('G')+'"></i>G</span>'+
       '<span><i style="background:'+svCol('T')+'"></i>T</span>'+
-      '<span class="sv-hint">scroll to zoom · drag to pan</span></div></div>';
+      '<span><i class="sv-md-i"></i>Medaka&#8209;corrected base</span>'+
+      '<span class="sv-hint">click a base · scroll to zoom · drag to pan</span></div></div>';
   }
   function svZoomAt(f,center){
     var st=window.__sv; if(!st)return;
@@ -256,6 +258,9 @@
         o+='<path d="'+dl+' L'+pts[pts.length-1][0].toFixed(1)+' '+ln1+' L'+pts[0][0].toFixed(1)+' '+ln1+' Z" fill="'+svCol(b)+'" opacity="0.13"/>';
         o+='<path d="'+dl+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1.2" opacity="0.9"/>';});
       for(var q2=s;q2<e;q2++)o+='<text x="'+xx(q2+0.5).toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="600" fill="'+svCol(SEQ[q2])+'">'+esc(SEQ[q2])+'</text>';
+      // Flag Medaka-corrected bases (a small triangle under the letter) without needing a click.
+      if(st.md)for(var qm=s;qm<e;qm++)if(st.md[qm]){var xm=xx(qm+0.5);
+        o+='<path class="sv-mdmark" d="M'+(xm-3).toFixed(1)+' 25 L'+(xm+3).toFixed(1)+' 25 L'+xm.toFixed(1)+' 21 Z"/>';}
     } else {
       // zoomed-out: Geneious-style sequence track. While bases are still wide enough, draw the
       // consensus as solid colour blocks (each base its own colour, no stacking); once they'd
@@ -267,6 +272,9 @@
         var my=by0+bh/2;
         o+='<line x1="'+padL+'" y1="'+my.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+my.toFixed(1)+'" stroke="#141414" stroke-width="1.6"/>';
       }
+      // Medaka-corrected bases as thin ticks over the track, so they stay visible when zoomed out.
+      if(st.md)for(var pm=s;pm<e;pm++)if(st.md[pm]){var xt=xx(pm+0.5);
+        o+='<rect class="sv-mdmark" x="'+(xt-0.5).toFixed(2)+'" y="'+(by0-2).toFixed(1)+'" width="1" height="'+(bh+4).toFixed(1)+'"/>';}
     }
     var ts=span<=60?10:span<=200?50:span<=1000?200:span<=4000?1000:span<=12000?2000:5000,t0=Math.ceil(s/ts)*ts;
     for(var v=t0;v<e;v+=ts){var xv=xx(v);
@@ -287,21 +295,34 @@
     if(pe)pe.textContent=(span>=L?'whole plasmid · '+n(L)+' bp':n(s+1)+'–'+n(e)+' bp');
     window.svArc(s,e,L);
   };
+  window.svInspect=function(clientX){                 // click a base -> its per-read A/C/G/T counts
+    var st=window.__sv,svg=document.getElementById('sv-svg'),box=document.getElementById('sv-inspect');
+    if(!st||!svg||!box)return;
+    var r=svg.getBoundingClientRect(),padL=46,padR=14,pw=900-padL-padR,span=st.win[1]-st.win[0];
+    var xsvg=((clientX-r.left)/r.width)*900,q=Math.floor(st.win[0]+((xsvg-padL)/pw)*span);
+    if(q<0||q>=st.L){box.innerHTML='<span class="sv-inspect-hint">Click a base to see its per-read A/C/G/T counts.</span>';return;}
+    var dep=st.dep[q]||0,b=st.seq[q];
+    function cell(ch){var v=st[ch.toLowerCase()][q]||0;return '<span class="sv-b" style="color:'+svCol(ch)+'"><b>'+ch+'</b> '+n(v)+'</span>';}
+    box.innerHTML='<b>Position '+n(q+1)+'</b> · called <b style="color:'+svCol(b)+'">'+esc(b)+'</b> · <b>'+n(dep)+'</b> reads &nbsp;'+
+      cell('A')+cell('C')+cell('G')+cell('T')+
+      ((st.md&&st.md[q])?' &nbsp;<span class="sv-md">◆ Medaka-corrected from the draft</span>':'');
+  };
   window.svInit=function(D){
     var sup=D.support; if(!sup||!sup.ready){window.__sv=null;return;}
     var prev=window.__sv, win=(prev&&prev.L===sup.length)?prev.win:[0,Math.min(sup.length,SV_DEFAULT)];
     window.__sv={L:sup.length,mapL:((D.map&&D.map.length)||sup.length),
-                 seq:sup.seq,a:sup.a,c:sup.c,g:sup.g,t:sup.t,dep:sup.dep,
+                 seq:sup.seq,a:sup.a,c:sup.c,g:sup.g,t:sup.t,dep:sup.dep,md:sup.md||null,
                  feats:(D.map&&D.map.features)||[],win:win};
     var svg=document.getElementById('sv-svg'); if(!svg)return;
-    var drag=false,lastX=0;
+    var drag=false,lastX=0,downX=0,moved=false;
     svg.onwheel=function(ev){ev.preventDefault();var st=window.__sv;var r=svg.getBoundingClientRect();
       var fx=(ev.clientX-r.left)/r.width,span=st.win[1]-st.win[0];svZoomAt(ev.deltaY<0?1.3:1/1.3,st.win[0]+fx*span);};
-    svg.onpointerdown=function(ev){drag=true;lastX=ev.clientX;try{svg.setPointerCapture(ev.pointerId);}catch(_){}};
-    svg.onpointermove=function(ev){if(!drag)return;var st=window.__sv;var r=svg.getBoundingClientRect();
+    svg.onpointerdown=function(ev){drag=true;lastX=downX=ev.clientX;moved=false;try{svg.setPointerCapture(ev.pointerId);}catch(_){}};
+    svg.onpointermove=function(ev){if(!drag)return;if(Math.abs(ev.clientX-downX)>3)moved=true;var st=window.__sv;var r=svg.getBoundingClientRect();
       var span=st.win[1]-st.win[0],dbp=-(ev.clientX-lastX)/r.width*span;lastX=ev.clientX;
       var s2=Math.max(0,Math.min(st.L-span,Math.round(st.win[0]+dbp)));st.win=[s2,s2+span];window.svDraw();};
-    svg.onpointerup=svg.onpointercancel=function(){drag=false;};
+    svg.onpointerup=function(ev){if(drag&&!moved)window.svInspect(ev.clientX);drag=false;};
+    svg.onpointercancel=function(){drag=false;};
     window.svDraw();
   };
 
