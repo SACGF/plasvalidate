@@ -42,5 +42,38 @@ class ReportPageTest(PortalTest):
         self.assertIn("application/json", r.headers.get("content-type", ""))
 
 
+class BaseSupportParseTest(unittest.TestCase):
+    """generate_report._read_base_support: the new md (Medaka-changed) column is parsed, and a
+    legacy 7-column track still loads (md defaults to all-zero)."""
+
+    def _write(self, lines):
+        import pathlib
+        import tempfile
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / "13_support").mkdir()
+        (d / "13_support" / "bc.base_support.tsv").write_text("\n".join(lines) + "\n")
+        return d
+
+    def test_reads_the_md_column(self):
+        from plasvalidate.report import generate_report as gr
+        d = self._write(["pos\tbase\tdepth\tA\tC\tG\tT\tmd",
+                         "0\tA\t10\t9\t0\t1\t0\t0",
+                         "1\tG\t12\t0\t1\t10\t1\t1"])
+        out = gr._read_base_support(d, "bc")
+        self.assertEqual(out["md"], [0, 1])
+        self.assertEqual(out["a"], [9, 0])
+        self.assertEqual(out["dep"], [10, 12])
+        self.assertEqual(out["seq"], "AG")
+
+    def test_legacy_7col_track_has_md_all_zero(self):
+        from plasvalidate.report import generate_report as gr
+        d = self._write(["pos\tbase\tdepth\tA\tC\tG\tT",
+                         "0\tA\t10\t9\t0\t1\t0",
+                         "1\tG\t12\t0\t1\t10\t1"])
+        out = gr._read_base_support(d, "bc")
+        self.assertEqual(out["md"], [0, 0])
+        self.assertEqual(out["g"], [1, 10])
+
+
 if __name__ == "__main__":
     unittest.main()

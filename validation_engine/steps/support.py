@@ -102,6 +102,47 @@ def _merge(counts, dels, lc, ld):
         dels[p] += ld[p]
 
 
+def _medaka_changed(aligner, seq: str, L: int, draft_fasta: Path, *,
+                    min_mapq: int, min_identity: float, min_read_frac: float, buf) -> list[int]:
+    """Per-final-position flag: 1 where the FINAL (published) base differs from the pre-Medaka
+    draft base, i.e. a substitution Medaka introduced. The draft is aligned to the FINAL with
+    the SAME doubled-circular aligner as the pileup, so rotation/orientation are handled, and
+    only a high-quality alignment is used. Only base substitutions are flagged (not indels).
+    Best-effort: any failure returns all-zero, never raising - the counts still render."""
+    md = [0] * L
+    try:
+        draft = _load_single_fasta(Path(draft_fasta))
+    except OSError:
+        return md
+    if not draft:
+        return md
+    picked = best_alignment(aligner, draft, len(draft) or 1, min_mapq=min_mapq,
+                            min_identity=min_identity, min_read_frac=min_read_frac, buf=buf)
+    if picked is None:
+        return md
+    best, q, r, qi = picked
+    r_start = r
+    ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))
+    span_cap = min(ref_span, L)                      # one pass over the circle (mirrors the pileup)
+    for length, op in best.cigar:
+        if (r - r_start) >= span_cap:
+            break
+        if op == 0:                                  # M: compare draft base vs final base
+            take = min(length, span_cap - (r - r_start))
+            for i in range(take):
+                db = q[qi + i]
+                fb = seq[(r + i) % L]
+                if db in _BIDX and fb in _BIDX and db != fb:
+                    md[(r + i) % L] = 1
+            r += length
+            qi += length
+        elif op == 1:                                # I: draft-only bases (no final slot)
+            qi += length
+        elif op in (2, 3):                           # D/N: draft skips these final bases
+            r += length
+    return md
+
+
 def pileup_barcode(
     barcode: str,
     final_fasta: Path,
@@ -112,6 +153,7 @@ def pileup_barcode(
     min_identity: float = 0.9,
     min_read_frac: float = 0.8,
     threads: int = 1,
+    draft_fasta: Path | None = None,
 ) -> SupportResult:
     """Realign **every** read to *final_fasta* and count, per final position, how many reads
     carry each base (+ how many delete it). This is a true pileup — fragment reads are counted
@@ -137,6 +179,14 @@ def pileup_barcode(
     aligner = mappy.Aligner(seq=seq + seq, preset="map-ont")   # doubled for circular wrap
     if not aligner:
         return SupportResult(barcode, L, status="no_reads")
+
+    # Which final bases Medaka changed from the pre-polish draft (for the report's flag). Cheap:
+    # one extra alignment of the single draft sequence, reusing the pileup's circular aligner.
+    md = ([0] * L)
+    if draft_fasta is not None:
+        md = _medaka_changed(aligner, seq, L, Path(draft_fasta), min_mapq=min_mapq,
+                             min_identity=min_identity, min_read_frac=min_read_frac,
+                             buf=mappy.ThreadBuffer())
 
     counts = [[0, 0, 0, 0] for _ in range(L)]      # A/C/G/T matches per final position
     dels = [0] * L                                 # reads deleting each final position
@@ -179,14 +229,14 @@ def pileup_barcode(
     depth_sum = 0.0
     covered = 0
     with open(out_path, "w", encoding="utf-8") as fh:
-        fh.write("pos\tbase\tdepth\tA\tC\tG\tT\n")
+        fh.write("pos\tbase\tdepth\tA\tC\tG\tT\tmd\n")
         for pos in range(L):
             a, c, g, t = counts[pos]
             depth = a + c + g + t + dels[pos]       # reads present at this column
             if depth:
                 covered += 1
                 depth_sum += depth
-            fh.write(f"{pos}\t{seq[pos]}\t{depth}\t{a}\t{c}\t{g}\t{t}\n")
+            fh.write(f"{pos}\t{seq[pos]}\t{depth}\t{a}\t{c}\t{g}\t{t}\t{md[pos]}\n")
 
     return SupportResult(
         barcode, L, reads_total, reads_used,
@@ -203,11 +253,16 @@ def write_summary(path: Path, results: list[SupportResult]) -> None:
                      f"{r.mean_depth}\t{r.status}\n")
 
 
-def run(final_dir: Path, reads_dir: Path, output_dir: Path, **kw) -> list[SupportResult]:
-    """Pileup every final FASTA in *final_dir* against the reads in *reads_dir*."""
+def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
+        draft_dir: Path | None = None, **kw) -> list[SupportResult]:
+    """Pileup every final FASTA in *final_dir* against the reads in *reads_dir*. When
+    *draft_dir* (the pre-Medaka draft, e.g. the refine/reconcile output) is given, each
+    barcode's final bases are also compared to its draft so the report can flag the ones
+    Medaka changed."""
     final_dir, reads_dir, output_dir = Path(final_dir), Path(reads_dir), Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     reads_by_bc = dict(find_barcode_files(reads_dir))
+    draft_dir = Path(draft_dir) if draft_dir else None
 
     results: list[SupportResult] = []
     for fa in sorted(final_dir.glob("*.fasta")):
@@ -216,6 +271,7 @@ def run(final_dir: Path, reads_dir: Path, output_dir: Path, **kw) -> list[Suppor
         if reads is None:
             results.append(SupportResult(bc, status="no_reads"))
             continue
-        results.append(pileup_barcode(bc, fa, reads, output_dir, **kw))
+        draft_fa = next(iter(sorted(draft_dir.glob(f"{bc}*.fasta"))), None) if draft_dir else None
+        results.append(pileup_barcode(bc, fa, reads, output_dir, draft_fasta=draft_fa, **kw))
     write_summary(output_dir / SUMMARY_FILENAME, results)
     return results
