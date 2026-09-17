@@ -118,6 +118,11 @@ FIELDS: list[Field] = [
           "Per-Flye-assembly wall-clock cap in seconds (default 600). A pathological read set "
           "can wedge Flye for hours; on timeout it is killed and treated as no-assembly. "
           "0 disables the cap."),
+    Field("flye_max_gb", "Flye memory cap (GB)", "float",
+          "Per-Flye-assembly memory cap in GB (address space). A pathological read set can make "
+          "Flye's minimap2 balloon to tens of GB and OOM-kill the whole batch; with a cap the "
+          "runaway is treated as no-assembly, like the timeout. 0 disables the cap (default). "
+          "Unix only."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
           "Skip barcodes whose predicted size is below this."),
     Field("refine_min_agreement", "Read-consensus agreement floor", "float",
@@ -362,6 +367,17 @@ def update_config(db: Session, config_id: int, *, name: str | None, overrides: d
         nm = name.strip()
         if nm.lower() == DEFAULT_NAME.lower():
             raise ValueError("'Default' is reserved for the built-in configuration.")
+        # Reject a name already taken by another of this owner's configs (case-insensitive),
+        # mirroring create_config. models.Configuration.name has no unique constraint, so the
+        # IntegrityError guard below never fires on a collision - this pre-check is what
+        # actually prevents duplicate names (and the non-deterministic get_by_name they cause).
+        from sqlalchemy import func
+        dup = (db.query(models.Configuration)
+               .filter(models.Configuration.owner_id == cfg.owner_id,
+                       models.Configuration.id != cfg.id,
+                       func.lower(models.Configuration.name) == nm.lower()).first())
+        if dup is not None:
+            raise ValueError(f"You already have a configuration named '{nm}'.")
         cfg.name = nm
     cfg.settings_json = _clean_overrides(overrides)
     cfg.default_approx_size = default_approx_size

@@ -12,6 +12,7 @@ imports the engine's mappy-based ``benchmark``.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from pathlib import Path
@@ -21,9 +22,27 @@ from sqlalchemy.orm import Session
 from . import models
 from .config import settings
 
+# Reference sets are small text (a multi-FASTA of expected constructs plus an optional insert
+# FASTA and primers TSV), never sequencing data. Cap the total uploaded text per set so an
+# oversized "FASTA" can't fill the persistent references dir - the FASTQ upload path has a
+# per-run cap + disk ceiling (app.py), but this path had no storage guard at all.
+MAX_REF_SET_BYTES = int(os.environ.get("PLASVALIDATE_MAX_REF_SET_MB", "64")) * 1024**2
+
 
 def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", name).strip("_")[:100] or "ref"
+
+
+def _within(base: Path, candidate: Path) -> bool:
+    """True only when *candidate* resolves to a location inside *base*.
+
+    Guards the assembly lookup against a crafted alias/barcode escaping the sample's
+    own deliverables dir via ``..`` or an absolute segment - which would otherwise
+    disclose another tenant's assembly through the report the caller owns."""
+    try:
+        return candidate.resolve().is_relative_to(base.resolve())
+    except (OSError, ValueError):
+        return False
 
 
 def parse_fasta(text: str) -> list[tuple[str, str]]:
@@ -69,6 +88,15 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
     name = (name or "").strip()
     if not name:
         raise ValueError("Reference set needs a name.")
+    # Cap the total uploaded text BEFORE writing anything to persistent disk, so an oversized
+    # upload can't exhaust the volume (this path has no per-run/disk-percent guard). Measure
+    # the raw input we would write (full + insert + primers).
+    total = len(full_text or "") + len(insert_text or "") + len(primers_text or "")
+    if total > MAX_REF_SET_BYTES:
+        raise ValueError(
+            f"Reference upload is too large ({total / 1024**2:.1f} MB); the limit is "
+            f"{MAX_REF_SET_BYTES // 1024**2} MB per set."
+        )
     full_records = parse_fasta(full_text)
     if not full_records:
         raise ValueError("The full-reference FASTA had no sequences.")
@@ -154,8 +182,17 @@ def start_set_validation(db: Session, sample_id: int, set_id: int) -> "models.Re
     v = models.RefValidation(sample_id=sample_id, set_id=set_id,
                              reference_id=rs.references[0].id, status=models.JOB_QUEUED)
     db.add(v)
-    db.commit()
-    v.rq_id = jobs.enqueue_reference_validation(v.id)
+    db.commit()                          # the row must be visible before a worker can pop the job
+    try:
+        v.rq_id = jobs.enqueue_reference_validation(v.id)
+    except Exception as exc:
+        # Broker blip between queue_available() above and enqueue raises (a redis
+        # ConnectionError, not a ValueError). Drop the row rather than leaving it stuck
+        # QUEUED with rq_id=NULL -- no worker would ever pick it up -- and re-raise as a
+        # ValueError so the route renders a clean 400 (mirrors submit_run's rollback).
+        db.delete(v)
+        db.commit()
+        raise ValueError("job queue (Redis) not reachable") from exc
     db.commit()
     return v
 
@@ -168,10 +205,14 @@ def assembly_path(sample: "models.Sample") -> Path | None:
     alias = sample.alias or sample.barcode
     if job.deliverables_path:
         d = Path(job.deliverables_path)
-        for nm in (f"{alias}.final.fasta", f"{_safe(alias)}.final.fasta",
-                   f"{sample.barcode}.final.fasta"):
-            if (d / nm).exists():
-                return d / nm
+        # Build the candidate filename ONLY from sanitised components - never the raw,
+        # user-controlled alias, which can smuggle '/' or '..' segments. Each candidate
+        # is also confirmed to resolve inside the sample's own deliverables dir before it
+        # is trusted, so a crafted alias/barcode cannot escape to another tenant's file.
+        for nm in (f"{_safe(alias)}.final.fasta", f"{sample.barcode}.final.fasta"):
+            cand = d / nm
+            if _within(d, cand) and cand.exists():
+                return cand
         hits = sorted(d.glob("*.final.fasta"))
         if hits:
             return hits[0]

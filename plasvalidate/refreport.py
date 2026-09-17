@@ -49,25 +49,32 @@ def _stat(label, big, foot="", ok=None) -> str:
             f'<div class="big{cls}">{big}</div><div class="foot">{escape(foot)}</div></div>')
 
 
-def _checklist(F, ref_len, len_tol_bp) -> tuple[str, int]:
+def _checklist(F, ref_len, len_tol_bp, insert=False) -> tuple[str, int, int]:
     ident_ok = F["ident"] is not None and F["ident"] >= 99.0
     snp_ok = (F["snp"] or 0) == 0
     indel_ok = (F["indel"] or 0) == 0
-    len_ok = F["redun"] is not None and F["redun"] <= len_tol_bp
-    cov_ok = (F["unal"] or 0) == 0
     rows = [
         ("Identity ≥ 99%", _pct(F["ident"]) + " over the aligned span", ident_ok),
         ("No substitutions", f"{_n(F['snp'])} mismatched base(s)", snp_ok),
         ("No insertions / deletions", f"{_n(F['indel'])} bp of indels", indel_ok),
-        ("Length concordant", f"{_n(F['redun'])} bp difference (tol {len_tol_bp:,} bp)", len_ok),
-        ("Full-length coverage", f"{_n(F['unal'])} bp unaligned", cov_ok),
     ]
+    # Length concordance and full-length coverage compare the WHOLE assembly against the
+    # reference, so they only make sense for the full construct. For an insert (a sub-region
+    # of the assembly) the backbone is unaligned/redundant by construction, so both rows would
+    # always fail; drop them to match the insert stat grid, which already omits them.
+    if not insert:
+        len_ok = F["redun"] is not None and F["redun"] <= len_tol_bp
+        cov_ok = (F["unal"] or 0) == 0
+        rows += [
+            ("Length concordant", f"{_n(F['redun'])} bp difference (tol {len_tol_bp:,} bp)", len_ok),
+            ("Full-length coverage", f"{_n(F['unal'])} bp unaligned", cov_ok),
+        ]
     n_pass = sum(1 for _, _, ok in rows if ok)
     html = '<div class="checks">' + "".join(
         f'<div class="chk {"ok" if ok else "no"}"><span class="ci">{"✓" if ok else "✕"}</span>'
         f'<div><div class="ct">{escape(t)}</div><div class="cd">{escape(d)}</div></div></div>'
         for t, d, ok in rows) + '</div>'
-    return html, n_pass
+    return html, n_pass, len(rows)
 
 
 def _variants_table(variants) -> str:
@@ -153,7 +160,7 @@ def build_ref_report(ctx: dict) -> str:
     F = _norm(ctx.get("full"), ctx)
     ref_len = F["ref"] or ctx.get("reference_len")
     len_tol = max(20, int((ref_len or 0) * 0.005))
-    checks, n_pass = _checklist(F, ref_len, len_tol)
+    checks, n_pass, n_total = _checklist(F, ref_len, len_tol)
     delta = (F["asm"] - F["ref"]) if (F["asm"] is not None and F["ref"] is not None) else None
     delta_txt = "" if delta is None else f"{'+' if delta >= 0 else ''}{delta:,} bp vs reference"
 
@@ -185,18 +192,18 @@ def build_ref_report(ctx: dict) -> str:
         sec("Reference set - candidate ranking", _candidates_table(cands),
             f"best of {len(cands)} references, by identity")
     sec("Full construct QC",
-        f'<div class="qcline">{n_pass} / 5 checks passed</div>' + checks)
+        f'<div class="qcline">{n_pass} / {n_total} checks passed</div>' + checks)
     sec("Full construct variants", _variants_table(F["variants"]))
     sec("Insert sequences", _inserts_table(inserts), "expected inserts in this set")
     if I is not None:
         i_tol = max(20, int((I["ref"] or 0) * 0.005))
-        i_checks, i_pass = _checklist(I, I["ref"], i_tol)
+        i_checks, i_pass, i_total = _checklist(I, I["ref"], i_tol, insert=True)
         i_stats = (_stat("Insert identity", _pct(I["ident"]), "", I["ident"] is not None and I["ident"] >= 99.0)
                    + _stat("Insert length", _n(I["ref"]) + " <small>bp</small>", "")
                    + _stat("Insert substitutions", _n(I["snp"]), "", (I["snp"] or 0) == 0)
                    + _stat("Insert indels", _n(I["indel"]) + " <small>bp</small>", "", (I["indel"] or 0) == 0))
         sec(f"Insert QC{(' - ' + escape(insert_name)) if insert_name else ''}",
-            '<div class="grid">' + i_stats + f'</div><div class="qcline" style="margin-top:14px">{i_pass} / 5 checks passed</div>' + i_checks)
+            '<div class="grid">' + i_stats + f'</div><div class="qcline" style="margin-top:14px">{i_pass} / {i_total} checks passed</div>' + i_checks)
         sec("Insert variants", _variants_table(I["variants"]))
         sec("Insert alignment (MSA)", _msa_block(I["msa"], "Ref", "Asm"), "insert reference vs assembly, base for base")
     if F["msa"]:

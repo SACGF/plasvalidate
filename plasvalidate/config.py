@@ -16,7 +16,6 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,11 +62,12 @@ def _load_or_create_secret(data_dir: Path) -> tuple[str, bool]:
     """Resolve the session secret, returning ``(secret, ephemeral)``.
 
     Persist a generated key at ``data_dir/.secret_key`` and reuse it, so login sessions
-    survive a server restart without anyone having to set an env var. Creation is atomic
-    (``O_CREAT|O_EXCL``) so that concurrent gunicorn workers on a first-ever start all
-    converge on the SAME key instead of each generating its own (which would reject each
-    other's cookies). Falls back to a per-process random key (``ephemeral=True``) only if
-    the file can't be read or written - e.g. a read-only filesystem.
+    survive a server restart without anyone having to set an env var. When no usable key
+    exists yet, the write is serialised under an exclusive advisory lock so that concurrent
+    gunicorn workers on a first-ever start all converge on the SAME key instead of each
+    generating its own (which would reject each other's cookies). Falls back to a per-process
+    random key (``ephemeral=True``) only if the file can't be read or written - e.g. a
+    read-only filesystem or a platform without ``fcntl``.
     """
     key_file = data_dir / ".secret_key"
 
@@ -80,23 +80,31 @@ def _load_or_create_secret(data_dir: Path) -> tuple[str, bool]:
     existing = _read()
     if existing:
         return existing, False
+    # No usable key yet: the file is either absent OR exists but is empty/whitespace-only
+    # (a crash or full disk truncated a first write). Treat empty as missing and (re)generate
+    # under an exclusive lock so co-located workers still converge on one key. Locking rather
+    # than an ``O_CREAT|O_EXCL`` create lets a zero-byte file heal, instead of latching every
+    # worker onto its own ephemeral key forever because the empty file keeps failing O_EXCL.
     try:
+        import fcntl
+
         data_dir.mkdir(parents=True, exist_ok=True)
-        secret = secrets.token_hex(32)
+        fd = os.open(key_file, os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            fd = os.open(key_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(secret)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            current = os.read(fd, 4096).decode("utf-8", "replace").strip()
+            if current:
+                # Another worker filled it while we waited for the lock - reuse theirs.
+                return current, False
+            secret = secrets.token_hex(32)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.ftruncate(fd, 0)
+            os.write(fd, secret.encode("utf-8"))
+            os.fsync(fd)
             return secret, False
-        except FileExistsError:
-            # Another worker won the race and is writing it - read theirs.
-            for _ in range(100):
-                val = _read()
-                if val:
-                    return val, False
-                time.sleep(0.02)
-            return secret, True
-    except OSError as exc:
+        finally:
+            os.close(fd)
+    except (OSError, ImportError) as exc:
         log.warning("could not persist session secret (%s); using an ephemeral key", exc)
         return secrets.token_hex(32), True
 
@@ -164,6 +172,13 @@ class Settings:
                 except OSError:
                     continue
         return total
+
+    def user_quota_remaining(self, uid: int) -> int:
+        """Bytes a user may still persist before hitting the per-user quota (never negative):
+        the ``USER_QUOTA_BYTES`` ceiling minus what ``user_usage_bytes`` reports they already
+        hold. Backs the upload write-path guard so one user's persistent footprint can't grow
+        without bound on the login-free public server."""
+        return max(0, USER_QUOTA_BYTES - self.user_usage_bytes(uid))
 
     def ensure_dirs(self) -> None:
         for d in (self.data_dir, self.scratch_dir, self.data_dir / "user"):

@@ -97,6 +97,36 @@ class TestReap(PortalTest):
         self.assertEqual(jobs.reap_stalled_jobs(), 0)
         self.assertEqual(self.reload(s.job).status, models.JOB_RUNNING)
 
+    def test_reap_does_not_clobber_concurrently_committed_done(self):
+        # Race: the watchdog SELECTs a reap-worthy RUNNING job (lost worker), but the real
+        # worker - in its OWN session - commits JOB_DONE in the window between that SELECT
+        # and the watchdog's ERROR write. The watchdog must not clobber DONE with ERROR.
+        _run, [s] = self.make_run(1, job_status=models.JOB_RUNNING)
+        self._set_job(s, rq_id="rq-gone", started_at=_ago(200), subtree_path=None)  # reap-worthy
+        job_pk = s.job.id
+
+        state = {"raced": False}
+
+        def _commit_done_mid_scan(_subtree):
+            # Fire exactly once, inside the reap loop (called per running job after the SELECT,
+            # before the write) to simulate the worker winning the race.
+            if not state["raced"]:
+                state["raced"] = True
+                other = db.SessionLocal()
+                try:
+                    j = other.get(models.Job, job_pk)
+                    j.status = models.JOB_DONE
+                    j.finished_at = DT.datetime.now(DT.timezone.utc)
+                    other.commit()
+                finally:
+                    other.close()
+            return None  # no subtree activity, so the lost-worker branch still evaluates
+
+        self._patch(jobs, "_subtree_last_activity", _commit_done_mid_scan)
+        self.assertEqual(jobs.reap_stalled_jobs(), 0)                  # nothing reaped: it finished
+        self.assertEqual(self.reload(s.job).status, models.JOB_DONE)   # DONE preserved, not clobbered
+        self.assertNotIn("rq-gone", self.stopped)                      # a finished job's horse is not killed
+
 
 class TestClearDeleteForceKill(PortalTest):
     def _running(self):
@@ -126,6 +156,24 @@ class TestClearDeleteForceKill(PortalTest):
         services.delete_samples(self.db, run_id, [sid])
         self.assertIn("rq-run", self.stopped)
         self.assertIsNone(self.db.get(models.Sample, sid))
+
+    def test_delete_run_stops_running_horse_not_cancel(self):
+        s = self._running()
+        run_id = s.run_id
+        self.assertTrue(services.delete_run(self.db, run_id))
+        self.assertIn("rq-run", self.stopped)               # work-horse actually killed
+        self.assertNotIn("rq-run", self.cancelled)          # NOT the no-op cancel
+        self.assertIsNone(self.db.get(models.Run, run_id))
+
+    def test_delete_run_cancels_queued_job(self):
+        _run, [s] = self.make_run(1, job_status=models.JOB_QUEUED)
+        s.job.rq_id = "rq-q3"
+        self.db.commit()
+        run_id = s.run_id
+        self.assertTrue(services.delete_run(self.db, run_id))
+        self.assertIn("rq-q3", self.cancelled)              # queued job cancelled, not stopped
+        self.assertNotIn("rq-q3", self.stopped)
+        self.assertIsNone(self.db.get(models.Run, run_id))
 
     def test_force_kill_running_and_queued(self):
         s = self._running()

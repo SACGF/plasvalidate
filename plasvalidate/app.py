@@ -44,7 +44,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
 
 from . import auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
-from .config import settings
+from .config import USER_QUOTA_BYTES, settings
 from .db import get_session, init_db
 
 log = logging.getLogger("plasvalidate")
@@ -467,7 +467,7 @@ def login(
     if auth.login_blocked_ip(ip):
         return _login_view(
             request,
-            error="Too many failed attempts from this address. Try again tomorrow.", next=next,
+            error="Too many failed attempts from this address. Try again in a few minutes.", next=next,
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         )
     try:
@@ -921,6 +921,10 @@ _MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_MAX_DISK_PCT", "75"))
 MAX_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_RUN_GB", "20")) * 1024**3
 # Sample sheets are tiny CSVs; cap them hard so a giant ".csv" can't fill the disk.
 _MAX_SHEET_BYTES = 5 * 1024**2
+# Reference sets are small FASTA/TSV text (a handful of constructs); cap the whole upload so
+# it can't be buffered unbounded in the web process (the /references path holds the text in
+# RAM to parse it, unlike the streamed-to-disk FASTQ/sheet paths).
+_MAX_REFSET_BYTES = 32 * 1024**2
 # Upload compression is ADAPTIVE: store raw as-is (fast, no CPU) while there's room, and
 # start gzipping on arrival once the volume passes this fraction full - trading speed for
 # space only when space starts to matter (uploads still stop entirely at _MAX_DISK_PCT).
@@ -954,25 +958,54 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def _session_bytes(session_dir: Path) -> int:
-    """Running total of what's been uploaded into this session - O(1), read from a small
-    counter so we never os.walk the (growing, network-mounted) session dir per file. Falls
-    back to a one-time walk if the counter is missing (e.g. an in-flight legacy session)."""
-    counter = session_dir / ".uploaded_bytes"
-    try:
-        return int(counter.read_text())
-    except (OSError, ValueError):
-        return _dir_size(session_dir)
+def _reserve_session_bytes(session_dir: Path, want: int) -> int:
+    """Atomically reserve up to *want* upload bytes for this run and return how many were
+    granted (0 once the per-run cap or the disk ceiling is reached).
 
-
-def _add_session_bytes(session_dir: Path, n: int) -> None:
+    The budget is the 20 GB per-run limit minus what's already been reserved, intersected with
+    the headroom left before the data volume passes the usage ceiling (default 75%) - all read
+    from AND written back to the .uploaded_bytes counter under a SINGLE exclusive advisory lock
+    (worker processes share this file). Doing the check and the increment atomically is what
+    stops N concurrent uploads in one session from each seeing the same pre-increment total and
+    each claiming the full remaining budget (a check-then-increment TOCTOU that let the per-run
+    cap be overshot ~N times). A missing counter (in-flight legacy session) is seeded from a
+    one-time walk of the dir. Give back any granted bytes you don't actually write with
+    _release_session_bytes()."""
     import fcntl
+    import shutil
+    try:
+        du = shutil.disk_usage(settings.data_dir)
+    except OSError:
+        return 0
+    disk_headroom = max(0, int(du.total * _MAX_DISK_PCT / 100) - du.used)
     counter = session_dir / ".uploaded_bytes"
     try:
-        # Serialize the read-modify-write across concurrent uploads (separate worker
-        # processes share this counter file) with an exclusive advisory lock -- an
-        # unguarded read+add+write loses increments under parallel uploads, undercounting
-        # the session total so the per-run cap can be overshot.
+        with open(counter, "a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            fh.seek(0)
+            raw = fh.read().strip()
+            try:
+                cur = int(raw) if raw else _dir_size(session_dir)
+            except ValueError:
+                cur = _dir_size(session_dir)
+            granted = max(0, min(want, MAX_RUN_BYTES - cur, disk_headroom))
+            fh.seek(0)
+            fh.truncate()
+            fh.write(str(cur + granted))
+            return granted
+    except OSError:
+        return 0
+
+
+def _release_session_bytes(session_dir: Path, n: int) -> None:
+    """Return *n* reserved-but-unwritten bytes to the run's budget (a rejected upload, or a
+    client that sent fewer bytes than it reserved), under the same exclusive lock as the
+    reserve so the read-modify-write can't lose a concurrent update."""
+    import fcntl
+    if n <= 0:
+        return
+    counter = session_dir / ".uploaded_bytes"
+    try:
         with open(counter, "a+", encoding="utf-8") as fh:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             fh.seek(0)
@@ -983,25 +1016,9 @@ def _add_session_bytes(session_dir: Path, n: int) -> None:
                 cur = 0
             fh.seek(0)
             fh.truncate()
-            fh.write(str(cur + max(0, n)))
+            fh.write(str(max(0, cur - n)))
     except OSError:
         pass
-
-
-def _upload_cap(session_dir: Path) -> int:
-    """Max bytes still uploadable into this run's session: the 20 GB per-run limit minus
-    what's already in the session, and bounded so the data volume never passes the usage
-    ceiling (default 75%). Once the volume is at/above the ceiling, this returns 0 and new
-    uploads are refused."""
-    import shutil
-    try:
-        du = shutil.disk_usage(settings.data_dir)
-    except OSError:
-        return 0
-    ceiling = int(du.total * _MAX_DISK_PCT / 100)     # bytes the volume may be filled to
-    disk_headroom = max(0, ceiling - du.used)
-    run_cap = max(0, MAX_RUN_BYTES - _session_bytes(session_dir))
-    return min(run_cap, disk_headroom)
 
 
 def _upload_session_dir(uid: int, token: str) -> Path:
@@ -1095,6 +1112,15 @@ def create_upload_session(op=Depends(auth.current_user)):
             status.HTTP_507_INSUFFICIENT_STORAGE,
             f"Uploads are paused - the server is at its {_MAX_DISK_PCT}% storage limit. "
             "Please try again once space frees up.")
+    # Enforce the per-user persistent-storage quota on the write path. A user's persistent
+    # footprint (deliverables + references; prior raw is reaped) accumulates run over run, so
+    # refuse a new upload once they are already at/over their quota - this bounds one user's
+    # blast radius instead of letting it grow until the shared volume hits the global ceiling.
+    if settings.user_quota_remaining(op.id) <= 0:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"You've used your full {_fmt_bytes(USER_QUOTA_BYTES)} per-user storage quota. "
+            "Delete old runs or reference sets to free space, then start a new upload.")
     settings.ensure_user_dirs(op.id)
     token = uuid.uuid4().hex
     (settings.user_uploads_dir(op.id) / f"session-{token}" / "fastq_pass").mkdir(
@@ -1109,16 +1135,21 @@ async def upload_run_file(
 ):
     """Receive one file of the picked folder, placed by its barcode. Non-FASTQ files and
     paths without a barcodeNN/unclassified component are skipped (not an error). Enforces the
-    per-user quota and validates each file is really a FASTQ (starts with '@')."""
+    per-run cap and the global disk ceiling (the per-user quota is checked up front when the
+    session is created) and validates each file is really a FASTQ (starts with '@')."""
     base = _upload_session_dir(op.id, token)
     if not (base / "fastq_pass").is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     if not _FASTQ_RE.search(file.filename or relpath or ""):
         return JSONResponse({"skipped": True})
-    # Cap this file to what's left of the 20 GB per-run limit, and stop entirely once the
-    # server volume is at/above the storage ceiling (75%).
-    remaining = _upload_cap(base)
-    if remaining <= 0:
+    # Reserve this file's bytes against the 20 GB per-run cap and the disk ceiling (75%) BEFORE
+    # streaming, atomically, so parallel uploads in one session reserve against each other's
+    # in-flight bytes instead of all reading the same pre-increment total and blowing past the
+    # cap. file.size is the exact source length (the multipart part is fully buffered before we
+    # run); when it is unknown we ask for the whole cap and let max_bytes below reject an overrun.
+    want = file.size if file.size is not None else MAX_RUN_BYTES
+    granted = _reserve_session_bytes(base, want)
+    if want > 0 and granted <= 0:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit, or this run "
@@ -1134,13 +1165,17 @@ async def upload_run_file(
     already_gz = name.endswith(".gz")
     compress = (not already_gz) and (_COMPRESS_UPLOADS or _disk_pct() >= _COMPRESS_ABOVE_PCT)
     dest = base / "fastq_pass" / barcode / (name + ".gz" if compress else name)
+    written = 0
     try:
-        n = await _stream_to(file, dest, compress=compress, input_gz=already_gz,
-                             max_bytes=remaining, require_first=b"@")
+        written = await _stream_to(file, dest, compress=compress, input_gz=already_gz,
+                                   max_bytes=granted, require_first=b"@")
     except _UploadRejected as exc:
         raise HTTPException(exc.status_code, exc.detail)
-    _add_session_bytes(base, n)          # keep the running total O(1) for the next file's cap
-    return JSONResponse({"ok": True, "barcode": barcode, "bytes": n})
+    finally:
+        # Give back whatever we reserved but didn't write (a rejected upload, or a client that
+        # sent fewer bytes than it declared) so the running total tracks bytes actually stored.
+        _release_session_bytes(base, granted - written)
+    return JSONResponse({"ok": True, "barcode": barcode, "bytes": written})
 
 
 @app.post("/runs/upload/{token}/sheet")
@@ -1872,25 +1907,41 @@ def references_page(request: Request, op=Depends(auth.current_user), db: Session
 async def upload_reference_set(request: Request, op=Depends(auth.current_user),
                                db: Session = Depends(get_session)):
     form = await request.form()
+    budget = _MAX_REFSET_BYTES               # bytes left across the whole set (shared by _concat)
 
     async def _concat(field):
         """Read every file uploaded under *field* and concatenate their text - so a set
-        can be assembled from several separate FASTA files (each header = one reference)."""
+        can be assembled from several separate FASTA files (each header = one reference).
+        Reads in chunks against a shared byte budget and rejects (413) past the cap, so an
+        oversized upload can't be buffered whole in RAM like the streamed FASTQ/sheet paths."""
+        nonlocal budget
         parts = []
         for f in form.getlist(field):
             if isinstance(f, str) or not getattr(f, "filename", ""):
                 continue
-            data = await f.read()
-            if data:
-                parts.append(data.decode("utf-8", "replace"))
+            chunks = []
+            while True:
+                chunk = await f.read(_UPLOAD_CHUNK)
+                if not chunk:
+                    break
+                budget -= len(chunk)
+                if budget < 0:
+                    raise _UploadRejected(
+                        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        f"reference upload exceeds the {_MAX_REFSET_BYTES // 1024**2} MB limit")
+                chunks.append(chunk)
+            if chunks:
+                parts.append(b"".join(chunks).decode("utf-8", "replace"))
         return "\n".join(parts) if parts else None
 
-    full_text = await _concat("full_fasta")
-    if not full_text:
-        return _refs_page(request, op, db, "At least one full-reference FASTA file is required.", status_code=400)
     try:
+        full_text = await _concat("full_fasta")
+        if not full_text:
+            return _refs_page(request, op, db, "At least one full-reference FASTA file is required.", status_code=400)
         references_mod.create_set(db, op.id, form.get("name", ""), form.get("notes"),
                                   full_text, await _concat("insert_fasta"), await _concat("primers_tsv"))
+    except _UploadRejected as exc:
+        return _refs_page(request, op, db, exc.detail, status_code=exc.status_code)
     except ValueError as exc:
         return _refs_page(request, op, db, str(exc), status_code=400)
     return RedirectResponse("/references", status_code=302)
@@ -2517,10 +2568,20 @@ def _serve_artifact(sample: models.Sample, artifact: str) -> Response:
     if not path.exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "artifact not found")
 
-    # In production, let NGINX stream the (auth-checked) file via X-Accel-Redirect.
+    # In production, let NGINX stream the (auth-checked) file via X-Accel-Redirect. The
+    # internal alias maps the prefix onto data_dir, so the URI is the file's path RELATIVE to
+    # data_dir - derived from the resolved location so it always tracks the owner-keyed store
+    # (user/<owner_id>/deliverables/run<id>/<barcode>/...) rather than a hand-built tail that
+    # can drift from where the file actually lives.
     xaccel = os.environ.get("PLASVALIDATE_XACCEL_PREFIX")
     if xaccel:
-        internal = f"{xaccel.rstrip('/')}/run{sample.run_id}/{sample.barcode}/{filename}"
+        try:
+            rel = path.resolve().relative_to(settings.data_dir)
+        except ValueError:
+            # File isn't under data_dir (unexpected): stream it directly rather than emit an
+            # internal URI NGINX can't resolve.
+            return FileResponse(path, filename=filename)
+        internal = f"{xaccel.rstrip('/')}/{rel}"
         headers = {"X-Accel-Redirect": internal, "Content-Disposition": f'attachment; filename="{filename}"'}
         return Response(headers=headers)
     return FileResponse(path, filename=filename)

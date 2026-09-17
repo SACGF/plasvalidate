@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from validation_engine.fastq import is_fastq
@@ -56,11 +57,21 @@ def current_stage(subtree_path: str | None) -> str:
 def get_or_create_client(db: Session, name: str) -> models.Client:
     name = name.strip()
     client = db.scalar(select(models.Client).where(models.Client.name == name))
-    if client is None:
-        client = models.Client(name=name)
-        db.add(client)
-        db.flush()
-    return client
+    if client is not None:
+        return client
+    # Client.name is globally unique (models.Client), so a concurrent request can insert
+    # the same name between our SELECT and our flush. Do the insert in a savepoint: if we
+    # lose that race the flush raises IntegrityError, we roll back just the savepoint (the
+    # caller's outer transaction - e.g. the run being registered - stays intact) and
+    # re-select the row the winner created.
+    try:
+        with db.begin_nested():
+            client = models.Client(name=name)
+            db.add(client)
+            db.flush()
+        return client
+    except IntegrityError:
+        return db.scalar(select(models.Client).where(models.Client.name == name))
 
 
 def _resolve_fastq_pass(raw_path: Path) -> Path:
@@ -658,14 +669,13 @@ def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
 
 
 def delete_run(db: Session, run_id: int) -> bool:
-    """Delete a whole run: cancel its queued jobs, remove its outputs, drop it (its
-    samples + jobs cascade). Any job still running will simply error out at the end."""
+    """Delete a whole run: stop its jobs (killing a RUNNING work-horse, cancelling a queued
+    one), remove its outputs, drop it (its samples + jobs cascade)."""
     run = db.get(models.Run, run_id)
     if run is None:
         return False
     for s in run.samples:
-        if s.job and s.job.rq_id:
-            jobs.cancel_job(s.job.rq_id)
+        _stop_sample_job(s.job)                                 # kill a RUNNING horse before rmtree
         _purge_refvalidations_for_sample(db, s, run.owner_id)   # rows don't cascade from Sample
     _remove_output_dirs(run.owner_id, run_id)
     _maybe_remove_uploads(db, run)          # drop the raw uploads if no run still needs them
