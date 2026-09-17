@@ -165,6 +165,47 @@ class TestCleanPileup(_RefineHarness):
         self.assertEqual(self._out_seq(out), DRAFT40)  # written FASTA equals the draft
 
 
+class TestThreadBufferReused(unittest.TestCase):
+    def test_single_buffer_reused_across_all_reads(self):
+        # The per-read realignment loop must allocate ONE mappy.ThreadBuffer and reuse it for
+        # every read (not a fresh scratch pool per read). Build a fake mappy whose Aligner.map
+        # records the buf it receives, run refine over 5 reads, and assert every call got the
+        # same non-None ThreadBuffer instance.
+        received: list = []
+        mod = types.ModuleType("mappy")
+        ThreadBuffer = type("ThreadBuffer", (), {})
+
+        class Aligner:
+            def __init__(self, seq=None, preset=None):
+                self._L = (len(seq) // 2) if seq else 0
+
+            def __bool__(self):
+                return self._L > 0
+
+            def map(self, q0, buf=None):
+                received.append(buf)
+                n = len(q0)
+                return [FakeHit(1, 0, 0, n, [(n, 0)])]
+
+        mod.Aligner = Aligner
+        mod.ThreadBuffer = ThreadBuffer
+
+        d = Path(tempfile.mkdtemp())
+        draft = d / "barcode01.fasta"
+        reads = d / "barcode01.fastq"
+        _write_fasta(draft, DRAFT40)
+        _write_fastq(reads, [DRAFT40] * 5)
+        with mock.patch.dict(sys.modules, {"mappy": mod}):
+            res = refine.refine_barcode("barcode01", draft, reads, d / "out")
+
+        self.assertEqual(res.reads_used, 5)
+        self.assertEqual(len(received), 5)                       # one map() per read
+        self.assertTrue(all(b is not None for b in received))    # buf actually plumbed through
+        self.assertIsInstance(received[0], ThreadBuffer)
+        # every read reused the SAME buffer object (not a per-read allocation)
+        self.assertEqual(len(set(id(b) for b in received)), 1)
+
+
 class TestDimerNotDoubleCounted(_RefineHarness):
     def test_tandem_dimer_read_counts_one_pass_over_the_circle(self):
         # Reference is doubled (draft+draft) for circular wrap. A tandem-dimer read (~2L)

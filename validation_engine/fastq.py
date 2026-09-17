@@ -45,7 +45,7 @@ def mean_quality(qual: str) -> float:
     return -10.0 * math.log10(p) if p > 0 else 0.0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FastqRecord:
     """A single FASTQ record with newlines stripped."""
 

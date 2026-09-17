@@ -21,6 +21,7 @@ from validation_engine.steps.readdeconcat import (
     SUMMARY_FILENAME,
     ReadDeconcatResult,
     _is_tandem,
+    count_tandem_reads,
     deconcatenate_fastq,
     deconcatenate_read,
     readdeconcat_barcode,
@@ -160,6 +161,34 @@ class TestDeconcatenateFastq(unittest.TestCase):
             self.assertEqual(by_header["@tandem"].seq, M)     # tandem trimmed to one copy
             for r in out:
                 self.assertEqual(len(r.seq), len(r.qual))     # qual trimmed to match
+
+
+class TestCountTandemReads(unittest.TestCase):
+    def test_counts_match_deconcatenate_fastq_and_writes_nothing(self):
+        # count_tandem_reads must return exactly what deconcatenate_fastq reports,
+        # while creating no output file -- this pins the "neutral" guarantee the
+        # assemble.py skip-the-copy optimisation relies on.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            in_path = d / "in.fastq"
+            out_path = d / "out.fastq"
+            _write_fastq(in_path, [("@mono", M), ("@tandem", M + M)])
+
+            counted = count_tandem_reads(in_path, 400)
+            self.assertFalse(out_path.exists())        # detection pass writes nothing
+
+            written = deconcatenate_fastq(in_path, out_path, 400)
+            self.assertEqual(counted, written)         # identical decisions
+            self.assertEqual(counted, (2, 1, 400))     # reads_in, collapsed, bp_removed
+
+    def test_no_collapse_returns_zero(self):
+        # predicted 800: the M+M read has ratio 1 -> nothing collapses. The common
+        # no-collapse case the optimisation targets returns (reads_in, 0, 0).
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            in_path = d / "in.fastq"
+            _write_fastq(in_path, [("@mono", M), ("@tandem", M + M)])
+            self.assertEqual(count_tandem_reads(in_path, 800), (2, 0, 0))
 
 
 class TestReaddeconcatBarcode(unittest.TestCase):

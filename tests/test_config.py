@@ -59,6 +59,7 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(cfg.variants_backend, "python")
         self.assertEqual(cfg.fallback_assembler, "miniasm")
         self.assertEqual(cfg.flye_timeout, 600)
+        self.assertEqual(cfg.flye_max_gb, 0.0)
 
 
 class TestAssemblyNeeded(unittest.TestCase):
@@ -167,6 +168,7 @@ class TestFromArgsGetattrDefaults(unittest.TestCase):
         self.assertEqual(cfg.variants_backend, "python")
         self.assertEqual(cfg.clair3_cmd, "run_clair3.sh")
         self.assertEqual(cfg.flye_timeout, 600)
+        self.assertEqual(cfg.flye_max_gb, 0.0)
         self.assertEqual(cfg.auto_length_bias, 2.0)
 
 
@@ -181,6 +183,7 @@ class TestFromArgsPresentValues(unittest.TestCase):
         ns.structural_min_len = 80
         ns.het_purity = 0.95
         ns.flye_timeout = 120
+        ns.flye_max_gb = 8.0
         cfg = PipelineConfig.from_args(ns)
         self.assertEqual(cfg.variants_backend, "clair3")
         self.assertEqual(cfg.clair3_model, "/m")
@@ -188,6 +191,7 @@ class TestFromArgsPresentValues(unittest.TestCase):
         self.assertEqual(cfg.structural_min_len, 80)
         self.assertEqual(cfg.het_purity, 0.95)
         self.assertEqual(cfg.flye_timeout, 120)
+        self.assertEqual(cfg.flye_max_gb, 8.0)
 
     def test_reads_required_bare_attribute_fields(self):
         ns = _min_ns()

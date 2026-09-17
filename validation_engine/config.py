@@ -86,6 +86,13 @@ class PipelineConfig:
     # on timeout the adaptive loop treats it as no-assembly and moves to the next
     # subsample / fallback. 0 disables the cap.
     flye_timeout: int = 600
+    # Per-Flye-assembly address-space (RLIMIT_AS) cap in GB. A pathological read set can make
+    # Flye's minimap2 balloon to tens of GB (observed ~46 GB) and OOM-kill the whole batch; a
+    # cap makes the runaway hit its own limit (malloc fails, Flye exits non-zero) so the
+    # adaptive loop treats it as no-assembly, exactly like the timeout. 0 disables the cap (the
+    # default, unchanged for existing runs; the legacy PLASVALIDATE_FLYE_MAX_GB env var still
+    # applies when this is 0). Unix only.
+    flye_max_gb: float = 0.0
 
     # -- deconcat (assembly-level) ----------------------------------------
     deconcat_tolerance: float = 0.2
@@ -164,8 +171,11 @@ class PipelineConfig:
     align_min_read_frac: float = 0.8   # min fraction of the read that aligns
     refine_use_all_reads: bool = True  # pile up ALL reads, not just the 0.8–1.5x full-length window
     # Cap the read-anchored consensus pileup at this fold-coverage of the draft. Realigning
-    # every read is the slow part and past a few hundred x the consensus is unchanged, so this
-    # bounds refine runtime on high-read barcodes. 0 (or negative) = no cap (infinite).
+    # every read is the slow part and the majority consensus plateaus by a few hundred x; the
+    # 1000x default keeps headroom above that plateau (deliberately higher than the het/
+    # structural DETECTION caps, since a consensus-PRODUCING pass wants the depth) so a real
+    # signal is never clipped, and it is the benchmark-locked value. This bounds refine runtime
+    # on high-read barcodes. 0 (or negative) = no cap (infinite).
     refine_max_coverage: float = 1000.0
 
     # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------

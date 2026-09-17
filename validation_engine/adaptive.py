@@ -167,6 +167,7 @@ def run_adaptive(
                         deconcat_reads=config.deconcat_reads,
                         deconcat_copy_tol=config.deconcat_read_copy_tol,
                         timeout=config.flye_timeout,
+                        flye_max_gb=config.flye_max_gb,
                         progress=None,
                         assembler=config.assembler,
                     )
@@ -340,7 +341,7 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
             threads=config.threads, predicted=predicted,
             deconcat_reads=config.deconcat_reads,
             deconcat_copy_tol=config.deconcat_read_copy_tol,
-            timeout=config.flye_timeout, progress=None,
+            timeout=config.flye_timeout, flye_max_gb=config.flye_max_gb, progress=None,
             assembler=config.assembler,
         )
     fasta = ares.output or (assemble_dir / subname / "assembly.fasta")

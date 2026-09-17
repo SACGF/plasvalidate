@@ -19,9 +19,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+try:
+    import resource   # Unix-only; backs the optional Flye address-space (RLIMIT_AS) cap
+except ImportError:   # pragma: no cover - non-Unix (e.g. Windows): the cap degrades to a no-op
+    resource = None
+
 from ..assembly import Contig, canu_assemble, miniasm_minipolish_assemble, write_fasta
 from ..fastq import find_barcode_files
-from .readdeconcat import deconcatenate_fastq
+from .readdeconcat import count_tandem_reads, deconcatenate_fastq
 from .reconcile import base_barcode
 
 if TYPE_CHECKING:
@@ -113,6 +118,33 @@ def _kill_proc_tree(pid: int) -> None:
             pass
 
 
+def _flye_mem_preexec(max_gb: float = 0.0):
+    """Return a preexec hook that caps a Flye subprocess's address space, or None.
+
+    A pathological barcode can make Flye's minimap2 balloon to tens of GB (observed ~46 GB
+    on one clone), which OOM-kills the whole batch. This is the memory analogue of the
+    per-assembly timeout: with a cap set the runaway hits its own RLIMIT_AS, malloc fails,
+    Flye exits non-zero, and the adaptive loop treats it as one bad subsample and moves on.
+    Off by default (unchanged for CLI users); enable with the ``flye_max_gb`` config field
+    (``--flye-max-gb``). The legacy ``PLASVALIDATE_FLYE_MAX_GB`` env var still applies as a
+    fallback when the config field is left off. Unix only (a no-op where ``resource`` is
+    unavailable). Returns ``None`` when uncapped, so ``preexec_fn=None`` is unchanged behaviour.
+    """
+    if max_gb <= 0:
+        try:
+            max_gb = float(os.environ.get("PLASVALIDATE_FLYE_MAX_GB", "0") or "0")
+        except ValueError:
+            max_gb = 0.0
+    if max_gb <= 0 or resource is None:
+        return None
+    limit = int(max_gb * (1024 ** 3))
+
+    def _apply() -> None:
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+    return _apply
+
+
 def parse_flye_info(info_path: Path) -> list[Contig]:
     """Parse Flye's assembly_info.txt (#seq_name length cov. circ. ...)."""
     contigs: list[Contig] = []
@@ -138,12 +170,13 @@ def assemble_barcode(
     deconcat_copy_tol: float = 0.15,
     deconcat_min_identity: float = 0.8,
     timeout: int = 0,
+    flye_max_gb: float = 0.0,
     progress: "BarcodeProgress | None" = None,
     assembler: str = "flye",
 ) -> AssembleResult:
     """Assemble one barcode. Flye (``--nano-hq``) by default; ``assembler="canu"`` routes the
     primary assembly through Canu instead, returning the same :class:`AssembleResult` shape.
-    ``timeout`` applies to the Flye path only."""
+    ``timeout`` and ``flye_max_gb`` (an address-space cap) apply to the Flye path only."""
     if assembler != "flye":
         # Non-Flye primary: reuse the generic (canu/miniasm) path, which already produces the
         # same AssembleResult shape and handles a missing tool as a non-fatal empty result.
@@ -169,17 +202,23 @@ def assemble_barcode(
     flye_reads = reads_path
     reads_deconcatenated = 0
     if deconcat_reads and predicted:
-        dc_path = out_dir / f"{barcode}.deconcat.fastq"
-        _reads_in, reads_deconcatenated, bp_removed = deconcatenate_fastq(
-            reads_path, dc_path, predicted,
+        # Classify in one streaming pass first; most subsamples have no tandem reads,
+        # so only materialise a de-concat'd copy when something actually collapses.
+        # Previously we always wrote a full uncompressed FASTQ copy and immediately
+        # deleted it in the (common) no-collapse case -- pure write + page-cache churn.
+        _reads_in, reads_deconcatenated, bp_removed = count_tandem_reads(
+            reads_path, predicted,
             copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
         )
         if reads_deconcatenated:
+            dc_path = out_dir / f"{barcode}.deconcat.fastq"
+            deconcatenate_fastq(
+                reads_path, dc_path, predicted,
+                copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
+            )
             log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp)",
                      barcode, reads_deconcatenated, bp_removed)
             flye_reads = dc_path
-        else:
-            dc_path.unlink(missing_ok=True)   # nothing changed; don't keep a copy
 
     contigs: list[Contig] = []
     cmd = ["flye", "--nano-hq", str(flye_reads), "--out-dir", str(bc_dir),
@@ -194,6 +233,7 @@ def assemble_barcode(
     try:
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            preexec_fn=_flye_mem_preexec(flye_max_gb),
         )
     except FileNotFoundError as exc:
         raise RuntimeError(
@@ -263,17 +303,20 @@ def assemble_barcode_fallback(
     asm_reads = reads_path
     reads_deconcatenated = 0
     if deconcat_reads and predicted:
-        dc_path = out_dir / f"{barcode}.fallback.deconcat.fastq"
-        _reads_in, reads_deconcatenated, bp_removed = deconcatenate_fastq(
-            reads_path, dc_path, predicted,
+        # Same skip-the-copy-when-nothing-collapses classification pass as the Flye path.
+        _reads_in, reads_deconcatenated, bp_removed = count_tandem_reads(
+            reads_path, predicted,
             copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
         )
         if reads_deconcatenated:
+            dc_path = out_dir / f"{barcode}.fallback.deconcat.fastq"
+            deconcatenate_fastq(
+                reads_path, dc_path, predicted,
+                copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
+            )
             log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp) [fallback]",
                      barcode, reads_deconcatenated, bp_removed)
             asm_reads = dc_path
-        else:
-            dc_path.unlink(missing_ok=True)
 
     if assembler == "canu":
         contigs, seqs = canu_assemble(

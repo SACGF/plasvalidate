@@ -135,13 +135,17 @@ def refine_barcode(
     aligner = mappy.Aligner(seq=draft + draft, preset="map-ont")  # doubled for circular wrap
     if not aligner:
         return RefineResult(barcode, L, L, status="no_reads")
+    buf = mappy.ThreadBuffer()   # reuse one scratch buffer for every read (avoid a per-read alloc)
 
     counts = [[0, 0, 0, 0] for _ in range(L)]      # A/C/G/T matches per draft position
     dels = [0] * L                                 # reads deleting this position
     inserts: list[Counter | None] = [None] * L     # inserted seq (before this position)
     reads_in_window = reads_used = 0
     # Cap the pileup at ~max_coverage x of the draft: realigning every read is the slow part,
-    # and past a few hundred x the consensus doesn't change - it just gets slower. 0/negative
+    # and the majority consensus plateaus by a few hundred x. The 1000x default keeps headroom
+    # above that plateau (deliberately higher than the het/structural DETECTION caps - a
+    # consensus-PRODUCING pass wants the depth) so a real signal is never clipped; it is the
+    # benchmark-locked value, so retune it with a re-benchmark, not casually. 0/negative
     # disables the cap (infinite). Reads are taken in file order until the depth budget is spent.
     covered_bp = 0
     cap_bp = max_coverage * L if (max_coverage and max_coverage > 0) else None
@@ -157,7 +161,7 @@ def refine_barcode(
         # aligned. Poorly-aligning reads are dropped. (min_mapq defaults to 0 — mapq is
         # unreliable on the DOUBLED circular reference, where a body read matches both copies.)
         picked = best_alignment(aligner, q0, qlen, min_mapq=min_mapq,
-                                min_identity=min_identity, min_read_frac=min_read_frac)
+                                min_identity=min_identity, min_read_frac=min_read_frac, buf=buf)
         if picked is None:
             continue
         best, q, r, qi = picked

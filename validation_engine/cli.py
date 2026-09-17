@@ -145,6 +145,14 @@ def build_parser() -> argparse.ArgumentParser:
              "assembly is killed and treated as no-assembly (the adaptive loop moves on). "
              "0 disables the cap.",
     )
+    asm_opt.add_argument(
+        "--flye-max-gb", type=float, default=PipelineConfig.flye_max_gb, metavar="GB",
+        help="per-Flye-assembly memory cap in GB (address space / RLIMIT_AS; default: "
+             "%(default)s = off). A pathological read set can make Flye's minimap2 balloon to "
+             "tens of GB and OOM-kill the whole batch; with a cap the runaway hits its own limit "
+             "and is treated as no-assembly (the adaptive loop moves on). 0 disables the cap. "
+             "Unix only.",
+    )
 
     deconcat_opt = argparse.ArgumentParser(add_help=False)
     deconcat_opt.add_argument(
