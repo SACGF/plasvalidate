@@ -100,6 +100,21 @@ def login_blocked_account(email: str) -> bool:
     return _key_blocked(_login_keys("", email)[1], LOGIN_MAX_ATTEMPTS)
 
 
+def _incr_within_window(key: str, window_seconds: int) -> int:
+    """INCR *key* and make sure it carries a TTL, returning the new count.
+
+    INCR and EXPIRE are separate round-trips, so a fault in the gap (a Redis restart or a
+    dropped connection at the instant of the first hit, or an EXPIRE that simply errors) used
+    to leave a counter with NO TTL that never resets and blocked the IP/account/report forever.
+    Re-arming the expiry whenever the key has none (``ttl < 0``) is self-healing: a counter that
+    lost its TTL re-acquires one on the very next hit instead of persisting for good. A counter
+    that still holds a live TTL is left untouched, so the fixed window is preserved."""
+    n = _login_redis.incr(key)
+    if _login_redis.ttl(key) < 0:
+        _login_redis.expire(key, window_seconds)
+    return n
+
+
 def record_login_failure(ip: str, email: str) -> None:
     """Count one failed attempt against both the IP and the account. Each counter expires its
     OWN window after its FIRST failure (fixed window): the short IP window and the long account
@@ -110,10 +125,8 @@ def record_login_failure(ip: str, email: str) -> None:
             (ip_key, LOGIN_IP_WINDOW_SECONDS, LOGIN_IP_MAX_ATTEMPTS),
             (acct_key, LOGIN_WINDOW_SECONDS, LOGIN_MAX_ATTEMPTS),
         ):
-            n = _login_redis.incr(k)
-            if n == 1:
-                _login_redis.expire(k, window)
-            elif n == limit:
+            n = _incr_within_window(k, window)
+            if n == limit:
                 log.warning("login lockout: %s (%d failed attempts)", k, n)
     except Exception:
         pass
@@ -217,10 +230,7 @@ def record_share_lookup(ip: str) -> None:
     if SHARE_MAX_LOOKUPS <= 0:
         return
     try:
-        key = f"{_SHARE_PREFIX}ip:{ip}"
-        n = _login_redis.incr(key)
-        if n == 1:
-            _login_redis.expire(key, SHARE_WINDOW_SECONDS)
+        _incr_within_window(f"{_SHARE_PREFIX}ip:{ip}", SHARE_WINDOW_SECONDS)
     except Exception:
         pass
 

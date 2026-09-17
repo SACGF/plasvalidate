@@ -98,9 +98,12 @@ class TestHeterogeneity(unittest.TestCase):
         r = run(reads)
         self.assertEqual(r.verdict, "homogeneous")
 
-    def test_no_reads_no_seq(self):
-        self.assertEqual(classify("bc", "", [], [], P).status, "ok")  # empty seq -> no variable
-        self.assertEqual(classify("bc", CONS, build_counts(CONS, []), [], P).verdict, "homogeneous")
+    def test_no_reads_is_undetermined(self):
+        # Zero aligned reads is not a clean bill of health: report undetermined/no_reads,
+        # not a silent homogeneous/ok.
+        r = classify("bc", CONS, build_counts(CONS, []), [], P)
+        self.assertEqual(r.verdict, "undetermined")
+        self.assertEqual(r.status, "no_reads")
 
     def test_label(self):
         vpos = [10, 30, 50, 70, 90, 110, 130, 150]
