@@ -157,32 +157,37 @@ def run_adaptive(
         batch = max(1, config.subsamples)
         assembled = 0
         stopped = False
-        for start in range(0, len(ranked), batch):
-            for out_path in ranked[start:start + batch]:
-                subname = _subname(out_path)
-                with timing.span("flye:" + subname):
-                    ares = assemble_step.assemble_barcode(
-                        subname, out_path, assemble_dir,
-                        threads=config.threads, predicted=predicted,
-                        deconcat_reads=config.deconcat_reads,
-                        deconcat_copy_tol=config.deconcat_read_copy_tol,
-                        timeout=config.flye_timeout,
-                        flye_max_gb=config.flye_max_gb,
-                        progress=None,
-                        assembler=config.assembler,
-                    )
-                asm_results.append(ares)
-                fasta = ares.output or (assemble_dir / subname / "assembly.fasta")
-                with timing.span("deconcat:" + subname):
-                    dres = deconcat_step.deconcat_subassembly(
-                        subname, fasta, predicted, ares.circular, deconcat_dir,
-                        size_tol=config.deconcat_tolerance, progress=None,
-                    )
-                dec_results.append(dres)
-                subassemblies.append(SubAssembly(
-                    subname, dres.length_after, dres.circular, getattr(dres, "copies", 1)))
-            assembled += len(ranked[start:start + batch])
-            if (_size_concordant_majority(subassemblies, config, predicted, expected)
+        for out_path in ranked:
+            subname = _subname(out_path)
+            with timing.span("flye:" + subname):
+                ares = assemble_step.assemble_barcode(
+                    subname, out_path, assemble_dir,
+                    threads=config.threads, predicted=predicted,
+                    deconcat_reads=config.deconcat_reads,
+                    deconcat_copy_tol=config.deconcat_read_copy_tol,
+                    timeout=config.flye_timeout,
+                    flye_max_gb=config.flye_max_gb,
+                    progress=None,
+                    assembler=config.assembler,
+                )
+            asm_results.append(ares)
+            fasta = ares.output or (assemble_dir / subname / "assembly.fasta")
+            with timing.span("deconcat:" + subname):
+                dres = deconcat_step.deconcat_subassembly(
+                    subname, fasta, predicted, ares.circular, deconcat_dir,
+                    size_tol=config.deconcat_tolerance, progress=None,
+                )
+            dec_results.append(dres)
+            subassemblies.append(SubAssembly(
+                subname, dres.length_after, dres.circular, getattr(dres, "copies", 1)))
+            assembled += 1
+            # Stop the moment a size-majority/anchor is reached, checking after EACH
+            # assembly rather than only at batch boundaries — otherwise a barcode that
+            # concords part-way through a round still pays for the rest of that round of
+            # Flye. The first ``batch`` are always assembled before the first check, so the
+            # common batch-of-N agreement is unchanged.
+            if assembled >= batch and (
+                    _size_concordant_majority(subassemblies, config, predicted, expected)
                     or _anchor_confirmed(subassemblies, config, predicted, expected)):
                 stopped = True
                 break
