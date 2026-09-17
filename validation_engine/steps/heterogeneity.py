@@ -119,6 +119,11 @@ def classify(barcode: str, consensus: str, counts, reads, p: HetParams,
     ``counts``: list of ``{base: n}`` per consensus position. ``reads``: list of
     ``(r_st, r_en, {pos: alt_base})`` - each read's aligned span and the positions where it
     differs from the consensus. No mappy: unit-testable directly."""
+    if not reads:
+        # Zero aligned reads: we could not assess this prep at all. Report 'undetermined'
+        # explicitly rather than defaulting to a clean 'homogeneous' verdict - a silent
+        # false-clean that would pass an unvalidated barcode off as a single clone.
+        return HetResult(barcode, verdict="undetermined", n_peaks=n_peaks, status="no_reads")
     variable = find_variable_positions(counts, consensus, p)
     res = HetResult(barcode, n_variable=len(variable), n_peaks=n_peaks)
     if len(variable) < p.min_variable:
@@ -161,7 +166,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     import mappy  # lazy - worker env only
     aligner = mappy.Aligner(seq=consensus, preset="map-ont")
     if not aligner:
-        return HetResult(barcode, L and "homogeneous" or "no_seq", status="no_reads")
+        return HetResult(barcode, verdict="undetermined", status="no_reads")
 
     counts = [Counter() for _ in range(L)]
     reads: list = []
@@ -224,7 +229,7 @@ def run(final_dir: Path, reads_dir: Path, output_dir: Path, *, params: HetParams
         bc = fa.stem
         reads = reads_by_bc.get(bc)
         if reads is None:
-            results.append(HetResult(bc, status="no_reads"))
+            results.append(HetResult(bc, verdict="undetermined", status="no_reads"))
             continue
         results.append(analyze_barcode(bc, fa, reads, output_dir, params,
                                        n_peaks=peaks_by_bc.get(bc, 1)))
