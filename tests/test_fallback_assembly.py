@@ -15,7 +15,11 @@ Run:  python -m unittest tests.test_fallback_assembly -v
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -308,6 +312,51 @@ class TestAdaptiveTrigger(unittest.TestCase):
         self.assertEqual(h.fallback_calls, 0)
         self.assertEqual(rec.status, "ok")
         self.assertEqual(rec.consensus_length, 4690)
+
+
+# --------------------------------------------------------------------------
+# 6. run_tool: stderr preservation + opt-in timeout (pure stdlib, no bio tools)
+# --------------------------------------------------------------------------
+class TestRunTool(unittest.TestCase):
+    """Exercise the real run_tool via sys.executable so it runs on any platform."""
+
+    def test_nonzero_exit_surfaces_stderr(self):
+        cmd = [sys.executable, "-c",
+               "import sys; sys.stderr.write('boom\\n'); sys.exit(3)"]
+        with self.assertRaises(RuntimeError) as ctx:
+            asm.run_tool(cmd, subprocess.DEVNULL)
+        msg = str(ctx.exception)
+        self.assertIn("boom", msg)
+        self.assertIn("exit 3", msg)
+
+    def test_timeout_kills_runaway_tool(self):
+        cmd = [sys.executable, "-c", "import time; time.sleep(30)"]
+        orig = os.environ.get("PLASVALIDATE_FALLBACK_TIMEOUT")
+        os.environ["PLASVALIDATE_FALLBACK_TIMEOUT"] = "1"
+        start = time.monotonic()
+        try:
+            with self.assertRaises(RuntimeError) as ctx:
+                asm.run_tool(cmd, subprocess.DEVNULL)
+        finally:
+            if orig is None:
+                os.environ.pop("PLASVALIDATE_FALLBACK_TIMEOUT", None)
+            else:
+                os.environ["PLASVALIDATE_FALLBACK_TIMEOUT"] = orig
+        elapsed = time.monotonic() - start
+        self.assertIn("timeout", str(ctx.exception).lower())
+        self.assertLess(elapsed, 15)          # killed near the 1s cap, not after 30s
+
+    def test_timeout_disabled_by_default(self):
+        orig = os.environ.pop("PLASVALIDATE_FALLBACK_TIMEOUT", None)
+        try:
+            self.assertIsNone(asm._fallback_timeout())
+            os.environ["PLASVALIDATE_FALLBACK_TIMEOUT"] = "not-a-number"
+            self.assertIsNone(asm._fallback_timeout())
+        finally:
+            if orig is None:
+                os.environ.pop("PLASVALIDATE_FALLBACK_TIMEOUT", None)
+            else:
+                os.environ["PLASVALIDATE_FALLBACK_TIMEOUT"] = orig
 
 
 if __name__ == "__main__":

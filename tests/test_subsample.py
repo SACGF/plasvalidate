@@ -20,11 +20,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import validation_engine.steps.subsample as subsample_step
 from validation_engine.fastq import FastqRecord, iter_records, open_text, write_record
 from validation_engine.steps.subsample import (
+    SUMMARY_FILENAME,
     SubsampleResult,
     _auto_bias_applies,
     _draw_order,
+    _subsample_worker,
+    run,
     subsample_barcode,
 )
 
@@ -352,6 +356,75 @@ class TestAutoBias(unittest.TestCase):
             _auto_bias_applies(fragments, predicted_size=1000, target_coverage=10.0),
             (False, 0, 0.0),
         )
+
+
+class TestRunErrorIsolation(_Tmp):
+    """One raising barcode must not abort the batch or skip write_summary."""
+
+    def _write_sizes(self, path: Path, sizes: dict) -> None:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("barcode\tpredicted_size\n")
+            for bc, size in sizes.items():
+                fh.write(f"{bc}\t{size}\n")
+
+    def test_run_completes_when_one_barcode_raises(self):
+        reads_dir = self.tmp / "reads"
+        out_dir = self.tmp / "out"
+        reads_dir.mkdir()
+        write_fastq(reads_dir / "bc01.fastq", [make_record(1000, i) for i in range(30)])
+        write_fastq(reads_dir / "bc02.fastq", [make_record(1000, i) for i in range(30)])
+        sizes_path = self.tmp / "predicted_sizes.tsv"
+        self._write_sizes(sizes_path, {"bc01": 1000, "bc02": 1000})
+
+        original = subsample_step.subsample_barcode
+
+        def flaky(barcode, *args, **kwargs):
+            if barcode == "bc02":
+                raise RuntimeError("boom")
+            return original(barcode, *args, **kwargs)
+
+        subsample_step.subsample_barcode = flaky
+        self.addCleanup(setattr, subsample_step, "subsample_barcode", original)
+
+        results = run(
+            reads_dir, sizes_path, out_dir,
+            processes=1, target_coverage=10.0, subsamples=3, compress=False,
+        )
+
+        self.assertEqual(len(results), 2)
+        by_bc = {r.barcode: r for r in results}
+        self.assertEqual(by_bc["bc01"].status, "ok")
+        self.assertEqual(by_bc["bc02"].status, "error")
+        self.assertEqual(by_bc["bc02"].n_subsamples, 0)
+        self.assertEqual(by_bc["bc02"].outputs, [])
+        self.assertFalse(by_bc["bc02"].sufficient)
+
+        # write_summary was reached and the error row is recorded verbatim.
+        summary = out_dir / SUMMARY_FILENAME
+        self.assertTrue(summary.exists())
+        text = summary.read_text(encoding="utf-8")
+        self.assertIn("bc02", text)
+        self.assertIn("\terror\t", text)
+
+    def test_subsample_worker_returns_error_on_raise(self):
+        original = subsample_step.subsample_barcode
+
+        def always_raise(*args, **kwargs):
+            raise ValueError("bad read")
+
+        subsample_step.subsample_barcode = always_raise
+        self.addCleanup(setattr, subsample_step, "subsample_barcode", original)
+
+        # Task tuple shape mirrors run()'s builder (14 fields).
+        task = (
+            "bc07", self.tmp / "bc07.fastq", self.tmp, 1000, 1000, 60.0,
+            48.0, 3, 0, 0.0, 0.0, 0.0, 0.0, False,
+        )
+        res = _subsample_worker(task)
+        self.assertIsInstance(res, SubsampleResult)
+        self.assertEqual(res.status, "error")
+        self.assertEqual(res.barcode, "bc07")
+        self.assertEqual(res.n_subsamples, 0)
 
 
 if __name__ == "__main__":

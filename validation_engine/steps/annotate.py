@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
+import os
 import subprocess
 import time
 from dataclasses import dataclass
@@ -107,17 +108,32 @@ def annotate_barcode(
         # search is Infernal-bound, so this is the main pLannotate speed lever.
         "--cores", str(max(1, threads)),
     ]
+    # Per-barcode wall-clock cap. pLannotate's Infernal (cmscan) search can wedge on a
+    # pathological input; with no cap one barcode stalls the whole batch (the pLannotate
+    # analogue of the Flye barcode45 hang). On timeout we log and treat the barcode as
+    # unannotated -- the same outcome as any other pLannotate failure, so the report still
+    # completes. Generous default (well above a real annotation's runtime); override or
+    # disable with PLASVALIDATE_ANNOTATE_TIMEOUT (0 = no cap).
+    try:
+        timeout = float(os.environ.get("PLASVALIDATE_ANNOTATE_TIMEOUT", "1800") or "0")
+    except ValueError:
+        timeout = 1800.0
     status = "ok"
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              timeout=timeout if timeout > 0 else None)
     except FileNotFoundError as exc:
         raise RuntimeError(
             "'plannotate' not found on PATH (conda install -c bioconda plannotate)"
         ) from exc
-
-    if proc.returncode != 0:
-        log.warning("%s: pLannotate failed (exit %d): %s", barcode, proc.returncode, _error_line(proc.stdout))
+    except subprocess.TimeoutExpired:
+        log.warning("%s: pLannotate exceeded the %.0fs timeout; killed and treating as "
+                    "unannotated (the pipeline continues).", barcode, timeout)
         status = "failed"
+    else:
+        if proc.returncode != 0:
+            log.warning("%s: pLannotate failed (exit %d): %s", barcode, proc.returncode, _error_line(proc.stdout))
+            status = "failed"
 
     gbk = _own_output(out_dir, barcode, ".gbk")
     html = _own_output(out_dir, barcode, ".html")

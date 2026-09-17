@@ -146,6 +146,32 @@ def deconcatenate_fastq(
     return reads_in, reads_collapsed, bp_removed
 
 
+def count_tandem_reads(
+    in_path: Path,
+    predicted: int | None,
+    *,
+    copy_tol: float = 0.15,
+    min_identity: float = 0.8,
+) -> tuple[int, int, int]:
+    """Classify every read in *in_path* WITHOUT writing an output file.
+
+    Same per-read decision as :func:`deconcatenate_fastq` (``deconcatenate_read`` is a
+    deterministic pure function), so the counts returned here match exactly what that
+    function would report. Lets a caller check whether anything would collapse before
+    materialising a de-concat'd copy. Returns ``(reads_in, reads_collapsed, bp_removed)``.
+    """
+    reads_in = reads_collapsed = bp_removed = 0
+    for rec in iter_records(in_path):
+        reads_in += 1
+        mono, copies = deconcatenate_read(
+            rec.seq, predicted, copy_tol=copy_tol, min_identity=min_identity
+        )
+        if copies > 1:
+            reads_collapsed += 1
+            bp_removed += len(rec.seq) - len(mono)
+    return reads_in, reads_collapsed, bp_removed
+
+
 def readdeconcat_barcode(
     barcode: str,
     reads_path: Path,

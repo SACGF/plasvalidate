@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from validation_engine.steps import reorient
 from validation_engine.steps.reorient import (
@@ -149,6 +150,25 @@ class TestCanonicalRotateBarcode(unittest.TestCase):
     def test_failed_passes_through_unchanged(self):
         r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
                                      runner=runner_failed)
+        self.assertEqual(r.status, "dnaapler_failed")
+        (_, seq), = read_fasta_records(self.out)
+        self.assertEqual(seq, SEQ)
+
+    def test_run_dnaapler_timeout_becomes_failed_passthrough(self):
+        # A wedged dnaapler must be killed at the cap and surface as a failed run, not
+        # hang: _run_dnaapler catches TimeoutExpired -> non-zero CompletedProcess, and
+        # the barcode keeps its existing orientation.
+        with mock.patch.object(
+            reorient.subprocess, "run",
+            side_effect=subprocess.TimeoutExpired(cmd="dnaapler", timeout=1, output="partial\n"),
+        ):
+            proc = reorient._run_dnaapler(self.draft, self.work, "bc01", 1)
+        self.assertIsNotNone(proc)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("timed out", proc.stdout)
+        # ...and the caller degrades it to the passthrough path.
+        r = canonical_rotate_barcode("bc01", self.draft, self.out, self.work,
+                                     runner=lambda *a: proc)
         self.assertEqual(r.status, "dnaapler_failed")
         (_, seq), = read_fasta_records(self.out)
         self.assertEqual(seq, SEQ)

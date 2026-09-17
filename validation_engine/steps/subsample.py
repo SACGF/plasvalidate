@@ -79,7 +79,7 @@ class SubsampleResult:
     predicted_size: int | None
     reads_in: int
     available_coverage: float = 0.0     # total depth available before targeting
-    status: str = "ok"                  # "ok" | "no_size" | "too_small" | "low_coverage"
+    status: str = "ok"                  # "ok" | "no_size" | "too_small" | "low_coverage" | "error"
     outputs: list = field(default_factory=list)            # per-subsample paths
     reads_per_subsample: list = field(default_factory=list)
     achieved_coverage: float = 0.0                          # per subsample (~equal, ~= target)
@@ -279,17 +279,29 @@ def subsample_barcode(
     )
 
 
+def _error_result(barcode: str, predicted_size: int | None, exc: Exception) -> SubsampleResult:
+    """Per-barcode failure result, so one raising barcode can't abort the whole
+    batch (and skip ``write_summary``). Recorded with status ``error``, no outputs."""
+    log.error("%s: subsample failed, skipped (%s: %s)", barcode, type(exc).__name__, exc)
+    return SubsampleResult(barcode, predicted_size, 0, 0.0, status="error")
+
+
 def _subsample_worker(task) -> SubsampleResult:
     (barcode, in_path, out_dir, size, min_plasmid_size, target_coverage,
      min_coverage, subsamples, seed, window_low, window_high, length_bias,
      auto_length_bias, compress) = task
-    return subsample_barcode(
-        barcode, in_path, out_dir, size,
-        min_plasmid_size=min_plasmid_size, target_coverage=target_coverage,
-        min_coverage=min_coverage, subsamples=subsamples, seed=seed,
-        window_low=window_low, window_high=window_high, length_bias=length_bias,
-        auto_length_bias=auto_length_bias, compress=compress, progress=None,
-    )
+    # Catch inside the worker: keeps a per-barcode failure from crossing the Pool
+    # boundary (where it would re-raise in the consumer loop and abort the batch).
+    try:
+        return subsample_barcode(
+            barcode, in_path, out_dir, size,
+            min_plasmid_size=min_plasmid_size, target_coverage=target_coverage,
+            min_coverage=min_coverage, subsamples=subsamples, seed=seed,
+            window_low=window_low, window_high=window_high, length_bias=length_bias,
+            auto_length_bias=auto_length_bias, compress=compress, progress=None,
+        )
+    except Exception as exc:
+        return _error_result(barcode, size, exc)
 
 
 def write_summary(path: Path, results: list[SubsampleResult]) -> None:
@@ -360,14 +372,17 @@ def run(
     if processes == 1:
         for (bc, path, out_dir, size, minsz, cov, mincov, subs, sd, wlo, whi, lbias,
              albias, comp) in tasks:
-            results.append(
-                subsample_barcode(
-                    bc, path, out_dir, size,
-                    min_plasmid_size=minsz, target_coverage=cov, min_coverage=mincov,
-                    subsamples=subs, seed=sd, window_low=wlo, window_high=whi,
-                    length_bias=lbias, auto_length_bias=albias, compress=comp, progress=progress,
+            try:
+                results.append(
+                    subsample_barcode(
+                        bc, path, out_dir, size,
+                        min_plasmid_size=minsz, target_coverage=cov, min_coverage=mincov,
+                        subsamples=subs, seed=sd, window_low=wlo, window_high=whi,
+                        length_bias=lbias, auto_length_bias=albias, compress=comp, progress=progress,
+                    )
                 )
-            )
+            except Exception as exc:  # one bad barcode must not abort the whole batch
+                results.append(_error_result(bc, size, exc))
     else:
         if progress is not None:
             progress.begin_parallel(total)

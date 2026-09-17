@@ -14,6 +14,7 @@ pass uses Flye.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,14 +29,45 @@ class Contig:
     circular: bool
 
 
-def run_tool(cmd: list[str], stdout) -> None:
-    """Run a subprocess, raising a clear error if the binary is missing."""
+def _fallback_timeout() -> float | None:
+    """Seconds after which a fallback tool is killed, or None for no cap.
+
+    The fallback analogue of Flye's per-assembly timeout: a pathological subsample can wedge an
+    overlap-layout tool (minimap2/miniasm/minipolish/canu) for hours and block the whole batch.
+    Off by default (unchanged for CLI users, so outputs stay identical); set
+    PLASVALIDATE_FALLBACK_TIMEOUT (seconds) to cap it, after which the tool is killed and the
+    run is reported as a failed (empty) fallback and the caller keeps Flye's result.
+    """
     try:
-        subprocess.run(cmd, stdout=stdout, stderr=subprocess.DEVNULL, check=True)
+        secs = float(os.environ.get("PLASVALIDATE_FALLBACK_TIMEOUT", "0") or "0")
+    except ValueError:
+        return None
+    return secs if secs > 0 else None
+
+
+def run_tool(cmd: list[str], stdout) -> None:
+    """Run a subprocess, raising a clear error if the binary is missing.
+
+    stderr is captured and surfaced in the raised error (never discarded) so a non-zero exit is
+    diagnosable; a PLASVALIDATE_FALLBACK_TIMEOUT cap, if set, kills a runaway tool. A missing
+    binary, a timeout and a non-zero exit are all raised as RuntimeError, which every caller
+    already treats as a failed (empty) fallback.
+    """
+    try:
+        subprocess.run(cmd, stdout=stdout, stderr=subprocess.PIPE, check=True,
+                       timeout=_fallback_timeout())
     except FileNotFoundError as exc:
         raise RuntimeError(
             f"'{cmd[0]}' not found on PATH (conda install -c bioconda {cmd[0]})"
         ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"'{cmd[0]}' exceeded the fallback timeout ({exc.timeout:g}s); killed"
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        err = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        tail = " | ".join(err.splitlines()[-3:]) or "(no stderr)"
+        raise RuntimeError(f"'{cmd[0]}' failed (exit {exc.returncode}): {tail}") from exc
 
 
 def parse_gfa(gfa_path: Path) -> tuple[list[Contig], dict[str, str]]:

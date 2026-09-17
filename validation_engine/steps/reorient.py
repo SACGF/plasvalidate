@@ -298,6 +298,15 @@ def _last_line(output: str) -> str:
     return lines[-1] if lines else "(no output)"
 
 
+# Wall-clock cap for a single dnaapler run (seconds). ``dnaapler all`` gene-finds
+# (pyrodigal) then searches (mmseqs2/blast) a single small plasmid, so a healthy run
+# finishes in seconds; this only ever kills a runaway that would otherwise wedge the
+# whole batch, mirroring the per-Flye ``flye_timeout``. On timeout we treat it as a
+# dnaapler failure and keep the assembly's existing orientation (a canonical start is
+# a nicety, not a validation gate).
+_DNAAPLER_TIMEOUT = 600
+
+
 def _run_dnaapler(fasta_path: Path, out_dir: Path, prefix: str, threads: int):
     """Invoke ``dnaapler all``; return the CompletedProcess, or None if not installed."""
     cmd = [
@@ -309,9 +318,17 @@ def _run_dnaapler(fasta_path: Path, out_dir: Path, prefix: str, threads: int):
         "-f",                       # overwrite the output dir (idempotent re-runs)
     ]
     try:
-        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=_DNAAPLER_TIMEOUT)
     except FileNotFoundError:
         return None
+    except subprocess.TimeoutExpired as exc:
+        # Runaway dnaapler: killed at the cap. Report a failed run so the caller keeps
+        # the current orientation (same passthrough as any other dnaapler failure).
+        return subprocess.CompletedProcess(
+            cmd, -1,
+            stdout=(exc.output or "") + f"\ndnaapler timed out after {_DNAAPLER_TIMEOUT}s",
+        )
 
 
 def _pick_reoriented(work_dir: Path, prefix: str) -> Path | None:

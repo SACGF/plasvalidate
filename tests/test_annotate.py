@@ -20,6 +20,7 @@ Run:  python -m unittest tests.test_annotate -v
 
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -221,6 +222,18 @@ class TestAnnotateBarcode(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 annotate_barcode("bc01", self.fasta, self.out_dir)
         self.assertIn("plannotate", str(ctx.exception))
+
+    def test_timeout_marks_failed_without_raising(self):
+        # A wedged pLannotate must not propagate; the barcode is marked failed
+        # (unannotated) so the batch continues and the report still completes.
+        with mock.patch.object(
+            annotate.subprocess, "run",
+            side_effect=subprocess.TimeoutExpired(cmd=["plannotate"], timeout=1800),
+        ):
+            result = annotate_barcode("bc01", self.fasta, self.out_dir)
+        self.assertEqual(result.status, "failed")
+        self.assertIsNone(result.gbk)
+        self.assertEqual(result.n_features, 0)
 
 
 class TestRunEmptyInput(unittest.TestCase):
