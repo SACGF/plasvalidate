@@ -240,6 +240,44 @@ class TestDeconcatSubassembly(unittest.TestCase):
         self.assertTrue(any(len(ln) == 80 for ln in body))  # actually wrapped
         self.assertEqual("".join(body), seq)
 
+    def test_collapse_marks_linear_input_circular(self):
+        # A genuine tandem multimer reported LINEAR by the assembler must come out
+        # circular once collapsed to its monomer.
+        deconcat._identity = lambda a, b: 1.0
+        d = Path(tempfile.mkdtemp())
+        out_dir = Path(tempfile.mkdtemp())
+        unit = _dna(3000, 82)
+        fasta = _write_fasta(d, "in.fasta", [("contig_1", unit + unit)])
+
+        res = deconcat_subassembly("linCollapse", fasta, 3000, False, out_dir)
+
+        self.assertEqual(res.action, "collapsed")
+        self.assertTrue(res.circular)          # flipped from the linear input
+
+    def test_trim_marks_linear_input_circular(self):
+        # A terminal-redundant overshoot reported LINEAR must come out circular
+        # once the redundant seam is trimmed.
+        deconcat._trim_terminal_redundancy = lambda s, p, **kw: s[:3000]
+        d = Path(tempfile.mkdtemp())
+        out_dir = Path(tempfile.mkdtemp())
+        fasta = _write_fasta(d, "in.fasta", [("contig_1", _dna(3100, 83))])
+
+        res = deconcat_subassembly("linTrim", fasta, 3000, False, out_dir)
+
+        self.assertEqual(res.action, "trimmed")
+        self.assertTrue(res.circular)          # flipped from the linear input
+
+    def test_unchanged_preserves_linear_flag(self):
+        # No collapse/trim -> the incoming circular flag is untouched.
+        d = Path(tempfile.mkdtemp())
+        out_dir = Path(tempfile.mkdtemp())
+        fasta = _write_fasta(d, "in.fasta", [("contig_1", _dna(3000, 84))])
+
+        res = deconcat_subassembly("unch", fasta, None, False, out_dir)
+
+        self.assertEqual(res.action, "unchanged")
+        self.assertFalse(res.circular)
+
     def test_missing_fasta_yields_none_fields(self):
         out_dir = Path(tempfile.mkdtemp())
         missing = Path(tempfile.mkdtemp()) / "does_not_exist.fasta"

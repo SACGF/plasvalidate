@@ -186,6 +186,14 @@ def deconcat_subassembly(
                 fh.write(unit[i : i + 80] + "\n")
         output = out_fasta
 
+    # A collapsed tandem repeat (the unit wraps onto itself) or a trimmed terminal-
+    # redundant overshoot (its end duplicates its start) is, by construction, a
+    # circularisable monomer. Report it circular even when the assembler left the
+    # multimer/overshoot flagged linear (mirrors reconcile.recover_circularity, whose
+    # seam scan the deconcat trim pre-empts by removing that seam here).
+    if action in ("collapsed", "trimmed"):
+        circular = True
+
     elapsed = time.perf_counter() - start
     if progress is not None:
         progress.finish()
