@@ -19,6 +19,9 @@ Run (web env, repo root):  python -m unittest discover -s tests_web -v
 
 from __future__ import annotations
 
+import os
+from unittest import mock
+
 from fastapi.testclient import TestClient
 
 from plasvalidate import app as app_mod, auth, models
@@ -185,6 +188,28 @@ class ShareLinkTest(PortalTest):
         ):
             self.assertIn(self.client.get(path).status_code, (404, 405), path)
             self.assertIn(self.client.post(path).status_code, (404, 405), path)
+
+    # -- prod X-Accel streaming path stays owner-keyed -----------------------
+    def test_xaccel_redirect_includes_owner_keyed_segment(self):
+        """With PLASVALIDATE_XACCEL_PREFIX set (the documented prod streaming path), the
+        internal X-Accel-Redirect URI must be the file's path RELATIVE to data_dir, INCLUDING
+        the user/<owner_id>/deliverables segment. NGINX cannot inject the per-sample owner id,
+        so an owner-less tail resolves to a nonexistent path and every download 404s on deploy
+        while the local FileResponse path (no env var) still passes."""
+        run, [s] = self._finished_run()
+        prefix = "/_protected_deliverables"
+        with mock.patch.dict(os.environ, {"PLASVALIDATE_XACCEL_PREFIX": prefix}):
+            r = self.client.get(f"/r/{s.public_id}/download/fasta")
+        self.assertEqual(r.status_code, 200)
+        internal = r.headers.get("x-accel-redirect")
+        self.assertIsNotNone(internal)
+        # The internal path must be data_dir-relative and owner-keyed, matching where the file
+        # actually lives (settings.user_deliverables_dir(owner)/run<id>/<barcode>/<file>).
+        tail = f"user/{run.owner_id}/deliverables/run{run.id}/{s.barcode}/{s.alias}.final.fasta"
+        self.assertEqual(internal, f"{prefix}/{tail}")
+        # And it must NOT be the old owner-less path that 404s in prod.
+        self.assertNotEqual(
+            internal, f"{prefix}/run{run.id}/{s.barcode}/{s.alias}.final.fasta")
 
     # -- security hardening --------------------------------------------------
     def test_security_headers_on_share_responses(self):

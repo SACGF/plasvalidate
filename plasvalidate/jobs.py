@@ -500,7 +500,7 @@ def _active_rq_ids() -> set:
 def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
     """Fail RUNNING jobs that are hung (no subtree activity for *stall_seconds*) or whose
     worker was lost (RQ job vanished past a short grace). Returns how many were reaped."""
-    from sqlalchemy import select
+    from sqlalchemy import select, update
 
     from .db import SessionLocal
 
@@ -527,12 +527,23 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
                   and started is not None and now - started > LOST_GRACE):
                 reason = "worker lost communication - job vanished from the queue (auto-reaped)"
             if reason:
-                _stop_rq_job(job.rq_id)
-                job.status = models.JOB_ERROR
-                job.error = reason
-                job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
-                job.rq_id = None
-                reaped += 1
+                # Re-check status atomically: only reap a row that is STILL running. A worker
+                # runs in a separate session and may have committed JOB_DONE after our SELECT
+                # (line 510) but before this write - the batch commit below has no version
+                # column, so a plain job.status = ERROR would emit an unconditional
+                # UPDATE...WHERE id=:id that clobbers that DONE. The WHERE status==RUNNING guard
+                # makes the write a no-op in that race (0 rows), symmetric to the worker's own
+                # _still_ours guard. Only when we actually win the row do we stop the horse.
+                won = db.execute(
+                    update(models.Job)
+                    .where(models.Job.id == job.id, models.Job.status == models.JOB_RUNNING)
+                    .values(status=models.JOB_ERROR, error=reason,
+                            finished_at=models.dt.datetime.now(models.dt.timezone.utc),
+                            rq_id=None)
+                    .execution_options(synchronize_session=False)).rowcount
+                if won:
+                    _stop_rq_job(job.rq_id)
+                    reaped += 1
         # Reconcile QUEUED jobs orphaned from RQ: their RQ job vanished (worker crash) or was
         # never registered (a crash/broker failure mid-launch left rq_id None). Without this
         # they hang QUEUED forever, pinning the run's raw input. Only when the broker is

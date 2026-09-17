@@ -40,11 +40,24 @@ _DUMMY_HASH = bcrypt.hashpw(b"timing-equalizer", bcrypt.gensalt()).decode("utf-8
 # --------------------------------------------------------------------------- #
 # Login rate limiting - brute-force throttle, shared across gunicorn workers via
 # Redis (in-process counters wouldn't be seen by sibling workers). Counts FAILED
-# attempts per client IP and per account within a rolling window; a success resets
-# them so an honest typo-then-success never locks anyone out.
+# attempts in TWO independent dimensions, each with its OWN cap and window because
+# they defend against different things:
+#   * per ACCOUNT - targeted-guess lockout protection. Tight (few attempts, long
+#     window), keyed on the email, so it can only ever slow guessing at ONE account
+#     and is consulted only AFTER a failed password check (never as a pre-auth gate).
+#   * per source IP - a PRE-auth CPU/brute-force throttle (stops one address hammering
+#     the bcrypt check). On a shared-NAT deployment a whole institution egresses from
+#     ONE address, so this MUST be a short-window rate limit with a generous cap, not a
+#     day-long ban - otherwise a few fumbled passwords from one workstation lock every
+#     co-located user out of the sign-in page for the whole window.
+# A success resets both so an honest typo-then-success never locks anyone out.
 # --------------------------------------------------------------------------- #
 LOGIN_MAX_ATTEMPTS = int(os.environ.get("PLASVALIDATE_LOGIN_MAX_ATTEMPTS", "3"))
 LOGIN_WINDOW_SECONDS = int(os.environ.get("PLASVALIDATE_LOGIN_WINDOW_SECONDS", str(24 * 3600)))
+# The IP gate is a rate throttle, not a lockout: generous cap, short rolling window. Tune the
+# window up for deployments where many users share one NAT egress IP.
+LOGIN_IP_MAX_ATTEMPTS = int(os.environ.get("PLASVALIDATE_LOGIN_IP_MAX_ATTEMPTS", "50"))
+LOGIN_IP_WINDOW_SECONDS = int(os.environ.get("PLASVALIDATE_LOGIN_IP_WINDOW_SECONDS", str(15 * 60)))
 _login_redis = _redis_lib.from_url(settings.redis_url)
 
 
@@ -55,8 +68,8 @@ def _login_keys(ip: str, email: str) -> tuple[str, str]:
     return f"{_LOGIN_PREFIX}ip:{ip}", f"{_LOGIN_PREFIX}acct:{(email or '').strip().lower()}"
 
 
-def _key_blocked(key: str) -> bool:
-    """True if *key*'s failed-attempt counter has reached the limit in the window.
+def _key_blocked(key: str, limit: int) -> bool:
+    """True if *key*'s failed-attempt counter has reached *limit* in the window.
 
     Fails OPEN (returns False) if Redis is unreachable - a broker outage shouldn't lock
     everyone out, and the queue being down is surfaced elsewhere."""
@@ -66,15 +79,17 @@ def _key_blocked(key: str) -> bool:
         log.warning("login rate-limit check skipped - Redis unreachable")
         return False
     try:
-        return v is not None and int(v) >= LOGIN_MAX_ATTEMPTS
+        return v is not None and int(v) >= limit
     except (ValueError, TypeError):
         return False
 
 
 def login_blocked_ip(ip: str) -> bool:
     """True once this SOURCE IP has burned its attempts. Used as a PRE-auth gate so one
-    address cannot hammer the password check (online brute force / bcrypt CPU)."""
-    return _key_blocked(_login_keys(ip, "")[0])
+    address cannot hammer the password check (online brute force / bcrypt CPU). Uses the
+    generous IP cap over a short window, not the tight per-account lockout, so a shared-NAT
+    egress IP isn't day-banned by a few co-located fumbles."""
+    return _key_blocked(_login_keys(ip, "")[0], LOGIN_IP_MAX_ATTEMPTS)
 
 
 def login_blocked_account(email: str) -> bool:
@@ -82,18 +97,23 @@ def login_blocked_account(email: str) -> bool:
     password check -- never as a pre-auth gate -- so a third party who knows only the
     email cannot lock a victim out by burning the account counter with wrong guesses
     while the victim's own correct password still logs them straight in."""
-    return _key_blocked(_login_keys("", email)[1])
+    return _key_blocked(_login_keys("", email)[1], LOGIN_MAX_ATTEMPTS)
 
 
 def record_login_failure(ip: str, email: str) -> None:
-    """Count one failed attempt against both the IP and the account; the counter expires
-    ``LOGIN_WINDOW_SECONDS`` after the FIRST failure (fixed window)."""
+    """Count one failed attempt against both the IP and the account. Each counter expires its
+    OWN window after its FIRST failure (fixed window): the short IP window and the long account
+    window, so the pre-auth IP throttle self-clears quickly while the account lockout persists."""
+    ip_key, acct_key = _login_keys(ip, email)
     try:
-        for k in _login_keys(ip, email):
+        for k, window, limit in (
+            (ip_key, LOGIN_IP_WINDOW_SECONDS, LOGIN_IP_MAX_ATTEMPTS),
+            (acct_key, LOGIN_WINDOW_SECONDS, LOGIN_MAX_ATTEMPTS),
+        ):
             n = _login_redis.incr(k)
             if n == 1:
-                _login_redis.expire(k, LOGIN_WINDOW_SECONDS)
-            elif n == LOGIN_MAX_ATTEMPTS:
+                _login_redis.expire(k, window)
+            elif n == limit:
                 log.warning("login lockout: %s (%d failed attempts)", k, n)
     except Exception:
         pass
@@ -122,14 +142,15 @@ def list_login_throttles() -> list[dict]:
                 count = int(_login_redis.get(raw) or 0)
             except (ValueError, TypeError):
                 count = 0
+            limit = LOGIN_IP_MAX_ATTEMPTS if kind == "ip" else LOGIN_MAX_ATTEMPTS
             ttl = _login_redis.ttl(raw)
             out.append({
                 "kind": "ip" if kind == "ip" else "account",
                 "raw_kind": kind,
                 "value": value,
                 "count": count,
-                "max": LOGIN_MAX_ATTEMPTS,
-                "blocked": count >= LOGIN_MAX_ATTEMPTS,
+                "max": limit,
+                "blocked": count >= limit,
                 "ttl": ttl if isinstance(ttl, int) and ttl > 0 else None,
             })
     except Exception:
