@@ -121,6 +121,24 @@ def _has_fastq(directory: Path) -> bool:
     )
 
 
+def _reorient_changed_sequence(polish_dir: Path, reorient_dir: Path, barcode: str) -> bool:
+    """True if reorient emitted a sequence that DIFFERS from the polished draft.
+
+    Reorient always writes a FASTA — it passes the draft through unchanged when there is
+    no reference, no start gene, or dnaapler is missing/failed — so the file's mere
+    presence is not proof anything was rotated. Compare the emitted sequences: when they
+    are identical, rotation (or revcomp / overlap-trim) was a no-op, the circular seam
+    never moved internal, and the 2nd Medaka pass (repolish) has no new breakpoint to
+    repair. A missing/unreadable file returns True (keep repolish; never skip on doubt).
+    """
+    from .steps.reorient import _longest_seq
+    pol = polish_dir / f"{barcode}.fasta"
+    rot = reorient_dir / f"{barcode}.fasta"
+    if not (pol.is_file() and rot.is_file()):
+        return True
+    return (_longest_seq(rot) or "") != (_longest_seq(pol) or "")
+
+
 def run_barcode(
     barcode: str,
     raw_dir: Path,
@@ -276,12 +294,15 @@ def run_barcode(
             # -- repolish (2nd Medaka pass after rotation, Feature 08) -------------
             # Rotation moves the circular seam — where indel error concentrates — internal.
             # One more Medaka pass over the ROTATED sequence repairs that old breakpoint
-            # mid-contig (Hybracter pattern). Only fires when rotation actually produced a
-            # FASTA; the draft handed in is the reoriented sequence, so polish's fail-loud
-            # fallback (Feature 02) delivers that rotated draft if the extra Medaka fails —
-            # never nothing, never the pre-rotation sequence. Pure repair: no length change.
+            # mid-contig (Hybracter pattern). Only fires when reorient actually CHANGED the
+            # sequence: a no-op rotation (no reference / no start gene / dnaapler missing)
+            # leaves the seam where the first Medaka pass already handled it, so a 2nd pass
+            # is pure wasted work. The draft handed in is the reoriented sequence, so
+            # polish's fail-loud fallback (Feature 02) delivers that rotated draft if the
+            # extra Medaka fails — never nothing, never the pre-rotation sequence.
             if (active("repolish") and config.assembly_needed and config.repolish
-                    and d("reorient").is_dir() and any(d("reorient").glob("*.fasta"))):
+                    and d("reorient").is_dir() and any(d("reorient").glob("*.fasta"))
+                    and _reorient_changed_sequence(d("polish"), d("reorient"), barcode)):
                 with timing.span("repolish"):
                     polish_step.run(
                         d("reorient"), d("trim"), d("repolish"),

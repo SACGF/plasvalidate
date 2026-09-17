@@ -77,6 +77,51 @@ class TestFinalSelectionPreference(unittest.TestCase):
             self.assertEqual(self._select(root).name, "09_polish")     # neither ran
 
 
+class TestRepolishSkip(unittest.TestCase):
+    """The repolish gate must skip the 2nd Medaka pass when reorient rotated nothing.
+
+    Reorient always writes a FASTA (it passes the polished draft through unchanged on
+    no-reference / no-start-gene / dnaapler-missing paths), so the file's presence alone
+    is not proof anything was rotated. `_reorient_changed_sequence` is the cheap guard
+    that makes the config's stated "no-op when nothing was rotated" intent actually true.
+    """
+
+    def _mk(self, root: Path, stage: str, text: str) -> None:
+        p = root / pipeline._DIRS[stage]
+        p.mkdir(parents=True, exist_ok=True)
+        (p / "bc01.fasta").write_text(text)
+
+    def test_identical_sequence_is_not_a_change(self):
+        # Same sequence, different header + line-wrap -> _longest_seq normalises both,
+        # so the guard sees no change and repolish is skipped.
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            self._mk(root, "polish", ">bc01 draft\nACGTACGTAC\nGTACGT\n")
+            self._mk(root, "reorient", ">bc01 reoriented\nACGTACGTACGTACGT\n")
+            self.assertFalse(pipeline._reorient_changed_sequence(
+                root / pipeline._DIRS["polish"],
+                root / pipeline._DIRS["reorient"], "bc01"))
+
+    def test_rotated_sequence_is_a_change(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            self._mk(root, "polish", ">bc01\nACGTACGTACGTACGT\n")
+            self._mk(root, "reorient", ">bc01\nGTACGTACGTACGTAC\n")  # rotated
+            self.assertTrue(pipeline._reorient_changed_sequence(
+                root / pipeline._DIRS["polish"],
+                root / pipeline._DIRS["reorient"], "bc01"))
+
+    def test_missing_reorient_file_defaults_to_change(self):
+        # Conservative default: never skip repolish when we cannot compare.
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            self._mk(root, "polish", ">bc01\nACGTACGTACGTACGT\n")
+            (root / pipeline._DIRS["reorient"]).mkdir(parents=True, exist_ok=True)
+            self.assertTrue(pipeline._reorient_changed_sequence(
+                root / pipeline._DIRS["polish"],
+                root / pipeline._DIRS["reorient"], "bc01"))
+
+
 class TestConfigToggle(unittest.TestCase):
     def test_repolish_defaults_on(self):
         self.assertTrue(PipelineConfig().repolish)
