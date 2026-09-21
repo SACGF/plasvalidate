@@ -28,7 +28,7 @@ def best_alignment(aligner, q0, qlen, *, min_mapq, min_identity, min_read_frac, 
     per-orientation gate: mapping quality >= *min_mapq*, identity (mlen/blen) >= *min_identity*,
     and >= *min_read_frac* of the read aligned. The best hit is the longest aligned span.
     """
-    hits = aligner.map(q0, buf=buf) if buf is not None else aligner.map(q0)
+    hits = aligner.map(q0, buf=buf)
     best = None
     for h in hits:
         if h.mapq < min_mapq:

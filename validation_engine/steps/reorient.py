@@ -251,7 +251,6 @@ def run(
          output_dir / f"{draft.stem}.fasta", min_coverage)
         for draft in drafts
     ]
-    total = len(tasks)
 
     results: list[ReorientResult] = []
     if processes == 1:
@@ -260,15 +259,11 @@ def run(
                 reorient_barcode(bc, draft, ref, out_path, min_coverage=min_cov, progress=progress)
             )
     else:
-        if progress is not None:
-            progress.begin_parallel(total)
         with mp.Pool(processes=processes) as pool:
-            for done, result in enumerate(
-                pool.imap_unordered(_reorient_worker, tasks), start=1
-            ):
+            for result in pool.imap_unordered(_reorient_worker, tasks):
                 results.append(result)
                 if progress is not None:
-                    progress.complete(result.barcode, 0, result.seconds, done, total)
+                    progress.complete(result.barcode, 0, result.seconds)
         results.sort(key=lambda r: r.barcode)
 
     write_summary(output_dir / SUMMARY_FILENAME, results)

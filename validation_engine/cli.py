@@ -23,7 +23,6 @@ import multiprocessing as mp
 from . import __version__
 from . import pipeline as pipeline_mod
 from .config import PipelineConfig
-from .fastq import is_fastq
 from .progress import BarcodeProgress
 from .steps import annotate as annotate_step
 from .steps import assemble as assemble_step
@@ -48,13 +47,6 @@ AUTO_STAGES = [
     "concat", "filter", "trim", "predict", "subsample", "assemble", "deconcat",
     "reconcile", "refine", "polish", "reorient", "repolish", "annotate", "variants", "support",
 ]
-
-
-def _has_fastq(directory: Path) -> bool:
-    """True if *directory* exists and contains at least one FASTQ file."""
-    return directory.is_dir() and any(
-        is_fastq(p) for p in directory.iterdir() if p.is_file()
-    )
 
 
 def _format_duration(seconds: float) -> str:

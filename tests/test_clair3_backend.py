@@ -55,13 +55,13 @@ class TestVcfParser(unittest.TestCase):
     )
 
     def test_parses_snp_ins_del_and_drops_nonpass(self):
-        vs = V._parse_vcf_variants(self._write(self.VCF), len(REF))
+        vs = V._parse_vcf_variants(self._write(self.VCF))
         kinds = sorted(v.kind for v in vs)
         self.assertEqual(kinds, ["DEL", "INS", "SNP"])       # LowQual dropped
         self.assertTrue(any(v.pos == 10 and v.kind == "SNP" for v in vs))
 
     def test_parses_gzipped_vcf(self):
-        vs = V._parse_vcf_variants(self._write(self.VCF, gz=True), len(REF))
+        vs = V._parse_vcf_variants(self._write(self.VCF, gz=True))
         self.assertEqual(len(vs), 3)
 
 

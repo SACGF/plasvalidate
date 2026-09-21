@@ -59,7 +59,7 @@ _TANDEM_ANCHORS = 64            # enough for a stable fraction; more just costs 
 _TANDEM_MIN_KMER_FRAC = 0.05
 
 
-def _is_tandem(seq: str, predicted: int, min_identity: float = 0.8) -> bool:
+def _is_tandem(seq: str, predicted: int) -> bool:
     """True if the read is a tandem repeat of a ~*predicted*-size monomer.
 
     Alignment-free and indel-tolerant: sample ~120 anchor k-mers evenly across the
@@ -69,8 +69,6 @@ def _is_tandem(seq: str, predicted: int, min_identity: float = 0.8) -> bool:
     independent per-copy nanopore error doesn't matter — matching is position-free. A
     genuine tandem shares a large fraction of these k-mers (>=~0.06 even at 12 % error;
     0.17-0.65 at the 2-8 % typical of sup); a chimeric second half shares ~0.
-    ``min_identity`` is kept for API compatibility; the decision uses the k-mer
-    threshold.
     """
     first = seq[:predicted]
     rest = seq[predicted:]
@@ -94,7 +92,6 @@ def deconcatenate_read(
     predicted: int | None,
     *,
     copy_tol: float = 0.15,
-    min_identity: float = 0.8,
     min_monomer: int = 200,
 ) -> tuple[str, int]:
     """Collapse a tandem-concatemeric read to one monomer.
@@ -114,7 +111,7 @@ def deconcatenate_read(
     m = round(L / k)
     if m < min_monomer:
         return seq, 1
-    if _is_tandem(seq, predicted, min_identity):
+    if _is_tandem(seq, predicted):
         return seq[:m], k
     return seq, 1
 
@@ -125,7 +122,6 @@ def deconcatenate_fastq(
     predicted: int | None,
     *,
     copy_tol: float = 0.15,
-    min_identity: float = 0.8,
 ) -> tuple[int, int, int]:
     """De-concatenate every read in *in_path* -> *out_path*.
 
@@ -136,7 +132,7 @@ def deconcatenate_fastq(
         for rec in iter_records(in_path):
             reads_in += 1
             mono, copies = deconcatenate_read(
-                rec.seq, predicted, copy_tol=copy_tol, min_identity=min_identity
+                rec.seq, predicted, copy_tol=copy_tol
             )
             if copies > 1:
                 reads_collapsed += 1
@@ -151,7 +147,6 @@ def count_tandem_reads(
     predicted: int | None,
     *,
     copy_tol: float = 0.15,
-    min_identity: float = 0.8,
 ) -> tuple[int, int, int]:
     """Classify every read in *in_path* WITHOUT writing an output file.
 
@@ -164,7 +159,7 @@ def count_tandem_reads(
     for rec in iter_records(in_path):
         reads_in += 1
         mono, copies = deconcatenate_read(
-            rec.seq, predicted, copy_tol=copy_tol, min_identity=min_identity
+            rec.seq, predicted, copy_tol=copy_tol
         )
         if copies > 1:
             reads_collapsed += 1
@@ -179,7 +174,6 @@ def readdeconcat_barcode(
     predicted: int | None,
     *,
     copy_tol: float = 0.15,
-    min_identity: float = 0.8,
     progress: "BarcodeProgress | None" = None,
 ) -> ReadDeconcatResult:
     if progress is not None:
@@ -199,7 +193,7 @@ def readdeconcat_barcode(
         return ReadDeconcatResult(barcode, out_path, reads_in, 0, 0, "no_size", elapsed)
 
     reads_in, collapsed, bp = deconcatenate_fastq(
-        reads_path, out_path, predicted, copy_tol=copy_tol, min_identity=min_identity
+        reads_path, out_path, predicted, copy_tol=copy_tol
     )
     elapsed = time.perf_counter() - start
     if progress is not None:
@@ -208,10 +202,10 @@ def readdeconcat_barcode(
 
 
 def _worker(task) -> ReadDeconcatResult:
-    barcode, reads_path, out_path, predicted, copy_tol, min_identity = task
+    barcode, reads_path, out_path, predicted, copy_tol = task
     return readdeconcat_barcode(
         barcode, reads_path, out_path, predicted,
-        copy_tol=copy_tol, min_identity=min_identity, progress=None,
+        copy_tol=copy_tol, progress=None,
     )
 
 
@@ -229,7 +223,6 @@ def run(
     *,
     processes: int = 1,
     copy_tol: float = 0.15,
-    min_identity: float = 0.8,
     progress: "BarcodeProgress | None" = None,
 ) -> list[ReadDeconcatResult]:
     """De-concatenate every per-barcode/subsample FASTQ in *reads_dir*."""
@@ -250,24 +243,21 @@ def run(
     for name, path in files:
         predicted = sizes.get(base_barcode(name))
         out_path = output_dir / path.name
-        tasks.append((name, path, out_path, predicted, copy_tol, min_identity))
-    total = len(tasks)
+        tasks.append((name, path, out_path, predicted, copy_tol))
 
     results: list[ReadDeconcatResult] = []
     if processes == 1:
-        for name, path, out_path, predicted, ct, mi in tasks:
+        for name, path, out_path, predicted, ct in tasks:
             results.append(
                 readdeconcat_barcode(name, path, out_path, predicted,
-                                     copy_tol=ct, min_identity=mi, progress=progress)
+                                     copy_tol=ct, progress=progress)
             )
     else:
-        if progress is not None:
-            progress.begin_parallel(total)
         with mp.Pool(processes=processes) as pool:
-            for done, result in enumerate(pool.imap_unordered(_worker, tasks), start=1):
+            for result in pool.imap_unordered(_worker, tasks):
                 results.append(result)
                 if progress is not None:
-                    progress.complete(result.barcode, 0, result.seconds, done, total)
+                    progress.complete(result.barcode, 0, result.seconds)
         results.sort(key=lambda r: r.barcode)
 
     write_summary(output_dir / SUMMARY_FILENAME, results)

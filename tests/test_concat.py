@@ -75,26 +75,20 @@ class FakeProgress:
 
 
 class ParallelFakeProgress:
-    """Records the parallel-path hooks run() calls (begin_parallel / complete).
+    """Records the parallel-path completion hook run() calls (complete).
 
-    These are distinct from the serial BarcodeProgress hooks: run() only touches
-    them when processes > 1. The object lives in the parent process (workers get
+    Distinct from the serial BarcodeProgress hooks: run() only touches this when
+    processes > 1. The object lives in the parent process (workers get
     progress=None), so recording here is safe and needs no pickling.
     """
 
     def __init__(self) -> None:
-        self.begun: int | None = None
-        # (barcode, n_chunks, done, total) per completion; seconds is wall-clock
-        # and deliberately dropped to keep assertions deterministic.
-        self.completions: list[tuple[str, int, int, int]] = []
+        # (barcode, n_chunks) per completion; seconds is wall-clock and
+        # deliberately dropped to keep assertions deterministic.
+        self.completions: list[tuple[str, int]] = []
 
-    def begin_parallel(self, total: int) -> None:
-        self.begun = total
-
-    def complete(
-        self, barcode: str, n_chunks: int, seconds: float, done: int, total: int
-    ) -> None:
-        self.completions.append((barcode, n_chunks, done, total))
+    def complete(self, barcode: str, n_chunks: int, seconds: float) -> None:
+        self.completions.append((barcode, n_chunks))
 
 
 class TestAppendChunk(unittest.TestCase):
@@ -329,7 +323,7 @@ class TestRun(unittest.TestCase):
 
     def test_parallel_restores_barcode_order_and_reports_completion(self):
         # Drives the processes>1 branch: mp.Pool/imap_unordered dispatch through
-        # _concat_worker, the begin_parallel/complete protocol, and the final
+        # _concat_worker, the complete() progress protocol, and the final
         # results.sort(key=lambda r: r.barcode) that restores order. Stays
         # stdlib-only (multiprocessing) and is deterministic after the sort.
         with TemporaryDirectory() as d:
@@ -369,19 +363,14 @@ class TestRun(unittest.TestCase):
                 with gzip.open(r.output, "rb") as fh:
                     self.assertEqual(fh.read(), payloads[r.barcode])
 
-            # Parallel progress protocol fired: begin_parallel(total) once, then one
-            # completion per barcode. Completion ORDER is nondeterministic under
-            # imap_unordered, so every assertion below is order-independent.
-            self.assertEqual(progress.begun, 3)
+            # Parallel progress protocol fired: one completion per barcode.
+            # Completion ORDER is nondeterministic under imap_unordered, so every
+            # assertion below is order-independent.
             self.assertEqual(len(progress.completions), 3)
             reported_chunks = {c[0]: c[1] for c in progress.completions}
             self.assertEqual(
                 reported_chunks, {"barcode01": 1, "barcode02": 2, "barcode03": 3}
             )
-            # The running `done` counter takes each value 1..total exactly once...
-            self.assertEqual({c[2] for c in progress.completions}, {1, 2, 3})
-            # ...and `total` is constant at the barcode count.
-            self.assertEqual({c[3] for c in progress.completions}, {3})
 
 
 if __name__ == "__main__":

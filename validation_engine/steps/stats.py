@@ -189,8 +189,6 @@ def run(
         (bc, path, output_dir / f"{bc}{ext}", min_length, max_length, min_quality, hist_bin)
         for bc, path in files
     ]
-    total = len(tasks)
-
     results: list[BarcodeStats] = []
     if processes == 1:
         for bc, path, out_path, minl, maxl, minq, hbin in tasks:
@@ -202,15 +200,11 @@ def run(
                 )
             )
     else:
-        if progress is not None:
-            progress.begin_parallel(total)
         with mp.Pool(processes=processes) as pool:
-            for done, result in enumerate(
-                pool.imap_unordered(_stats_worker, tasks), start=1
-            ):
+            for result in pool.imap_unordered(_stats_worker, tasks):
                 results.append(result)
                 if progress is not None:
-                    progress.complete(result.barcode, 0, result.seconds, done, total)
+                    progress.complete(result.barcode, 0, result.seconds)
         results.sort(key=lambda r: r.barcode)
 
     write_stats_tsv(output_dir / "stats.tsv", results)

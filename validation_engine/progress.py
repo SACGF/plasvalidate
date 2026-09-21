@@ -75,10 +75,7 @@ class BarcodeProgress:
     # In parallel mode barcodes finish out of order, so an in-place single line
     # doesn't apply; instead one completion line is printed per barcode.
 
-    def begin_parallel(self, total: int) -> None:
-        self._total = total
-
-    def complete(self, label: str, n_units: int, seconds: float, done: int, total: int) -> None:
+    def complete(self, label: str, n_units: int, seconds: float) -> None:
         self.stream.write(
             f"{self.verb_ed} {label}{self._count(n_units)}... [{seconds:.2f}s]\n"
         )
