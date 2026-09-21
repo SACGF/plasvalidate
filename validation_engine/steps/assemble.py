@@ -168,7 +168,6 @@ def assemble_barcode(
     predicted: int | None = None,
     deconcat_reads: bool = True,
     deconcat_copy_tol: float = 0.15,
-    deconcat_min_identity: float = 0.8,
     timeout: int = 0,
     flye_max_gb: float = 0.0,
     progress: "BarcodeProgress | None" = None,
@@ -185,7 +184,7 @@ def assemble_barcode(
         res = assemble_barcode_fallback(
             barcode, reads_path, out_dir, assembler,
             threads=threads, predicted=predicted, deconcat_reads=deconcat_reads,
-            deconcat_copy_tol=deconcat_copy_tol, deconcat_min_identity=deconcat_min_identity,
+            deconcat_copy_tol=deconcat_copy_tol,
         )
         if progress is not None:
             progress.finish()
@@ -208,13 +207,13 @@ def assemble_barcode(
         # deleted it in the (common) no-collapse case -- pure write + page-cache churn.
         _reads_in, reads_deconcatenated, bp_removed = count_tandem_reads(
             reads_path, predicted,
-            copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
+            copy_tol=deconcat_copy_tol,
         )
         if reads_deconcatenated:
             dc_path = out_dir / f"{barcode}.deconcat.fastq"
             deconcatenate_fastq(
                 reads_path, dc_path, predicted,
-                copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
+                copy_tol=deconcat_copy_tol,
             )
             log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp)",
                      barcode, reads_deconcatenated, bp_removed)
@@ -279,7 +278,6 @@ def assemble_barcode_fallback(
     predicted: int | None = None,
     deconcat_reads: bool = True,
     deconcat_copy_tol: float = 0.15,
-    deconcat_min_identity: float = 0.8,
 ) -> "AssembleResult | None":
     """Assemble one subsample with a NON-Flye fallback assembler.
 
@@ -306,13 +304,13 @@ def assemble_barcode_fallback(
         # Same skip-the-copy-when-nothing-collapses classification pass as the Flye path.
         _reads_in, reads_deconcatenated, bp_removed = count_tandem_reads(
             reads_path, predicted,
-            copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
+            copy_tol=deconcat_copy_tol,
         )
         if reads_deconcatenated:
             dc_path = out_dir / f"{barcode}.fallback.deconcat.fastq"
             deconcatenate_fastq(
                 reads_path, dc_path, predicted,
-                copy_tol=deconcat_copy_tol, min_identity=deconcat_min_identity,
+                copy_tol=deconcat_copy_tol,
             )
             log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp) [fallback]",
                      barcode, reads_deconcatenated, bp_removed)
@@ -340,11 +338,11 @@ def assemble_barcode_fallback(
 
 def _assemble_worker(task) -> AssembleResult:
     (barcode, reads_path, out_dir, threads, predicted,
-     deconcat_reads, copy_tol, min_identity) = task
+     deconcat_reads, copy_tol) = task
     return assemble_barcode(
         barcode, reads_path, out_dir, threads=threads, predicted=predicted,
         deconcat_reads=deconcat_reads, deconcat_copy_tol=copy_tol,
-        deconcat_min_identity=min_identity, progress=None,
+        progress=None,
     )
 
 
@@ -365,7 +363,6 @@ def run(
     sizes: dict[str, int | None] | None = None,
     deconcat_reads: bool = True,
     deconcat_copy_tol: float = 0.15,
-    deconcat_min_identity: float = 0.8,
     progress: "BarcodeProgress | None" = None,
 ) -> list[AssembleResult]:
     """Assemble every per-barcode FASTQ in *reads_dir* with Flye.
@@ -386,28 +383,23 @@ def run(
     tasks = [
         (bc, path, output_dir, threads,
          (sizes.get(base_barcode(bc)) if sizes else None),
-         deconcat_reads, deconcat_copy_tol, deconcat_min_identity)
+         deconcat_reads, deconcat_copy_tol)
         for bc, path in files
     ]
-    total = len(tasks)
 
     results: list[AssembleResult] = []
     if processes == 1:
-        for bc, path, od, th, predicted, dc, ct, mi in tasks:
+        for bc, path, od, th, predicted, dc, ct in tasks:
             results.append(assemble_barcode(
                 bc, path, od, threads=th, predicted=predicted, deconcat_reads=dc,
-                deconcat_copy_tol=ct, deconcat_min_identity=mi, progress=progress,
+                deconcat_copy_tol=ct, progress=progress,
             ))
     else:
-        if progress is not None:
-            progress.begin_parallel(total)
         with mp.Pool(processes=processes) as pool:
-            for done, result in enumerate(
-                pool.imap_unordered(_assemble_worker, tasks), start=1
-            ):
+            for result in pool.imap_unordered(_assemble_worker, tasks):
                 results.append(result)
                 if progress is not None:
-                    progress.complete(result.barcode, 0, result.seconds, done, total)
+                    progress.complete(result.barcode, 0, result.seconds)
         results.sort(key=lambda r: r.barcode)
 
     write_summary(output_dir / SUMMARY_FILENAME, results)

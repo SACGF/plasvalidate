@@ -139,47 +139,22 @@ class TestCompleteParallel(unittest.TestCase):
     def test_complete_with_units(self):
         stream = io.StringIO()
         p = BarcodeProgress(stream, enabled=True)
-        p.begin_parallel(3)
-        p.complete("bc02", 4, 1.5, 2, 3)
+        p.complete("bc02", 4, 1.5)
         # Deterministic: seconds are supplied, not measured.
         self.assertEqual(stream.getvalue(), "Concatenated bc02 4/4... [1.50s]\n")
 
     def test_complete_zero_units_omits_count(self):
         stream = io.StringIO()
         p = BarcodeProgress(stream, enabled=True)
-        p.begin_parallel(3)
-        p.complete("bc02", 0, 1.5, 2, 3)
+        p.complete("bc02", 0, 1.5)
         self.assertEqual(stream.getvalue(), "Concatenated bc02... [1.50s]\n")
 
     def test_complete_ignores_enabled_flag(self):
         # complete() writes unconditionally, so disabled streams still emit it.
         stream = io.StringIO()
         p = BarcodeProgress(stream, enabled=False, verb_ed="Polished")
-        p.begin_parallel(2)
-        p.complete("bc03", 7, 12.0, 1, 2)
+        p.complete("bc03", 7, 12.0)
         self.assertEqual(stream.getvalue(), "Polished bc03 7/7... [12.00s]\n")
-
-    def test_complete_ignores_done_and_total(self):
-        # done/total are accepted but do not surface in the rendered line: only
-        # n_units feeds _count. Varying done/total while holding label/n_units/
-        # seconds fixed must produce byte-identical output, and no '(done/total)'
-        # style overall-progress segment must leak in.
-        first = io.StringIO()
-        p1 = BarcodeProgress(first, enabled=True)
-        p1.begin_parallel(3)
-        p1.complete("bc04", 4, 1.5, 2, 3)
-
-        second = io.StringIO()
-        p2 = BarcodeProgress(second, enabled=True)
-        p2.begin_parallel(99)
-        p2.complete("bc04", 4, 1.5, 88, 99)
-
-        self.assertEqual(first.getvalue(), "Concatenated bc04 4/4... [1.50s]\n")
-        self.assertEqual(second.getvalue(), first.getvalue())
-        # The distinct done/total values (2/3 vs 88/99) never appear.
-        self.assertNotIn("2/3", second.getvalue())
-        self.assertNotIn("88", second.getvalue())
-        self.assertNotIn("99", second.getvalue())
 
 
 if __name__ == "__main__":

@@ -21,12 +21,9 @@ from pathlib import Path
 
 from .tsv import read_tsv
 
-# EPI2ME wf-clone-validation acceptance thresholds (params.json).
+# EPI2ME wf-clone-validation acceptance threshold (params.json). The coverage side is
+# enforced categorically via the variants stage's partial/low_coverage status, not a %.
 EXPECTED_IDENTITY = 99.0     # percent identity to the reference
-EXPECTED_COVERAGE = 95.0     # percent of the query aligned to the reference
-# Intrinsic size checks against the operator's approx_size.
-SIZE_WARN = 0.20             # warn if assembled size is >20% off expected
-SIZE_FAIL = 0.50             # fail if outside [0.5x, 2x] of expected
 MIN_COVERAGE_WARN = 30.0     # warn below this achieved fold-coverage
 # Read diversity: the DISTINCT coverage across all subsamples must exceed the per-
 # subsample depth by at least this factor. If not, the subsamples reused the same reads

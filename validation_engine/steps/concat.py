@@ -183,24 +183,19 @@ def run(
     output_dir.mkdir(parents=True, exist_ok=True)
     ext = ".fastq.gz" if compress else ".fastq"
     tasks = [(bdir, output_dir / f"{bdir.name}{ext}", compress) for bdir in barcode_dirs]
-    total = len(tasks)
 
     results: list[BarcodeConcat] = []
     if processes == 1:
         for bdir, out_path, comp in tasks:
             results.append(concat_barcode(bdir, out_path, compress=comp, progress=progress))
     else:
-        if progress is not None:
-            progress.begin_parallel(total)
         with mp.Pool(processes=processes) as pool:
             # imap_unordered yields results as each barcode finishes, so progress
             # reflects real completion order.
-            for done, result in enumerate(
-                pool.imap_unordered(_concat_worker, tasks), start=1
-            ):
+            for result in pool.imap_unordered(_concat_worker, tasks):
                 results.append(result)
                 if progress is not None:
-                    progress.complete(result.barcode, result.n_chunks, result.seconds, done, total)
+                    progress.complete(result.barcode, result.n_chunks, result.seconds)
         # Parallel completion order is nondeterministic; restore barcode order.
         results.sort(key=lambda r: r.barcode)
 

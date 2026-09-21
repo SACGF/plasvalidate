@@ -79,12 +79,11 @@ def select_full_length(records, predicted: int, p: ReadConsensusParams):
     """
     lo, hi = p.window_low * predicted, p.window_high * predicted
     picked: list[tuple[str, str]] = []
-    for i, rec in enumerate(records):
+    for rec in records:
         if isinstance(rec, tuple):
             name, seq = rec
         else:
-            seq = rec.seq
-            name = getattr(rec, "header", f"r{i}").lstrip("@").split()[0] or f"r{i}"
+            name, seq = "", rec.seq
         if lo <= len(seq) <= hi:
             picked.append((name, seq))
     # Longest first (most likely to span the full molecule), then bound the POA input.

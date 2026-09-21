@@ -59,7 +59,7 @@ class HostFilterResult:
         return self.reads_removed / self.reads_in if self.reads_in else 0.0
 
 
-def build_aligner(reference: Path, *, preset: str = "map-ont", threads: int = 1):
+def build_aligner(reference: Path, *, preset: str = "map-ont"):
     """Build a minimap2 aligner for the host reference (raises if unusable)."""
     try:
         import mappy
@@ -68,7 +68,7 @@ def build_aligner(reference: Path, *, preset: str = "map-ont", threads: int = 1)
             "host filtering requires the 'mappy' package (pip install mappy)"
         ) from exc
 
-    aligner = mappy.Aligner(str(reference), preset=preset, n_threads=threads)
+    aligner = mappy.Aligner(str(reference), preset=preset, n_threads=1)
     if not aligner:
         raise RuntimeError(f"Failed to load/index host reference: {reference}")
     return aligner
@@ -185,7 +185,6 @@ def run(
     tasks = [
         (bc, path, output_dir / f"{bc}{ext}", min_coverage) for bc, path in files
     ]
-    total = len(tasks)
 
     results: list[HostFilterResult] = []
     if processes == 1:
@@ -197,19 +196,15 @@ def run(
                 )
             )
     else:
-        if progress is not None:
-            progress.begin_parallel(total)
         with mp.Pool(
             processes=processes,
             initializer=_init_worker,
             initargs=(host_reference, preset),
         ) as pool:
-            for done, result in enumerate(
-                pool.imap_unordered(_hostfilter_worker, tasks), start=1
-            ):
+            for result in pool.imap_unordered(_hostfilter_worker, tasks):
                 results.append(result)
                 if progress is not None:
-                    progress.complete(result.barcode, 0, result.seconds, done, total)
+                    progress.complete(result.barcode, 0, result.seconds)
         results.sort(key=lambda r: r.barcode)
 
     write_summary(output_dir / SUMMARY_FILENAME, results)

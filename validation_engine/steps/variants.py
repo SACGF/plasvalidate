@@ -301,7 +301,7 @@ def _classify_variant_status(
 # degrades GRACEFULLY to the pure-Python diff on any failure: missing tool, no reads, or a
 # caller error never crash the stage or change the summary shape.
 # --------------------------------------------------------------------------- #
-def _parse_vcf_variants(vcf_path: Path, reflen: int) -> list[Variant]:
+def _parse_vcf_variants(vcf_path: Path) -> list[Variant]:
     """Parse a (Clair3) VCF into ``Variant`` records, classifying SNP/INS/DEL by allele
     length. Handles plain or gzipped VCF; keeps only PASS/'.' calls."""
     import gzip
@@ -415,7 +415,7 @@ def call_variants_clair3(
     if vcf is None or not Path(vcf).exists():
         log.info("clair3 not installed / produced no VCF; using assembly-vs-reference diff")
         return py_variants, identity, status
-    variants = _parse_vcf_variants(vcf, len(reference))
+    variants = _parse_vcf_variants(vcf)
     # Preserve a truncated/low-coverage assembly verdict: read-level Clair3 calls do not
     # change the fact that the assembly does not span the whole reference.
     if status not in ("low_coverage", "partial"):
@@ -574,7 +574,6 @@ def run(
          backend, reads_by_bc.get(fasta.stem), clair3_model, clair3_cmd, threads)
         for fasta in fastas
     ]
-    total = len(tasks)
 
     results: list[VariantResult] = []
     if processes == 1:
@@ -586,15 +585,11 @@ def run(
                                 clair3_cmd=c3_cmd, threads=thr, progress=progress)
             )
     else:
-        if progress is not None:
-            progress.begin_parallel(total)
         with mp.Pool(processes=processes) as pool:
-            for done, result in enumerate(
-                pool.imap_unordered(_variant_worker, tasks), start=1
-            ):
+            for result in pool.imap_unordered(_variant_worker, tasks):
                 results.append(result)
                 if progress is not None:
-                    progress.complete(result.barcode, 0, result.seconds, done, total)
+                    progress.complete(result.barcode, 0, result.seconds)
         results.sort(key=lambda r: r.barcode)
 
     write_summary(output_dir / SUMMARY_FILENAME, results)
