@@ -53,8 +53,9 @@
     <p style="margin:0 0 14px"><strong>Validate your own reads, no account.</strong> Upload a
       folder of Oxford Nanopore FASTQ files (the <span class="mono">fastq_pass</span> folder, or
       a single barcode) and PlasValidate assembles them through the live pipeline at the lowest
-      priority - no reference or expected size needed. The finished report opens at its own
-      shareable, login-free link. For larger sets, <a href="/register">create a free account</a>.</p>
+      priority, with no reference or expected size needed. You land on your run's own shareable,
+      login-free page, which lists every sample and opens each report as it finishes. For larger
+      sets, <a href="/register">create a free account</a>.</p>
     {% if anon_paused %}
     <p class="hint" id="anon-paused" role="status" style="margin:0"><strong>{{ anon_paused }}</strong></p>
     {% else %}

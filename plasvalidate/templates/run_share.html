@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Run results · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Run results</h1>
+  <span class="sp"></span>
+  {% if user %}<a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>{% endif %}
+</div>
+
+<div class="guide">
+  <div class="card">
+    <p style="margin:0 0 6px"><strong>{{ rows|length }} sample{{ '' if rows|length == 1 else 's' }}</strong>
+      in this run. Each opens its own report as soon as it starts; this page updates itself
+      while samples are still running.</p>
+    <p class="hint" style="margin:0">Keep this link: it is the only way back to these results.
+      Anyone you send it to can view them (read-only). Results are kept for
+      {{ result_retention(run) }} after the run finishes.</p>
+  </div>
+
+  {% if anonymous and not user %}
+  <div class="card" id="account-prompt">
+    <p style="margin:0"><strong>Running plasmids regularly?</strong>
+      <a href="/register">Create a free account</a> for your next run: results are kept for
+      {{ retention_policy.results }} (instead of {{ retention_policy.anon_results }}), raw reads
+      for {{ retention_policy.input }} so you can re-run a sample without uploading again, and
+      all your runs stay in one place.</p>
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <table class="tbl" id="run-share-table">
+      <thead><tr><th>Sample</th><th>Status</th><th style="text-align:right">Recovered size</th><th></th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr data-barcode="{{ r.barcode }}">
+          <td><div class="bc">{{ r.alias }}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
+          <td class="st">{{ r.status }}</td>
+          <td class="ln">{{ '{:,} bp'.format(r.length) if r.length else '' }}</td>
+          <td><a href="{{ r.report_url }}">Open report</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+(function(){
+  var LABEL = {pending:'Waiting', queued:'Queued', running:'Running', done:'Done', error:'Error'};
+  function pill(r){
+    var span = document.createElement('span');
+    if (r.status === 'done' && r.verdict){
+      span.className = 'pl ' + r.verdict.toLowerCase(); span.textContent = r.verdict;
+    } else if (r.status === 'running'){
+      span.className = 'pl run'; span.textContent = 'Running' + (r.stage ? ' · ' + r.stage : '');
+    } else if (r.status === 'error'){
+      span.className = 'pl fail'; span.textContent = 'Error';
+    } else {
+      span.className = 'pl pend'; span.textContent = LABEL[r.status] || r.status;
+    }
+    return span;
+  }
+  function paint(rows){
+    var active = false;
+    rows.forEach(function(r){
+      var tr = document.querySelector('tr[data-barcode="' + CSS.escape(r.barcode) + '"]');
+      if (!tr) return;
+      var st = tr.querySelector('.st'); st.textContent = ''; st.appendChild(pill(r));
+      tr.querySelector('.ln').textContent = r.length ? r.length.toLocaleString() + ' bp' : '';
+      if (['pending','queued','running'].indexOf(r.status) >= 0) active = true;
+    });
+    return active;
+  }
+  var initial = {{ rows|tojson }};
+  var active = paint(initial);
+  function poll(){
+    fetch('/r/run/{{ share_id }}/status', {cache:'no-store'})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){ if (d && paint(d.samples)) setTimeout(poll, 5000); })
+      .catch(function(){ setTimeout(poll, 15000); });
+  }
+  if (active) setTimeout(poll, 5000);
+})();
+</script>
+{% endblock %}

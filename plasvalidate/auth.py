@@ -378,6 +378,17 @@ def authorize_sample(sample: "models.Sample | None", user: models.User) -> "mode
 # token miss is indistinguishable from an unknown resource and the space can't be probed. The
 # token shape is validated before any DB hit.
 # --------------------------------------------------------------------------- #
+def resolve_run_share(db: Session, share_id: str) -> "models.Run":
+    """Return the run whose ``share_id`` is *share_id*, else 404 (same opaque-404 and
+    shape-check-first rules as :func:`resolve_sample_public`)."""
+    if not share_id or not models.PUBLIC_ID_RE.match(share_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    run = db.scalar(select(models.Run).where(models.Run.share_id == share_id))
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return run
+
+
 def resolve_sample_public(db: Session, public_id: str) -> "models.Sample":
     """Return the sample whose ``public_id`` is *public_id*, else 404.
 

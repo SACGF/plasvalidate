@@ -117,6 +117,13 @@ class Run(Base):
     public_id: Mapped[str] = mapped_column(
         String(64), default=_public_id, unique=True, index=True
     )
+    # Run-level share token for the read-only run page (``/r/run/<share_id>``): lists every
+    # sample of THIS run with its status and links each to its own per-report ``/r/`` link.
+    # A NEW column rather than reviving ``public_id``, so any link minted under the retired
+    # run-level scheme stays dead. 128-bit, from ``secrets``, unique (backfilled in db.py).
+    share_id: Mapped[str] = mapped_column(
+        String(64), default=_public_id, unique=True, index=True
+    )
     name: Mapped[str] = mapped_column(String(300))
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None, index=True)
     raw_path: Mapped[str] = mapped_column(Text)                         # fastq_pass on persistent disk

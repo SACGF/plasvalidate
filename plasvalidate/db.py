@@ -51,6 +51,8 @@ def init_db() -> None:
     # the freshly-ALTERed column still holds NULLs on pre-existing rows.
     _ensure_run_public_id_unique_index()
     _ensure_sample_public_id_unique_index()
+    _backfill_token("run", "share_id")
+    _ensure_unique_index("run", "share_id")
     from . import configs
     configs.ensure_default()
 
@@ -91,6 +93,7 @@ def _ensure_columns() -> None:
         "run": [
             ("token", "VARCHAR(32)"),
             ("public_id", "VARCHAR(64)"),   # unguessable share token (backfilled + uniqued below)
+            ("share_id", "VARCHAR(64)"),    # run-page share token (backfilled + uniqued below)
             ("is_archived", "BOOLEAN DEFAULT FALSE"),
             ("archived_of", "INTEGER"),
             ("archived_at", ts),
@@ -206,6 +209,60 @@ def _backfill_sample_public_ids() -> None:
                              {"t": _public_id(), "i": sid})
     except (OperationalError, ProgrammingError):
         pass
+
+
+def _backfill_token(table: str, column: str) -> None:
+    """Mint an unguessable token for every row of *table* whose *column* is still NULL/empty
+    (an additive ALTER leaves existing rows NULL). Idempotent and safe under concurrent
+    workers, like the public_id backfills above."""
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    from .models import _public_id
+
+    insp = inspect(engine)
+    if table not in set(insp.get_table_names()):
+        return
+    if column not in {c["name"] for c in insp.get_columns(table)}:
+        return
+    try:
+        with engine.begin() as conn:
+            ids = [r[0] for r in conn.execute(text(
+                f'SELECT id FROM "{table}" WHERE "{column}" IS NULL OR "{column}" = \'\'')).all()]
+            for rid in ids:
+                conn.execute(text(f'UPDATE "{table}" SET "{column}" = :t WHERE id = :i'),
+                             {"t": _public_id(), "i": rid})
+    except (OperationalError, ProgrammingError):
+        pass
+
+
+def _ensure_unique_index(table: str, column: str) -> None:
+    """Add a UNIQUE index on *table.column* after its backfill (same reasoning and race
+    safety as the public_id index helpers below)."""
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    insp = inspect(engine)
+    if table not in set(insp.get_table_names()):
+        return
+    if column not in {c["name"] for c in insp.get_columns(table)}:
+        return
+    for ix in insp.get_indexes(table):
+        if ix.get("unique") and ix.get("column_names") == [column]:
+            return
+    try:
+        for uc in insp.get_unique_constraints(table):
+            if uc.get("column_names") == [column]:
+                return
+    except (NotImplementedError, OperationalError, ProgrammingError):
+        pass
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(
+                f'CREATE UNIQUE INDEX "ix_{table}_{column}_unique" ON "{table}" ("{column}")'))
+    except (OperationalError, ProgrammingError) as exc:
+        log.warning("could not add unique index on %s.%s (%s)", table, column,
+                    exc.__class__.__name__)
 
 
 def _ensure_run_public_id_unique_index() -> None:
