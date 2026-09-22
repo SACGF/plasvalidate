@@ -37,8 +37,10 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-# Per-user persistent-storage quota. Configurable via env; defaults to 5 GB.
-USER_QUOTA_BYTES = _env_int("PLASVALIDATE_USER_QUOTA_BYTES", 5 * 1024**3)
+# Per-user persistent-storage quota (everything under the user's folder: raw reads still
+# retained, results, sample sheets, references). Checked when an upload starts. 50 GB leaves
+# room for a sup flow cell's raw reads (~11-13 GB) held for the 7-day re-run window.
+USER_QUOTA_BYTES = _env_int("PLASVALIDATE_USER_QUOTA_BYTES", 50 * 1024**3)
 
 # Retention, counted from when a run's last sample finishes. Signed-in users keep raw reads
 # (for re-runs) and results longer than anonymous no-login runs, which are owned by the

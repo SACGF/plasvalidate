@@ -692,7 +692,8 @@ def demo_page(request: Request, user=Depends(auth.optional_user)):
     return templates.TemplateResponse(
         request, "demo.html",
         {"user": user, "report_available": _DEMO_REPORT.is_file(),
-         "sample_available": _SAMPLE_READS.is_file()},
+         "sample_available": _SAMPLE_READS.is_file(),
+         "anon_paused": _anon_paused_message() if _anon_uploads_paused() else None},
     )
 
 
@@ -814,9 +815,8 @@ def demo_upload_start(db: Session = Depends(get_session)):
     if not jobs.queue_available():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "the job queue is temporarily unavailable; please try again shortly")
-    if _storage_full():
-        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE,
-                            f"Uploads are paused - the server is at its {_MAX_DISK_PCT}% storage limit.")
+    if _anon_uploads_paused():
+        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, _anon_paused_message())
     su = _sample_user(db)
     settings.ensure_user_dirs(su.id)
     token = uuid.uuid4().hex
@@ -837,12 +837,14 @@ async def demo_upload_file(token: str, relpath: str = Form(...),
     if not _FASTQ_RE.search(file.filename or relpath or ""):
         return JSONResponse({"skipped": True})
     want = file.size if file.size is not None else MAX_ANON_RUN_BYTES
-    granted = _reserve_session_bytes(base, want, MAX_ANON_RUN_BYTES)
+    if _anon_uploads_paused():
+        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, _anon_paused_message())
+    granted = _reserve_session_bytes(base, want, MAX_ANON_RUN_BYTES, disk_pct=_ANON_MAX_DISK_PCT)
     if want > 0 and granted <= 0:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit, or this "
-            f"run hit the {MAX_ANON_RUN_BYTES // 1024**3} GB no-login cap.")
+            f"upload paused - the server is at its {_ANON_MAX_DISK_PCT}% no-login storage "
+            f"limit, or this run hit the {MAX_ANON_RUN_BYTES // 1024**3} GB no-login cap.")
     m = _BARCODE_RE.search(relpath or "")
     barcode = m.group(1).lower() if m else "barcode01"
     name = Path(file.filename or "reads").name
@@ -1028,6 +1030,7 @@ class _UploadRejected(Exception):
 # Stop accepting uploads once the data volume passes this fraction full, so processing +
 # deliverables always have headroom (tunable). At/above it, new uploads are refused.
 _MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_MAX_DISK_PCT", "75"))
+_ANON_MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_ANON_MAX_DISK_PCT", "75"))
 # Max total raw upload per run (per upload session). Raw is transient - deleted once the run
 # finishes - so the limit is per-run, not a per-user store quota.
 MAX_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_RUN_GB", "20")) * 1024**3
@@ -1075,7 +1078,8 @@ def _dir_size(path: Path) -> int:
 
 
 def _reserve_session_bytes(session_dir: Path, want: int,
-                           max_run_bytes: int | None = None) -> int:
+                           max_run_bytes: int | None = None, *,
+                           disk_pct: int | None = None) -> int:
     """Atomically reserve up to *want* upload bytes for this run and return how many were
     granted (0 once the per-run cap or the disk ceiling is reached). ``max_run_bytes`` lets
     the anonymous no-login path enforce its own, tighter per-run cap; it defaults to the
@@ -1098,7 +1102,8 @@ def _reserve_session_bytes(session_dir: Path, want: int,
         du = shutil.disk_usage(settings.data_dir)
     except OSError:
         return 0
-    disk_headroom = max(0, int(du.total * _MAX_DISK_PCT / 100) - du.used)
+    ceiling = _MAX_DISK_PCT if disk_pct is None else disk_pct
+    disk_headroom = max(0, int(du.total * ceiling / 100) - du.used)
     counter = session_dir / ".uploaded_bytes"
     try:
         with open(counter, "a+", encoding="utf-8") as fh:
@@ -1223,6 +1228,21 @@ def _storage_full() -> bool:
     except OSError:
         return False
     return du.used >= du.total * _MAX_DISK_PCT / 100
+
+
+def _anon_uploads_paused() -> bool:
+    """No-login uploads stop at their own (default 75%) disk ceiling, so a nearly full server
+    keeps its remaining space for signed-in users. The one-click sample run is exempt: it
+    uses a tiny bundled file and must always work."""
+    return _disk_pct() >= _ANON_MAX_DISK_PCT
+
+
+def _anon_paused_message() -> str:
+    why = (f"No-login uploads are paused because the server is nearly full "
+           f"(over {_ANON_MAX_DISK_PCT}% of its storage is in use).")
+    if _storage_full():
+        return why + " Please try again later."
+    return why + " Sign in or create a free account to upload now, or try again later."
 
 
 @app.post("/runs/upload")

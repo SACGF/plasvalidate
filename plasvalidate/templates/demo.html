@@ -38,7 +38,7 @@
     </div>
     <p class="hint" style="margin:14px 0 0">The FASTQ above is exactly the input this run
       assembles, so you can inspect the raw data yourself. To validate your <em>own</em> reads,
-      <a href="/register">create a free account</a>.</p>
+      use the upload below.</p>
   </div>
   <script>
     function startSampleRun(f){
@@ -55,10 +55,14 @@
       a single barcode) and PlasValidate assembles them through the live pipeline at the lowest
       priority - no reference or expected size needed. The finished report opens at its own
       shareable, login-free link. For larger sets, <a href="/register">create a free account</a>.</p>
+    {% if anon_paused %}
+    <p class="hint" id="anon-paused" role="status" style="margin:0"><strong>{{ anon_paused }}</strong></p>
+    {% else %}
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
       <input id="anon-fastq" type="file" webkitdirectory directory multiple style="max-width:100%">
       <button class="btn" id="anon-run-btn" type="button" onclick="return startAnonUpload()">Upload &amp; validate</button>
     </div>
+    {% endif %}
     <p class="hint" id="anon-status" style="margin:14px 0 0"></p>
   </div>
   <script>
