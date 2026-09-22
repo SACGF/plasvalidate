@@ -9,7 +9,8 @@ Tool-free. Three seams, none of which touch a real aligner or bio tool:
      we monkeypatch benchmark._align_best to return a crafted (FakeHit, query) tuple
      (or None) and assert the pure snps/indel/unaligned counting, variant list and
      MSA construction. FakeHit carries r_st, q_st, q_en, cigar (list of (length, op)
-     with op 0=M, 1=I, 2=D), mlen and blen.
+     with op 0=M, 1=I, 2=D), mlen and blen; r_en is derived from r_st + the
+     reference-consuming CIGAR ops, as mappy reports it.
   3. Filesystem-layout helpers (_stage_root, _find_our_final, _deliverable_dir,
      _count_our_features, _our_circular) exercised against fixture files written
      into a tmpdir subtree - pure path/CSV/TSV/GenBank-LOCUS parsing.
@@ -42,6 +43,7 @@ class FakeHit:
         self.q_st = q_st
         self.q_en = q_en
         self.cigar = cigar
+        self.r_en = r_st + sum(n for n, op in cigar if op in (0, 2, 3))
         span = q_en - q_st
         self.mlen = span if mlen is None else mlen
         self.blen = span if blen is None else blen
@@ -174,7 +176,9 @@ class TestCompareSequences(unittest.TestCase):
         with patch.object(benchmark, "_align_best", fake_align(hit)):
             res = compare_sequences(our, epi)
         self.assertEqual(res["indel_bp"], 2)
-        self.assertEqual(res["unaligned_bp"], 0)
+        # the hit consumes only 6 of epi's 10 bases; the other 4 are missing from ours
+        # (too short to be terminal redundancy), so they are a real difference
+        self.assertEqual(res["unaligned_bp"], 4)
         self.assertEqual(res["redundancy_bp"], 2)  # abs(8 - 10)
 
     def test_redundancy_bp_is_pure_length_difference(self):
@@ -208,8 +212,9 @@ class TestCompareSequences(unittest.TestCase):
         hit = FakeHit(r_st=0, q_st=0, q_en=6, cigar=[(6, 0)])
         with patch.object(benchmark, "_align_best", fake_align(hit)):
             res = compare_sequences(our, epi)
-        # unaligned_bp = len(short) - (q_en - q_st) = 10 - 6 = 4 (the uncovered tail)
-        self.assertEqual(res["unaligned_bp"], 4)
+        # short-side tail: len(short) - (q_en - q_st) = 10 - 6 = 4, plus the 14 - 6 = 8
+        # long-side bases the hit never covered (missing, not redundancy) = 12
+        self.assertEqual(res["unaligned_bp"], 12)
         self.assertEqual(res["snps"], 0)
         self.assertTrue(res["aligned"])
 
@@ -377,6 +382,73 @@ class TestLayoutHelpers(unittest.TestCase):
         tsv = "barcode\tcircular\nother\tyes\n"
         _write(run / "08_reconcile" / "reconcile_summary.tsv", tsv)
         self.assertEqual(benchmark._our_circular(run, "bc"), "")
+
+
+def _rand(n, seed):
+    import random
+    rng = random.Random(seed)
+    return "".join(rng.choice("ACGT") for _ in range(n))
+
+
+class TestStrictScoring(unittest.TestCase):
+    """Real mappy alignments: bases missing from the assembly must count as differences.
+
+    Before this, an assembly 1-4 bp shorter than the design (bases lost at the seam)
+    scored as an exact match, and as CLEANER than EPI2ME in the head-to-head."""
+
+    def setUp(self):
+        try:
+            import mappy  # noqa: F401
+        except ImportError:
+            self.skipTest("mappy not installed")
+        self.design = _rand(5000, 1)
+
+    def test_seam_truncation_is_missing_not_a_match(self):
+        ours = self.design[:-2]                   # lost 2 bp at the seam
+        d = compare_detail(ours, self.design, want_msa=True)
+        self.assertEqual(d["missing_bp"], 2)
+        self.assertEqual(d["indel_bp"], 2)
+        self.assertEqual([v["kind"] for v in d["variants"]], ["DEL"])
+        self.assertEqual(d["variants"][0]["ref"], self.design[-2:])
+        self.assertIn(self.design[-2:], d["msa"]["ref"])
+        self.assertFalse(benchmark.exact_match(ours, self.design))
+
+    def test_rotated_reverse_complement_is_exact(self):
+        from validation_engine.steps.reorient import revcomp
+        ours = revcomp(self.design[1234:] + self.design[:1234])
+        d = compare_detail(ours, self.design, want_msa=False)
+        self.assertEqual((d["snps"], d["indel_bp"], d["unaligned_bp"], d["missing_bp"]), (0, 0, 0, 0))
+        self.assertTrue(benchmark.exact_match(ours, self.design))
+
+    def test_terminal_redundancy_is_not_exact(self):
+        ours = self.design + self.design[:60]     # duplicated 60 bp seam
+        self.assertFalse(benchmark.exact_match(ours, self.design))
+
+    def test_case_insensitive(self):
+        self.assertTrue(benchmark.exact_match(self.design.lower(), self.design))
+        d = compare_detail(self.design[:2500].lower() + self.design[2500:], self.design,
+                           want_msa=False)
+        self.assertEqual(d["snps"], 0)
+
+    def test_head_to_head_truncation_differs(self):
+        epi = self.design
+        ours = self.design[:-3]
+        row = SampleRow(barcode="b", alias="a", expected_size=None, our_produced=True,
+                        our_len=len(ours), epi_len=len(epi))
+        m = compare_sequences(ours, epi)
+        row.snps, row.indel_bp, row.unaligned_bp = m["snps"], m["indel_bp"], m["unaligned_bp"]
+        self.assertEqual(m["unaligned_bp"], 3)
+        self.assertEqual(_verdict(row), "DIFFERS")
+
+    def test_head_to_head_epi_redundancy_is_cleaner(self):
+        epi = self.design + self.design[:80]      # EPI2ME kept an 80 bp duplicated seam
+        ours = self.design
+        row = SampleRow(barcode="b", alias="a", expected_size=None, our_produced=True,
+                        our_len=len(ours), epi_len=len(epi))
+        m = compare_sequences(ours, epi)
+        row.snps, row.indel_bp, row.unaligned_bp = m["snps"], m["indel_bp"], m["unaligned_bp"]
+        self.assertEqual(m["unaligned_bp"], 0)
+        self.assertEqual(_verdict(row), "CLEANER")
 
 
 if __name__ == "__main__":
