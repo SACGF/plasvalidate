@@ -37,7 +37,7 @@
     only that report. Managing the run - re-run, edit, delete - still needs your sign-in.</span></div>
 </div>
 
-<div class="hint">Results are kept for 7 days, then removed. To re-run at a different size or
+<div class="hint">Results are kept for {{ result_retention(run) }}, then removed. To re-run at a different size or
   configuration, upload the reads again.</div>
 {% endif %}
 {% endblock %}

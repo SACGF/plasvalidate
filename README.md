@@ -141,9 +141,9 @@ bundled ONT data without uploading anything.
 Redis is required for the job queue (`apt install redis-server`). Beyond that, how you host
 it is up to you.
 
-**Storage and retention.** Raw reads are kept for 24 hours after a run finishes so a sample
-can be requeued without re-uploading, then removed. Results are kept for 7 days
-(configurable). A per-run upload cap and a per-user quota apply, and uploads pause
+**Storage and retention.** Raw reads are kept after a run finishes so a sample can be
+requeued without re-uploading: 7 days with an account, 24 hours for a no-login run. Results
+are kept for 30 days with an account and 7 days without one (all configurable). A per-run upload cap and a per-user quota apply, and uploads pause
 automatically when the server runs low on disk.
 
 ## Command line
@@ -182,8 +182,10 @@ defaults.
 | `PLASVALIDATE_MAX_RUN_GB` | per-run upload cap | 20 |
 | `PLASVALIDATE_USER_QUOTA_BYTES` | per-user storage quota | 5 GB |
 | `PLASVALIDATE_MAX_DISK_PCT` | pause uploads above this % full | 75 |
-| `PLASVALIDATE_RETENTION_DAYS` | retain results for this many days | 7 |
-| `PLASVALIDATE_INPUT_RETENTION_HOURS` | retain raw reads for this many hours | 24 |
+| `PLASVALIDATE_RETENTION_DAYS` | retain a signed-in user's results for this many days | 30 |
+| `PLASVALIDATE_INPUT_RETENTION_HOURS` | retain a signed-in user's raw reads for this many hours | 168 |
+| `PLASVALIDATE_ANON_RETENTION_DAYS` | retain a no-login run's results for this many days | 7 |
+| `PLASVALIDATE_ANON_INPUT_RETENTION_HOURS` | retain a no-login run's raw reads for this many hours | 24 |
 | `PLASVALIDATE_LOGIN_MAX_ATTEMPTS` / `_LOGIN_WINDOW_SECONDS` | failed-login lockout | 3 / 24h |
 
 Additional tuning variables (`PLASVALIDATE_JOB_TIMEOUT`, `_STALL_TIMEOUT`, `_LOST_GRACE`,
