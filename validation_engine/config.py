@@ -200,6 +200,9 @@ class PipelineConfig:
     # The support pileup (base-support viewer / Sanger chromatogram) is DIAGNOSTIC, so it uses
     # looser thresholds than the consensus gate above — more reads are included and read
     # disagreements are visible (the consensus itself still uses the stricter align_* values).
+    # Base-support viewer depth: pile up an even sample of ~this many x (every k-th read)
+    # instead of every read. 0 = every read. Display-only (never the sequence or verdict).
+    support_max_depth: float = 2000.0
     support_min_identity: float = 0.7
     support_min_read_frac: float = 0.4
 

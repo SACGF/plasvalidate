@@ -410,6 +410,12 @@ def build_parser() -> argparse.ArgumentParser:
              "hundred x the consensus doesn't change, so this bounds refine runtime on "
              "high-read barcodes. 0 (or negative) = no cap (use all reads).",
     )
+    refine_opt.add_argument(
+        "--support-max-depth", type=float, default=PipelineConfig.support_max_depth, metavar="X",
+        help="base-support viewer: pile up an even sample of about this fold-depth (every k-th "
+             "read across the whole file) instead of every read (default: %(default)s). "
+             "Display-only; 0 = every read.",
+    )
 
     het_opt = argparse.ArgumentParser(add_help=False)
     het_opt.add_argument(
