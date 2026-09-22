@@ -58,6 +58,7 @@ class QCRecord:
     reads_aligned: int | None = None       # of those, how many aligned to the consensus
     consensus_depth: float | None = None   # mean depth of the aligned reads over the consensus
     target_coverage: float | None = None   # the depth floor this run's consensus was held to
+    size_conflict: bool = False            # reconcile's replicates matched no size anchor
     tandem_copies: int = 1                 # k>1 = the assembly is k tandem copies of one unit
     tandem_unit: int | None = None         # length of the repeated unit (the likely true size)
     ref_identity: float | None = None      # from the variants stage, if run
@@ -236,6 +237,14 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             fail.append(f"assembly {record.length} bp is outside the expected "
                         f"{record.expected_size} bp window [{lo:.0f}–{hi:.0f} bp]")
 
+    # The replicate assemblies settled on a length that matches no size anchor (the read-length
+    # prediction or the operator's size), even after the retry and fallback assemblers. A WARN,
+    # not a FAIL: in the benchmark 8 of 10 such clones were wrong, but read-anchored refine can
+    # still correct the length afterwards, so the sequence is not automatically wrong.
+    if record.size_conflict:
+        warn.append("size conflict - the replicate assemblies did not agree with the size the "
+                    "reads indicate; check the length before using this sequence")
+
     # Zero annotated genes on an assembly that WAS produced is a genuine failure — the
     # recovered sequence isn't a recognisable plasmid (bad assembly / not a plasmid).
     # ``features is None`` = annotation didn't run (don't flag); ``0`` = ran, found nothing.
@@ -391,6 +400,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
                 rec.tandem_copies, rec.tandem_unit = detect_tandem(final_seq)
 
         rec.circular = reconcile.get(bc, {}).get("circular", "").lower() == "yes"
+        rec.size_conflict = reconcile.get(bc, {}).get("status", "") == "size_conflict"
         rec.coverage = _to_float(subsample.get(bc, {}).get("achieved_coverage"))
         rec.unique_coverage = _to_float(subsample.get(bc, {}).get("unique_coverage"))
         rec.features = _to_int(annotate.get(bc, {}).get("n_features"))

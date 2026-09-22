@@ -299,6 +299,39 @@ class TestEvaluateSoftWarnings(unittest.TestCase):
             ["assembly not circularised", "low depth 10x (min 30x)"])
         self.assertEqual(rec.failures, [])
 
+    def test_size_conflict_warns(self):
+        rec = _rec(size_conflict=True)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(len(rec.warnings), 1)
+        self.assertIn("size conflict", rec.warnings[0])
+        self.assertEqual(rec.failures, [])
+
+    def test_qc_run_reads_size_conflict_from_reconcile(self):
+        from validation_engine import qc
+        run_dir = Path(tempfile.mkdtemp())
+        for d in ("04_predict", "05_subsample", "08_reconcile", "09_polish"):
+            (run_dir / d).mkdir()
+        (run_dir / "04_predict" / "predicted_sizes.tsv").write_text(
+            "barcode\tpredicted_size\tread_estimate\tsource\nbc01\t5000\t4950\treads\n"
+            "bc02\t5000\t4950\treads\n")
+        (run_dir / "05_subsample" / "subsample_summary.tsv").write_text(
+            "barcode\tachieved_coverage\tunique_coverage\nbc01\t60\t150\nbc02\t60\t150\n")
+        (run_dir / "08_reconcile" / "reconcile_summary.tsv").write_text(
+            "barcode\tconsensus_length\tcircular\tstatus\nbc01\t5000\tyes\tsize_conflict\n"
+            "bc02\t5000\tyes\tok\n")
+        (run_dir / "09_polish" / "polish_summary.tsv").write_text(
+            "barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\n"
+            "bc01\t5000\t0\tok\t\nbc02\t5000\t0\tok\t\n")
+        rng = random.Random(3)
+        for bc in ("bc01", "bc02"):
+            (run_dir / "09_polish" / f"{bc}.fasta").write_text(f">{bc}\n{_random_seq(rng, 5000)}\n")
+        recs = {r.barcode: r for r in qc.run(run_dir)}
+        self.assertTrue(recs["bc01"].size_conflict)
+        self.assertEqual(recs["bc01"].verdict, "WARN")
+        self.assertFalse(recs["bc02"].size_conflict)
+        self.assertEqual(recs["bc02"].verdict, "PASS")
+
     def test_low_read_diversity_warns(self):
         # distinct coverage 100x < 2x the per-subsample 60x -> reads reused -> WARN.
         rec = _rec(coverage=60, unique_coverage=100)
