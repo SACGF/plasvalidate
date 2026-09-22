@@ -146,6 +146,32 @@ class TestErrorLine(unittest.TestCase):
         self.assertEqual(_error_line("   \n\t\n   \n"), "(no output)")
 
 
+class _FakePopen:
+    """Minimal subprocess.Popen stand-in: runs *on_start(cmd)* (which writes the fake
+    pLannotate outputs) and reports *returncode* / *stdout*."""
+
+    def __init__(self, cmd, on_start=None, returncode=0, stdout=""):
+        self.args = cmd
+        self.pid = 424242
+        self.returncode = returncode
+        self._stdout = stdout
+        if on_start is not None:
+            on_start(cmd)
+
+    def communicate(self, timeout=None):
+        return self._stdout, None
+
+
+def _popen_factory(on_start=None, returncode=0, stdout=""):
+    calls = []
+
+    def _popen(cmd, *_a, **_k):
+        calls.append(cmd)
+        return _FakePopen(cmd, on_start, returncode, stdout)
+    _popen.calls = calls
+    return _popen
+
+
 class TestAnnotateBarcode(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -157,8 +183,8 @@ class TestAnnotateBarcode(unittest.TestCase):
 
     def _side_effect(self, *, returncode=0, write_gbk=True, write_html=True,
                      n_features=2, stdout=""):
-        """Return a subprocess.run replacement that fakes a pLannotate run."""
-        def _run(*_args, **_kwargs):
+        """Return a subprocess.Popen replacement that fakes a pLannotate run."""
+        def _write(_cmd):
             if write_gbk:
                 # source key + n_features real keys -> _count_features == n_features
                 (self.out_dir / "bc01_plannotate.gbk").write_text(
@@ -167,11 +193,10 @@ class TestAnnotateBarcode(unittest.TestCase):
                 )
             if write_html:
                 (self.out_dir / "bc01.html").write_text("<html></html>", encoding="utf-8")
-            return SimpleNamespace(returncode=returncode, stdout=stdout)
-        return _run
+        return _popen_factory(_write, returncode, stdout)
 
     def test_success_returns_ok_with_counted_features(self):
-        with mock.patch.object(annotate.subprocess, "run",
+        with mock.patch.object(annotate.subprocess, "Popen",
                                side_effect=self._side_effect(returncode=0, n_features=2)):
             result = annotate_barcode("bc01", self.fasta, self.out_dir)
         self.assertIsInstance(result, AnnotateResult)
@@ -185,11 +210,11 @@ class TestAnnotateBarcode(unittest.TestCase):
         # token: the program/subcommand, the paired flag values, the always-on
         # output flags, and the threads -> --cores mapping (threads=4 -> '4').
         with mock.patch.object(
-            annotate.subprocess, "run",
+            annotate.subprocess, "Popen",
             side_effect=self._side_effect(returncode=0, n_features=2),
-        ) as mock_run:
+        ) as mock_popen:
             annotate_barcode("bc01", self.fasta, self.out_dir, threads=4)
-        cmd = mock_run.call_args.args[0]
+        cmd = mock_popen.call_args.args[0]
         self.assertEqual(cmd[0], "plannotate")
         self.assertEqual(cmd[1], "batch")
         self.assertIn("--html", cmd)
@@ -200,25 +225,27 @@ class TestAnnotateBarcode(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--cores") + 1], "4")
 
     def test_nonzero_exit_marks_failed(self):
-        with mock.patch.object(annotate.subprocess, "run",
+        with mock.patch.object(annotate.subprocess, "Popen",
                                side_effect=self._side_effect(returncode=1, n_features=2)):
             result = annotate_barcode("bc01", self.fasta, self.out_dir)
         self.assertEqual(result.status, "failed")
-        # The gbk was still produced, so its features are still counted.
-        self.assertEqual(result.n_features, 2)
+        # A failed run's partial output is not trusted: no gbk shipped, feature count unknown
+        # (None, not 0, so QC warns "annotation failed" instead of failing the clone).
+        self.assertIsNone(result.gbk)
+        self.assertIsNone(result.n_features)
 
     def test_zero_exit_but_no_gbk_flips_to_failed(self):
-        with mock.patch.object(annotate.subprocess, "run",
+        with mock.patch.object(annotate.subprocess, "Popen",
                                side_effect=self._side_effect(returncode=0,
                                                              write_gbk=False,
                                                              write_html=False)):
             result = annotate_barcode("bc01", self.fasta, self.out_dir)
         self.assertEqual(result.status, "failed")
-        self.assertEqual(result.n_features, 0)
+        self.assertIsNone(result.n_features)
         self.assertIsNone(result.gbk)
 
     def test_missing_binary_raises_runtimeerror(self):
-        with mock.patch.object(annotate.subprocess, "run", side_effect=FileNotFoundError):
+        with mock.patch.object(annotate.subprocess, "Popen", side_effect=FileNotFoundError):
             with self.assertRaises(RuntimeError) as ctx:
                 annotate_barcode("bc01", self.fasta, self.out_dir)
         self.assertIn("plannotate", str(ctx.exception))
@@ -226,14 +253,34 @@ class TestAnnotateBarcode(unittest.TestCase):
     def test_timeout_marks_failed_without_raising(self):
         # A wedged pLannotate must not propagate; the barcode is marked failed
         # (unannotated) so the batch continues and the report still completes.
-        with mock.patch.object(
-            annotate.subprocess, "run",
-            side_effect=subprocess.TimeoutExpired(cmd=["plannotate"], timeout=1800),
-        ):
+        class _Hang(_FakePopen):
+            def communicate(self, timeout=None):
+                if timeout is not None:
+                    raise subprocess.TimeoutExpired(cmd=["plannotate"], timeout=timeout)
+                return "", None
+        killed = []
+        with mock.patch.object(annotate.subprocess, "Popen", side_effect=lambda c, **k: _Hang(c)), \
+                mock.patch.object(annotate, "_kill_proc_tree", side_effect=killed.append):
             result = annotate_barcode("bc01", self.fasta, self.out_dir)
         self.assertEqual(result.status, "failed")
         self.assertIsNone(result.gbk)
-        self.assertEqual(result.n_features, 0)
+        self.assertIsNone(result.n_features)
+        self.assertEqual(killed, [424242])              # the whole pLannotate tree, once
+
+    def test_stale_output_from_an_earlier_run_is_not_reused(self):
+        # a previous run left a full annotation; this run fails -> nothing stale ships
+        self.out_dir.mkdir(parents=True)
+        (self.out_dir / "bc01_plannotate.gbk").write_text(_genbank_text(["source", "old"]), encoding="utf-8")
+        (self.out_dir / "bc01.html").write_text("<html>old</html>", encoding="utf-8")
+        (self.out_dir / "bc010_plannotate.gbk").write_text("other barcode", encoding="utf-8")
+        with mock.patch.object(annotate.subprocess, "Popen",
+                               side_effect=self._side_effect(returncode=1, write_gbk=False,
+                                                             write_html=False)):
+            result = annotate_barcode("bc01", self.fasta, self.out_dir)
+        self.assertIsNone(result.gbk)
+        self.assertFalse((self.out_dir / "bc01_plannotate.gbk").exists())
+        self.assertFalse((self.out_dir / "bc01.html").exists())
+        self.assertTrue((self.out_dir / "bc010_plannotate.gbk").exists())   # not ours, kept
 
 
 class TestRunEmptyInput(unittest.TestCase):
@@ -247,7 +294,7 @@ class TestRunEmptyInput(unittest.TestCase):
         input_dir.mkdir()
         output_dir = self.tmp / "out"
         # No *.fasta present -> graceful skip; no subprocess should ever be called.
-        with mock.patch.object(annotate.subprocess, "run",
+        with mock.patch.object(annotate.subprocess, "Popen",
                                side_effect=AssertionError("subprocess must not run")):
             results = run(input_dir, output_dir)
         self.assertEqual(results, [])
@@ -268,13 +315,13 @@ class TestRunPrimaryPath(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
 
     def _fake_run(self, feature_counts):
-        """subprocess.run replacement that reads --file_name/--output from argv.
+        """subprocess.Popen replacement that reads --file_name/--output from argv.
 
         For each barcode it writes a real '<barcode>_plannotate.gbk' whose
         FEATURES block holds a 'source' key plus *feature_counts[barcode]* real
         keys (so _count_features == the mapped count), and a '<barcode>.html'.
         """
-        def _run(cmd, *_args, **_kwargs):
+        def _write(cmd):
             barcode = cmd[cmd.index("--file_name") + 1]
             odir = Path(cmd[cmd.index("--output") + 1])
             n = feature_counts[barcode]
@@ -283,8 +330,7 @@ class TestRunPrimaryPath(unittest.TestCase):
                 encoding="utf-8",
             )
             (odir / f"{barcode}.html").write_text("<html></html>", encoding="utf-8")
-            return SimpleNamespace(returncode=0, stdout="")
-        return _run
+        return _popen_factory(_write)
 
     def test_run_annotates_each_fasta_and_writes_data_rows(self):
         input_dir = self.tmp / "in"
@@ -294,7 +340,7 @@ class TestRunPrimaryPath(unittest.TestCase):
         (input_dir / "bc02.fasta").write_text(">bc02\nTTGG\n", encoding="utf-8")
 
         with mock.patch.object(
-            annotate.subprocess, "run",
+            annotate.subprocess, "Popen",
             side_effect=self._fake_run({"bc01": 2, "bc02": 3}),
         ):
             results = run(input_dir, output_dir, processes=1)

@@ -1161,7 +1161,7 @@ def _print_annotate_summary(results, output: Path) -> None:
     print(f"{'barcode':<14}{'features':>10}{'status':>10}")
     print("-" * 34)
     for r in results:
-        print(f"{r.barcode:<14}{r.n_features:>10}{r.status:>10}")
+        print(f"{r.barcode:<14}{'-' if r.n_features is None else r.n_features:>10}{r.status:>10}")
     print("-" * 34)
     failed = [r.barcode for r in results if r.status != "ok"]
     if failed:
