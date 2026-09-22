@@ -32,6 +32,17 @@ TRACK_SUFFIX = "agreement_track.tsv"
 _BASES = ("A", "C", "G", "T")
 _BIDX = {"A": 0, "C": 1, "G": 2, "T": 3}
 
+# Long insertions (e.g. a 100-300 bp block Flye dropped at a contig's circular junction) are
+# carried by most reads, but nanopore errors make every copy a slightly different string, so
+# the exact-string majority below never fires and the block stays missing. When a clear
+# majority of reads insert SOMETHING this long at (about) the same place, insert an abPOA
+# consensus of those segments instead; Medaka then polishes it with every read. Short
+# insertions keep the exact-string rule, so homopolymer calls are unchanged.
+_LONG_INS_MIN = 20          # bp; shorter insertions use the exact-string majority only
+_LONG_INS_WINDOW = 10       # bp either side: the aligner can place one insertion a few bp apart
+_LONG_INS_KEEP = 400        # segments stored per position (memory bound; all are counted)
+_LONG_INS_POA = 60          # segments fed to abPOA, taken around the median length
+
 
 @dataclass
 class RefineResult:
@@ -84,6 +95,36 @@ def _write_track(path: Path, track: list, length: int, bins: int) -> None:
             fh.write(f"{(lo + hi) // 2}\t{depth:.1f}\t{agree}\n")
 
 
+def _long_insertion_sites(L, counts, dels, inserts, long_n, long_segs,
+                          min_depth, indel_frac, poa) -> dict[int, str]:
+    """Positions where a majority of reads carry a long insertion that no single exact string
+    wins, mapped to the abPOA consensus of those segments (see _LONG_INS_MIN)."""
+    sites: dict[int, str] = {}
+    if not long_n:
+        return sites
+    taken: set[int] = set()
+    for pos in sorted(long_n, key=lambda p: -long_n[p]):
+        if pos in taken:
+            continue
+        window = [p % L for p in range(pos - _LONG_INS_WINDOW, pos + _LONG_INS_WINDOW + 1)]
+        n_long = sum(long_n.get(p, 0) for p in window)
+        m = counts[pos]
+        depth = m[0] + m[1] + m[2] + m[3] + dels[pos]
+        if depth >= min_depth and n_long / depth >= indel_frac:
+            _, top = inserts[pos].most_common(1)[0]
+            if top / depth < indel_frac:              # the exact-string rule won't fire
+                segs = sorted((s for p in window for s in long_segs.get(p, [])), key=len)
+                mid = len(segs) // 2
+                pick = segs[max(0, mid - _LONG_INS_POA // 2):mid + _LONG_INS_POA // 2]
+                if poa is None:
+                    from .read_consensus import poa_consensus as poa
+                cons = poa(pick)
+                if cons:
+                    sites[pos] = cons
+            taken.update(window)
+    return sites
+
+
 def refine_barcode(
     barcode: str,
     draft_fasta: Path,
@@ -104,6 +145,7 @@ def refine_barcode(
     min_read_frac: float = 0.8,
     use_all_reads: bool = True,
     max_coverage: float = 1000.0,
+    poa=None,
 ) -> RefineResult:
     """Realign the full-length-window reads to *draft_fasta*, majority-call with indels so
     the consensus can grow/shrink, re-trim the circular seam, and emit the agreement track.
@@ -140,6 +182,8 @@ def refine_barcode(
     counts = [[0, 0, 0, 0] for _ in range(L)]      # A/C/G/T matches per draft position
     dels = [0] * L                                 # reads deleting this position
     inserts: list[Counter | None] = [None] * L     # inserted seq (before this position)
+    long_n: dict[int, int] = {}                    # insertions >= _LONG_INS_MIN bp per position
+    long_segs: dict[int, list[str]] = {}           # a bounded sample of those segments
     reads_in_window = reads_used = 0
     # Cap the pileup at ~max_coverage x of the draft: realigning every read is the slow part,
     # and the majority consensus plateaus by a few hundred x. The 1000x default keeps headroom
@@ -192,6 +236,11 @@ def refine_barcode(
                 if inserts[pos] is None:
                     inserts[pos] = Counter()
                 inserts[pos][seg] += 1
+                if length >= _LONG_INS_MIN:
+                    long_n[pos] = long_n.get(pos, 0) + 1
+                    kept = long_segs.setdefault(pos, [])
+                    if len(kept) < _LONG_INS_KEEP:
+                        kept.append(seg)
                 qi += length
             elif op in (2, 3):                      # D/N: read lacks these draft bases -> shrink
                 take = min(length, span_cap - (r - r_start))
@@ -200,6 +249,9 @@ def refine_barcode(
                 r += length
         if cap_bp is not None and covered_bp >= cap_bp:
             break            # depth budget spent; stop realigning (perf on high-read barcodes)
+
+    long_site = _long_insertion_sites(L, counts, dels, inserts, long_n, long_segs,
+                                      min_depth, indel_frac, poa)
 
     refined: list[str] = []
     track: list[tuple[int, int, float | None]] = []
@@ -211,7 +263,10 @@ def refine_barcode(
         m_depth = m[0] + m[1] + m[2] + m[3]
         depth = m_depth + dels[pos]                 # reads covering this reference position
         # insertion before this position (grow) when a clear majority of reads insert here
-        if depth >= min_depth and inserts[pos]:
+        if pos in long_site:
+            refined.append(long_site[pos])
+            inserted_bp += len(long_site[pos])
+        elif depth >= min_depth and inserts[pos]:
             seg, cnt = inserts[pos].most_common(1)[0]
             if cnt / depth >= indel_frac:
                 refined.append(seg)
