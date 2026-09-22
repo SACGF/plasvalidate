@@ -299,6 +299,18 @@ class TestEvaluateSoftWarnings(unittest.TestCase):
             ["assembly not circularised", "low depth 10x (min 30x)"])
         self.assertEqual(rec.failures, [])
 
+    def test_failed_annotation_warns_instead_of_not_a_plasmid_fail(self):
+        # features unknown (None) because pLannotate didn't finish: a tool problem, not the clone's
+        rec = _rec(annotation_failed=True, features=None)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertIn("annotation failed", rec.warnings[0])
+        self.assertEqual(rec.failures, [])
+        # a completed annotation that found nothing is still the genuine FAIL
+        rec = _rec(features=0)
+        evaluate(rec)
+        self.assertEqual(rec.verdict, "FAIL")
+
     def test_size_conflict_warns(self):
         rec = _rec(size_conflict=True)
         evaluate(rec)

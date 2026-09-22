@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .assemble import _kill_proc_tree
+
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
 
@@ -37,7 +39,7 @@ class AnnotateResult:
     barcode: str
     gbk: Path | None
     html: Path | None
-    n_features: int
+    n_features: int | None      # None when pLannotate did not complete (unknown, not zero)
     status: str = "ok"          # "ok" | "failed"
     seconds: float = 0.0
 
@@ -97,6 +99,12 @@ def annotate_barcode(
         progress.start(barcode, 0)
     start = time.perf_counter()
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Clear this barcode's outputs from any earlier run first: if pLannotate fails this time,
+    # a leftover .gbk/.html would otherwise be picked up and shipped as if it were current.
+    for suffix in (".gbk", ".html", ".csv"):
+        for old in out_dir.glob(f"{barcode}*{suffix}"):
+            if old.stem == barcode or old.stem.startswith(barcode + "_"):
+                old.unlink(missing_ok=True)
 
     cmd = [
         "plannotate", "batch",
@@ -120,26 +128,31 @@ def annotate_barcode(
         timeout = 1800.0
     status = "ok"
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                              timeout=timeout if timeout > 0 else None)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     except FileNotFoundError as exc:
         raise RuntimeError(
             "'plannotate' not found on PATH (conda install -c bioconda plannotate)"
         ) from exc
+    try:
+        stdout, _ = proc.communicate(timeout=timeout if timeout > 0 else None)
     except subprocess.TimeoutExpired:
+        # Kill pLannotate AND its Infernal/BLAST children (a plain timeout only kills the
+        # direct child, leaving the search running), same as the Flye/Medaka timeouts.
+        _kill_proc_tree(proc.pid)
+        proc.communicate()
         log.warning("%s: pLannotate exceeded the %.0fs timeout; killed and treating as "
                     "unannotated (the pipeline continues).", barcode, timeout)
         status = "failed"
     else:
         if proc.returncode != 0:
-            log.warning("%s: pLannotate failed (exit %d): %s", barcode, proc.returncode, _error_line(proc.stdout))
+            log.warning("%s: pLannotate failed (exit %d): %s", barcode, proc.returncode, _error_line(stdout))
             status = "failed"
 
-    gbk = _own_output(out_dir, barcode, ".gbk")
-    html = _own_output(out_dir, barcode, ".html")
-    n_features = _count_features(gbk) if gbk else 0
+    gbk = _own_output(out_dir, barcode, ".gbk") if status == "ok" else None
+    html = _own_output(out_dir, barcode, ".html") if status == "ok" else None
     if status == "ok" and gbk is None:
         status = "failed"
+    n_features = _count_features(gbk) if gbk else None
 
     elapsed = time.perf_counter() - start
     if progress is not None:
@@ -158,7 +171,8 @@ def write_summary(path: Path, results: list[AnnotateResult]) -> None:
         for r in results:
             gbk = r.gbk.name if r.gbk else ""
             html = r.html.name if r.html else ""
-            fh.write(f"{r.barcode}\t{r.n_features}\t{gbk}\t{html}\t{r.status}\n")
+            nf = "" if r.n_features is None else r.n_features
+            fh.write(f"{r.barcode}\t{nf}\t{gbk}\t{html}\t{r.status}\n")
 
 
 def run(
