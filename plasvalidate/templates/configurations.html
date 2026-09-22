@@ -70,8 +70,10 @@
       <span class="cfgname" style="font-weight:600">{{ default_name }} <span class="hint" style="font-weight:400">(built-in)</span></span>
       <span class="pl pass">default</span>
     </div>
-    <p class="hint" style="margin:0 0 14px">Applied to any sample you don't assign a configuration to. This is the engine's
-      hardcoded default - <b>not editable</b>. Create your own configuration to customise the pipeline.</p>
+    <p class="hint" style="margin:0 0 14px">Applied to any sample you don't assign a configuration to: the thorough
+      settings, which assemble up to 12 subsamples per barcode and recover the most clones. This is the engine's
+      hardcoded default - <b>not editable</b>. The <b>Fast</b> configuration below assembles 3 subsamples instead
+      (about a third less work, a few hard clones fewer); edit it or create your own to customise the pipeline.</p>
     {% for sec in (sections or ['Pipeline']) %}
       {% set secfields = fields | selectattr('section', 'equalto', sec) | list %}
       {% if secfields %}

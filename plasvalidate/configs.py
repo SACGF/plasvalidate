@@ -23,6 +23,16 @@ log = logging.getLogger("plasvalidate")
 
 DEFAULT_NAME = "Default"
 
+# Built-in starting points seeded for each user (editable and deletable like any other
+# configuration). "Default" is not here: it IS the engine's hardcoded PipelineConfig
+# (thorough, up to 12 subsamples) and stays a read-only non-row.
+BUILTIN_PRESETS: dict[str, tuple[dict, str]] = {
+    "Fast": ({"subsamples": 3, "max_subsamples": 3},
+             "Quicker: assembles 3 subsamples per barcode instead of up to 12. About a third "
+             "less assembly work; on hard plasmids (large repeats, concatemers) the thorough "
+             "default recovers a few more clones."),
+}
+
 
 @dataclass(frozen=True)
 class Field:
@@ -279,6 +289,25 @@ def owns_config(db: Session, config_id: "int | None", user: "models.User") -> bo
         return False
     cfg = db.get(models.Configuration, config_id)
     return cfg is not None and (user.is_superuser or cfg.owner_id == user.id)
+
+
+def ensure_builtin_configs(db: Session, owner_id: "int | None") -> None:
+    """Seed this user's built-in presets (see BUILTIN_PRESETS) if they don't have them.
+
+    Matched by NAME, so editing one keeps your version, but deleting it brings the stock
+    preset back next time the configurations are listed. Rename it to keep it gone."""
+    if owner_id is None:
+        return
+    from sqlalchemy import func
+    have = {n.lower() for (n,) in db.query(models.Configuration.name)
+            .filter(models.Configuration.owner_id == owner_id).all()}
+    for name, (overrides, notes) in BUILTIN_PRESETS.items():
+        if name.lower() in have:
+            continue
+        try:
+            create_config(db, owner_id, name, overrides, None, notes)
+        except (ValueError, IntegrityError):        # raced with another worker
+            db.rollback()
 
 
 def list_configs(db: Session, owner_id: "int | None" = None,
