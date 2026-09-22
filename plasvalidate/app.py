@@ -413,8 +413,10 @@ def api_resources(op=Depends(auth.require_superuser)) -> dict:
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request, user=Depends(auth.optional_user)):
+    # Anonymous visitors land on the no-login Demo page (sample run + own-reads upload + the
+    # licence notice), never a login wall -- NAR web servers must not require signing in.
     if user is None:
-        return RedirectResponse("/login", status_code=302)
+        return RedirectResponse("/demo", status_code=302)
     return RedirectResponse("/dashboard", status_code=302)
 
 
