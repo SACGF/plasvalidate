@@ -24,7 +24,8 @@ from sqlalchemy.orm import Session
 from validation_engine.fastq import is_fastq
 
 from . import configs as configs_mod, jobs, models
-from .config import settings
+from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
+                     INPUT_RETENTION_HOURS, RETENTION_DAYS, settings)
 
 log = logging.getLogger("plasvalidate")
 
@@ -696,17 +697,33 @@ def submit_run(db: Session, run_id: int, *, low_priority: bool = False) -> int:
     return run_samples(db, run_id, None, low_priority=low_priority)   # queue every sample
 
 
-def purge_expired_runs(retention_days: int = 7) -> int:
+def is_anonymous_run(run: models.Run) -> bool:
+    """True for a no-login run (owned by the internal anonymous account)."""
+    return run.owner is not None and run.owner.email == ANON_OWNER_EMAIL
+
+
+def input_retention_hours(run: models.Run) -> int:
+    """How long a finished run's raw reads are kept for re-runs."""
+    return ANON_INPUT_RETENTION_HOURS if is_anonymous_run(run) else INPUT_RETENTION_HOURS
+
+
+def result_retention_days(run: models.Run) -> int:
+    """How long a finished run's results (reports, deliverables) are kept."""
+    return ANON_RETENTION_DAYS if is_anonymous_run(run) else RETENTION_DAYS
+
+
+def purge_expired_runs(retention_days: int | None = None) -> int:
     """Delete runs whose results are older than the retention window - we keep deliverables
-    for ``retention_days`` after the run finishes, then remove the run + its deliverables +
-    any leftover uploads. Also sweeps abandoned DRAFT runs (never submitted). Best-effort."""
+    for the run's retention (``result_retention_days``: longer for signed-in users) after the
+    run finishes, then remove the run + its deliverables + any leftover uploads. Also sweeps
+    abandoned DRAFT runs (never submitted). ``retention_days`` overrides the per-run policy
+    for every run. Best-effort."""
     from .db import SessionLocal
 
     db = SessionLocal()
     removed = 0
     try:
         now = dt.datetime.now(dt.timezone.utc)
-        cutoff = now - dt.timedelta(days=retention_days)
         draft_cutoff = now - dt.timedelta(hours=12)      # abandoned, unsubmitted uploads
         for run in db.scalars(select(models.Run)).all():
             if not run.samples:                 # empty run (no samples) - nothing to keep
@@ -733,13 +750,14 @@ def purge_expired_runs(retention_days: int = 7) -> int:
             created = run.created_at
             if created is not None and created.tzinfo is None:
                 created = created.replace(tzinfo=dt.timezone.utc)
-            expired = last is not None and last < cutoff
+            days = retention_days if retention_days is not None else result_retention_days(run)
+            expired = last is not None and last < now - dt.timedelta(days=days)
             abandoned = (not run.submitted) and created is not None and created < draft_cutoff
             if expired or abandoned:
                 delete_run(db, run.id)
                 removed += 1
         if removed:
-            log.info("retention: purged %d run(s) (past %dd or abandoned draft)", removed, retention_days)
+            log.info("retention: purged %d run(s) (past retention or abandoned draft)", removed)
         return removed
     except Exception:
         log.exception("retention purge failed")
@@ -748,9 +766,10 @@ def purge_expired_runs(retention_days: int = 7) -> int:
         db.close()
 
 
-def purge_expired_inputs(retention_hours: int = 24) -> int:
+def purge_expired_inputs(retention_hours: int | None = None) -> int:
     """Delete raw uploads for finished runs past the input-retention window. Raw is kept for
-    ``retention_hours`` after a run finishes so a sample can be requeued / re-run (new size or
+    the run's ``input_retention_hours`` (longer for signed-in users; ``retention_hours``
+    overrides it for every run) after a run finishes so a sample can be requeued / re-run (new size or
     config) without re-uploading; after that its reads go (deliverables are kept longer, see
     purge_expired_runs). Runs with any active sample are skipped. Best-effort."""
     from .db import SessionLocal
@@ -759,7 +778,7 @@ def purge_expired_inputs(retention_hours: int = 24) -> int:
     db = SessionLocal()
     removed = 0
     try:
-        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=retention_hours)
+        now = dt.datetime.now(dt.timezone.utc)
         for run in db.scalars(select(models.Run).where(models.Run.submitted.is_(True))).all():
             if any((s.job.status if s.job else models.JOB_PENDING) in active for s in run.samples):
                 continue                       # being run / requeued - keep its reads
@@ -769,14 +788,15 @@ def purge_expired_inputs(retention_hours: int = 24) -> int:
             last = max(fins)
             if last.tzinfo is None:            # SQLite stores naive
                 last = last.replace(tzinfo=dt.timezone.utc)
-            if last >= cutoff:
+            hours = retention_hours if retention_hours is not None else input_retention_hours(run)
+            if last >= now - dt.timedelta(hours=hours):
                 continue                       # still within the window - keep
             root = _upload_session_root(run.raw_path, run.owner_id)   # None = server path
             if root is not None and root.exists():
                 shutil.rmtree(root, ignore_errors=True)
                 removed += 1
         if removed:
-            log.info("removed raw input for %d run(s) past the %dh window", removed, retention_hours)
+            log.info("removed raw input for %d run(s) past their retention window", removed)
         return removed
     except Exception:
         log.exception("input-retention purge failed")
@@ -787,7 +807,7 @@ def purge_expired_inputs(retention_hours: int = 24) -> int:
 
 def run_has_raw(run: "models.Run") -> bool:
     """True if a run's raw reads are still present (so it can be requeued). False once the
-    24h input window has passed and the reads were reaped. Never raises."""
+    input-retention window has passed and the reads were reaped. Never raises."""
     try:
         fp = Path(run.raw_path)
         if not fp.is_dir():

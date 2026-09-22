@@ -66,12 +66,14 @@
   <h2 class="gh"><span class="gnum">4</span> Storage and retention</h2>
   <div class="card">
     <ul class="gbul">
-      <li><b>Raw reads are kept for 24 hours</b> after a run finishes (compressed once it completes), so you
-        can re-run a sample in place, either by <b>requeuing</b> it or by changing its size or configuration
-        and confirming the re-run, without uploading again. After 24 hours the raw reads are removed, so a
-        later re-run means uploading once more.</li>
-      <li><b>Results are kept for 7 days,</b> after which the run and its deliverables are removed
-        automatically. Download anything you want to keep before then.</li>
+      <li><b>Raw reads are kept for {{ retention_policy.input }}</b> after a run finishes with an account,
+        or {{ retention_policy.anon_input }} without one (compressed once it completes), so you can re-run a
+        sample in place, either by <b>requeuing</b> it or by changing its size or configuration and
+        confirming the re-run, without uploading again. After that the raw reads are removed, so a later
+        re-run means uploading once more.</li>
+      <li><b>Results are kept for {{ retention_policy.results }}</b> with an account, or
+        {{ retention_policy.anon_results }} without one, after which the run and its deliverables are
+        removed automatically. Download anything you want to keep before then.</li>
       <li><b>Each run has an upload limit,</b> and uploads pause automatically if the server is running low
         on space.</li>
     </ul>

@@ -44,7 +44,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
 
 from . import auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
-from .config import USER_QUOTA_BYTES, settings
+from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
+                     INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, settings)
 from .db import get_session, init_db
 
 log = logging.getLogger("plasvalidate")
@@ -64,6 +65,25 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static")
 templates = Jinja2Templates(directory=str(_HERE / "templates"))
+
+
+def _fmt_hours(hours: int) -> str:
+    """24 -> '24 hours', 168 -> '7 days' (whole days read as days)."""
+    if hours % 24 == 0 and hours >= 48:
+        return f"{hours // 24} days"
+    return f"{hours} hour{'s' if hours != 1 else ''}"
+
+
+# Retention wording shared by every template, so the text always matches the reaper.
+templates.env.globals.update(
+    input_retention=lambda run: _fmt_hours(services.input_retention_hours(run)),
+    result_retention=lambda run: f"{services.result_retention_days(run)} days",
+    retention_policy={
+        "input": _fmt_hours(INPUT_RETENTION_HOURS), "results": f"{RETENTION_DAYS} days",
+        "anon_input": _fmt_hours(ANON_INPUT_RETENTION_HOURS),
+        "anon_results": f"{ANON_RETENTION_DAYS} days",
+    },
+)
 
 # --- "Sign in with GitHub" OAuth ------------------------------------------------------- #
 # This COEXISTS with the email/password backend - it is not selected by PLASVALIDATE_AUTH_BACKEND.
@@ -129,10 +149,6 @@ def _startup() -> None:
 
 
 _MONITOR_INTERVAL = int(os.environ.get("PLASVALIDATE_MONITOR_INTERVAL", "60"))
-# Keep a finished run's deliverables this many days, then auto-delete the run.
-_RETENTION_DAYS = int(os.environ.get("PLASVALIDATE_RETENTION_DAYS", "7"))
-# Keep raw input this many hours after a run finishes (so it can be requeued), then reap it.
-_INPUT_RETENTION_HOURS = int(os.environ.get("PLASVALIDATE_INPUT_RETENTION_HOURS", "24"))
 
 
 @app.on_event("startup")
@@ -148,8 +164,8 @@ async def _start_watchdog() -> None:
                     # storage hygiene: drop upload sessions abandoned before finalize,
                     # and delete runs past the retention window (or abandoned drafts).
                     await asyncio.to_thread(services.purge_orphan_uploads)
-                    await asyncio.to_thread(services.purge_expired_inputs, _INPUT_RETENTION_HOURS)
-                    await asyncio.to_thread(services.purge_expired_runs, _RETENTION_DAYS)
+                    await asyncio.to_thread(services.purge_expired_inputs)
+                    await asyncio.to_thread(services.purge_expired_runs)
             except Exception:
                 log.exception("watchdog tick failed")
 
@@ -271,7 +287,7 @@ def _job_row(sample: models.Sample, positions: dict | None = None) -> dict:
         "viewable": bool(job and job.is_viewable),
         "error": job.error if job else None,
         "expires": _run_expiry_iso(sample.run),   # when this run's results auto-delete
-        "input_expires": _input_expiry_iso(sample.run),  # when the 24h raw input is deleted
+        "input_expires": _input_expiry_iso(sample.run),  # when the raw input is deleted
     }
 
 
@@ -315,13 +331,13 @@ def _run_expiry_iso(run: models.Run) -> str | None:
     last = max(fins)
     if last.tzinfo is None:
         last = last.replace(tzinfo=_dt.timezone.utc)
-    return (last + _dt.timedelta(days=_RETENTION_DAYS)).isoformat()
+    return (last + _dt.timedelta(days=services.result_retention_days(run))).isoformat()
 
 
 def _input_expiry_iso(run: models.Run) -> str | None:
-    """When this run's RAW INPUT (kept 24h after the run finishes) is deleted (ISO 8601), or
+    """When this run's RAW INPUT (kept ``input_retention_hours`` after the run finishes) is deleted (ISO 8601), or
     None if nothing has finished yet or a sample is still active - the reaper skips runs with an
-    active sample, so the 24h clock hasn't started. Matches ``purge_expired_inputs``."""
+    active sample, so the retention clock hasn't started. Matches ``purge_expired_inputs``."""
     import datetime as _dt
     active = {models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING}
     if any((s.job.status if s.job else models.JOB_PENDING) in active for s in run.samples):
@@ -332,7 +348,7 @@ def _input_expiry_iso(run: models.Run) -> str | None:
     last = max(fins)
     if last.tzinfo is None:
         last = last.replace(tzinfo=_dt.timezone.utc)
-    return (last + _dt.timedelta(hours=_INPUT_RETENTION_HOURS)).isoformat()
+    return (last + _dt.timedelta(hours=services.input_retention_hours(run))).isoformat()
 
 
 def _augment_eta(rows: list[dict], workers: int) -> dict:
@@ -726,7 +742,7 @@ def demo_download(kind: str):
 # per client IP and runs at LOWEST priority, so it can never delay a signed-in user's work.
 # Uploading your OWN reads still requires an account (every /runs* route is auth-gated).
 _SAMPLE_READS = _HERE / "example_data" / "sample" / "barcode01.sample.fastq.gz"
-_SAMPLE_USER_EMAIL = "sample@plasvalidate.internal"
+_SAMPLE_USER_EMAIL = ANON_OWNER_EMAIL
 
 
 def _sample_user(db: Session) -> models.User:

@@ -40,6 +40,15 @@ def _env_int(name: str, default: int) -> int:
 # Per-user persistent-storage quota. Configurable via env; defaults to 5 GB.
 USER_QUOTA_BYTES = _env_int("PLASVALIDATE_USER_QUOTA_BYTES", 5 * 1024**3)
 
+# Retention, counted from when a run's last sample finishes. Signed-in users keep raw reads
+# (for re-runs) and results longer than anonymous no-login runs, which are owned by the
+# internal ANON_OWNER_EMAIL account.
+ANON_OWNER_EMAIL = "sample@plasvalidate.internal"
+INPUT_RETENTION_HOURS = _env_int("PLASVALIDATE_INPUT_RETENTION_HOURS", 7 * 24)
+RETENTION_DAYS = _env_int("PLASVALIDATE_RETENTION_DAYS", 30)
+ANON_INPUT_RETENTION_HOURS = _env_int("PLASVALIDATE_ANON_INPUT_RETENTION_HOURS", 24)
+ANON_RETENTION_DAYS = _env_int("PLASVALIDATE_ANON_RETENTION_DAYS", 7)
+
 
 def _env(name: str, default: str) -> str:
     return os.environ.get(name, default)
