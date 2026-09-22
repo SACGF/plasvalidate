@@ -120,6 +120,21 @@ class TestAutoConfigRoundTrip(unittest.TestCase):
         self.assertTrue(config.canonical_rotation)
         self.assertEqual(config.threads, 1)
         self.assertTrue(config.structural_enabled)
+        self.assertEqual(config.medaka_timeout, 0)   # no Medaka cap unless asked
+
+    def test_medaka_timeout_flows_into_auto_config(self):
+        args = cli.build_parser().parse_args(["auto", "runf", "-o", "out", "--medaka-timeout", "900"])
+        self.assertEqual(PipelineConfig.from_args(args).medaka_timeout, 900)
+
+    def test_polish_subcommand_forwards_medaka_timeout(self):
+        # cmd_polish must hand --medaka-timeout to polish.run, not just accept the flag.
+        from unittest import mock
+        args = cli.build_parser().parse_args(
+            ["polish", "-i", "drafts", "-r", "reads", "-o", "out", "--medaka-timeout", "321", "--no-progress"])
+        with mock.patch.object(cli.polish_step, "run", return_value=[]) as run, \
+                mock.patch.object(cli, "_print_polish_summary"):
+            cli.cmd_polish(args)
+        self.assertEqual(run.call_args.kwargs["timeout"], 321)
 
 
 class TestInvalidChoices(unittest.TestCase):

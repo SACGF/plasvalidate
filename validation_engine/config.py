@@ -146,6 +146,12 @@ class PipelineConfig:
     medaka_model: str | None = "r1041_e82_400bps_sup_v5.0.0"
     medaka_cmd: str = "medaka_consensus"
     polish_max_overlap: int = 1000
+    # Per-Medaka-pass wall-clock cap (seconds), the polish analogue of flye_timeout. A
+    # pathological input can wedge medaka_consensus (its minimap2 / inference children) and
+    # block the whole batch; on timeout the pass is killed (its subtree only, horse-safe) and
+    # treated as a polish failure, so the fail-loud fallback delivers the un-polished draft.
+    # 0 disables the cap (the default — output byte-identical to existing runs).
+    medaka_timeout: int = 0
     # Methylation-aware polishing (Feature 02): route Medaka through its bacterial
     # methylation model (medaka_consensus --bacteria), which corrects the systematic
     # Dam/Dcm-context miscalls plain models can't AND improves homopolymer-length accuracy.

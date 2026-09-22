@@ -241,6 +241,13 @@ def build_parser() -> argparse.ArgumentParser:
              "'conda run -n medaka medaka_consensus' to run it from a separate env.",
     )
     polish_opt.add_argument(
+        "--medaka-timeout", type=int, default=PipelineConfig.medaka_timeout, metavar="SEC",
+        help="per-Medaka-pass wall-clock cap in seconds (default: %(default)s; 0 disables). The "
+             "polish analogue of --flye-timeout: a pathological input can wedge Medaka and block "
+             "the whole batch; on timeout the pass is killed and treated as a polish failure "
+             "(the un-polished draft is delivered).",
+    )
+    polish_opt.add_argument(
         "--polish-max-overlap", type=int, default=PipelineConfig.polish_max_overlap, metavar="BP",
         help="trim terminal self-overlap (wrap-around circular redundancy: the "
              "sequence's end repeating its start) up to this many bp from the "
@@ -1109,6 +1116,7 @@ def cmd_polish(args: argparse.Namespace) -> int:
         medaka_cmd=args.medaka_cmd,
         max_overlap=args.polish_max_overlap,
         bacteria=not getattr(args, "no_bacteria", False),
+        timeout=args.medaka_timeout,
         progress=progress,
     )
     _print_polish_summary(results, args.output)

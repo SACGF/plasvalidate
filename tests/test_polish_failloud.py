@@ -1,6 +1,6 @@
 """Unit tests for Feature 02 - fail-loud polishing + methylation-aware option.
 
-Tool-free: Medaka is mocked via a fake ``subprocess.run`` and the mappy-dependent
+Tool-free: Medaka is mocked via a fake ``subprocess.Popen`` and the mappy-dependent
 self-overlap trim is stubbed, so these run under plain Windows Python. They cover:
 
   * polish failure -> deliver the un-polished draft, status "polish_failed" + note
@@ -31,6 +31,10 @@ class _FakeProc:
     def __init__(self, returncode, stdout=""):
         self.returncode = returncode
         self.stdout = stdout
+        self.pid = 424242
+
+    def communicate(self, timeout=None):
+        return self.stdout, ""
 
 
 def _work_dir_from_cmd(cmd):
@@ -68,14 +72,14 @@ class _MedakaStub:
         return _FakeProc(1, self.error)   # 'fail'
 
     def __enter__(self):
-        self._orig_run = P.subprocess.run
+        self._orig_run = P.subprocess.Popen
         self._orig_trim = P._trim_self_overlap
-        P.subprocess.run = self._fake_run
+        P.subprocess.Popen = self._fake_run
         P._trim_self_overlap = lambda seq, max_overlap=1000, min_identity=0.9: (seq, 0)
         return self
 
     def __exit__(self, *exc):
-        P.subprocess.run = self._orig_run
+        P.subprocess.Popen = self._orig_run
         P._trim_self_overlap = self._orig_trim
 
 
@@ -97,6 +101,42 @@ class TestPolishFailLoud(unittest.TestCase):
         self.assertEqual(res.polished_length, 3000)          # draft length, not zero
         self.assertIn("libgsl", res.note)
         self.assertEqual(P._fasta_length(res.output), 3000)  # a real sequence was written
+
+    def test_timeout_kills_subtree_and_delivers_unpolished_draft(self):
+        tmp = Path(tempfile.mkdtemp())
+        draft = _draft(tmp, "T" * 2800)
+        reads = tmp / "r.fastq"; reads.write_text("@x\nACGT\n+\n!!!!\n")
+
+        class _HangingProc:
+            pid = 999999
+            returncode = None
+
+            def communicate(self, timeout=None):
+                if timeout is not None:
+                    raise P.subprocess.TimeoutExpired(cmd="medaka", timeout=timeout)
+                return "", ""       # the post-kill drain
+
+        def _fake_popen(cmd, **kw):
+            _work_dir_from_cmd(cmd).mkdir(parents=True, exist_ok=True)
+            return _HangingProc()
+
+        killed: list[int] = []
+        orig_popen, orig_kill = P.subprocess.Popen, P._kill_proc_tree
+        orig_trim = P._trim_self_overlap
+        P.subprocess.Popen = _fake_popen
+        P._kill_proc_tree = lambda pid: killed.append(pid)   # don't actually SIGKILL anything
+        P._trim_self_overlap = lambda seq, max_overlap=1000, min_identity=0.9: (seq, 0)
+        try:
+            res = P.polish_barcode("bc", draft, reads, tmp / "out",
+                                   timeout=5, max_overlap=0)
+        finally:
+            P.subprocess.Popen, P._kill_proc_tree = orig_popen, orig_kill
+            P._trim_self_overlap = orig_trim
+
+        self.assertEqual(killed, [999999])            # only Medaka's subtree, once
+        self.assertEqual(res.status, "polish_failed")
+        self.assertEqual(res.polished_length, 2800)   # un-polished draft delivered, not zero
+        self.assertIn("timeout", res.note.lower())
 
     def test_empty_consensus_is_not_silent_success(self):
         tmp = Path(tempfile.mkdtemp())
