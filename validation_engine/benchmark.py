@@ -11,9 +11,14 @@ base substitutions, internal indels, and any unaligned sequence — are the genu
 differences; the pure length difference is reported separately as redundancy_bp
 (a cleanliness measure, not a sequence difference).
 
+Bases of the LONGER sequence that the shorter one does not cover are also a genuine
+difference (the shorter one is missing them), unless they are a >= 20 bp copy of the
+sequence right next to them, i.e. real terminal redundancy. Without that check a
+truncated assembly scored as CLEANER. Sequences are compared case-insensitively.
+
 Verdicts
   IDENTICAL          same circular sequence, same length
-  CLEANER            same circular sequence, ours shorter (less terminal redundancy)
+  CLEANER            same circular sequence, ours shorter (EPI2ME carries terminal redundancy)
   SAME_LESS_CLEAN    same circular sequence, ours carries a few extra redundant bp
   DIFFERS            real base/indel difference (snps/indels/unaligned > 0)
   MISSING            EPI2ME produced a plasmid, we did not
@@ -32,6 +37,10 @@ from .samplesheet import sanitize_alias
 from .steps.reorient import _longest_seq, revcomp
 
 _FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
+
+# Shortest uncovered stretch that can count as terminal redundancy rather than missing
+# sequence (matches the seam-trim floor in reconcile/polish).
+_MIN_REDUNDANCY_BP = 20
 
 
 @dataclass
@@ -102,8 +111,30 @@ def _align_best(query: str, ref_doubled: str):
     return None
 
 
+def _uncovered_ref(ref_len: int, hit) -> tuple[int, int]:
+    """(start, length) of the part of a circular reference that *hit* did not cover.
+
+    *hit* is against the doubled reference, so the covered span is r_st..r_en and the
+    uncovered remainder runs from r_en round to r_st + ref_len."""
+    span = hit.r_en - hit.r_st
+    return hit.r_en, max(0, ref_len - span)
+
+
+def _is_terminal_redundancy(seq: str, start: int, length: int) -> bool:
+    """True if seq[start:start+length] (circular) is a >= 20 bp exact copy of the bases
+    immediately before or after it, i.e. a duplicated seam rather than unique sequence."""
+    n = len(seq)
+    if length < _MIN_REDUNDANCY_BP or length * 2 > n:
+        return False
+    dbl = seq + seq + seq
+    s = start % n + n
+    seg = dbl[s:s + length]
+    return seg == dbl[s - length:s] or seg == dbl[s + length:s + 2 * length]
+
+
 def compare_sequences(our: str, epi: str) -> dict:
     """Circular-aware comparison. Returns identity, snps, indel_bp, unaligned_bp, redundancy_bp."""
+    our, epi = our.upper(), epi.upper()
     our_len, epi_len = len(our), len(epi)
     short, long_ = (our, epi) if our_len <= epi_len else (epi, our)
     redundancy_bp = abs(our_len - epi_len)
@@ -138,6 +169,11 @@ def compare_sequences(our: str, epi: str) -> dict:
             r += length
 
     unaligned_bp = len(short) - (hit.q_en - hit.q_st)
+    # Longer-side bases the shorter sequence never covers: missing sequence unless they
+    # are a duplicated seam (terminal redundancy) on the longer side.
+    u_start, u_len = _uncovered_ref(len(long_), hit)
+    if u_len and not _is_terminal_redundancy(long_, u_start, u_len):
+        unaligned_bp += u_len
     identity = hit.mlen / hit.blen if hit.blen else 0.0
     return {"identity": identity, "snps": snps, "indel_bp": ins + dele,
             "unaligned_bp": unaligned_bp, "redundancy_bp": redundancy_bp, "aligned": True}
@@ -149,12 +185,18 @@ def compare_detail(our: str, ref: str, *, want_msa: bool = True) -> dict:
     Aligns *our* (both strands) to the doubled reference so rotation/terminal redundancy
     don't masquerade as variants, then walks the CIGAR to produce a full variant list
     (ref-coordinate) and a base-for-base MSA (aligned reference / match / assembly rows).
-    Returns identity, snps, indel_bp, unaligned_bp, redundancy_bp, aligned, variants, msa.
+    Returns identity, snps, indel_bp, unaligned_bp, missing_bp, redundancy_bp, aligned,
+    variants, msa.
+
+    ``missing_bp`` is reference sequence the assembly does not contain at all (e.g. bases
+    lost at the circular seam). It is reported as a deletion variant and counted in
+    ``indel_bp``, so a truncated assembly can never read as a clean match.
     """
+    our, ref = our.upper(), ref.upper()
     our_len, ref_len = len(our), len(ref)
     redundancy_bp = abs(our_len - ref_len)
     base = {"identity": 0.0, "snps": 0, "indel_bp": 0, "unaligned_bp": our_len,
-            "redundancy_bp": redundancy_bp, "aligned": False, "variants": [], "msa": None,
+            "missing_bp": ref_len, "redundancy_bp": redundancy_bp, "aligned": False, "variants": [], "msa": None,
             "our_len": our_len, "ref_len": ref_len}
     if not our or not ref:
         return base
@@ -190,6 +232,14 @@ def compare_detail(our: str, ref: str, *, want_msa: bool = True) -> dict:
             dele += length; r += length
         elif op == 3:
             r += length
+    # Reference bases outside the aligned span are absent from the assembly: a deletion.
+    u_start, missing_bp = _uncovered_ref(ref_len, hit)
+    if missing_bp:
+        seg = dbl[u_start:u_start + missing_bp]
+        ra.append(seg); qa.append("-" * missing_bp); ma.append(" " * missing_bp)
+        variants.append({"pos": u_start % ref_len + 1, "ref": seg, "alt": "-", "kind": "DEL",
+                         "len": missing_bp})
+        dele += missing_bp
     unaligned_bp = our_len - (hit.q_en - hit.q_st)
     identity = hit.mlen / hit.blen if hit.blen else 0.0
     msa = None
@@ -197,9 +247,20 @@ def compare_detail(our: str, ref: str, *, want_msa: bool = True) -> dict:
         msa = {"ref": "".join(ra), "mid": "".join(ma), "qry": "".join(qa),
                "ref_start": hit.r_st % ref_len + 1}
     return {"identity": identity, "snps": snps, "indel_bp": ins + dele,
-            "unaligned_bp": max(0, unaligned_bp), "redundancy_bp": redundancy_bp,
+            "unaligned_bp": max(0, unaligned_bp), "missing_bp": missing_bp,
+            "redundancy_bp": redundancy_bp,
             "aligned": True, "variants": variants, "msa": msa,
             "our_len": our_len, "ref_len": ref_len}
+
+
+def exact_match(our: str, ref: str) -> bool:
+    """Strict design check: the assembly IS the reference, circularly (any rotation or
+    strand), base for base and at the same length. No differences, nothing missing, and
+    no extra (redundant) sequence."""
+    if not our or not ref or len(our) != len(ref):
+        return False
+    d = compare_detail(our, ref, want_msa=False)
+    return d["aligned"] and d["snps"] + d["indel_bp"] + d["unaligned_bp"] == 0
 
 
 def _verdict(row: SampleRow) -> str:

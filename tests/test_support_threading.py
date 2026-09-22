@@ -46,7 +46,25 @@ class _Aligner:
 _fake = types.ModuleType("mappy")
 _fake.Aligner = _Aligner
 _fake.ThreadBuffer = type("ThreadBuffer", (), {})
-sys.modules.setdefault("mappy", _fake)
+
+# support imports mappy lazily, so the fake only needs to be in place while this module's
+# tests run. Restore whatever was there afterwards: leaving it installed broke every later
+# test that uses the real aligner.
+_saved_mappy = None
+
+
+def setUpModule():
+    global _saved_mappy
+    _saved_mappy = sys.modules.get("mappy")
+    sys.modules["mappy"] = _fake
+
+
+def tearDownModule():
+    if _saved_mappy is None:
+        sys.modules.pop("mappy", None)
+    else:
+        sys.modules["mappy"] = _saved_mappy
+
 
 from validation_engine.steps import support  # noqa: E402
 
