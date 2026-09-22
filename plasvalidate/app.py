@@ -1020,7 +1020,7 @@ def dashboard(request: Request, op=Depends(auth.current_user),
     return templates.TemplateResponse(
         request, "dashboard.html",
         {"user": op, "runs": runs, "clients": clients,
-         "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
+         "configs": _configs_for(db, op),
          "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs},
          "expiry": {r.id: _run_expiry_iso(r) for r in runs},
          "input_expiry": {r.id: _input_expiry_iso(r) for r in runs},
@@ -1618,6 +1618,12 @@ def purge_queue(op=Depends(auth.require_superuser)):
     return RedirectResponse("/logs", status_code=302)
 
 
+def _configs_for(db: Session, op) -> list:
+    """This user's configurations, seeding the built-in presets (e.g. Fast) on first sight."""
+    configs_mod.ensure_builtin_configs(db, op.id)
+    return configs_mod.list_configs(db, op.id, all_users=op.is_superuser)
+
+
 def _run_detail_context(op, db: Session, run: models.Run, error: str | None = None) -> dict:
     """Full template context for run_detail.html, shared by the run view and the inline
     error render so the two can never drift. A key missing here renders as a 500 -- which is
@@ -1630,7 +1636,7 @@ def _run_detail_context(op, db: Session, run: models.Run, error: str | None = No
         # a draft (unsubmitted) run renders as the configure screen: set sizes/configs,
         # apply-to-all, then Submit; leaving without submitting discards it.
         "configure": (not run.submitted and not run.is_archived),
-        "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
+        "configs": _configs_for(db, op),
         "proc": {run.id: _fmt_dur(_run_processing_seconds(run))},
         "expiry": {run.id: _run_expiry_iso(run)},
         "input_expiry": {run.id: _input_expiry_iso(run)},
@@ -1998,7 +2004,7 @@ def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: b
                   error: str | None = None, status_code: int = 200):
     return templates.TemplateResponse(
         request, "configurations.html",
-        {"user": op, "configs": configs_mod.list_configs(db, op.id, all_users=op.is_superuser),
+        {"user": op, "configs": _configs_for(db, op),
          "fields": configs_mod.FIELDS, "sections": configs_mod.SECTIONS,
          "overrides_of": configs_mod.overrides_of,
          # the built-in default is rendered read-only from the engine's hardcoded values
