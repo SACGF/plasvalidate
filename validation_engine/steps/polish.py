@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from ..fastq import FASTQ_SUFFIXES
 from .assemble import _kill_proc_tree
+from .reconcile import _exact_terminal_overlap
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -117,25 +118,24 @@ def _trim_self_overlap(seq: str, max_overlap: int = 1000, min_identity: float = 
     where it reads as an insertion. We trim the largest terminal overlap up to
     *max_overlap* and return ``(sequence, bp_removed)``.
 
-    Two detectors: an exact ``seq[:k] == seq[-k:]`` scan (precise for small, clean
-    seams down to 1 bp), then an alignment-based tolerant pass for larger/imperfect
-    over-reads whose two copies differ from polishing. Both target *wrap-around*
-    redundancy only (end duplicating start); distinct internal repeats and internal
-    segmental duplications (a mis-assembly, better handled by de-concatenation)
-    are left untouched.
+    Two detectors: an exact ``seq[:k] == seq[-k:]`` scan (k >= 20, shared with
+    reconcile), then an alignment-based tolerant pass for larger/imperfect over-reads
+    whose two copies differ from polishing. Both target *wrap-around* redundancy only
+    (end duplicating start); distinct internal repeats and internal segmental
+    duplications (a mis-assembly, better handled by de-concatenation) are left untouched.
+
+    The exact scan must not go below 20 bp: a clean circle shares its first and last
+    few bases by chance about a third of the time, and trimming those cut 1-4 real
+    bases off the seam (213 of 761 benchmark consensuses; none of the 1-19 bp hits
+    was genuine redundancy).
     """
     n = len(seq)
     if max_overlap <= 0 or n < 4:
         return seq, 0
     cap = min(max_overlap, n // 2)
-    # Exact terminal overlap (any size up to cap), largest first.
-    exact_k = 0
-    for k in range(cap, 0, -1):
-        if seq[:k] == seq[n - k:]:
-            exact_k = k
-            break
+    exact_k = _exact_terminal_overlap(seq, cap)
     # Tolerant terminal over-read (imperfect duplicate copies); ignore tiny hits so
-    # a coincidental exact 1 bp match can't hide a larger imperfect over-read.
+    # a coincidental short alignment is never mistaken for an over-read.
     tol_k = _tolerant_terminal_overlap(seq, cap, min_identity)
     k = max(exact_k, tol_k if tol_k >= 10 else 0)
     if k:
