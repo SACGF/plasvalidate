@@ -1077,7 +1077,9 @@ class _UploadRejected(Exception):
 
 # Stop accepting uploads once the data volume passes this fraction full, so processing +
 # deliverables always have headroom (tunable). At/above it, new uploads are refused.
-_MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_MAX_DISK_PCT", "75"))
+# Upload ceilings by disk use: no-login uploads pause first (75%) so the remaining space
+# goes to signed-in users, whose uploads pause at 90%.
+_MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_MAX_DISK_PCT", "90"))
 _ANON_MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_ANON_MAX_DISK_PCT", "75"))
 # Max total raw upload per run (per upload session). Raw is transient - deleted once the run
 # finishes - so the limit is per-run, not a per-user store quota.
@@ -1134,7 +1136,7 @@ def _reserve_session_bytes(session_dir: Path, want: int,
     module-level MAX_RUN_BYTES read at call time (so tests can monkeypatch that global).
 
     The budget is the 20 GB per-run limit minus what's already been reserved, intersected with
-    the headroom left before the data volume passes the usage ceiling (default 75%) - all read
+    the headroom left before the data volume passes the usage ceiling (default 90%) - all read
     from AND written back to the .uploaded_bytes counter under a SINGLE exclusive advisory lock
     (worker processes share this file). Doing the check and the increment atomically is what
     stops N concurrent uploads in one session from each seeing the same pre-increment total and
@@ -1269,7 +1271,7 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
 
 
 def _storage_full() -> bool:
-    """True once the data volume is at/above the upload ceiling (default 75%)."""
+    """True once the data volume is at/above the signed-in upload ceiling (default 90%)."""
     import shutil
     try:
         du = shutil.disk_usage(settings.data_dir)
@@ -1331,7 +1333,7 @@ async def upload_run_file(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     if not _FASTQ_RE.search(file.filename or relpath or ""):
         return JSONResponse({"skipped": True})
-    # Reserve this file's bytes against the 20 GB per-run cap and the disk ceiling (75%) BEFORE
+    # Reserve this file's bytes against the 20 GB per-run cap and the disk ceiling (90%) BEFORE
     # streaming, atomically, so parallel uploads in one session reserve against each other's
     # in-flight bytes instead of all reading the same pre-increment total and blowing past the
     # cap. file.size is the exact source length (the multipart part is fully buffered before we

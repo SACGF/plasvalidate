@@ -181,7 +181,7 @@ defaults.
 | `PLASVALIDATE_HTTPS_ONLY` | mark the session cookie `Secure` | off |
 | `PLASVALIDATE_MAX_RUN_GB` | per-run upload cap | 20 |
 | `PLASVALIDATE_USER_QUOTA_BYTES` | per-user storage quota | 50 GB |
-| `PLASVALIDATE_MAX_DISK_PCT` | pause signed-in uploads above this % full | 75 |
+| `PLASVALIDATE_MAX_DISK_PCT` | pause signed-in uploads above this % full | 90 |
 | `PLASVALIDATE_ANON_MAX_DISK_PCT` | pause no-login uploads above this % full (the sample run stays on) | 75 |
 | `PLASVALIDATE_RETENTION_DAYS` | retain a signed-in user's results for this many days | 30 |
 | `PLASVALIDATE_INPUT_RETENTION_HOURS` | retain a signed-in user's raw reads for this many hours | 168 |
