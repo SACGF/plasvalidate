@@ -893,11 +893,12 @@ def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
-    sample = run.samples[0]
-    jobs.store_sample_run(ip, sample.public_id)
+    # Every upload lands on its run page (all barcodes, live), even a single barcode. The
+    # guard stores the path under /r/ so a repeat attempt is sent back to the same page.
+    jobs.store_sample_run(ip, f"run/{run.share_id}")
     log.info("anonymous upload run %s queued (low priority, %d barcode(s)) for ip=%s",
              run.id, len(bc_dirs), ip)
-    return JSONResponse({"ok": True, "report_url": f"/r/{sample.public_id}"})
+    return JSONResponse({"ok": True, "report_url": f"/r/run/{run.share_id}"})
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -2761,6 +2762,51 @@ def _public_sample_or_404(db: Session, public_id: str, request: Request) -> mode
     the sample up by its OWN unique ``public_id`` - so nothing but that sample is reachable."""
     _throttle_share(request)
     return auth.resolve_sample_public(db, public_id)
+
+
+def _run_share_rows(run: models.Run) -> list[dict]:
+    """One row per sample for the run page: status, verdict, size, and its OWN per-report
+    link. Nothing beyond what each report link already exposes."""
+    rows = []
+    for s in sorted(run.samples, key=lambda x: x.barcode):
+        j = s.job
+        st = j.status if j else models.JOB_PENDING
+        rows.append({
+            "barcode": s.barcode, "alias": s.alias, "status": st,
+            "stage": (j.stage or "") if j and st == models.JOB_RUNNING else "",
+            "verdict": (j.verdict or "") if j and st == models.JOB_DONE else "",
+            "length": j.length if j and st == models.JOB_DONE else None,
+            "report_url": f"/r/{s.public_id}",
+        })
+    return rows
+
+
+def _public_run_or_404(db: Session, share_id: str, request: Request) -> models.Run:
+    _throttle_share(request)
+    return auth.resolve_run_share(db, share_id)
+
+
+@app.get("/r/run/{share_id}", response_class=HTMLResponse)
+def public_run(share_id: str, request: Request, db: Session = Depends(get_session),
+               user=Depends(auth.optional_user)):
+    """The read-only run page: every barcode of one run with live status, each linking to its
+    own report. Reachable only by its unguessable link (shown after upload, or shared by the
+    owner); no management controls."""
+    run = _public_run_or_404(db, share_id, request)
+    rows = _run_share_rows(run)
+    return templates.TemplateResponse(request, "run_share.html", {
+        "user": user, "run": run, "rows": rows, "share_id": share_id,
+        "anonymous": services.is_anonymous_run(run),
+        "active": any(r["status"] in (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
+                      for r in rows),
+    })
+
+
+@app.get("/r/run/{share_id}/status")
+def public_run_status(share_id: str, request: Request, db: Session = Depends(get_session)):
+    """JSON for the run page's live poll."""
+    run = _public_run_or_404(db, share_id, request)
+    return JSONResponse({"samples": _run_share_rows(run)})
 
 
 @app.get("/r/{public_id}", response_class=HTMLResponse)

@@ -17,8 +17,9 @@
 <div class="cfgbanner">
   <b>Configure this run before submitting.</b> Set an expected size (blank = predicted) and a
   configuration per sample, or apply one to all. When you submit, every sample is queued and
-  processing starts. <b>Raw reads are deleted once the run finishes</b> - a re-run means
-  uploading again - so set everything here first. Leaving this page discards the upload.
+  processing starts. Raw reads are kept for {{ input_retention(run) }} after the run finishes so
+  you can re-run a sample; after that a re-run means uploading again. Leaving this page
+  discards the upload.
 </div>
 {% endif %}
 
@@ -29,6 +30,12 @@
 {{ run_section(run, clients, request, configs, proc[run.id], configure=configure, expires=(expiry.get(run.id) if not configure else None), input_expires=(input_expiry.get(run.id) if not configure else None)) }}
 
 {% if not configure %}
+<div class="sharebox" id="run-share">
+  <div class="sharehd"><b>Share this run</b> <span class="hint">Everyone with this link sees
+    every sample in the run with its status and can open each report (read-only, no sign-in):
+    <a class="mono" href="/r/run/{{ run.share_id }}">/r/run/{{ run.share_id }}</a>
+    <button class="ghost" type="button" onclick="navigator.clipboard.writeText(location.origin + '/r/run/{{ run.share_id }}'); this.textContent='Copied'">Copy link</button></span></div>
+</div>
 <div class="sharebox">
   <div class="sharehd"><b>Share a report</b> <span class="hint">Each report opens at its own
     public link - that's the <b>Report</b> link in its Deliverables row (use <b>Copy link</b>
@@ -37,8 +44,9 @@
     only that report. Managing the run - re-run, edit, delete - still needs your sign-in.</span></div>
 </div>
 
-<div class="hint">Results are kept for {{ result_retention(run) }}, then removed. To re-run at a different size or
-  configuration, upload the reads again.</div>
+<div class="hint">Results are kept for {{ result_retention(run) }} and raw reads for
+  {{ input_retention(run) }} after the run finishes, then removed. After the raw reads are gone,
+  re-running at a different size or configuration means uploading the reads again.</div>
 {% endif %}
 {% endblock %}
 
