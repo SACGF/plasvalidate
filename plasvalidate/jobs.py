@@ -167,6 +167,24 @@ def store_sample_run(ip: str, public_id: str) -> None:
         pass
 
 
+def peek_sample_run(ip: str) -> "str | None":
+    """What *ip*'s anonymous-run slot holds (the stored /r/ path), without claiming it."""
+    try:
+        v = _redis.get(f"pv:sample:{ip}")
+    except Exception:
+        return None
+    v = v.decode() if isinstance(v, (bytes, bytearray)) else v
+    return v if v and v != "1" else None
+
+
+def release_sample_run(ip: str) -> None:
+    """Free *ip*'s anonymous-run slot (its run finished, or starting it failed)."""
+    try:
+        _redis.delete(f"pv:sample:{ip}")
+    except Exception:
+        pass
+
+
 def cancel_job(rq_id: str | None) -> None:
     """Best-effort cancel + delete of a queued RQ job.
 
