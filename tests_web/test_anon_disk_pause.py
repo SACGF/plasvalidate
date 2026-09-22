@@ -71,5 +71,18 @@ class AnonDiskPauseTest(PortalTest):
         self.assertIn("try again later", detail)
         self.assertNotIn("Sign in", detail)
 
+    def test_default_ceilings_anon_75_signed_in_90(self):
+        import os
+        for k in ("PLASVALIDATE_MAX_DISK_PCT", "PLASVALIDATE_ANON_MAX_DISK_PCT"):
+            self.assertNotIn(k, os.environ)
+        src = open(webapp.__file__, encoding="utf-8").read()
+        self.assertIn('"PLASVALIDATE_MAX_DISK_PCT", "90"', src)
+        self.assertIn('"PLASVALIDATE_ANON_MAX_DISK_PCT", "75"', src)
+
+    def test_signed_in_upload_allowed_between_75_and_90(self):
+        self._disk(80)
+        self.assertFalse(webapp._storage_full())          # signed-in still open at 80%
+        self.assertTrue(webapp._anon_uploads_paused())    # no-login paused
+
     def test_default_user_quota_is_50gb(self):
         self.assertEqual(config.USER_QUOTA_BYTES, 50 * 1024**3)
