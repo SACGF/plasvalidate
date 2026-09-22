@@ -50,6 +50,61 @@
   {% endif %}
 
   <div class="card">
+    <p style="margin:0 0 14px"><strong>Validate your own reads, no account.</strong> Upload a
+      folder of Oxford Nanopore FASTQ files (the <span class="mono">fastq_pass</span> folder, or
+      a single barcode) and PlasValidate assembles them through the live pipeline at the lowest
+      priority - no reference or expected size needed. The finished report opens at its own
+      shareable, login-free link. For larger sets, <a href="/register">create a free account</a>.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <input id="anon-fastq" type="file" webkitdirectory directory multiple style="max-width:100%">
+      <button class="btn" id="anon-run-btn" type="button" onclick="return startAnonUpload()">Upload &amp; validate</button>
+    </div>
+    <p class="hint" id="anon-status" style="margin:14px 0 0"></p>
+  </div>
+  <script>
+  function startAnonUpload(){
+    var input = document.getElementById('anon-fastq');
+    var status = document.getElementById('anon-status');
+    var btn = document.getElementById('anon-run-btn');
+    var files = Array.prototype.slice.call(input.files || []).filter(function(f){
+      return /\.(fastq|fq)(\.gz)?$/i.test(f.name);
+    });
+    if (!files.length){ status.textContent = 'Pick a folder that contains FASTQ (.fastq/.fq[.gz]) files.'; return false; }
+    btn.disabled = true; btn.innerHTML = '<span class="sp-ring"></span> Uploading…';
+    var token = null, done = 0;
+    function fail(e){ status.textContent = 'Upload failed: ' + (e && e.message ? e.message : e); btn.disabled = false; btn.innerHTML = 'Upload &amp; validate'; }
+    function asErr(r){ return r.json().then(function(j){ throw new Error((j && j.detail) || ('HTTP ' + r.status)); }); }
+    fetch('/demo/upload', {method:'POST'})
+      .then(function(r){ return r.ok ? r.json() : asErr(r); })
+      .then(function(d){
+        token = d.token;
+        return new Promise(function(resolve, reject){
+          var i = 0, active = 0, N = 3;
+          function pump(){
+            if (done >= files.length && active === 0){ resolve(); return; }
+            while (active < N && i < files.length){
+              var f = files[i++]; active++;
+              var fd = new FormData();
+              fd.append('relpath', f.webkitRelativePath || f.name);
+              fd.append('file', f, f.name);
+              fetch('/demo/upload/' + token + '/file', {method:'POST', body:fd})
+                .then(function(r){ return r.ok ? r.json() : asErr(r); })
+                .then(function(){ active--; done++; status.textContent = 'Uploaded ' + done + ' / ' + files.length + ' files…'; pump(); })
+                .catch(function(e){ active--; reject(e); });
+            }
+          }
+          pump();
+        });
+      })
+      .then(function(){ status.textContent = 'Queuing run…'; return fetch('/demo/upload/' + token + '/finalize', {method:'POST'}); })
+      .then(function(r){ return r.ok ? r.json() : asErr(r); })
+      .then(function(d){ if (d && d.report_url){ window.location = d.report_url; } else { throw new Error('could not queue run'); } })
+      .catch(fail);
+    return false;
+  }
+  </script>
+
+  <div class="card">
     <p style="margin:0 0 12px"><strong>What this example shows.</strong> The plasmid was
       assembled de novo from the reads alone, with no reference sequence and no expected
       size supplied. The verdict, the size, and the feature annotation are all derived

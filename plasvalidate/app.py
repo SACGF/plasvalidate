@@ -786,6 +786,100 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
     return RedirectResponse(f"/r/{sample.public_id}", status_code=303)
 
 
+# --- No-login upload: assemble your OWN reads without an account -------------------------
+# Mirrors the authenticated /runs/upload flow but is owned by the anonymous sample user,
+# capped tighter (MAX_ANON_RUN_BYTES / MAX_ANON_BARCODES), and submitted straight to the
+# low-priority lane. One in-flight run per IP is enforced at finalize via sample_run_guard.
+@app.post("/demo/upload")
+def demo_upload_start(db: Session = Depends(get_session)):
+    """Start a no-login upload session; returns the token the client streams FASTQs into."""
+    if not jobs.queue_available():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "the job queue is temporarily unavailable; please try again shortly")
+    if _storage_full():
+        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE,
+                            f"Uploads are paused - the server is at its {_MAX_DISK_PCT}% storage limit.")
+    su = _sample_user(db)
+    settings.ensure_user_dirs(su.id)
+    token = uuid.uuid4().hex
+    (settings.user_uploads_dir(su.id) / f"session-{token}" / "fastq_pass").mkdir(
+        parents=True, exist_ok=True)
+    return JSONResponse({"token": token})
+
+
+@app.post("/demo/upload/{token}/file")
+async def demo_upload_file(token: str, relpath: str = Form(...),
+                           file: UploadFile = File(...), db: Session = Depends(get_session)):
+    """Receive one FASTQ of a no-login upload, reserved against the tighter anonymous per-run
+    cap. Same streaming + FASTQ validation + barcode routing as the authenticated path."""
+    su = _sample_user(db)
+    base = _upload_session_dir(su.id, token)
+    if not (base / "fastq_pass").is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    if not _FASTQ_RE.search(file.filename or relpath or ""):
+        return JSONResponse({"skipped": True})
+    want = file.size if file.size is not None else MAX_ANON_RUN_BYTES
+    granted = _reserve_session_bytes(base, want, MAX_ANON_RUN_BYTES)
+    if want > 0 and granted <= 0:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit, or this "
+            f"run hit the {MAX_ANON_RUN_BYTES // 1024**3} GB no-login cap.")
+    m = _BARCODE_RE.search(relpath or "")
+    barcode = m.group(1).lower() if m else "barcode01"
+    name = Path(file.filename or "reads").name
+    already_gz = name.endswith(".gz")
+    compress = (not already_gz) and (_COMPRESS_UPLOADS or _disk_pct() >= _COMPRESS_ABOVE_PCT)
+    dest = base / "fastq_pass" / barcode / (name + ".gz" if compress else name)
+    written = 0
+    try:
+        written = await _stream_to(file, dest, compress=compress, input_gz=already_gz,
+                                   max_bytes=granted, require_first=b"@")
+    except _UploadRejected as exc:
+        raise HTTPException(exc.status_code, exc.detail)
+    finally:
+        _release_session_bytes(base, granted - written)
+    return JSONResponse({"ok": True, "barcode": barcode, "bytes": written})
+
+
+@app.post("/demo/upload/{token}/finalize")
+def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get_session)):
+    """Register the uploaded FASTQs as an anonymous, low-priority run and return the login-free
+    report link. One in-flight run per IP; a hard barcode ceiling bounds anonymous compute."""
+    if not jobs.queue_available():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "the job queue is temporarily unavailable; please try again shortly")
+    su = _sample_user(db)
+    base = _upload_session_dir(su.id, token)
+    if not (base / "fastq_pass").is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    bc_dirs = [d for d in (base / "fastq_pass").iterdir()
+               if d.is_dir() and any(d.iterdir())]
+    if not bc_dirs:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "no FASTQ reads were uploaded")
+    if len(bc_dirs) > MAX_ANON_BARCODES:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"no-login runs are limited to {MAX_ANON_BARCODES} barcodes; this upload has "
+            f"{len(bc_dirs)}. Create a free account to validate larger sets.")
+    ip = _client_ip(request)
+    acquired, existing = jobs.sample_run_guard(ip)
+    if not acquired:
+        # Already one anonymous run in flight for this IP: point them at it.
+        return JSONResponse({"ok": True, "report_url": f"/r/{existing}" if existing else "/demo"})
+    try:
+        run, _n = services.register_run(db, name="No-login upload", raw_path=str(base),
+                                        sample_sheet=None, owner=su)
+        services.submit_run(db, run.id, low_priority=True)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    sample = run.samples[0]
+    jobs.store_sample_run(ip, sample.public_id)
+    log.info("anonymous upload run %s queued (low priority, %d barcode(s)) for ip=%s",
+             run.id, len(bc_dirs), ip)
+    return JSONResponse({"ok": True, "report_url": f"/r/{sample.public_id}"})
+
+
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -919,6 +1013,10 @@ _MAX_DISK_PCT = int(os.environ.get("PLASVALIDATE_MAX_DISK_PCT", "75"))
 # Max total raw upload per run (per upload session). Raw is transient - deleted once the run
 # finishes - so the limit is per-run, not a per-user store quota.
 MAX_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_RUN_GB", "20")) * 1024**3
+# Anonymous (no-login) uploads are abuse-exposed, so they get their own, tighter per-run cap
+# and a hard barcode ceiling. Tunable via env; defaults chosen for the public NAR deployment.
+MAX_ANON_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_ANON_RUN_GB", "5")) * 1024**3
+MAX_ANON_BARCODES = int(os.environ.get("PLASVALIDATE_MAX_ANON_BARCODES", "96"))
 # Sample sheets are tiny CSVs; cap them hard so a giant ".csv" can't fill the disk.
 _MAX_SHEET_BYTES = 5 * 1024**2
 # Reference sets are small FASTA/TSV text (a handful of constructs); cap the whole upload so
@@ -958,9 +1056,12 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def _reserve_session_bytes(session_dir: Path, want: int) -> int:
+def _reserve_session_bytes(session_dir: Path, want: int,
+                           max_run_bytes: int | None = None) -> int:
     """Atomically reserve up to *want* upload bytes for this run and return how many were
-    granted (0 once the per-run cap or the disk ceiling is reached).
+    granted (0 once the per-run cap or the disk ceiling is reached). ``max_run_bytes`` lets
+    the anonymous no-login path enforce its own, tighter per-run cap; it defaults to the
+    module-level MAX_RUN_BYTES read at call time (so tests can monkeypatch that global).
 
     The budget is the 20 GB per-run limit minus what's already been reserved, intersected with
     the headroom left before the data volume passes the usage ceiling (default 75%) - all read
@@ -973,6 +1074,8 @@ def _reserve_session_bytes(session_dir: Path, want: int) -> int:
     _release_session_bytes()."""
     import fcntl
     import shutil
+    if max_run_bytes is None:
+        max_run_bytes = MAX_RUN_BYTES
     try:
         du = shutil.disk_usage(settings.data_dir)
     except OSError:
@@ -988,7 +1091,7 @@ def _reserve_session_bytes(session_dir: Path, want: int) -> int:
                 cur = int(raw) if raw else _dir_size(session_dir)
             except ValueError:
                 cur = _dir_size(session_dir)
-            granted = max(0, min(want, MAX_RUN_BYTES - cur, disk_headroom))
+            granted = max(0, min(want, max_run_bytes - cur, disk_headroom))
             fh.seek(0)
             fh.truncate()
             fh.write(str(cur + granted))
