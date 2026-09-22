@@ -314,6 +314,60 @@ class TestAdaptiveTrigger(unittest.TestCase):
         self.assertEqual(rec.consensus_length, 4690)
 
 
+class _CountingHarness(_Harness):
+    """_Harness that records the main pool draw size and every Flye call."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.draws = []
+        self.flye_calls = 0
+
+    def _fake_subsample(self, barcode, in_path, subsample_dir, predicted, *, subsamples,
+                        index_offset=0, **kw):
+        if index_offset == 0:
+            self.draws.append(subsamples)
+        return super()._fake_subsample(barcode, in_path, subsample_dir, predicted,
+                                       subsamples=subsamples, index_offset=index_offset, **kw)
+
+    def _fake_flye(self, subname, reads_path, out_dir, **kw):
+        self.flye_calls += 1
+        return super()._fake_flye(subname, reads_path, out_dir, **kw)
+
+
+class TestMaxSubsamplesIsAHardCap(unittest.TestCase):
+    """--max-subsamples 3 used to draw and assemble 4 (the default batch)."""
+
+    def _go(self, subsamples, max_subsamples, flye_len=4690):
+        h = _CountingHarness(flye_len=flye_len, flye_circular=True, fb_len=4690, fb_circular=True)
+        root = Path(tempfile.mkdtemp())
+        dirs = {k: root / k for k in ("subsample", "assemble", "deconcat", "reconcile", "predict")}
+        for d in dirs.values():
+            d.mkdir(parents=True, exist_ok=True)
+        (dirs["predict"] / "predicted_sizes.tsv").write_text("barcode\tpredicted_size\n")
+        cfg = PipelineConfig(subsamples=subsamples, max_subsamples=max_subsamples,
+                             fallback_assembler="none", hard_retry=False,
+                             read_consensus_enabled=False)
+        with h:
+            adaptive.run_adaptive("barcode", root, cfg, trim_dir=root, predict_dir=dirs["predict"],
+                                  subsample_dir=dirs["subsample"], assemble_dir=dirs["assemble"],
+                                  deconcat_dir=dirs["deconcat"], reconcile_dir=dirs["reconcile"])
+        return h
+
+    def test_max_below_batch_caps_draw_and_assemblies(self):
+        h = self._go(4, 3)
+        self.assertEqual(h.draws, [3])
+        self.assertEqual(h.flye_calls, 3)
+
+    def test_max_above_batch_draws_the_pool_and_stops_early_when_agreed(self):
+        h = self._go(4, 12)                      # all agree on 4690 -> stop after the first 4
+        self.assertEqual(h.draws, [12])
+        self.assertEqual(h.flye_calls, 4)
+
+    def test_never_more_than_max_even_without_agreement(self):
+        h = self._go(4, 6, flye_len=2349)       # off-size every time -> no early stop
+        self.assertEqual(h.flye_calls, 6)
+
+
 # --------------------------------------------------------------------------
 # 6. run_tool: stderr preservation + opt-in timeout (pure stdlib, no bio tools)
 # --------------------------------------------------------------------------

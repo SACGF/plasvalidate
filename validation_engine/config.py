@@ -38,7 +38,7 @@ class PipelineConfig:
     target_coverage: float = 60.0
     min_coverage_frac: float = 0.8
     subsamples: int = 4            # initial batch, and the increment per adaptive round
-    max_subsamples: int = 12       # adaptive cap: stop drawing once this many are assembled
+    max_subsamples: int = 12       # hard cap on assemblies (also caps the first batch)
     seed: int = 0
     read_window_low: float = 0.0
     read_window_high: float = 0.0
