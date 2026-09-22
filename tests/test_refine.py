@@ -559,5 +559,76 @@ class TestRun(unittest.TestCase):
         self.assertTrue((out_dir / refine.SUMMARY_FILENAME).exists())
 
 
+class TestLongInsertionConsensus(_RefineHarness):
+    """A long block most reads carry, but as slightly different strings (nanopore errors),
+    must be inserted as a consensus; the exact-string majority alone never fires on it."""
+
+    BLOCK = "GATTACAGATTACAGATTACAGATTACAGA"      # 30 bp
+
+    def _noisy(self, i):
+        b = list(self.BLOCK)
+        b[i % len(b)] = "C" if b[i % len(b)] != "C" else "T"   # one distinct error per read
+        return "".join(b)
+
+    def _run(self, read_specs, n_plain, poa_ret=None):
+        """read_specs: list of (insert_pos, insert_seq). Returns (result, out_seq, poa_calls)."""
+        cig = {}
+        reads = []
+        for pos, ins in read_specs:
+            q = DRAFT40[:pos] + ins + DRAFT40[pos:]
+            cig[q] = [(pos, 0), (len(ins), 1), (40 - pos, 0)]
+            reads.append(q)
+        reads += [DRAFT40] * n_plain
+
+        def mapper(q0, _L):
+            if q0 in cig:
+                return [FakeHit(1, 0, 0, len(q0), cig[q0])]
+            return [FakeHit(1, 0, 0, len(q0), [(len(q0), 0)])]
+
+        calls = []
+
+        def poa(segs):
+            calls.append(list(segs))
+            return self.BLOCK if poa_ret is None else poa_ret
+
+        res, out = self._refine(mapper, DRAFT40, reads, poa=poa)
+        return res, self._out_seq(out), calls
+
+    def test_noisy_majority_block_is_inserted(self):
+        res, seq, calls = self._run([(20, self._noisy(i)) for i in range(8)], n_plain=2)
+        self.assertEqual(seq, DRAFT40[:20] + self.BLOCK + DRAFT40[20:])
+        self.assertEqual(res.inserted_bp, 30)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls[0]), 8)
+
+    def test_minority_block_is_not_inserted(self):
+        res, seq, calls = self._run([(20, self._noisy(i)) for i in range(4)], n_plain=6)
+        self.assertEqual(seq, DRAFT40)
+        self.assertEqual(calls, [])
+
+    def test_block_placed_a_few_bp_apart_is_pooled_once(self):
+        specs = [(19 + (i % 3), self._noisy(i)) for i in range(9)]   # positions 19, 20, 21
+        res, seq, calls = self._run(specs, n_plain=1)
+        self.assertEqual(len(calls), 1)                   # one site, not three
+        self.assertEqual(len(calls[0]), 9)                # all nine segments pooled
+        self.assertEqual(res.inserted_bp, 30)
+
+    def test_short_noisy_insertions_keep_exact_rule(self):
+        # 2 bp insertions below _LONG_INS_MIN: distinct strings, no exact majority -> no edit
+        res, seq, calls = self._run([(20, ["AC", "GT", "CA", "TG", "AG"][i % 5]) for i in range(8)],
+                                    n_plain=2)
+        self.assertEqual(seq, DRAFT40)
+        self.assertEqual(calls, [])
+
+    def test_identical_long_block_uses_exact_rule_not_poa(self):
+        res, seq, calls = self._run([(20, self.BLOCK)] * 8, n_plain=2)
+        self.assertEqual(seq, DRAFT40[:20] + self.BLOCK + DRAFT40[20:])
+        self.assertEqual(calls, [])
+
+    def test_empty_consensus_leaves_draft(self):
+        res, seq, calls = self._run([(20, self._noisy(i)) for i in range(8)], n_plain=2, poa_ret="")
+        self.assertEqual(seq, DRAFT40)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
