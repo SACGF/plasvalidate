@@ -94,7 +94,9 @@ def run_adaptive(
     expected = approx_size
 
     min_coverage = config.min_coverage_frac * config.target_coverage
-    pool_size = max(config.subsamples, config.max_subsamples)
+    # max_subsamples is a hard cap on assemblies. It used to be max(subsamples, max), so
+    # --max-subsamples 3 with the default batch of 4 silently drew and assembled 4.
+    pool_size = max(1, config.max_subsamples) if config.max_subsamples > 0 else max(1, config.subsamples)
 
     # Feature 11 (opt-in): a cheap miniasm sketch estimates the plasmid length, then the
     # pool draw below is re-depthed to `sketch_redepth_coverage` x THAT length. This only
@@ -155,7 +157,7 @@ def run_adaptive(
         #    the minimum needed, but we keep drawing while the current majority is
         #    off-size (a cluster of shorter dimer-halved assemblies) so the correct,
         #    design-sized cluster still in the pool gets a chance to be assembled.
-        batch = max(1, config.subsamples)
+        batch = max(1, min(config.subsamples, pool_size))
         assembled = 0
         stopped = False
         for out_path in ranked:
@@ -193,7 +195,7 @@ def run_adaptive(
                 stopped = True
                 break
 
-        if assembled > config.subsamples:
+        if assembled > batch:
             log.info(
                 "%s: adaptive assembly used %d of %d pooled subsamples (%s size-majority)",
                 barcode, assembled, len(ranked), "reached" if stopped else "no",
