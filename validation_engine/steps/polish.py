@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..fastq import FASTQ_SUFFIXES
+from .assemble import _kill_proc_tree
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -208,6 +209,7 @@ def polish_barcode(
     medaka_cmd: str = "medaka_consensus",
     max_overlap: int = 200,
     bacteria: bool = False,
+    timeout: int = 0,
     progress: "BarcodeProgress | None" = None,
 ) -> PolishResult:
     """Polish one barcode's draft with Medaka.
@@ -259,16 +261,35 @@ def polish_barcode(
                     "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "TF_NUM_INTRAOP_THREADS"):
             env[var] = str(threads)
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, env=env)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, env=env)
     except FileNotFoundError as exc:
         raise RuntimeError(
             f"'{shlex.split(medaka_cmd)[0]}' not found on PATH "
             "(conda install -c bioconda medaka, or pass --medaka-cmd)"
         ) from exc
 
+    # Per-polish wall-clock cap, the analogue of Flye's timeout (see assemble._kill_proc_tree).
+    # Medaka stays in the caller's process group (no start_new_session) so the portal's external
+    # group-kill still reaps it; the timeout instead kills only medaka_consensus's subtree (its
+    # minimap2 / inference children) via _kill_proc_tree, which is horse-safe (never the RQ
+    # work-horse). A pathological input can wedge Medaka indefinitely; with no cap it blocks the
+    # whole batch, like the Flye barcode45 hang. On timeout we treat it as a polish failure, so
+    # the fail-loud path (Feature 02) delivers the un-polished draft. timeout<=0 means no cap
+    # (the default, unchanged for CLI users).
+    try:
+        stdout, _ = proc.communicate(timeout=timeout if timeout and timeout > 0 else None)
+        returncode = proc.returncode
+    except subprocess.TimeoutExpired:
+        _kill_proc_tree(proc.pid)          # kill medaka + children, not the work-horse
+        proc.communicate()                 # drain the pipes after the kill
+        returncode = -1
+        stdout = f"ERROR: Medaka exceeded the {timeout}s timeout"
+        log.warning("%s: Medaka exceeded the %ds timeout; killed and treating as a polish "
+                    "failure (the un-polished draft is delivered).", barcode, timeout)
+
     consensus = work_dir / "consensus.fasta"
-    if proc.returncode == 0 and consensus.exists():
+    if returncode == 0 and consensus.exists():
         # Trim any terminal self-overlap (wrap-around circular redundancy) before
         # writing the final FASTA, so the deliverable carries no duplicated seam.
         records = [
@@ -286,8 +307,8 @@ def polish_barcode(
             polished_length = length
         else:
             note = "Medaka produced an empty consensus"
-    elif proc.returncode != 0:
-        note = f"Medaka exit {proc.returncode}: {_error_line(proc.stdout)}"
+    elif returncode != 0:
+        note = f"Medaka exit {returncode}: {_error_line(stdout)}"
     else:
         note = "Medaka produced no consensus.fasta"
 
@@ -313,11 +334,11 @@ def polish_barcode(
 
 def _polish_worker(task) -> PolishResult:
     (barcode, draft_path, reads_path, out_dir, model, threads,
-     medaka_cmd, max_overlap, bacteria) = task
+     medaka_cmd, max_overlap, bacteria, timeout) = task
     return polish_barcode(
         barcode, draft_path, reads_path, out_dir,
         model=model, threads=threads, medaka_cmd=medaka_cmd,
-        max_overlap=max_overlap, bacteria=bacteria, progress=None,
+        max_overlap=max_overlap, bacteria=bacteria, timeout=timeout, progress=None,
     )
 
 
@@ -342,6 +363,7 @@ def run(
     medaka_cmd: str = "medaka_consensus",
     max_overlap: int = 200,
     bacteria: bool = False,
+    timeout: int = 0,
     progress: "BarcodeProgress | None" = None,
 ) -> list[PolishResult]:
     """Polish every consensus FASTA in *drafts_dir* using reads from *reads_dir*."""
@@ -363,17 +385,17 @@ def run(
 
     tasks = [
         (draft.stem, draft, _find_reads(reads_dir, draft.stem), output_dir,
-         model, threads, medaka_cmd, max_overlap, bacteria)
+         model, threads, medaka_cmd, max_overlap, bacteria, timeout)
         for draft in drafts
     ]
 
     results: list[PolishResult] = []
     if processes == 1:
-        for bc, draft, reads, od, mdl, th, mcmd, mov, bact in tasks:
+        for bc, draft, reads, od, mdl, th, mcmd, mov, bact, tmo in tasks:
             results.append(
                 polish_barcode(bc, draft, reads, od, model=mdl, threads=th,
                                medaka_cmd=mcmd, max_overlap=mov, bacteria=bact,
-                               progress=progress)
+                               timeout=tmo, progress=progress)
             )
     else:
         with mp.Pool(processes=processes) as pool:

@@ -269,6 +269,7 @@ def run_barcode(
                         threads=config.threads, medaka_cmd=config.medaka_cmd,
                         max_overlap=config.polish_max_overlap,
                         bacteria=config.medaka_bacteria,
+                        timeout=config.medaka_timeout,
                         progress=None,
                     )
 
@@ -309,7 +310,8 @@ def run_barcode(
                         processes=1, model=config.medaka_model,
                         threads=config.threads, medaka_cmd=config.medaka_cmd,
                         max_overlap=config.polish_max_overlap,
-                        bacteria=config.medaka_bacteria, progress=None,
+                        bacteria=config.medaka_bacteria,
+                        timeout=config.medaka_timeout, progress=None,
                     )
 
             # most-processed sequence: repolish > reorient > polish (first that produced a FASTA).
