@@ -771,6 +771,39 @@ def demo_reads():
                         filename=_SAMPLE_READS.name)
 
 
+def _anon_run_active(db: Session, stored: str) -> bool:
+    """Is the anonymous run behind a stored guard value still queued/running? The value is
+    the /r/ path of what was started: ``run/<share_id>`` (an upload) or a sample token (the
+    one-click sample run). Unknown or finished means the slot can be reused."""
+    if stored.startswith("run/"):
+        run = db.scalar(select(models.Run).where(models.Run.share_id == stored[4:]))
+        samples = run.samples if run else []
+    else:
+        samples = db.scalars(select(models.Sample).where(models.Sample.public_id == stored)).all()
+    live = (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
+    return any(s.job is None or s.job.status in live for s in samples)
+
+
+def _anon_busy_response(existing: str | None) -> JSONResponse:
+    """409 for a second no-login upload while this IP's previous run is still going."""
+    where = f" You can follow it at /r/{existing}." if existing else ""
+    return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={
+        "detail": "You already have a no-login run in progress; it needs to finish before "
+                  "you start another." + where +
+                  " Create a free account to run more than one at a time.",
+        "run_url": f"/r/{existing}" if existing else None})
+
+
+def _claim_anon_slot(db: Session, ip: str) -> tuple[bool, str | None]:
+    """One anonymous run in flight per IP. Returns ``(acquired, existing_path)``; a slot held
+    by a run that has since finished is released and re-claimed."""
+    acquired, existing = jobs.sample_run_guard(ip)
+    if not acquired and existing and not _anon_run_active(db, existing):
+        jobs.release_sample_run(ip)
+        acquired, existing = jobs.sample_run_guard(ip)
+    return acquired, existing
+
+
 @app.post("/demo/run")
 def demo_run(request: Request, db: Session = Depends(get_session)):
     """Queue a live pipeline run on the bundled sample reads at LOWEST priority and hand back
@@ -782,7 +815,7 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "the job queue is temporarily unavailable; please try again shortly")
     ip = _client_ip(request)
-    acquired, existing = jobs.sample_run_guard(ip)
+    acquired, existing = _claim_anon_slot(db, ip)
     if not acquired:
         # A sample run is already in flight for this IP: send them to it (or back to /demo).
         return RedirectResponse(f"/r/{existing}" if existing else "/demo", status_code=303)
@@ -798,7 +831,11 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
                                         sample_sheet=None, owner=su)
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
+        jobs.release_sample_run(ip)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    except Exception:
+        jobs.release_sample_run(ip)
+        raise
     sample = run.samples[0]
     jobs.store_sample_run(ip, sample.public_id)
     log.info("anonymous sample run %s queued (low priority) for ip=%s", run.id, ip)
@@ -810,13 +847,18 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
 # capped tighter (MAX_ANON_RUN_BYTES / MAX_ANON_BARCODES), and submitted straight to the
 # low-priority lane. One in-flight run per IP is enforced at finalize via sample_run_guard.
 @app.post("/demo/upload")
-def demo_upload_start(db: Session = Depends(get_session)):
+def demo_upload_start(request: Request, db: Session = Depends(get_session)):
     """Start a no-login upload session; returns the token the client streams FASTQs into."""
     if not jobs.queue_available():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "the job queue is temporarily unavailable; please try again shortly")
     if _anon_uploads_paused():
         raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, _anon_paused_message())
+    # Refuse up front (before any bytes move) if this IP's previous run is still going; the
+    # slot itself is only claimed at finalize.
+    held = jobs.peek_sample_run(_client_ip(request))
+    if held and _anon_run_active(db, held):
+        return _anon_busy_response(held)
     su = _sample_user(db)
     settings.ensure_user_dirs(su.id)
     token = uuid.uuid4().hex
@@ -883,16 +925,21 @@ def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get
             f"no-login runs are limited to {MAX_ANON_BARCODES} barcodes; this upload has "
             f"{len(bc_dirs)}. Create a free account to validate larger sets.")
     ip = _client_ip(request)
-    acquired, existing = jobs.sample_run_guard(ip)
+    acquired, existing = _claim_anon_slot(db, ip)
     if not acquired:
-        # Already one anonymous run in flight for this IP: point them at it.
-        return JSONResponse({"ok": True, "report_url": f"/r/{existing}" if existing else "/demo"})
+        # One anonymous run in flight per IP. Say so rather than silently sending them to the
+        # old run, which would look as though this upload had been accepted.
+        return _anon_busy_response(existing)
     try:
         run, _n = services.register_run(db, name="No-login upload", raw_path=str(base),
                                         sample_sheet=None, owner=su)
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
+        jobs.release_sample_run(ip)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    except Exception:
+        jobs.release_sample_run(ip)
+        raise
     # Every upload lands on its run page (all barcodes, live), even a single barcode. The
     # guard stores the path under /r/ so a repeat attempt is sent back to the same page.
     jobs.store_sample_run(ip, f"run/{run.share_id}")
