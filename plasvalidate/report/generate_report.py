@@ -227,6 +227,9 @@ def _read_base_support(run_dir: Path, barcode: str):
             "md": md,               # 1 where Medaka changed the base from the pre-polish draft
             "reads_used": _to_int(summ.get("reads_used")) if summ else None,
             "reads_total": _to_int(summ.get("reads_total")) if summ else None,
+            # reads actually piled up (an even sample when a depth limit applied) + the limit
+            "reads_sampled": _to_int(summ.get("reads_sampled")) if summ else None,
+            "max_depth": _to_float(summ.get("max_depth")) if summ else None,
             "mean_depth": _to_float(summ.get("mean_depth")) if summ else None}
 
 

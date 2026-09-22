@@ -351,7 +351,8 @@ def run_barcode(
                                      min_mapq=config.align_min_mapq,
                                      min_identity=config.support_min_identity,
                                      min_read_frac=config.support_min_read_frac,
-                                     threads=config.threads)
+                                     threads=config.threads,
+                                     max_depth=config.support_max_depth)
 
             # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------
             # Reuse the read alignment against the FINAL sequence to ask whether the minority

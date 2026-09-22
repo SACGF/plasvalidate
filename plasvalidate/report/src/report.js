@@ -197,12 +197,19 @@
     var md=(sup.mean_depth!=null)?sup.mean_depth:(sup.dep&&sup.dep.length?Math.round(sup.dep.reduce(function(a,b){return a+b;},0)/sup.dep.length):null);
     var info=(sup.reads_used!=null?(n(sup.reads_used)+(sup.reads_total?' / '+n(sup.reads_total):'')+' reads'):'')+
              (md!=null?(sup.reads_used!=null?' · ':'')+Math.round(md)+'× avg depth':'');
+    var sampled=(sup.reads_sampled!=null&&sup.reads_total!=null&&sup.reads_sampled<sup.reads_total);
+    if(sampled)info=n(sup.reads_used)+' of '+n(sup.reads_sampled)+' sampled reads aligned ('+n(sup.reads_total)+' in total)'+
+      (md!=null?' · '+Math.round(md)+'× avg depth':'');
+    var note=sampled?'<div class="sv-note">Showing an even sample of <b>'+n(sup.reads_sampled)+'</b> of <b>'+
+      n(sup.reads_total)+'</b> reads (spread across the whole run, thinned to about '+
+      n(Math.round(sup.max_depth||0))+'× depth), not every read. The sequence and verdict use all reads.</div>':'';
     return '<div class="sv"><div class="sv-bar"><span class="sv-title">Read support · per-base</span>'+
       (info?'<span class="sv-info">'+info+'</span>':'')+
       '<span class="sv-pos" id="sv-pos"></span><span class="sv-sp"></span>'+
       '<button type="button" title="Zoom out" onclick="svZoom(0.5)">&minus;</button>'+
       '<button type="button" title="Zoom in" onclick="svZoom(2)">+</button>'+
       '<button type="button" onclick="svReset()">Reset</button></div>'+
+      note+
       '<svg id="sv-svg" viewBox="0 0 900 200" preserveAspectRatio="xMidYMid meet"></svg>'+
       '<div class="sv-inspect" id="sv-inspect"><span class="sv-inspect-hint">Click a base to see its per-read A/C/G/T counts.</span></div>'+
       '<div class="sv-legend"><span><i style="background:'+svCol('A')+'"></i>A</span>'+
@@ -302,9 +309,11 @@
     var xsvg=((clientX-r.left)/r.width)*900,q=Math.floor(st.win[0]+((xsvg-padL)/pw)*span);
     if(q<0||q>=st.L){box.innerHTML='<span class="sv-inspect-hint">Click a base to see its per-read A/C/G/T counts.</span>';return;}
     var dep=st.dep[q]||0,b=st.seq[q];
-    function cell(ch){var v=st[ch.toLowerCase()][q]||0;return '<span class="sv-b" style="color:'+svCol(ch)+'"><b>'+ch+'</b> '+n(v)+'</span>';}
+    function pct(v){return dep?' <span class="sv-pct">('+(100*v/dep).toFixed(1)+'%)</span>':'';}
+    function cell(ch){var v=st[ch.toLowerCase()][q]||0;return '<span class="sv-b" style="color:'+svCol(ch)+'"><b>'+ch+'</b> '+n(v)+pct(v)+'</span>';}
+    var del=Math.max(0,dep-((st.a[q]||0)+(st.c[q]||0)+(st.g[q]||0)+(st.t[q]||0)));
     box.innerHTML='<b>Position '+n(q+1)+'</b> · called <b style="color:'+svCol(b)+'">'+esc(b)+'</b> · <b>'+n(dep)+'</b> reads &nbsp;'+
-      cell('A')+cell('C')+cell('G')+cell('T')+
+      cell('A')+cell('C')+cell('G')+cell('T')+'<span class="sv-b"><b>del</b> '+n(del)+pct(del)+'</span>'+
       ((st.md&&st.md[q])?' &nbsp;<span class="sv-md">◆ Medaka-corrected from the draft</span>':'');
   };
   window.svInit=function(D){

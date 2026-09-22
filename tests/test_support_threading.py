@@ -119,6 +119,55 @@ class TestSupportThreading(unittest.TestCase):
         self.assertEqual(r.reads_used, 3)
         self.assertEqual(len(t.splitlines()), 1 + 8)    # header + 8 positions
 
+class TestSupportDepthCap(unittest.TestCase):
+    """max_depth takes an even (every k-th read) sample; 0 keeps every read."""
+
+    def _run(self, nreads: int, max_depth: float, seq: str = "ACGTTGCAAGCT" * 5):
+        d = Path(tempfile.mkdtemp())
+        fasta = d / "barcode01.fasta"
+        reads = d / "barcode01.fastq"
+        _write_fasta(fasta, seq)
+        _write_fastq(reads, seq, nreads)
+        res = support.pileup_barcode("barcode01", fasta, reads, d / "out",
+                                     min_mapq=0, min_identity=0.5, min_read_frac=0.5,
+                                     threads=1, max_depth=max_depth)
+        support.write_summary(d / "out" / support.SUMMARY_FILENAME, [res])
+        return res, d / "out"
+
+    def test_uncapped_uses_every_read(self):
+        res, _ = self._run(300, 0)
+        self.assertEqual((res.reads_total, res.reads_sampled, res.reads_used), (300, 300, 300))
+        self.assertEqual(res.mean_depth, 300.0)
+
+    def test_cap_takes_an_even_sample_and_records_it(self):
+        res, out = self._run(1000, 100)          # 1000x available, cap 100x -> every 10th read
+        self.assertEqual(res.reads_total, 1000)
+        self.assertEqual(res.reads_sampled, 100)
+        self.assertEqual(res.reads_used, 100)
+        self.assertEqual(res.mean_depth, 100.0)
+        head, row = (out / support.SUMMARY_FILENAME).read_text().splitlines()
+        cols = dict(zip(head.split("\t"), row.split("\t")))
+        self.assertEqual((cols["reads_total"], cols["reads_sampled"], cols["max_depth"]),
+                         ("1000", "100", "100"))
+
+    def test_cap_above_available_depth_changes_nothing(self):
+        capped, a = self._run(50, 2000)
+        full, b = self._run(50, 0)
+        self.assertEqual(capped.reads_sampled, 50)
+        self.assertEqual((a / f"barcode01.{support.TRACK_SUFFIX}").read_text(),
+                         (b / f"barcode01.{support.TRACK_SUFFIX}").read_text())
+
+    def test_even_sample_spans_the_whole_file(self):
+        d = Path(tempfile.mkdtemp())
+        reads = d / "r.fastq"
+        _write_fastq(reads, "A" * 100, 1000)          # 100 kb total over a 10 bp sequence
+        keep, total = support._even_sample(reads, 10, 1000)   # target 10 kb -> every 10th
+        picked = [i for i in range(total) if keep(i)]
+        self.assertEqual(total, 1000)
+        self.assertEqual(len(picked), 100)
+        self.assertEqual(picked[0], 0)
+        self.assertGreaterEqual(picked[-1], 990)      # reaches the end of the file, not the first 100
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
