@@ -426,6 +426,63 @@ class TestRunErrorIsolation(_Tmp):
         self.assertEqual(res.barcode, "bc07")
         self.assertEqual(res.n_subsamples, 0)
 
+class TestMaxReadMultiple(_Tmp):
+    """Reads far longer than the plasmid are left out of the assembly draw."""
+
+    def _pool(self, res):
+        return sorted(r.length for out in res.outputs for r in iter_records(out))
+
+    def test_giant_read_excluded_from_every_subsample(self):
+        in_path = self.tmp / "bc.fastq"
+        reads = [make_record(1000, i) for i in range(60)] + [make_record(50_000, 99)]
+        write_fastq(in_path, reads)
+        res = subsample_barcode("bc", in_path, self.tmp, predicted_size=1000,
+                                target_coverage=20.0, min_coverage=10.0, subsamples=3,
+                                seed=0, compress=False, max_read_multiple=4.0)
+        self.assertEqual(res.status, "ok")
+        self.assertNotIn(50_000, self._pool(res))
+
+    def test_disabled_keeps_giant_read_available(self):
+        in_path = self.tmp / "bc.fastq"
+        write_fastq(in_path, [make_record(1000, i) for i in range(5)] + [make_record(50_000, 99)])
+        res = subsample_barcode("bc", in_path, self.tmp, predicted_size=1000,
+                                target_coverage=100.0, min_coverage=10.0, subsamples=1,
+                                seed=0, compress=False, max_read_multiple=0.0)
+        self.assertIn(50_000, self._pool(res))
+
+    def test_falls_back_to_all_reads_if_cap_would_starve_coverage(self):
+        # only 5x of normal reads; the giant read is needed to clear the 10x gate
+        in_path = self.tmp / "bc.fastq"
+        write_fastq(in_path, [make_record(1000, i) for i in range(5)] + [make_record(50_000, 99)])
+        res = subsample_barcode("bc", in_path, self.tmp, predicted_size=1000,
+                                target_coverage=100.0, min_coverage=10.0, subsamples=1,
+                                seed=0, compress=False, max_read_multiple=4.0)
+        self.assertEqual(res.status, "ok")
+        self.assertIn(50_000, self._pool(res))
+
+    def test_pool_without_long_reads_draws_identically(self):
+        # nothing above the cap -> the cap changes nothing, draw for draw
+        in_path = self.tmp / "bc.fastq"
+        write_fastq(in_path, [make_record(900 + 10 * i, i) for i in range(40)] + [make_record(3900, 98)])
+        outs = []
+        for mult, d in ((0.0, "a"), (4.0, "b")):
+            (self.tmp / d).mkdir()
+            res = subsample_barcode("bc", in_path, self.tmp / d, predicted_size=1000,
+                                    target_coverage=10.0, min_coverage=5.0, subsamples=3,
+                                    seed=0, compress=False, max_read_multiple=mult)
+            outs.append([[r.header for r in iter_records(o)] for o in res.outputs])
+        self.assertEqual(outs[0], outs[1])
+
+
+class TestAdaptivePassesMaxReadMultiple(unittest.TestCase):
+    def test_every_assembly_draw_gets_the_cap(self):
+        import inspect
+        from validation_engine import adaptive
+        src = inspect.getsource(adaptive)
+        calls = src.count("subsample_step.subsample_barcode(")
+        self.assertGreater(calls, 0)
+        self.assertEqual(src.count("max_read_multiple=config.max_read_multiple"), calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -142,6 +142,7 @@ def subsample_barcode(
     window_high: float = 0.0,
     length_bias: float = 0.0,
     auto_length_bias: float = 0.0,
+    max_read_multiple: float = 0.0,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,
 ) -> SubsampleResult:
@@ -196,6 +197,19 @@ def subsample_barcode(
             windowed = True
             log.info("%s: length window [%.0f,%s]bp kept %d/%d reads",
                      barcode, lo, "inf" if hi == float("inf") else f"{hi:.0f}", len(w), reads_in)
+
+    # Upper cap: a read many times the plasmid size (a giant irregular concatemer, or a
+    # low-complexity artefact such as a 50-200 kb poly-G read) can eat most of a
+    # subsample's coverage budget and wedge Flye until its timeout. Leave such reads out of
+    # the ASSEMBLY draw only (refine/polish/support still see every read), unless that
+    # would starve coverage.
+    if predicted_size and predicted_size > 0 and max_read_multiple > 0:
+        cap = max_read_multiple * predicted_size
+        kept = [r for r in reads if r.length <= cap]
+        if len(kept) < len(reads) and sum(r.length for r in kept) / predicted_size >= min_coverage:
+            log.info("%s: left %d read(s) > %.0f bp (%.0fx the predicted size) out of the "
+                     "assembly draw", barcode, len(reads) - len(kept), cap, max_read_multiple)
+            reads = kept
 
     reads_used = len(reads)
     total_bases = sum(r.length for r in reads)

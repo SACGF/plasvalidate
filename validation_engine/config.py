@@ -56,6 +56,10 @@ class PipelineConfig:
     # only recovering it on the hard-retry. Gated by detection (see subsample.py), so it
     # leaves well-behaved plasmids uniform. 0 disables.
     auto_length_bias: float = 2.0
+    # Leave reads longer than this multiple of the predicted size out of the assembly
+    # subsamples (see subsample.py). 0 disables. On FBC27737's 41 affected barcodes this
+    # removed 44 of 50 Flye timeouts: same exact-match count, 63% less compute.
+    max_read_multiple: float = 4.0
 
     # -- two-pass sketch -> re-depth (Feature 11) -------------------------
     # Opt-in. A cheap miniasm sketch estimates the plasmid length first, then the pool
