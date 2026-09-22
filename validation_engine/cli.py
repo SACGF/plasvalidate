@@ -355,8 +355,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subsample_opt.add_argument(
         "--read-window-high", type=float, default=PipelineConfig.read_window_high, metavar="F",
-        help="also drop reads longer than this fraction of the predicted size "
-             "(default: %(default)s = no upper bound; concatemers are monomerised at assembly).",
+        help="with --read-window-low, also drop reads longer than this fraction of the "
+             "predicted size (default: %(default)s = no upper bound). Has no effect on its own; "
+             "the always-on upper cap is --max-read-multiple.",
     )
     subsample_opt.add_argument(
         "--length-bias", type=float, default=PipelineConfig.length_bias, metavar="P",
@@ -374,6 +375,14 @@ def build_parser() -> argparse.ArgumentParser:
              "minority of the pool, which a uniform draw would dilute and let Flye "
              "collapse (default: %(default)s). 0 disables; well-behaved plasmids stay uniform "
              "regardless.",
+    )
+    subsample_opt.add_argument(
+        "--max-read-multiple", type=float, default=PipelineConfig.max_read_multiple, metavar="X",
+        help="leave reads longer than X times the predicted size out of the ASSEMBLY "
+             "subsamples (default: %(default)s; 0 disables). A single giant read (an "
+             "irregular concatemer, or a low-complexity artefact such as a 50-200 kb poly-G "
+             "read) can eat a subsample's coverage budget and wedge Flye until its timeout. "
+             "Refine, polish and support still use every read.",
     )
     subsample_opt.add_argument(
         "--two-pass-sketch", action="store_true",

@@ -132,7 +132,8 @@ def run_adaptive(
             subsamples=pool_size, seed=config.seed, index_offset=0,
             window_low=config.read_window_low, window_high=config.read_window_high,
             length_bias=config.length_bias, auto_length_bias=config.auto_length_bias,
-            compress=config.compress, progress=None,
+            max_read_multiple=config.max_read_multiple,
+        compress=config.compress, progress=None,
         )
     subsample_step.write_summary(subsample_dir / subsample_step.SUMMARY_FILENAME, [pool])
 
@@ -334,6 +335,7 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
         # Strong length bias here: a size_conflict is very likely a large-repeat collapse,
         # so front-load the longest (repeat-spanning) reads to give Flye its best chance.
         length_bias=max(config.length_bias, config.hard_retry_length_bias),
+        max_read_multiple=config.max_read_multiple,
         compress=config.compress, progress=None,
     )
     if sres.status != "ok" or not sres.outputs:
@@ -375,6 +377,7 @@ def _fallback_assembly(barcode, in_path, config, predicted, min_coverage,
         # Same strong length bias as the hard-retry: a size_conflict/no-contig is very
         # likely a large-repeat collapse, so front-load the repeat-spanning long reads.
         length_bias=max(config.length_bias, config.hard_retry_length_bias),
+        max_read_multiple=config.max_read_multiple,
         compress=config.compress, progress=None,
     )
     if sres.status != "ok" or not sres.outputs:
@@ -416,6 +419,7 @@ def _sketch_length(barcode, in_path, config, predicted, min_coverage,
         subsamples=1, seed=config.seed + 7919, index_offset=index_offset,
         window_low=config.read_window_low, window_high=config.read_window_high,
         length_bias=config.length_bias,
+        max_read_multiple=config.max_read_multiple,
         compress=config.compress, progress=None,
     )
     if sres.status != "ok" or not sres.outputs:
