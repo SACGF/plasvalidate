@@ -426,6 +426,54 @@ class TestRunErrorIsolation(_Tmp):
         self.assertEqual(res.barcode, "bc07")
         self.assertEqual(res.n_subsamples, 0)
 
+class TestTwoPassMemory(_Tmp):
+    """The draw only needs read LENGTHS, so the file is read twice and only the reads some
+    subsample actually drew are held (was: every read in memory)."""
+
+    def test_only_drawn_reads_are_materialised(self):
+        in_path = self.tmp / "bc.fastq"
+        write_fastq(in_path, [make_record(1000, i) for i in range(200)])
+        held = {}
+        real = subsample_step.iter_records
+
+        def counting(path):
+            held.setdefault("passes", 0)
+            held["passes"] += 1
+            for rec in real(path):
+                yield rec
+
+        subsample_step.iter_records = counting
+        try:
+            res = subsample_barcode("bc", in_path, self.tmp, predicted_size=1000,
+                                    target_coverage=10.0, min_coverage=5.0, subsamples=2,
+                                    seed=0, compress=False)
+        finally:
+            subsample_step.iter_records = real
+        self.assertEqual(res.status, "ok")
+        self.assertEqual(held["passes"], 2)                     # lengths, then the drawn reads
+        for out in res.outputs:                                 # and the files are complete
+            recs = list(iter_records(out))
+            self.assertEqual(len(recs), 10)
+            self.assertTrue(all(r.length == 1000 and r.seq and r.qual for r in recs))
+
+    def test_length_biased_draw_writes_each_record_once_and_correctly(self):
+        # length_bias makes the draw order differ from file order, which is what the
+        # index bookkeeping of the second pass has to get right.
+        in_path = self.tmp / "bc.fastq"
+        write_fastq(in_path, [make_record(100 * (i + 1), i) for i in range(40)])
+        res = subsample_barcode("bc", in_path, self.tmp, predicted_size=1000,
+                                target_coverage=5.0, min_coverage=1.0, subsamples=2,
+                                seed=3, length_bias=2.0, compress=False)
+        self.assertEqual(res.status, "ok")
+        for out in res.outputs:
+            recs = list(iter_records(out))
+            headers = [r.header for r in recs]
+            self.assertEqual(len(headers), len(set(headers)))          # each read at most once
+            for r in recs:                                             # header matches payload
+                self.assertEqual(len(r.seq), r.length)
+                self.assertEqual(len(r.qual), r.length)
+
+
 class TestRunPassesMaxReadMultiple(_Tmp):
     """The standalone `subsample` stage must apply the giant-read cap too: it was dropped
     from run()'s task tuple, so the stage and the adaptive path disagreed."""
