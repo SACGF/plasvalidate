@@ -21,17 +21,25 @@ class TestExportNaming(unittest.TestCase):
         (d / "10b_polish" / f"{barcode}.fasta").write_text(f">{barcode}\n" + "ACGT" * 100 + "\n")
         return d
 
-    def test_barcode_with_separators_cannot_escape_the_output_dir(self):
-        bad = "../../etc/passwd"
+    def test_crafted_barcode_with_no_alias_cannot_escape_the_output_dir(self):
+        # no alias -> the stem comes from the BARCODE, which is a directory name from the
+        # uploaded run. Stub the assembly lookup so the crafted barcode reaches the naming.
+        from validation_engine import export as E
         run = self._run_dir("barcode01")
-        # the FASTA is found by barcode; name the OUTPUT stem from the crafted barcode
-        (run / "10b_polish" / "barcode01.fasta").rename(run / "10b_polish" / "bc.fasta")
+        fasta = run / "10b_polish" / "barcode01.fasta"
         out = Path(tempfile.mkdtemp()) / "deliverables"
-        out.mkdir()
-        res = export_barcode(run, "bc", bad, out)
+        out.mkdir(parents=True)
+        orig = E._final_fasta
+        E._final_fasta = lambda *_a, **_k: fasta
+        try:
+            res = export_barcode(run, "../../escape", "", out)
+        finally:
+            E._final_fasta = orig
+        self.assertTrue(res.files)
         for f in res.files:
-            self.assertEqual((out / f).resolve().parent, out.resolve())
-        self.assertFalse(any(".." in f for f in res.files))
+            self.assertNotIn("/", f)
+            self.assertNotIn("..", f)
+            self.assertTrue((out / f).exists())
 
     def test_plain_barcode_is_used_as_the_stem_when_there_is_no_alias(self):
         run = self._run_dir("barcode07")
