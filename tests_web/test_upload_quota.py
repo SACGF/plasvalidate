@@ -62,3 +62,30 @@ class UploadQuotaTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuotaEnforcedPerWriteTest(PortalTest):
+    """The 50 GB quota was only checked when an upload session was created, so a user at
+    49 GB could still upload a further 20 GB (the per-run cap) on top."""
+
+    def test_reserve_is_capped_by_the_remaining_quota(self):
+        from pathlib import Path
+        import tempfile
+        session = Path(tempfile.mkdtemp())
+        # plenty of run budget and disk, but only 5 MB of quota left
+        granted = webapp._reserve_session_bytes(session, 100 * 1024**2,
+                                                max_run_bytes=20 * 1024**3,
+                                                quota_remaining=5 * 1024**2)
+        self.assertEqual(granted, 5 * 1024**2)
+        # and the next write gets nothing
+        self.assertEqual(webapp._reserve_session_bytes(session, 1024**2,
+                                                       max_run_bytes=20 * 1024**3,
+                                                       quota_remaining=5 * 1024**2), 0)
+
+    def test_no_quota_argument_keeps_the_old_behaviour(self):
+        from pathlib import Path
+        import tempfile
+        session = Path(tempfile.mkdtemp())
+        granted = webapp._reserve_session_bytes(session, 10 * 1024**2,
+                                                max_run_bytes=20 * 1024**3)
+        self.assertEqual(granted, 10 * 1024**2)
