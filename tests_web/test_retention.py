@@ -69,3 +69,52 @@ class RetentionTest(PortalTest):
         signed = self._run(anon=False, finished_ago=dt.timedelta(days=2)).id
         services.purge_expired_runs(retention_days=1)
         self.assertFalse(self._exists(signed))
+
+
+class RetentionSweepCostTest(PortalTest):
+    """The sweeps ran on every 60 s watchdog tick and walked every run and every sample to
+    delete nothing: ~9,700 queries and 1.7 s each at 100 runs / 9,600 samples."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = models.User(email="sweep@t.test", password_hash="x")
+        self.db.add(self.user)
+        self.db.commit()
+        now = dt.datetime.now(dt.timezone.utc)
+        for _ in range(20):                       # all fresh: nothing is due
+            run, samples = self.make_run(5, job_status=models.JOB_DONE)
+            run.owner_id = self.user.id
+            run.submitted = True
+            run.created_at = now - dt.timedelta(days=1)
+            for s in samples:
+                s.job.finished_at = now - dt.timedelta(hours=1)
+        self.db.commit()
+
+    def _count(self, fn):
+        from sqlalchemy import event
+        from plasvalidate import db as dbmod
+        n = [0]
+        h = lambda *a, **k: n.__setitem__(0, n[0] + 1)          # noqa: E731
+        event.listen(dbmod.engine, "before_cursor_execute", h)
+        try:
+            removed = fn()
+        finally:
+            event.remove(dbmod.engine, "before_cursor_execute", h)
+        return removed, n[0]
+
+    def test_sweeps_are_a_query_or_two_when_nothing_is_due(self):
+        for fn in (services.purge_expired_runs, services.purge_expired_inputs):
+            removed, queries = self._count(fn)
+            self.assertEqual(removed, 0)
+            self.assertLessEqual(queries, 5, f"{fn.__name__} ran {queries} queries")
+
+    def test_due_runs_are_still_found(self):
+        run, samples = self.make_run(1, job_status=models.JOB_DONE)
+        run.owner_id = self.user.id
+        run.submitted = True
+        samples[0].job.finished_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=40)
+        self.db.commit()
+        old_id = run.id
+        services.purge_expired_runs()
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(models.Run, old_id))

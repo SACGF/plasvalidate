@@ -17,9 +17,9 @@ import time
 import uuid
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from validation_engine.fastq import is_fastq
 
@@ -567,6 +567,11 @@ def purge_orphan_uploads(min_age_seconds: int = 6 * 3600) -> int:
                 if str(child.resolve()) in referenced:
                     continue
                 try:
+                    # Cheap first: a directory's own mtime bumps whenever a direct child is
+                    # created, so an upload in progress fails this immediately and never pays
+                    # for the deep walk of its (growing) tree.
+                    if now - child.stat().st_mtime < min_age_seconds:
+                        continue
                     if now - _tree_mtime(child) < min_age_seconds:
                         continue
                 except OSError:
@@ -727,7 +732,25 @@ def purge_expired_runs(retention_days: int | None = None) -> int:
     try:
         now = dt.datetime.now(dt.timezone.utc)
         draft_cutoff = now - dt.timedelta(hours=12)      # abandoned, unsubmitted uploads
-        for run in db.scalars(select(models.Run)).all():
+        # Only runs that COULD be due are worth loading. A run is a candidate once it is
+        # older than the SHORTEST window that could apply to it (the per-run policy is
+        # applied below, as before) - or if it is a draft, or has no samples at all. Without
+        # this the sweep walked every run and every sample of every run on each tick, to
+        # delete nothing.
+        soonest = retention_days if retention_days is not None else min(
+            RETENTION_DAYS, ANON_RETENTION_DAYS)
+        candidates = (
+            select(models.Run)
+            .outerjoin(models.Sample, models.Sample.run_id == models.Run.id)
+            .outerjoin(models.Job, models.Job.sample_id == models.Sample.id)
+            .where(or_(models.Run.submitted.is_(False),
+                       models.Run.created_at < now - dt.timedelta(days=soonest),
+                       models.Job.finished_at < now - dt.timedelta(days=soonest),
+                       models.Sample.id.is_(None)))
+            .options(selectinload(models.Run.samples).selectinload(models.Sample.job))
+            .distinct()
+        )
+        for run in db.scalars(candidates).unique().all():
             if not run.samples:                 # empty run (no samples) - nothing to keep
                 delete_run(db, run.id)
                 removed += 1
@@ -781,7 +804,21 @@ def purge_expired_inputs(retention_hours: int | None = None) -> int:
     removed = 0
     try:
         now = dt.datetime.now(dt.timezone.utc)
-        for run in db.scalars(select(models.Run).where(models.Run.submitted.is_(True))).all():
+        # Only submitted runs with a sample that finished before the SHORTEST input window
+        # can be due; the per-run policy is applied below. Everything else is skipped
+        # without loading its samples.
+        soonest_hours = retention_hours if retention_hours is not None else min(
+            INPUT_RETENTION_HOURS, ANON_INPUT_RETENTION_HOURS)
+        due = (
+            select(models.Run)
+            .join(models.Sample, models.Sample.run_id == models.Run.id)
+            .join(models.Job, models.Job.sample_id == models.Sample.id)
+            .where(models.Run.submitted.is_(True),
+                   models.Job.finished_at < now - dt.timedelta(hours=soonest_hours))
+            .options(selectinload(models.Run.samples).selectinload(models.Sample.job))
+            .distinct()
+        )
+        for run in db.scalars(due).unique().all():
             if any((s.job.status if s.job else models.JOB_PENDING) in active for s in run.samples):
                 continue                       # being run / requeued - keep its reads
             fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]

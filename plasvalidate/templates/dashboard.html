@@ -20,6 +20,14 @@
 {% for run in runs %}
   {{ run_section(run, clients, request, configs, proc[run.id], expanded=loop.first, expires=expiry.get(run.id), input_expires=input_expiry.get(run.id)) }}
 {% endfor %}
+
+{% if pages > 1 %}
+<nav class="pager" aria-label="Run pages">
+  {% if page > 1 %}<a class="btn ghost" href="/dashboard?page={{ page - 1 }}">← Newer</a>{% endif %}
+  <span class="hint">Page {{ page }} of {{ pages }} · {{ total_runs }} runs</span>
+  {% if page < pages %}<a class="btn ghost" href="/dashboard?page={{ page + 1 }}">Older →</a>{% endif %}
+</nav>
+{% endif %}
 {% endblock %}
 
 {% block script %}<script src="/static/console.js"></script>{% endblock %}
