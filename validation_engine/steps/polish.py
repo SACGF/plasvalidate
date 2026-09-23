@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..fastq import FASTQ_SUFFIXES, even_sample, iter_records, open_text, write_record
+from ..fastq import (FASTQ_SUFFIXES, FastqRecord, even_sample, iter_records, open_text,
+                     write_record)
 from .assemble import _kill_proc_tree
 from .reconcile import _exact_terminal_overlap
 
@@ -44,6 +45,13 @@ _BACTERIA_INCOMPATIBLE = "--bacteria was specified but input data was not compat
 # only makes minimap2 and the feature pass longer; the call itself stops moving well before
 # that. Reads are handed to Medaka as an even sample of ~this depth. 0 = every read.
 _SAMPLE_SUFFIX = ".medaka_reads.fastq.gz"
+# Medaka aligns reads to the draft as a linear sequence, so a read that runs across the
+# circle's origin can only align in two pieces. On a plasmid built from a long direct repeat
+# (barcode75) the aligner prefers one longer alignment shifted by a whole repeat copy, which
+# lands each junction's reads on the other junction and wrecks Medaka's call there. Such reads
+# are cut at the origin first, placed on the doubled draft the way refine places them.
+_SPLIT_SUFFIX = ".medaka_split.fastq.gz"
+_MIN_PIECE = 100            # bp; a shorter piece cannot be placed, so it is dropped
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -267,6 +275,77 @@ def _depth_capped_reads(barcode: str, reads_path: Path, draft_path: Path, out_di
     return sampled, kept
 
 
+def _origin_cut(hit, qlen: int, L: int) -> int | None:
+    """Index in the read, as sequenced, that *hit* (on the doubled draft) aligns to the
+    draft's origin, or None when the alignment does not run across it."""
+    if not (hit.r_st < L < hit.r_en):
+        return None
+    r = hit.r_st
+    q = hit.q_st if hit.strand == 1 else qlen - hit.q_en    # walk in reference direction
+    for length, op in hit.cigar:
+        if op in (0, 7, 8):                                   # M / = / X
+            if r + length >= L:
+                q += L - r
+                break
+            r += length
+            q += length
+        elif op == 1:                                         # I
+            q += length
+        elif op in (2, 3):                                    # D / N
+            if r + length >= L:
+                break
+            r += length
+    return q if hit.strand == 1 else qlen - q
+
+
+def _split_at_origin(barcode: str, reads_path: Path, draft_path: Path,
+                     out_dir: Path) -> "tuple[Path, int]":
+    """Cut every read whose placement runs across the draft's origin into its two pieces.
+
+    Returns ``(path, reads_cut)``. Only when at least one read is cut is a new file written
+    (removed once Medaka has run); otherwise, or if anything goes wrong, the input path comes
+    back with 0, so this can cost a better call at the origin but never a polish. Pieces keep
+    the read's strand, qualities and header metadata; names get ``_o1`` / ``_o2``.
+    """
+    try:
+        import mappy
+
+        draft = "".join(seq for _, seq in _read_fasta(draft_path)).upper()
+        L = len(draft)
+        aligner = mappy.Aligner(seq=draft + draft, preset="map-ont") if L else None
+        if not aligner:
+            return reads_path, 0
+        buf = mappy.ThreadBuffer()
+        out = out_dir / f"{barcode}{_SPLIT_SUFFIX}"
+        cut_reads = 0
+        with open_text(out, "wt") as fh:
+            for rec in iter_records(reads_path):
+                best = None
+                for h in aligner.map(rec.seq, buf=buf):
+                    if best is None or (h.q_en - h.q_st) > (best.q_en - best.q_st):
+                        best = h
+                cut = _origin_cut(best, len(rec.seq), L) if best is not None else None
+                if cut is None:
+                    write_record(fh, rec)
+                    continue
+                cut_reads += 1
+                name, _, rest = rec.header.partition(" ")
+                for tag, lo, hi in (("_o1", 0, cut), ("_o2", cut, len(rec.seq))):
+                    if hi - lo >= _MIN_PIECE:
+                        header = f"{name}{tag} {rest}" if rest else f"{name}{tag}"
+                        write_record(fh, FastqRecord(header, rec.seq[lo:hi], rec.plus,
+                                                     rec.qual[lo:hi]))
+    except (OSError, ValueError, ImportError) as exc:
+        log.warning("%s: could not cut reads at the origin (%s); polishing without it",
+                    barcode, exc)
+        return reads_path, 0
+    if not cut_reads:
+        out.unlink(missing_ok=True)
+        return reads_path, 0
+    log.info("%s: cut %d reads at the draft's origin for Medaka", barcode, cut_reads)
+    return out, cut_reads
+
+
 def _prune_work_dir(work_dir: Path) -> int:
     freed = 0
     for name in _WORK_HEAVY:
@@ -380,6 +459,8 @@ def polish_barcode(
     work_dir = out_dir / barcode
     medaka_reads, reads_sampled = _depth_capped_reads(
         barcode, reads_path, draft_path, out_dir, max_depth)
+    sampled_reads = medaka_reads
+    medaka_reads, reads_cut = _split_at_origin(barcode, medaka_reads, draft_path, out_dir)
     cmd = shlex.split(medaka_cmd) + [
         "-i", str(medaka_reads), "-d", str(draft_path),
         "-o", str(work_dir), "-t", str(threads),
@@ -515,11 +596,13 @@ def polish_barcode(
             status = "failed"
             log.warning("%s: Medaka polish failed (%s) and no draft to deliver", barcode, note)
 
-    if reads_sampled:
-        try:
-            medaka_reads.unlink()      # transient: the full reads are still where they were
-        except OSError:
-            pass
+    # transient: the full reads are still where they were
+    for transient, made in ((sampled_reads, reads_sampled), (medaka_reads, reads_cut)):
+        if made:
+            try:
+                transient.unlink()
+            except OSError:
+                pass
     freed = _prune_work_dir(work_dir)
     if freed:
         log.debug("%s: freed %.0f MB of Medaka working files", barcode, freed / 1024**2)
