@@ -41,6 +41,8 @@ def cmd_initdb(args) -> int:
 
 
 def cmd_createuser(args) -> int:
+    from sqlalchemy.exc import IntegrityError
+
     from .db import SessionLocal, init_db
     from . import auth, models
 
@@ -53,7 +55,12 @@ def cmd_createuser(args) -> int:
             password_hash=auth.hash_password(args.password),
         )
         db.add(user)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            print(f"a user with email {user.email} already exists", file=sys.stderr)
+            return 1
         kind = "superuser" if user.is_superuser else "user"
         print(f"created {kind}: {user.email}  (uid {user.id})")
         return 0

@@ -115,7 +115,17 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
 
     set_dir = settings.user_references_dir(owner_id) / str(rs.id)
     set_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        _write_set_files(db, rs, set_dir, full_records, inserts, primers_text)
+    except Exception:
+        # Don't leave a half-written set dir behind if a write (or the commit) fails.
+        db.rollback()
+        shutil.rmtree(set_dir, ignore_errors=True)
+        raise
+    return rs
 
+
+def _write_set_files(db, rs, set_dir, full_records, inserts, primers_text):
     primers_path = None
     if primers_text and primers_text.strip():
         primers_path = set_dir / "primers.tsv"
@@ -140,7 +150,6 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
             primers_path=str(primers_path) if primers_path else None,
         ))
     db.commit()
-    return rs
 
 
 def list_sets(db: Session, owner_id: "int | None" = None,

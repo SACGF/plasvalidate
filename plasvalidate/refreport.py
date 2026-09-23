@@ -202,7 +202,7 @@ def build_ref_report(ctx: dict) -> str:
                    + _stat("Insert length", _n(I["ref"]) + " <small>bp</small>", "")
                    + _stat("Insert substitutions", _n(I["snp"]), "", (I["snp"] or 0) == 0)
                    + _stat("Insert indels", _n(I["indel"]) + " <small>bp</small>", "", (I["indel"] or 0) == 0))
-        sec(f"Insert QC{(' - ' + escape(insert_name)) if insert_name else ''}",
+        sec(f"Insert QC{(' - ' + insert_name) if insert_name else ''}",   # _sec escapes
             '<div class="grid">' + i_stats + f'</div><div class="qcline" style="margin-top:14px">{i_pass} / {i_total} checks passed</div>' + i_checks)
         sec("Insert variants", _variants_table(I["variants"]))
         sec("Insert alignment (MSA)", _msa_block(I["msa"], "Ref", "Asm"), "insert reference vs assembly, base for base")
