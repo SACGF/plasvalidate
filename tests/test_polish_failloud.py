@@ -255,6 +255,71 @@ class TestQcPolishFailed(unittest.TestCase):
         self.assertEqual(r.verdict, "WARN")
         self.assertTrue(any("polish failed" in x.lower() for x in r.reasons))
 
+class TestBacteriaModelRetry(unittest.TestCase):
+    """Reads with stripped headers make --bacteria refuse; polish retries with the same
+    bacterial methylation model named explicitly rather than delivering an un-polished draft."""
+
+    ERR = ("ERROR: --bacteria was specified but input data was not compatible. If you wish to "
+           "proceed anyway, please provide a bacterial model explicitly using -m.")
+
+    def _run(self, retry_ok=True):
+        tmp = Path(tempfile.mkdtemp())
+        draft = _draft(tmp, "G" * 3200)
+        reads = tmp / "r.fastq"; reads.write_text("@x\nACGT\n+\n!!!!\n")
+        calls = []
+
+        class _Proc:
+            def __init__(self, cmd):
+                self.cmd = cmd
+                self.pid = 4242
+                first = "--bacteria" in cmd
+                self.returncode = 1 if first else (0 if retry_ok else 1)
+                self._out = TestBacteriaModelRetry.ERR if first else ("" if retry_ok else "boom")
+                if not first and retry_ok:
+                    w = _work_dir_from_cmd(cmd); w.mkdir(parents=True, exist_ok=True)
+                    (w / "consensus.fasta").write_text(">c\n" + "G" * 3190 + "\n")
+
+            def communicate(self, timeout=None):
+                return self._out, ""
+
+        def _popen(cmd, **kw):
+            calls.append(cmd)
+            return _Proc(cmd)
+
+        orig_popen, orig_trim = P.subprocess.Popen, P._trim_self_overlap
+        P.subprocess.Popen = _popen
+        P._trim_self_overlap = lambda seq, max_overlap=1000, min_identity=0.9: (seq, 0)
+        try:
+            res = P.polish_barcode("bc", draft, reads, tmp / "out", bacteria=True, max_overlap=0)
+        finally:
+            P.subprocess.Popen, P._trim_self_overlap = orig_popen, orig_trim
+        return res, calls
+
+    def test_retry_uses_the_named_bacterial_model_and_succeeds(self):
+        res, calls = self._run()
+        self.assertEqual(len(calls), 2)
+        self.assertIn("--bacteria", calls[0])
+        self.assertNotIn("--bacteria", calls[1])
+        self.assertEqual(calls[1][calls[1].index("-m") + 1], P._BACTERIAL_MODEL)
+        self.assertEqual(res.status, "ok")
+        self.assertEqual(res.polished_length, 3190)
+        self.assertIn(P._BACTERIAL_MODEL, res.model)
+
+    def test_retry_failure_still_delivers_the_unpolished_draft(self):
+        res, calls = self._run(retry_ok=False)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(res.status, "polish_failed")
+        self.assertEqual(P._fasta_length(res.output), 3200)
+
+    def test_no_retry_for_other_failures(self):
+        tmp = Path(tempfile.mkdtemp())
+        draft = _draft(tmp, "T" * 3000)
+        reads = tmp / "r.fastq"; reads.write_text("@x\nACGT\n+\n!!!!\n")
+        with _MedakaStub("fail", error="ERROR: libgsl.so.25 not found") as stub:
+            res = P.polish_barcode("bc", draft, reads, tmp / "out", bacteria=True, max_overlap=0)
+        self.assertEqual(res.status, "polish_failed")
+        self.assertIn("libgsl", res.note)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
