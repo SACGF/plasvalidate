@@ -375,3 +375,67 @@ class TestRun(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestSingleChunkHardlink(unittest.TestCase):
+    """A barcode with one chunk already in the wanted container is hardlinked, not copied:
+    the usual web upload is a single FASTQ of hundreds of MB."""
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.bc = self.tmp / "barcode01"
+        self.bc.mkdir()
+
+    def _reads(self, name, body=b"@r1\nACGT\n+\nIIII\n"):
+        (self.bc / name).write_bytes(body)
+
+    def test_single_plain_chunk_is_linked(self):
+        self._reads("reads.fastq")
+        out = self.tmp / "barcode01.fastq"
+        res = concat_barcode(self.bc, out, compress=False)
+        self.assertEqual(res.n_chunks, 1)
+        self.assertEqual(out.read_bytes(), (self.bc / "reads.fastq").read_bytes())
+        self.assertEqual(out.stat().st_ino, (self.bc / "reads.fastq").stat().st_ino)
+
+    def test_single_gz_chunk_is_linked(self):
+        with gzip.open(self.bc / "reads.fastq.gz", "wb") as fh:
+            fh.write(b"@r1\nACGT\n+\nIIII\n")
+        out = self.tmp / "barcode01.fastq.gz"
+        concat_barcode(self.bc, out, compress=True)
+        self.assertEqual(out.stat().st_ino, (self.bc / "reads.fastq.gz").stat().st_ino)
+        with gzip.open(out, "rb") as fh:
+            self.assertEqual(fh.read(), b"@r1\nACGT\n+\nIIII\n")
+
+    def test_unlinking_the_copy_keeps_the_upload(self):
+        self._reads("reads.fastq")
+        out = self.tmp / "barcode01.fastq"
+        concat_barcode(self.bc, out, compress=False)
+        out.unlink()                                   # what free_consumed_reads does
+        self.assertTrue((self.bc / "reads.fastq").exists())
+
+    def test_container_mismatch_still_converts(self):
+        with gzip.open(self.bc / "reads.fastq.gz", "wb") as fh:
+            fh.write(b"@r1\nACGT\n+\nIIII\n")
+        out = self.tmp / "barcode01.fastq"
+        concat_barcode(self.bc, out, compress=False)   # gz in, plain out -> must decompress
+        self.assertEqual(out.read_bytes(), b"@r1\nACGT\n+\nIIII\n")
+        self.assertNotEqual(out.stat().st_ino, (self.bc / "reads.fastq.gz").stat().st_ino)
+
+    def test_two_chunks_are_concatenated(self):
+        self._reads("a.fastq", b"@r1\nAC\n+\nII\n")
+        self._reads("b.fastq", b"@r2\nGT\n+\nII\n")
+        out = self.tmp / "barcode01.fastq"
+        res = concat_barcode(self.bc, out, compress=False)
+        self.assertEqual(res.n_chunks, 2)
+        self.assertEqual(out.read_bytes(), b"@r1\nAC\n+\nII\n@r2\nGT\n+\nII\n")
+
+    def test_existing_output_is_replaced(self):
+        self._reads("reads.fastq")
+        out = self.tmp / "barcode01.fastq"
+        out.write_bytes(b"stale")
+        concat_barcode(self.bc, out, compress=False)
+        self.assertEqual(out.read_bytes(), (self.bc / "reads.fastq").read_bytes())
+
+
