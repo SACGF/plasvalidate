@@ -1,0 +1,58 @@
+"""A report is only 'done' once the base-support track exists.
+
+Stage 13 (support) runs after annotate but has no stepper entry, so the live view stopped
+polling at annotate and finished WITHOUT the base-support viewer; the panel only appeared if
+the user reloaded onto the baked report.
+
+Run (web env, repo root):  python -m unittest tests_web.test_report_done -v
+"""
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from plasvalidate.report import generate_report as G
+
+
+class ReportDoneTest(unittest.TestCase):
+    SRC = Path("/home/ashton/bench_v1/out_FBC24981_thorough/barcodes/barcode09")
+
+    def setUp(self):
+        if not self.SRC.is_dir():
+            self.skipTest("benchmark subtree not available")
+
+    def _subtree(self, *, support: bool, base_support_enabled: bool = True) -> Path:
+        """A real finished barcode's summary files (the small TSVs the report reads),
+        copied so the fixture can't drift from the pipeline's actual output."""
+        import json
+        import shutil
+        d = Path(tempfile.mkdtemp()) / "barcode09"
+        d.mkdir(parents=True)
+        for src in self.SRC.rglob("*"):
+            if not src.is_file():
+                continue
+            rel = src.relative_to(self.SRC)
+            if rel.parts[0] == "13_support" and not support:
+                continue
+            if src.suffix in (".tsv", ".json", ".fasta", ".csv"):
+                (d / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, d / rel)
+        (d / "01_concat").mkdir(parents=True, exist_ok=True)
+        (d / "01_concat" / "freed_summary.tsv").write_text(
+            "barcode\tfiles_freed\tbytes_freed\nbarcode09\t1\t1\n")
+        cfg = json.loads((d / "qc_config.json").read_text())
+        cfg["report_base_support"] = base_support_enabled
+        (d / "qc_config.json").write_text(json.dumps(cfg))
+        return d
+
+    def test_not_done_until_the_support_track_exists(self):
+        self.assertFalse(G.extract(self._subtree(support=False), "barcode09")["_done"])
+
+    def test_done_once_support_is_written(self):
+        self.assertTrue(G.extract(self._subtree(support=True), "barcode09")["_done"])
+
+    def test_done_without_support_when_the_viewer_is_switched_off(self):
+        d = self._subtree(support=False, base_support_enabled=False)
+        self.assertTrue(G.extract(d, "barcode09")["_done"])

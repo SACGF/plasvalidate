@@ -204,7 +204,7 @@ def _read_base_support(run_dir: Path, barcode: str):
     counts. Returned as compact parallel arrays so the report's base-support viewer can draw
     the sequence, the per-column support/peaks, and the depth in one coordinate system -
     baked into the report so it works offline. Empty when the step hasn't run."""
-    path = run_dir / "13_support" / f"{barcode}.base_support.tsv"
+    path = run_dir / "13_support" / f"{barcode}.{_SUPPORT_SUFFIX}"
     if not path.exists():
         return None
     seq, dep, a, c, g, t, md = [], [], [], [], [], [], []
@@ -293,6 +293,9 @@ def _stage_times(run_dir: Path):
     return times, total, start
 
 
+_SUPPORT_SUFFIX = "base_support.tsv"
+
+
 def _report_sections(run_dir: Path) -> dict:
     """Which report sections to SHOW, read from qc_config.json (written by the pipeline).
     Defaults all-on so older runs without the keys render in full."""
@@ -359,6 +362,12 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # Variants is optional; Read consensus (refine) is implied by Annotate finishing after
     # it, so excluding it here keeps older runs (no refine stage) from stalling the report.
     all_done = all(s["done"] for s in progress if s["label"] not in ("Variants", "Read consensus"))
+    # Base support (stage 13) runs AFTER annotate but has no stepper entry, so a report that
+    # called itself done at annotate stopped polling before the viewer's data existed: the
+    # live view finished without the base-support panel until the user reloaded. Wait for the
+    # track when the run is producing one.
+    if all_done and _report_sections(run_dir)["base_support"]:
+        all_done = (run_dir / "13_support" / f"{barcode}.{_SUPPORT_SUFFIX}").exists()
 
     data: dict = {
         "sample": {
