@@ -32,6 +32,13 @@ With that fixed, three real defects surfaced and were fixed:
   when the reads behind it were >=90% at >=20x. Across 384 barcodes Medaka makes 6
   substitutions, so this fires twice; its indel corrections are untouched.
 
+- **The read-guided consensus built its draft from chimeras.** It took the 60 longest reads
+  in a 0.85-1.5x window, which on a clone with a long read tail are the chimeras at the top of
+  that window, not the molecule. On barcode75 (4,690 bp) that gave 5,979-6,601 bp drafts on all
+  four flow cells, and it is where two of Flye's four wrong barcode75 answers (6,008 and
+  7,700 bp) came from. It now takes the reads nearest the full-length peak, and the draft
+  refines to the exact design on all four.
+
 Two further recoveries:
 
 - **Fragment-heavy libraries are no longer skipped.** When short junk outnumbers the plasmid's

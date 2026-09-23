@@ -56,8 +56,29 @@ class TestPureLogic(unittest.TestCase):
         n_full, picked = select_full_length(reads, 1000, p)
         self.assertEqual(n_full, 6)                   # TRUE count, un-capped
         self.assertEqual(len(picked), 3)              # POA input capped
-        lengths = [len(s) for _, s in picked]
-        self.assertEqual(lengths, sorted(lengths, reverse=True))   # longest first
+        # nearest the in-window median (925 bp) first: 920 and 930, then 910 (tied with 940,
+        # kept first by the stable sort over the input order)
+        self.assertEqual([len(s) for _, s in picked], [920, 930, 910])
+
+    def test_long_chimeras_do_not_crowd_out_the_full_length_peak(self):
+        # barcode75: ~7,000 full-length reads at ~4,670 bp, plus a tail of chimeras up to the
+        # 1.5x window edge. Taking the LONGEST reads filled the 60-read POA input with those
+        # chimeras and gave 6-7 kb drafts on every flow cell.
+        p = ReadConsensusParams(max_reads=60)
+        reads = ([("full%d" % i, rand_seq(1000 + (i % 11) - 5)) for i in range(200)]
+                 + [("chim%d" % i, rand_seq(1300 + i * 6)) for i in range(30)])
+        n_full, picked = select_full_length(reads, 1000, p)
+        self.assertEqual(n_full, 230)
+        self.assertEqual(len(picked), 60)
+        self.assertFalse([n for n, _ in picked if n.startswith("chim")])
+
+    def test_selection_follows_the_reads_not_a_rough_anchor(self):
+        # An operator's size of 1,150 must not pull the POA input off the reads' own peak.
+        p = ReadConsensusParams(max_reads=20)
+        reads = ([("full%d" % i, rand_seq(1000 + (i % 5) - 2)) for i in range(100)]
+                 + [("long%d" % i, rand_seq(1150 + i)) for i in range(20)])
+        _, picked = select_full_length(reads, 1150, p)
+        self.assertFalse([n for n, _ in picked if n.startswith("long")])
 
     def test_full_length_gate_uses_true_count_not_capped(self):
         # Regression: a high-depth barcode. 80 full-length reads are capped to 60 for the
