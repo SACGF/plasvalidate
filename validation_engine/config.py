@@ -134,6 +134,10 @@ class PipelineConfig:
     # or nothing usable, retry that barcode with a DIFFERENT assembler that circularises
     # where Flye collapses. "miniasm" = miniasm+minipolish; "canu" = Canu (needs canu on
     # PATH); "none" disables. Fires only on failure, so the common Flye path is unchanged.
+    # "flye" is the inverted arrangement, paired with assembler="miniasm": the cheap overlap
+    # assembler runs on every subsample and Flye's repeat graph is paid for only where the
+    # cheap one disagreed with the read-length size prior, which is where an overlap
+    # assembler collapses a repeat to a fraction of the molecule.
     fallback_assembler: str = "miniasm"
     # Opt-in multi-assembler consensus: run the fallback on EVERY barcode and reconcile
     # across assemblers as well as subsamples (Autocycler-style). WIRED but NOT YET

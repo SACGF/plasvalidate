@@ -186,23 +186,27 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: %(default)s).",
     )
     reconcile_opt.add_argument(
-        "--assembler", default=PipelineConfig.assembler, choices=["flye", "canu"],
-        metavar="NAME",
+        "--assembler", default=PipelineConfig.assembler,
+        choices=["flye", "miniasm", "canu"], metavar="NAME",
         help="primary assembler for each subsample: 'flye' (--nano-hq, the default, and what "
-             "the adaptive size logic is tuned around) or 'canu' (Canu; needs canu on PATH, "
-             "not supported on ARM). The --fallback-assembler still applies on failure "
-             "regardless (default: %(default)s).",
+             "the adaptive size logic is tuned around), 'miniasm' (miniasm + minipolish; an "
+             "order of magnitude faster per assembly) or 'canu' (needs canu on PATH, not "
+             "supported on ARM). The --fallback-assembler still applies on failure regardless "
+             "(default: %(default)s).",
     )
     reconcile_opt.add_argument(
         "--fallback-assembler", default=PipelineConfig.fallback_assembler,
-        choices=["miniasm", "canu", "none"],
+        choices=["miniasm", "canu", "flye", "none"],
         metavar="NAME",
-        help="assembler to retry a barcode with when Flye yields no on-size (or no) "
-             "assembly after the hard-retry: 'miniasm' (miniasm+minipolish) or 'canu' "
-             "(Canu), both of which circularise where Flye collapses, or 'none' to "
-             "disable (default: %(default)s). Fires only on failure, so the common Flye "
-             "path is unchanged. Needs the chosen tool on PATH (conda install -c bioconda "
-             "miniasm minipolish canu); a missing tool is a non-fatal no-op.",
+        help="assembler to retry a barcode with when the primary yields no on-size (or "
+             "no) assembly after the hard-retry: 'miniasm' (miniasm+minipolish) or 'canu' "
+             "(Canu), both of which circularise where Flye collapses, 'flye' (pair this "
+             "with --assembler miniasm: the cheap assembler runs everywhere and Flye's "
+             "repeat graph is paid for only where it conflicted with the read-length size "
+             "prior), or 'none' to disable (default: %(default)s). Fires only on failure, "
+             "so the common path is unchanged. Needs the chosen tool on PATH (conda "
+             "install -c bioconda miniasm minipolish canu); a missing tool is a non-fatal "
+             "no-op.",
     )
     reconcile_opt.add_argument(
         "--ensemble", action="store_true",
