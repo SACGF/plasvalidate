@@ -465,13 +465,13 @@ def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
             shutil.copyfile(src, out_path)
             circular, trimmed = reconcile_step.recover_circularity(out_path, rep.circular)
             consensus_len -= trimmed
-            if trimmed:
-                # choose_consensus scored size_ok on the PRE-trim length; a contig with a
-                # terminal-redundant seam (e.g. 3150 bp for a 3000 bp plasmid) trims to the
-                # anchor and must be re-scored, else a correct circular molecule is wrongly
-                # flagged size_conflict.
-                size_ok = reconcile_step.size_matches_anchor(
-                    consensus_len, expected, predicted, config.size_anchor_tol)
+            # Always re-score the size verdict on the length we ACTUALLY emit. choose_consensus
+            # scored it on its own pick's pre-trim length, which is stale after the orientation
+            # swap above (a different member, possibly a different length) or a seam trim (e.g.
+            # 3150 bp trimming to a 3000 bp anchor) - otherwise a correct molecule can ship
+            # flagged size_conflict, or an off-size one as ok.
+            size_ok = reconcile_step.size_matches_anchor(
+                consensus_len, expected, predicted, config.size_anchor_tol)
         else:
             out_path = None
         rec = ReconcileResult(

@@ -34,14 +34,15 @@ def _fallback_timeout() -> float | None:
 
     The fallback analogue of Flye's per-assembly timeout: a pathological subsample can wedge an
     overlap-layout tool (minimap2/miniasm/minipolish/canu) for hours and block the whole batch.
-    Off by default (unchanged for CLI users, so outputs stay identical); set
-    PLASVALIDATE_FALLBACK_TIMEOUT (seconds) to cap it, after which the tool is killed and the
-    run is reported as a failed (empty) fallback and the caller keeps Flye's result.
+    Defaults to 1800 s (3x Flye's 600 s cap, since the fallback chain runs several tools), which
+    only fires on a tool that has already wedged well past any real runtime; on a timeout the
+    tool's whole process tree is killed, the fallback is reported as failed (empty) and the
+    caller keeps Flye's result. PLASVALIDATE_FALLBACK_TIMEOUT overrides it; 0 disables the cap.
     """
     try:
-        secs = float(os.environ.get("PLASVALIDATE_FALLBACK_TIMEOUT", "0") or "0")
+        secs = float(os.environ.get("PLASVALIDATE_FALLBACK_TIMEOUT", "1800") or "0")
     except ValueError:
-        return None
+        return 1800.0
     return secs if secs > 0 else None
 
 
@@ -49,25 +50,37 @@ def run_tool(cmd: list[str], stdout) -> None:
     """Run a subprocess, raising a clear error if the binary is missing.
 
     stderr is captured and surfaced in the raised error (never discarded) so a non-zero exit is
-    diagnosable; a PLASVALIDATE_FALLBACK_TIMEOUT cap, if set, kills a runaway tool. A missing
-    binary, a timeout and a non-zero exit are all raised as RuntimeError, which every caller
-    already treats as a failed (empty) fallback.
+    diagnosable; the fallback timeout kills a runaway tool AND its children (subprocess's own
+    timeout kills only the direct child, leaving e.g. minimap2 running). A missing binary, a
+    timeout and a non-zero exit are all raised as RuntimeError, which every caller already
+    treats as a failed (empty) fallback.
     """
+    from .steps.assemble import _kill_proc_tree
+
     try:
-        subprocess.run(cmd, stdout=stdout, stderr=subprocess.PIPE, check=True,
-                       timeout=_fallback_timeout())
+        proc = subprocess.Popen(cmd, stdout=stdout, stderr=subprocess.PIPE)
     except FileNotFoundError as exc:
         raise RuntimeError(
             f"'{cmd[0]}' not found on PATH (conda install -c bioconda {cmd[0]})"
         ) from exc
-    except subprocess.TimeoutExpired as exc:
+
+    timeout = _fallback_timeout()
+    try:
+        _out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_proc_tree(proc.pid)
+        try:
+            proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
         raise RuntimeError(
-            f"'{cmd[0]}' exceeded the fallback timeout ({exc.timeout:g}s); killed"
-        ) from exc
-    except subprocess.CalledProcessError as exc:
-        err = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        tail = " | ".join(err.splitlines()[-3:]) or "(no stderr)"
-        raise RuntimeError(f"'{cmd[0]}' failed (exit {exc.returncode}): {tail}") from exc
+            f"'{cmd[0]}' exceeded the fallback timeout ({timeout:g}s); killed"
+        ) from None
+
+    if proc.returncode != 0:
+        text = err.decode("utf-8", "replace") if isinstance(err, bytes) else (err or "")
+        tail = " | ".join(text.splitlines()[-3:]) or "(no stderr)"
+        raise RuntimeError(f"'{cmd[0]}' failed (exit {proc.returncode}): {tail}")
 
 
 def parse_gfa(gfa_path: Path) -> tuple[list[Contig], dict[str, str]]:

@@ -244,7 +244,10 @@ def assemble_barcode(
         returncode = proc.returncode
     except subprocess.TimeoutExpired:
         _kill_proc_tree(proc.pid)                    # kill flye + flye-modules, not the horse
-        stdout, _ = proc.communicate()
+        try:
+            stdout, _ = proc.communicate(timeout=30)   # bounded: a wedged pipe must not hang us
+        except subprocess.TimeoutExpired:
+            stdout = ""
         returncode = -1
         log.warning("%s: Flye exceeded the %ds timeout; killed and treating as no-assembly "
                     "(the adaptive loop moves on to the next subsample / fallback).",

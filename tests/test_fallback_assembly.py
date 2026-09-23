@@ -400,12 +400,37 @@ class TestRunTool(unittest.TestCase):
         self.assertIn("timeout", str(ctx.exception).lower())
         self.assertLess(elapsed, 15)          # killed near the 1s cap, not after 30s
 
-    def test_timeout_disabled_by_default(self):
+    @unittest.skipUnless(os.path.isdir("/proc"), "process-tree kill is Linux/proc-only")
+    def test_timeout_kills_the_whole_process_tree(self):
+        # a tool that spawns a child and waits: both must be gone after the timeout fires
+        import tempfile, time
+        d = Path(tempfile.mkdtemp())
+        script = d / "tool.sh"
+        script.write_text("#!/bin/bash\nsleep 120 &\necho $! > %s\nwait\n" % (d / "child.pid"))
+        script.chmod(0o755)
+        os.environ["PLASVALIDATE_FALLBACK_TIMEOUT"] = "2"
+        try:
+            with open(d / "out", "wb") as out:
+                with self.assertRaises(RuntimeError) as ctx:
+                    asm.run_tool([str(script)], out)
+            self.assertIn("timeout", str(ctx.exception).lower())
+            time.sleep(0.3)
+            child = int((d / "child.pid").read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(child, 0)
+        finally:
+            os.environ.pop("PLASVALIDATE_FALLBACK_TIMEOUT", None)
+
+    def test_timeout_defaults_to_1800s_and_is_overridable(self):
         orig = os.environ.pop("PLASVALIDATE_FALLBACK_TIMEOUT", None)
         try:
-            self.assertIsNone(asm._fallback_timeout())
+            self.assertEqual(asm._fallback_timeout(), 1800.0)       # default cap
             os.environ["PLASVALIDATE_FALLBACK_TIMEOUT"] = "not-a-number"
-            self.assertIsNone(asm._fallback_timeout())
+            self.assertEqual(asm._fallback_timeout(), 1800.0)       # bad value -> default
+            os.environ["PLASVALIDATE_FALLBACK_TIMEOUT"] = "0"
+            self.assertIsNone(asm._fallback_timeout())              # 0 disables
+            os.environ["PLASVALIDATE_FALLBACK_TIMEOUT"] = "45"
+            self.assertEqual(asm._fallback_timeout(), 45.0)
         finally:
             if orig is None:
                 os.environ.pop("PLASVALIDATE_FALLBACK_TIMEOUT", None)
