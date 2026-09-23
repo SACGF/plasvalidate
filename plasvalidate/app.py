@@ -714,8 +714,24 @@ def demo_page(request: Request, user=Depends(auth.optional_user)):
     )
 
 
+def _static_file_response(request: Request, path: Path, media_type: str,
+                          filename: str | None = None) -> Response:
+    """Serve a bundled file with a validator, answering If-None-Match with 304.
+
+    Starlette's FileResponse sets an ETag but never answers a conditional request, so a
+    repeat visitor re-downloaded the whole thing. The example report is ~210 KB and is the
+    most-hit route on the public site after /demo itself.
+    """
+    st = path.stat()
+    etag = f'"{int(st.st_mtime)}-{st.st_size}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "public, max-age=300"})
+    headers = {"ETag": etag, "Cache-Control": "public, max-age=300"}
+    return FileResponse(path, media_type=media_type, filename=filename, headers=headers)
+
+
 @app.get("/demo/report", response_class=HTMLResponse)
-def demo_report(download: int = 0):
+def demo_report(request: Request, download: int = 0):
     """Serve the bundled example report. Public: no account, no compute, no state."""
     if not _DEMO_REPORT.is_file():
         # Only reachable if the package was built without its data files.
@@ -725,7 +741,7 @@ def demo_report(download: int = 0):
             _DEMO_REPORT, media_type="text/html",
             filename="plasvalidate_example_report.html",
         )
-    return HTMLResponse(_DEMO_REPORT.read_text(encoding="utf-8"))
+    return _static_file_response(request, _DEMO_REPORT, "text/html")
 
 
 # The report's deliverables block links here. Fixed whitelist: the path segment selects a
@@ -1581,17 +1597,32 @@ def _fmt_bytes(n) -> str:
 def _user_stats(db: Session) -> list[dict]:
     """Per-user usage + activity for the admin Workers page (storage used, runs, stored
     samples, last login/IP). Infrequent admin view, so per-user queries are fine."""
+    # Counts come from two grouped queries rather than loading every run and sample of every
+    # user (which was ~1.7 s at 20 users before any storage walk).
+    run_counts = dict(db.execute(
+        select(models.Run.owner_id, func.count())
+        .where(models.Run.submitted.is_(True), models.Run.is_archived.is_(False))
+        .group_by(models.Run.owner_id)).all())
+    sample_counts: dict = {}
+    stored_counts: dict = {}
+    for owner_id, status, n in db.execute(
+            select(models.Run.owner_id, models.Job.status, func.count())
+            .select_from(models.Sample)
+            .join(models.Run, models.Run.id == models.Sample.run_id)
+            .outerjoin(models.Job, models.Job.sample_id == models.Sample.id)
+            .group_by(models.Run.owner_id, models.Job.status)).all():
+        sample_counts[owner_id] = sample_counts.get(owner_id, 0) + n
+        if status == models.JOB_DONE:
+            stored_counts[owner_id] = stored_counts.get(owner_id, 0) + n
+
     out: list[dict] = []
     for u in db.scalars(select(models.User).order_by(models.User.email)).all():
-        runs = db.scalars(select(models.Run).where(models.Run.owner_id == u.id)).all()
-        samples = db.scalars(
-            select(models.Sample).join(models.Run).where(models.Run.owner_id == u.id)).all()
         out.append({
             "id": u.id, "email": u.email, "is_superuser": u.is_superuser, "banned": u.banned,
             "last_login": u.last_login, "last_ip": u.last_ip, "created_at": u.created_at,
-            "runs": sum(1 for r in runs if r.submitted and not r.is_archived),
-            "samples": len(samples),
-            "stored": sum(1 for s in samples if s.job and s.job.status == models.JOB_DONE),
+            "runs": run_counts.get(u.id, 0),
+            "samples": sample_counts.get(u.id, 0),
+            "stored": stored_counts.get(u.id, 0),
             "storage": _fmt_bytes(settings.user_usage_bytes(u.id)),
         })
     return out
