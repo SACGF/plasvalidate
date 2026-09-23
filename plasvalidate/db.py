@@ -26,6 +26,28 @@ if settings.database_url.startswith("sqlite"):
     _connect_args = {"check_same_thread": False}
 
 engine = create_engine(settings.database_url, connect_args=_connect_args, future=True)
+
+if settings.database_url.startswith("sqlite"):
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _record):     # noqa: ANN001 - SQLAlchemy event signature
+        """WAL + a real busy timeout on every SQLite connection.
+
+        The portal runs 4 web workers plus one RQ worker per free core, all committing to the
+        same file while the consoles poll it. In the default rollback-journal mode a single
+        writer takes an EXCLUSIVE lock that blocks every reader, so under load readers hit
+        'database is locked' after the 5 s default. WAL lets readers run during a write;
+        synchronous=NORMAL trades an fsync per commit for a small window where the last
+        commits could be lost on a power cut (not on a process crash).
+        """
+        cur = dbapi_conn.cursor()
+        try:
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA synchronous=NORMAL")
+            cur.execute("PRAGMA busy_timeout=15000")
+        finally:
+            cur.close()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, class_=Session)
 
 
@@ -53,6 +75,8 @@ def init_db() -> None:
     _ensure_sample_public_id_unique_index()
     _backfill_token("run", "share_id")
     _ensure_unique_index("run", "share_id")
+    _ensure_index("sample", "run_id")           # was a full table scan on every run.samples
+    _ensure_index("ref_validation", "sample_id")
     from . import configs
     configs.ensure_default()
 
@@ -234,6 +258,27 @@ def _backfill_token(table: str, column: str) -> None:
                              {"t": _public_id(), "i": rid})
     except (OperationalError, ProgrammingError):
         pass
+
+
+def _ensure_index(table: str, column: str) -> None:
+    """Add a plain (non-unique) index on *table.column* if it isn't indexed yet. create_all
+    only indexes a NEW table, so existing databases need this."""
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    insp = inspect(engine)
+    if table not in set(insp.get_table_names()):
+        return
+    if column not in {c["name"] for c in insp.get_columns(table)}:
+        return
+    for ix in insp.get_indexes(table):
+        if ix.get("column_names") == [column]:
+            return
+    try:
+        with engine.begin() as conn:
+            conn.execute(text(f'CREATE INDEX "ix_{table}_{column}" ON "{table}" ("{column}")'))
+    except (OperationalError, ProgrammingError) as exc:
+        log.warning("could not add index on %s.%s (%s)", table, column, exc.__class__.__name__)
 
 
 def _ensure_unique_index(table: str, column: str) -> None:
