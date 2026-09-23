@@ -138,8 +138,8 @@ That serves the portal on `http://127.0.0.1:8000`. Sign in with the account you 
 created, then choose **+ New run → Generate example run** to exercise the whole workflow on
 bundled ONT data without uploading anything.
 
-Redis is required for the job queue (`apt install redis-server`). Beyond that, how you host
-it is up to you.
+Redis is required for the job queue (`apt install redis-server`). For a public server
+(NGINX in front, systemd, HTTPS, the settings that matter), see [docs/deploy.md](docs/deploy.md).
 
 **Storage and retention.** Raw reads are kept after a run finishes so a sample can be
 requeued without re-uploading: 7 days with an account, 24 hours for a no-login run. Results
