@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import multiprocessing as mp
 import shlex
+import shutil
 import subprocess
 import time
 from dataclasses import dataclass
@@ -24,6 +25,12 @@ from typing import TYPE_CHECKING
 
 from ..fastq import FASTQ_SUFFIXES
 from .assemble import _kill_proc_tree
+
+# Medaka's --bacteria auto-selects its bacterial methylation model, but only if it can read
+# the basecaller metadata from the reads' FASTQ headers. Reads whose headers were stripped
+# (many converters do) make it refuse; this is the same model, named explicitly.
+_BACTERIAL_MODEL = "r1041_e82_400bps_bacterial_methylation"
+_BACTERIA_INCOMPATIBLE = "--bacteria was specified but input data was not compatible"
 from .reconcile import _exact_terminal_overlap
 
 if TYPE_CHECKING:
@@ -231,6 +238,8 @@ def polish_barcode(
         log.warning("%s: no reads found for polishing, skipped", barcode)
         return PolishResult(barcode, None, None, "no_reads", elapsed)
 
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)     # don't depend on the caller having made it
     work_dir = out_dir / barcode
     cmd = shlex.split(medaka_cmd) + [
         "-i", str(reads_path), "-d", str(draft_path),
@@ -260,14 +269,17 @@ def polish_barcode(
         for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                     "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "TF_NUM_INTRAOP_THREADS"):
             env[var] = str(threads)
-    try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, env=env)
-    except FileNotFoundError as exc:
-        raise RuntimeError(
-            f"'{shlex.split(medaka_cmd)[0]}' not found on PATH "
-            "(conda install -c bioconda medaka, or pass --medaka-cmd)"
-        ) from exc
+    def _start(command):
+        try:
+            return subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, env=env)
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                f"'{shlex.split(medaka_cmd)[0]}' not found on PATH "
+                "(conda install -c bioconda medaka, or pass --medaka-cmd)"
+            ) from exc
+
+    proc = _start(cmd)
 
     # Per-polish wall-clock cap, the analogue of Flye's timeout (see assemble._kill_proc_tree).
     # Medaka stays in the caller's process group (no start_new_session) so the portal's external
@@ -287,6 +299,26 @@ def polish_barcode(
         stdout = f"ERROR: Medaka exceeded the {timeout}s timeout"
         log.warning("%s: Medaka exceeded the %ds timeout; killed and treating as a polish "
                     "failure (the un-polished draft is delivered).", barcode, timeout)
+
+    # Reads with stripped headers carry no basecaller metadata, so --bacteria refuses. Retry
+    # naming the same bacterial methylation model explicitly (what Medaka's error asks for)
+    # instead of shipping an un-polished draft.
+    if returncode != 0 and bacteria and _BACTERIA_INCOMPATIBLE in (stdout or ""):
+        log.info("%s: --bacteria rejected these reads (no basecaller metadata in the FASTQ "
+                 "headers); retrying with -m %s", barcode, _BACTERIAL_MODEL)
+        shutil.rmtree(work_dir, ignore_errors=True)
+        retry = [c for c in cmd if c != "--bacteria"] + ["-m", _BACTERIAL_MODEL]
+        proc = _start(retry)
+        try:
+            stdout, _ = proc.communicate(timeout=timeout if timeout and timeout > 0 else None)
+            returncode = proc.returncode
+        except subprocess.TimeoutExpired:
+            _kill_proc_tree(proc.pid)
+            proc.communicate()
+            returncode = -1
+            stdout = f"ERROR: Medaka exceeded the {timeout}s timeout"
+        if returncode == 0:
+            polisher = f"bacterial methylation ({_BACTERIAL_MODEL})"
 
     consensus = work_dir / "consensus.fasta"
     if returncode == 0 and consensus.exists():
