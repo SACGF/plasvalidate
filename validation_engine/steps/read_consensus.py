@@ -28,6 +28,7 @@ orchestration) is unit-tested with injected fakes. The heavy path runs in WSL.
 from __future__ import annotations
 
 import logging
+import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,7 +70,10 @@ def select_full_length(records, predicted: int, p: ReadConsensusParams):
     """Return ``(n_full_length, [(name, seq), ...])`` for reads one full turn of the circle.
 
     The first element is the TRUE number of full-length reads found; the list is those
-    reads sorted longest-first and capped at ``max_reads`` so the POA input is bounded.
+    nearest the reads' own full-length peak (the median length inside the window), capped at
+    ``max_reads`` so the POA input is bounded. Taking the longest instead filled the input
+    with chimeras from the window's upper edge (barcode75: 6-7 kb drafts of a 4.7 kb plasmid
+    on every flow cell); centring on the anchor instead would follow an operator's rough size.
     The gate in :func:`build_read_consensus` must use the true count, not the capped
     length -- otherwise a high-depth barcode (total reads >> max_reads) fails the
     ``min_fraction`` test on ``max_reads / n_total`` and is wrongly rejected.
@@ -86,8 +90,9 @@ def select_full_length(records, predicted: int, p: ReadConsensusParams):
             name, seq = "", rec.seq
         if lo <= len(seq) <= hi:
             picked.append((name, seq))
-    # Longest first (most likely to span the full molecule), then bound the POA input.
-    picked.sort(key=lambda ns: len(ns[1]), reverse=True)
+    if picked:
+        peak = statistics.median(len(s) for _, s in picked)
+        picked.sort(key=lambda ns: abs(len(ns[1]) - peak))
     return len(picked), picked[: p.max_reads]
 
 
