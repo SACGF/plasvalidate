@@ -106,6 +106,33 @@ def has_majority(subs: list[SubAssembly], tolerance: float, *, min_cluster: int 
     return len(best) >= min_cluster and len(best) > len(valid) / 2
 
 
+def _is_collapse_length(length: float, anchors: list, collapse_tol: float) -> bool:
+    """*length* is a 1/2, 1/3 or 1/4 sub-multiple of a design anchor and not itself
+    anchor-sized: one squashed copy of a repeat, not the real molecule."""
+    if any(abs(length - a) / a <= collapse_tol for a in anchors):
+        return False
+    return any(abs(length * k - a) / a <= collapse_tol for a in anchors for k in (2, 3, 4))
+
+
+def has_repeat_collapse(subs: list[SubAssembly], tolerance: float, *,
+                        predicted: int | None = None, expected: int | None = None,
+                        collapse_tol: float = 0.06, min_members: int = 2) -> bool:
+    """Did the assembler repeatedly collapse a long repeat? True when at least *min_members*
+    replicates agree on a length that is a 1/2, 1/3 or 1/4 sub-multiple of a size anchor.
+
+    When it did, an on-size replicate is usually the collapsed copy doubled, so every repeat
+    junction in it carries the same sequence; refine and Medaka cannot separate them again.
+    Across the 384-clone benchmark this fires on barcode75 alone (both assemblers)."""
+    anchors = [a for a in (expected, predicted) if a]
+    valid = [s for s in subs if s.length]
+    if not anchors or not valid:
+        return False
+    return any(len(cl) >= min_members
+               and _is_collapse_length(statistics.median(m.length for m in cl), anchors,
+                                       collapse_tol)
+               for cl in cluster_lengths(valid, tolerance))
+
+
 def size_matches_anchor(length: float, expected=None, predicted=None, tol: float = 0.03) -> bool:
     """True if *length* is within *tol* of a size anchor (expected/predicted), or if no
     anchor was supplied. Mirrors choose_consensus's ``size_ok`` gate so the caller can
@@ -126,8 +153,14 @@ def choose_consensus(
     tight_anchor_tol: float = 0.015,
     fragment_floor: float = 0.6,
     collapse_tol: float = 0.06,
+    prefer: str | None = None,
 ):
     """Return ``(consensus_length, representative, agreement, size_ok)`` or None.
+
+    ``prefer`` names a member (by subname) to emit whenever its own length matches an anchor,
+    ahead of every rule below: the read-guided consensus after a repeat collapse (see
+    :func:`has_repeat_collapse`), where the length rules cannot tell the right molecule
+    from the collapsed copy doubled.
 
     ``consensus_length`` is the length of the **representative** member that is actually
     emitted (not the cluster median — they differ for a multi-member cluster), so it equals
@@ -200,10 +233,13 @@ def choose_consensus(
     def is_collapse(cl: list[SubAssembly]) -> bool:
         """Median is a 1/2, 1/3 or 1/4 sub-multiple of a design anchor (repeat collapse),
         and not itself anchor-sized — so it's one squashed copy, not the real molecule."""
-        m = med(cl)
-        if any(abs(m - a) / a <= collapse_tol for a in anchors):
-            return False
-        return any(abs(m * k - a) / a <= collapse_tol for a in anchors for k in (2, 3, 4))
+        return _is_collapse_length(med(cl), anchors, collapse_tol)
+
+    if prefer:
+        pick = next((s for s in valid if s.subname == prefer), None)
+        if pick is not None and (not anchors or _score_len(pick.length, anchor_tol) > 0):
+            home = next(cl for cl in clusters if pick in cl)
+            return pick.length, pick, f"{len(home)}/{len(valid)}", True
 
     if anchors:
         basis = expected or predicted            # trust the design size over read-length
