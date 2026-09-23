@@ -105,7 +105,9 @@ def _read_sheet(path: Path) -> dict[str, dict]:
     rows: dict[str, dict] = {}
     if not path or not Path(path).exists():
         return rows
-    with open(path, newline="", encoding="utf-8") as fh:
+    # utf-8-sig: Excel writes a BOM, which would otherwise become part of the first column
+    # name ("\ufeffbarcode") and make the whole sheet look like it has no barcode column.
+    with open(path, newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
         lower = {(c or "").strip().lower(): c for c in (reader.fieldnames or [])}
         bc_col = lower.get("barcode")
