@@ -1,0 +1,185 @@
+"""A plasmid built from a long direct repeat (barcode75: two identical 2,325 bp copies told
+apart only by two 20 bp junctions) is collapsed to one copy by an overlap-layout assembler.
+An occasional subsample comes back at full length, but as the collapsed copy doubled, so its
+two junctions are the same sequence and nothing downstream can separate them again. The
+reads span the whole molecule, so the read-guided consensus is the draft to trust whenever
+the replicate assemblies show the collapse.
+
+Run:  python -m unittest tests.test_repeat_collapse -v
+"""
+
+from __future__ import annotations
+
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+from validation_engine import adaptive
+from validation_engine.assembly import Contig
+from validation_engine.config import PipelineConfig
+from validation_engine.steps import reconcile as R
+from validation_engine.steps.assemble import AssembleResult
+from validation_engine.steps.deconcat import DeconcatResult
+from validation_engine.steps.read_consensus import ReadConsensusResult
+from validation_engine.steps.reconcile import SubAssembly
+from validation_engine.steps.subsample import SubsampleResult
+
+
+_RND = random.Random(75)
+_ASM = "".join(_RND.choice("ACGT") for _ in range(8000))     # a fake assembly, any length
+_RC = "".join(_RND.choice("ACGT") for _ in range(8000))      # a fake read consensus
+
+
+def _subs(*lengths, assembler="miniasm"):
+    return [SubAssembly(f"bc.sub{i + 1}", L, True, 1, assembler=assembler)
+            for i, L in enumerate(lengths)]
+
+
+class TestRepeatCollapseSignal(unittest.TestCase):
+    def test_two_half_length_replicates_are_a_collapse(self):
+        self.assertTrue(R.has_repeat_collapse(_subs(2345, 2345, 4690, 2345), 0.1, predicted=4650))
+
+    def test_a_single_half_length_replicate_is_not(self):
+        self.assertFalse(R.has_repeat_collapse(_subs(4690, 4690, 2345), 0.1, predicted=4650))
+
+    def test_on_size_replicates_are_not(self):
+        self.assertFalse(R.has_repeat_collapse(_subs(4690, 4688, 4691), 0.1, predicted=4650))
+
+    def test_a_third_length_cluster_is_a_collapse(self):
+        self.assertTrue(R.has_repeat_collapse(_subs(2455, 2460, 7365), 0.1, expected=7365))
+
+    def test_no_anchor_no_signal(self):
+        self.assertFalse(R.has_repeat_collapse(_subs(2345, 2345, 4690), 0.1))
+
+
+class TestPreferredRepresentative(unittest.TestCase):
+    def test_preferred_member_wins_when_on_size(self):
+        subs = _subs(2345, 2345, 4690, 2345) + [SubAssembly("bc.readpoa", 4693, False, 1,
+                                                            assembler="read-poa")]
+        length, rep, agreement, size_ok = R.choose_consensus(
+            subs, 0.1, predicted=4650, prefer="bc.readpoa")
+        self.assertEqual(rep.subname, "bc.readpoa")
+        self.assertEqual(length, 4693)
+        self.assertEqual(agreement, "2/5")          # the read consensus + the doubled draft
+        self.assertTrue(size_ok)
+
+    def test_preferred_member_off_size_is_ignored(self):
+        subs = _subs(4690, 4690, 4691) + [SubAssembly("bc.readpoa", 6161, False, 1,
+                                                      assembler="read-poa")]
+        _, rep, _, _ = R.choose_consensus(subs, 0.1, predicted=4650, prefer="bc.readpoa")
+        self.assertNotEqual(rep.subname, "bc.readpoa")
+
+
+class _Harness:
+    """run_adaptive with faked tools: the assembler returns ``lengths`` in turn, and the read
+    consensus returns a ``rc_len`` bp draft of different sequence (so the output file shows
+    which draft reconcile emitted). Both are random, so no seam trim applies."""
+
+    def __init__(self, lengths, rc_len=4693, predicted=4650):
+        self.lengths = list(lengths)
+        self.rc_len = rc_len
+        self.predicted = predicted
+        self.rc_calls = 0
+
+    def _subsample(self, barcode, in_path, subsample_dir, predicted, *, subsamples,
+                   index_offset=0, **kw):
+        outs = [Path(subsample_dir) / f"{barcode}.sub{index_offset + i + 1}.fastq"
+                for i in range(subsamples)]
+        return SubsampleResult(barcode, predicted, 1000, 60.0, status="ok",
+                               outputs=outs, reads_per_subsample=[100] * subsamples)
+
+    def _assemble(self, subname, reads_path, out_dir, **kw):
+        L = self.lengths.pop(0) if self.lengths else 2345
+        d = Path(out_dir) / subname
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / "assembly.fasta"
+        f.write_text(f">{subname}\n{_ASM[:L]}\n")
+        return AssembleResult(subname, f, [Contig(subname, L, True)], 0.0)
+
+    def _deconcat(self, subname, fasta_path, predicted, circular, out_dir, **kw):
+        d = Path(out_dir) / subname
+        d.mkdir(parents=True, exist_ok=True)
+        seq = "".join(ln.strip() for ln in Path(fasta_path).read_text().splitlines()[1:])
+        (d / "assembly.fasta").write_text(f">{subname}\n{seq}\n")
+        return DeconcatResult(subname, len(seq), len(seq), 1, "unchanged", circular, None)
+
+    def _read_consensus(self, barcode, reads_path, predicted, params=None, **kw):
+        self.rc_calls += 1
+        return ReadConsensusResult(barcode, _RC[:self.rc_len], self.rc_len, False,
+                                   7000, 60, "ok")
+
+    def __enter__(self):
+        pred = self.predicted
+        self._orig = (adaptive.find_barcode_files, adaptive.read_predicted_sizes,
+                      adaptive.subsample_step.subsample_barcode,
+                      adaptive.assemble_step.assemble_barcode,
+                      adaptive.deconcat_step.deconcat_subassembly,
+                      adaptive.read_consensus_step.build_read_consensus)
+        adaptive.find_barcode_files = lambda d: [("barcode", Path(d) / "barcode.fastq")]
+        adaptive.read_predicted_sizes = lambda p: {"barcode": pred}
+        adaptive.subsample_step.subsample_barcode = self._subsample
+        adaptive.assemble_step.assemble_barcode = self._assemble
+        adaptive.deconcat_step.deconcat_subassembly = self._deconcat
+        adaptive.read_consensus_step.build_read_consensus = self._read_consensus
+        return self
+
+    def __exit__(self, *exc):
+        (adaptive.find_barcode_files, adaptive.read_predicted_sizes,
+         adaptive.subsample_step.subsample_barcode, adaptive.assemble_step.assemble_barcode,
+         adaptive.deconcat_step.deconcat_subassembly,
+         adaptive.read_consensus_step.build_read_consensus) = self._orig
+
+
+def _run(harness, **cfg_over):
+    root = Path(tempfile.mkdtemp())
+    dirs = {k: root / k for k in ("subsample", "assemble", "deconcat", "reconcile", "predict")}
+    for d in dirs.values():
+        d.mkdir(parents=True, exist_ok=True)
+    (dirs["predict"] / "predicted_sizes.tsv").write_text("barcode\tpredicted_size\n")
+    cfg = PipelineConfig(subsamples=4, max_subsamples=4, assembler="miniasm",
+                         fallback_assembler="none", **cfg_over)
+    with harness:
+        rec = adaptive.run_adaptive(
+            "barcode", root, cfg,
+            trim_dir=root, predict_dir=dirs["predict"],
+            subsample_dir=dirs["subsample"], assemble_dir=dirs["assemble"],
+            deconcat_dir=dirs["deconcat"], reconcile_dir=dirs["reconcile"],
+        )
+    emitted = "".join(ln.strip() for ln in
+                      (dirs["reconcile"] / "barcode.fasta").read_text().splitlines()[1:])
+    return rec, emitted
+
+
+class TestCollapseRoutesToReadConsensus(unittest.TestCase):
+    def test_doubled_collapse_is_replaced_by_the_read_consensus(self):
+        # FBC27848 with miniasm: three subsamples collapse to one copy, one comes back doubled.
+        h = _Harness([2345, 2345, 4690, 2345])
+        rec, emitted = _run(h)
+        self.assertEqual(h.rc_calls, 1)
+        self.assertEqual(rec.status, "ok")
+        self.assertEqual(rec.assembler, "read-poa")
+        self.assertEqual(emitted, _RC[:4693])
+
+    def test_clean_assemblies_never_build_a_read_consensus(self):
+        h = _Harness([4690, 4690, 4691, 4690])
+        rec, emitted = _run(h)
+        self.assertEqual(h.rc_calls, 0)
+        self.assertEqual(rec.assembler, "miniasm")
+        self.assertEqual(emitted, _ASM[:4690])
+
+    def test_an_off_size_read_consensus_does_not_displace_the_assembly(self):
+        h = _Harness([2345, 2345, 4690, 2345], rc_len=6161)
+        rec, emitted = _run(h)
+        self.assertEqual(h.rc_calls, 1)
+        self.assertEqual(rec.assembler, "miniasm")
+        self.assertEqual(emitted, _ASM[:4690])
+
+    def test_disabled_read_consensus_is_respected(self):
+        h = _Harness([2345, 2345, 4690, 2345])
+        rec, _ = _run(h, read_consensus_enabled=False)
+        self.assertEqual(h.rc_calls, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

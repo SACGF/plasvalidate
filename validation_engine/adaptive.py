@@ -202,13 +202,13 @@ def run_adaptive(
                 barcode, assembled, len(ranked), "reached" if stopped else "no",
             )
 
-    def _flush_and_reconcile() -> ReconcileResult:
+    def _flush_and_reconcile(prefer: str | None = None) -> ReconcileResult:
         # Assembly-stage summaries written here (again after any retry) so their mtime
         # marks when assembly actually finished — giving Assemble its true duration.
         assemble_step.write_summary(assemble_dir / assemble_step.SUMMARY_FILENAME, asm_results)
         deconcat_step.write_summaries(deconcat_dir, dec_results)
         return _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
-                          predicted=predicted, expected=expected)
+                          predicted=predicted, expected=expected, prefer=prefer)
 
     rec = _flush_and_reconcile()
 
@@ -255,15 +255,23 @@ def run_adaptive(
     #    it through the same reconcile → anchor check: it recovers the molecule or stays
     #    honestly size_conflict. Last resort, so the common path is untouched; needs a size
     #    anchor to know what "full-length" is.
-    if (config.read_consensus_enabled and rec.status in ("size_conflict", "failed")
+    #    It also runs when the replicates show a repeat collapse even though one of them is
+    #    on-size: that one is typically the collapsed copy doubled (miniasm on barcode75), with
+    #    identical junctions no later stage can separate, so an on-size read consensus is
+    #    preferred to it.
+    collapsed = reconcile_step.has_repeat_collapse(
+        subassemblies, config.reconcile_tolerance, predicted=predicted, expected=expected)
+    if (config.read_consensus_enabled
+            and (rec.status in ("size_conflict", "failed") or collapsed)
             and (predicted or expected)):
         sub = _read_consensus_fallback(barcode, in_path, config,
                                        expected or predicted, deconcat_dir)
         if sub is not None:
             subassemblies.append(sub)
-            log.info("%s: read-guided consensus produced a %s bp draft (%s)",
-                     barcode, sub.length, "circular" if sub.circular else "linear")
-            rec = _flush_and_reconcile()
+            log.info("%s: read-guided consensus produced a %s bp draft (%s)%s",
+                     barcode, sub.length, "circular" if sub.circular else "linear",
+                     "; replicates show a repeat collapse" if collapsed else "")
+            rec = _flush_and_reconcile(prefer=sub.subname if collapsed else None)
     return rec
 
 
@@ -443,13 +451,14 @@ def _sketch_length(barcode, in_path, config, predicted, min_coverage,
 
 
 def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
-               *, predicted=None, expected=None) -> ReconcileResult:
+               *, predicted=None, expected=None, prefer=None) -> ReconcileResult:
     """Choose the consensus over all assembled subsamples and copy it out."""
     lengths = [s.length for s in subassemblies]
     names = [s.subname for s in subassemblies]
     chosen = reconcile_step.choose_consensus(
         subassemblies, config.reconcile_tolerance,
-        predicted=predicted, expected=expected, anchor_tol=config.size_anchor_tol)
+        predicted=predicted, expected=expected, anchor_tol=config.size_anchor_tol,
+        prefer=prefer)
     if chosen is None:
         rec = ReconcileResult(barcode, lengths, None, False, "0/0", "failed",
                               subsample_names=names)
@@ -457,8 +466,10 @@ def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
         consensus_len, rep, agreement, size_ok = chosen
         # Orientation consensus (inverted-repeat fix): if the winning cluster's members split
         # on orientation and choose_consensus picked the minority one, swap to the majority.
-        rep = reconcile_step.reorient_representative(
-            rep, subassemblies, deconcat_dir, config.reconcile_tolerance)
+        # Not for a preferred member: the assemblies it outranks are what it replaces.
+        if rep.subname != prefer:
+            rep = reconcile_step.reorient_representative(
+                rep, subassemblies, deconcat_dir, config.reconcile_tolerance)
         consensus_len = rep.length          # rep may have changed
         out_path = reconcile_dir / f"{barcode}.fasta"
         src = deconcat_dir / rep.subname / "assembly.fasta"

@@ -38,6 +38,12 @@ With that fixed, three real defects surfaced and were fixed:
   four flow cells, and it is where two of Flye's four wrong barcode75 answers (6,008 and
   7,700 bp) came from. It now takes the reads nearest the full-length peak, and the draft
   refines to the exact design on all four.
+- **A doubled repeat collapse no longer passes as the molecule.** When most replicates collapse
+  a long repeat to one copy (their length is 1/2, 1/3 or 1/4 of the size the reads show), an
+  on-size replicate is usually that copy doubled, with every repeat junction the same sequence,
+  which nothing downstream can undo. The read-guided consensus now runs in that case too and
+  is preferred when it is on size. Across the benchmark the signal fires on barcode75 alone,
+  for both assemblers.
 
 Two further recoveries:
 
