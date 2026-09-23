@@ -25,6 +25,8 @@ import math
 import os
 import re
 import uuid
+
+import anyio.to_thread
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -1287,7 +1289,10 @@ async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
                                 f"not a valid FASTQ - each file must start with "
                                 f"'{require_first.decode()}'")
                             break
-                out.write(chunk)
+                # Off the event loop: gzip at level 1 is ~10-15 ms per MiB, and this
+                # handler is async, so compressing inline stalled every other request the
+                # worker was serving (including the 1.5 s polls) for the whole upload.
+                await anyio.to_thread.run_sync(out.write, chunk)
                 total += len(chunk)
                 if max_bytes is not None and total > max_bytes:
                     rejected = _UploadRejected(

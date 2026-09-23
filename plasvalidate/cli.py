@@ -127,10 +127,16 @@ def cmd_serve(args) -> int:
     procs: list[subprocess.Popen] = []
 
     # Web tier: gunicorn with UvicornWorker (Linux/WSL).
+    # Timeouts are explicit: gunicorn's default 30 s silently kills a worker mid-request
+    # (dropping every other request on it, including a streaming export). Uploads and big
+    # exports legitimately take minutes.
+    web_timeout = os.environ.get("PLASVALIDATE_WEB_TIMEOUT", "3600")
     web = subprocess.Popen([
         sys.executable, "-m", "gunicorn",
         "-w", str(res.web_workers), "-k", "uvicorn.workers.UvicornWorker",
-        "-b", f"{args.host}:{args.port}", "plasvalidate.app:app",
+        "-b", f"{args.host}:{args.port}",
+        "--timeout", web_timeout, "--graceful-timeout", "30",
+        "plasvalidate.app:app",
     ])
     procs.append(web)
 

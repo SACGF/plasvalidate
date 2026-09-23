@@ -89,3 +89,32 @@ class QuotaEnforcedPerWriteTest(PortalTest):
         granted = webapp._reserve_session_bytes(session, 10 * 1024**2,
                                                 max_run_bytes=20 * 1024**3)
         self.assertEqual(granted, 10 * 1024**2)
+
+
+class UsageWalkTest(PortalTest):
+    """user_usage_bytes runs on the upload path; it uses os.scandir (one syscall per entry)
+    rather than rglob (a stat for is_file() and another for the size)."""
+
+    def test_counts_every_file_including_nested_and_ignores_dirs(self):
+        from pathlib import Path
+        root = settings.user_root(4242)
+        (root / "uploads" / "session-a" / "fastq_pass" / "barcode01").mkdir(parents=True)
+        (root / "deliverables" / "run1").mkdir(parents=True)
+        (root / "uploads" / "session-a" / "fastq_pass" / "barcode01" / "r.fastq").write_bytes(b"x" * 500)
+        (root / "deliverables" / "run1" / "report.html").write_bytes(b"y" * 250)
+        (root / "top.txt").write_bytes(b"z" * 10)
+        self.assertEqual(settings.user_usage_bytes(4242), 760)
+
+    def test_missing_root_is_zero(self):
+        self.assertEqual(settings.user_usage_bytes(999999), 0)
+
+    def test_matches_a_plain_rglob_walk(self):
+        from pathlib import Path
+        root = settings.user_root(4243)
+        for d in range(5):
+            sub = root / f"d{d}"
+            sub.mkdir(parents=True)
+            for f in range(4):
+                (sub / f"f{f}").write_bytes(b"x" * (d + f + 1))
+        expected = sum(p.stat().st_size for p in Path(root).rglob("*") if p.is_file())
+        self.assertEqual(settings.user_usage_bytes(4243), expected)
