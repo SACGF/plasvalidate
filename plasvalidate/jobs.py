@@ -868,6 +868,9 @@ def run_sample_job(sample_id: int) -> str:
         # thrown away, so gzipping it only delays report readiness. The persistent raw
         # reads are compressed AFTER the report is ready (see below).
         config.compress = False
+        # Scratch is tmpfs (RAM): free each stage's read copy as soon as the next stage has
+        # consumed it, instead of holding ~250 MB per running barcode until the job ends.
+        config.free_consumed_reads = True
         approx_size = configs.resolve_approx_size(sample, cfg_row)
 
         # Sheet for QC + report: written fresh from the CURRENT DB values (not the run's
