@@ -334,6 +334,28 @@ class _CountingHarness(_Harness):
         return super()._fake_flye(subname, reads_path, out_dir, **kw)
 
 
+class TestAssemblerProvenance(unittest.TestCase):
+    """reconcile_summary's assembler column must name the assembler that actually ran:
+    SubAssembly defaulted to 'flye', so a --assembler canu run reported flye."""
+
+    def test_canu_run_is_recorded_as_canu(self):
+        h = _Harness(flye_len=4690, flye_circular=True, fb_len=4690, fb_circular=True)
+        root = Path(tempfile.mkdtemp())
+        dirs = {k: root / k for k in ("subsample", "assemble", "deconcat", "reconcile", "predict")}
+        for d in dirs.values():
+            d.mkdir(parents=True, exist_ok=True)
+        (dirs["predict"] / "predicted_sizes.tsv").write_text("barcode\tpredicted_size\n")
+        cfg = PipelineConfig(subsamples=2, max_subsamples=2, assembler="canu")
+        with h:
+            rec = adaptive.run_adaptive("barcode", root, cfg, trim_dir=root,
+                                        predict_dir=dirs["predict"],
+                                        subsample_dir=dirs["subsample"],
+                                        assemble_dir=dirs["assemble"],
+                                        deconcat_dir=dirs["deconcat"],
+                                        reconcile_dir=dirs["reconcile"])
+        self.assertEqual(rec.assembler, "canu")
+
+
 class TestMaxSubsamplesIsAHardCap(unittest.TestCase):
     """--max-subsamples 3 used to draw and assemble 4 (the default batch)."""
 

@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from ..fastq import find_barcode_files, iter_records
+from ..tsv import read_tsv
 from ._align import best_alignment
 
 log = logging.getLogger(__name__)
@@ -114,17 +115,42 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
     return counts, dels, reads_used, reads_total
 
 
+def _read_totals(reads_path: Path) -> "tuple[int, int] | None":
+    """(reads, bases) for *reads_path* from the trim stage's stats.tsv, which counted exactly
+    this file (reads_out/bases_out). None when it isn't there, e.g. a stand-alone run."""
+    stats = Path(reads_path).parent / "stats.tsv"
+    if not stats.exists():
+        return None
+    barcode = Path(reads_path).name.split(".")[0]
+    try:
+        header, rows = read_tsv(stats)
+        col = {name: i for i, name in enumerate(header)}
+        bc_i, r_i, b_i = col["barcode"], col["reads_out"], col["bases_out"]
+        for row in rows:
+            if len(row) > max(bc_i, r_i, b_i) and row[bc_i] == barcode:
+                return int(row[r_i]), int(row[b_i])
+    except (OSError, KeyError, ValueError, IndexError):
+        return None
+    return None
+
+
 def _even_sample(reads_path: Path, L: int, max_depth: float):
     """Every-k-th-read sampler sized to ~``max_depth`` x of an ``L`` bp sequence, and the
     read-file totals. Returns ``(keep, reads_total)`` where ``keep(i)`` says whether read
-    ``i`` (0-based, file order) is used; one cheap pass counts the bases first. With no cap
-    it skips that pass and returns ``reads_total=None`` (the pileup counts them instead)."""
+    ``i`` (0-based, file order) is used. With no cap it does no counting at all and returns
+    ``reads_total=None`` (the pileup counts them instead); with a cap it reads the totals
+    from the trim stats (same file, already counted) and only falls back to a counting pass
+    when those aren't available."""
     if not max_depth or max_depth <= 0 or L <= 0:
         return (lambda i: True), None
-    total_reads = total_bases = 0
-    for rec in iter_records(reads_path):
-        total_reads += 1
-        total_bases += rec.length
+    totals = _read_totals(reads_path)
+    if totals is not None:
+        total_reads, total_bases = totals
+    else:
+        total_reads = total_bases = 0
+        for rec in iter_records(reads_path):
+            total_reads += 1
+            total_bases += rec.length
     if total_bases <= max_depth * L:
         return (lambda i: True), total_reads
     k = math.ceil(total_bases / (max_depth * L))

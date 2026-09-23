@@ -157,6 +157,35 @@ class TestSupportDepthCap(unittest.TestCase):
         self.assertEqual((a / f"barcode01.{support.TRACK_SUFFIX}").read_text(),
                          (b / f"barcode01.{support.TRACK_SUFFIX}").read_text())
 
+    def test_totals_come_from_the_trim_stats_when_present(self):
+        d = Path(tempfile.mkdtemp())
+        reads = d / "barcode01.fastq"
+        _write_fastq(reads, "A" * 100, 1000)
+        (d / "stats.tsv").write_text(
+            "barcode\treads_in\treads_out\tbases_in\tbases_out\n"
+            "barcode01\t1000\t1000\t100000\t100000\n")
+        self.assertEqual(support._read_totals(reads), (1000, 100000))
+        keep, total = support._even_sample(reads, 10, 1000)      # 100 kb / (1000 x 10 bp)
+        self.assertEqual(total, 1000)
+        self.assertEqual(len([i for i in range(total) if keep(i)]), 100)
+
+    def test_falls_back_to_counting_without_stats(self):
+        d = Path(tempfile.mkdtemp())
+        reads = d / "barcode01.fastq"
+        _write_fastq(reads, "A" * 100, 1000)
+        self.assertIsNone(support._read_totals(reads))
+        keep, total = support._even_sample(reads, 10, 1000)
+        self.assertEqual(total, 1000)
+        self.assertEqual(len([i for i in range(total) if keep(i)]), 100)
+
+    def test_stats_for_another_barcode_is_ignored(self):
+        d = Path(tempfile.mkdtemp())
+        reads = d / "barcode01.fastq"
+        _write_fastq(reads, "A" * 100, 10)
+        (d / "stats.tsv").write_text(
+            "barcode\treads_out\tbases_out\nbarcode99\t5\t500\n")
+        self.assertIsNone(support._read_totals(reads))
+
     def test_even_sample_spans_the_whole_file(self):
         d = Path(tempfile.mkdtemp())
         reads = d / "r.fastq"

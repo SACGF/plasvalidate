@@ -182,7 +182,8 @@ def run_adaptive(
                 )
             dec_results.append(dres)
             subassemblies.append(SubAssembly(
-                subname, dres.length_after, dres.circular, getattr(dres, "copies", 1)))
+                subname, dres.length_after, dres.circular, getattr(dres, "copies", 1),
+                assembler=config.assembler))
             assembled += 1
             # Stop the moment a size-majority/anchor is reached, checking after EACH
             # assembly rather than only at batch boundaries — otherwise a barcode that
@@ -360,7 +361,7 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
             size_tol=config.deconcat_tolerance, progress=None,
         )
     return ares, dres, SubAssembly(subname, dres.length_after, dres.circular,
-                                   getattr(dres, "copies", 1))
+                                   getattr(dres, "copies", 1), assembler=config.assembler)
 
 
 def _fallback_assembly(barcode, in_path, config, predicted, min_coverage,
