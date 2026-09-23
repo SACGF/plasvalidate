@@ -415,16 +415,33 @@ class TestRunErrorIsolation(_Tmp):
         subsample_step.subsample_barcode = always_raise
         self.addCleanup(setattr, subsample_step, "subsample_barcode", original)
 
-        # Task tuple shape mirrors run()'s builder (14 fields).
+        # Task tuple shape mirrors run()'s builder (15 fields, incl. max_read_multiple).
         task = (
             "bc07", self.tmp / "bc07.fastq", self.tmp, 1000, 1000, 60.0,
-            48.0, 3, 0, 0.0, 0.0, 0.0, 0.0, False,
+            48.0, 3, 0, 0.0, 0.0, 0.0, 0.0, 0.0, False,
         )
         res = _subsample_worker(task)
         self.assertIsInstance(res, SubsampleResult)
         self.assertEqual(res.status, "error")
         self.assertEqual(res.barcode, "bc07")
         self.assertEqual(res.n_subsamples, 0)
+
+class TestRunPassesMaxReadMultiple(_Tmp):
+    """The standalone `subsample` stage must apply the giant-read cap too: it was dropped
+    from run()'s task tuple, so the stage and the adaptive path disagreed."""
+
+    def test_run_applies_the_cap(self):
+        in_dir = self.tmp / "reads"; in_dir.mkdir()
+        write_fastq(in_dir / "bc01.fastq", [make_record(1000, i) for i in range(60)]
+                    + [make_record(50_000, 99)])
+        sizes = self.tmp / "sizes.tsv"
+        sizes.write_text("barcode\tpredicted_size\nbc01\t1000\n")
+        out = self.tmp / "out"
+        run(in_dir, sizes, out, target_coverage=20.0, min_coverage_frac=0.5, subsamples=2,
+            compress=False, max_read_multiple=4.0)
+        drawn = sorted(r.length for f in out.glob("bc01.sub*.fastq") for r in iter_records(f))
+        self.assertNotIn(50_000, drawn)
+
 
 class TestMaxReadMultiple(_Tmp):
     """Reads far longer than the plasmid are left out of the assembly draw."""

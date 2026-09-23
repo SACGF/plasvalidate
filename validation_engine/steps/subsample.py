@@ -289,7 +289,7 @@ def subsample_barcode(
         barcode, predicted_size, reads_in, available, "ok",
         outputs, per_subsample, achieved,
         unique_coverage=unique_cov, unique_reads=len(used_indices),
-        reads_windowed=reads_used, windowed=windowed, seconds=elapsed,
+        reads_windowed=reads_used, windowed=windowed, seconds=elapsed,   # reads actually drawn from
     )
 
 
@@ -303,7 +303,7 @@ def _error_result(barcode: str, predicted_size: int | None, exc: Exception) -> S
 def _subsample_worker(task) -> SubsampleResult:
     (barcode, in_path, out_dir, size, min_plasmid_size, target_coverage,
      min_coverage, subsamples, seed, window_low, window_high, length_bias,
-     auto_length_bias, compress) = task
+     auto_length_bias, max_read_multiple, compress) = task
     # Catch inside the worker: keeps a per-barcode failure from crossing the Pool
     # boundary (where it would re-raise in the consumer loop and abort the batch).
     try:
@@ -312,7 +312,8 @@ def _subsample_worker(task) -> SubsampleResult:
             min_plasmid_size=min_plasmid_size, target_coverage=target_coverage,
             min_coverage=min_coverage, subsamples=subsamples, seed=seed,
             window_low=window_low, window_high=window_high, length_bias=length_bias,
-            auto_length_bias=auto_length_bias, compress=compress, progress=None,
+            auto_length_bias=auto_length_bias, max_read_multiple=max_read_multiple,
+            compress=compress, progress=None,
         )
     except Exception as exc:
         return _error_result(barcode, size, exc)
@@ -351,6 +352,7 @@ def run(
     window_high: float = 0.0,
     length_bias: float = 0.0,
     auto_length_bias: float = 0.0,
+    max_read_multiple: float = 0.0,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,
 ) -> list[SubsampleResult]:
@@ -377,21 +379,22 @@ def run(
     tasks = [
         (bc, path, output_dir, sizes.get(bc), min_plasmid_size, target_coverage,
          min_coverage, subsamples, seed, window_low, window_high, length_bias,
-         auto_length_bias, compress)
+         auto_length_bias, max_read_multiple, compress)
         for bc, path in files
     ]
 
     results: list[SubsampleResult] = []
     if processes == 1:
         for (bc, path, out_dir, size, minsz, cov, mincov, subs, sd, wlo, whi, lbias,
-             albias, comp) in tasks:
+             albias, maxmult, comp) in tasks:
             try:
                 results.append(
                     subsample_barcode(
                         bc, path, out_dir, size,
                         min_plasmid_size=minsz, target_coverage=cov, min_coverage=mincov,
                         subsamples=subs, seed=sd, window_low=wlo, window_high=whi,
-                        length_bias=lbias, auto_length_bias=albias, compress=comp, progress=progress,
+                        length_bias=lbias, auto_length_bias=albias,
+                        max_read_multiple=maxmult, compress=comp, progress=progress,
                     )
                 )
             except Exception as exc:  # one bad barcode must not abort the whole batch
