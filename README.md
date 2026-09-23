@@ -20,8 +20,8 @@ accepted. It also flags mixed clones, preparations that contain two plasmid popu
 testing whether the minority disagreements co-segregate across the same reads instead of
 scattering as basecalling noise; a single consensus would otherwise average the two into one
 confident-but-wrong sequence, a silent failure that comparable tools do not report. And when
-the reads and assemblies genuinely disagree, PlasValidate reports an honest `size_conflict` /
-FAIL instead of returning a confident wrong sequence.
+the reads and the assemblies genuinely disagree on the size, the report says so
+(`size conflict`) rather than presenting a confident wrong sequence.
 
 Use it at **[plasvalidate.com](https://plasvalidate.com)**. See an
 [example report](https://plasvalidate.com/demo) without an account.
@@ -88,8 +88,10 @@ run layout:
 01_concat → 02_filter (host, optional) → 03_trim → 04_predict (size from read lengths)
   → 05_subsample → 06_assemble (Flye) → 07_deconcat → 08_reconcile (size-anchored)
   → 08b_refine (read-anchored consensus) → 09_polish (Medaka) → 10_reorient (dnaapler)
+  → 10b_polish (repolish, only if reorient rotated the sequence)
   → 11_annotate (pLannotate) → 12_variants (optional, requires --references)
   → 13_support (per-base pileup) → 14_heterogeneity (mixed-clone verdict)
+  → 15_structural (structural-variant verdict)
 ```
 
 Stages worth knowing about:
@@ -109,6 +111,9 @@ Stages worth knowing about:
 - **Mixed-clone detection** (`steps/heterogeneity.py`) identifies variable positions, then
   tests whether the same reads carry the alternate base across many of them. Random
   basecalling error scatters; a genuine second species co-segregates.
+- **Configurations.** The built-in default is the thorough setting (up to 12 subsamples per
+  barcode). A **Fast** configuration (3 subsamples, about a third less assembly work) is
+  offered alongside it in the portal, and on the command line as `--max-subsamples 3`.
 - **Fallbacks** (`steps/read_consensus.py`) fire only on `size_conflict`: an alternative
   assembler, then a read-guided abPOA consensus built from full-length reads. Both are
   re-checked against the size anchor.
@@ -193,7 +198,10 @@ Additional tuning variables (`PLASVALIDATE_JOB_TIMEOUT`, `_STALL_TIMEOUT`, `_LOS
 `_MONITOR_INTERVAL`, `_COMPRESS_UPLOADS`, `_COMPRESS_ABOVE_PCT`, `_XACCEL_PREFIX`) are read
 in `plasvalidate/config.py`, `app.py` and `jobs.py`. Only
 `PLASVALIDATE_AUTH_BACKEND=local` is implemented; `ldap` and `oauth` are reserved and
-currently raise `NotImplementedError`.
+currently raise `NotImplementedError`. "Sign in with GitHub" is separate from that setting:
+it is additive, and goes live when `PLASVALIDATE_GITHUB_CLIENT_ID`/`_SECRET` are set.
+
+For a public deployment (NGINX, systemd, HTTPS), see [docs/deploy.md](docs/deploy.md).
 
 ## Accuracy
 
