@@ -145,3 +145,52 @@ def write_record(fh: IO[str], record: FastqRecord) -> None:
     fh.write("\n")
     fh.write(record.qual)
     fh.write("\n")
+
+
+def read_totals(reads_path: Path) -> "tuple[int, int] | None":
+    """(reads, bases) for *reads_path* from the trim stage's ``stats.tsv``, which counted
+    exactly this file (reads_out/bases_out). None when it isn't there, e.g. a stand-alone
+    run, in which case the caller has to count for itself."""
+    from .tsv import read_tsv
+
+    stats = Path(reads_path).parent / "stats.tsv"
+    if not stats.exists():
+        return None
+    barcode = Path(reads_path).name.split(".")[0]
+    try:
+        header, rows = read_tsv(stats)
+        col = {name: i for i, name in enumerate(header)}
+        bc_i, r_i, b_i = col["barcode"], col["reads_out"], col["bases_out"]
+        for row in rows:
+            if len(row) > max(bc_i, r_i, b_i) and row[bc_i] == barcode:
+                return int(row[r_i]), int(row[b_i])
+    except (OSError, KeyError, ValueError, IndexError):
+        return None
+    return None
+
+
+def even_sample(reads_path: Path, L: int, max_depth: float):
+    """Every-k-th-read sampler sized to ~``max_depth`` x of an ``L`` bp sequence, and the
+    read-file totals.
+
+    Returns ``(keep, reads_total)`` where ``keep(i)`` says whether read ``i`` (0-based, file
+    order) is used. Taking every k-th read rather than the first N spreads the sample over
+    the whole run, so a sample is not one corner of the flow cell. With no cap it does no
+    counting at all and returns ``reads_total=None``; with a cap it reads the totals from the
+    trim stats (same file, already counted) and only falls back to a counting pass when those
+    aren't available.
+    """
+    if not max_depth or max_depth <= 0 or L <= 0:
+        return (lambda i: True), None
+    totals = read_totals(reads_path)
+    if totals is not None:
+        total_reads, total_bases = totals
+    else:
+        total_reads = total_bases = 0
+        for rec in iter_records(reads_path):
+            total_reads += 1
+            total_bases += rec.length
+    if total_bases <= max_depth * L:
+        return (lambda i: True), total_reads
+    k = math.ceil(total_bases / (max_depth * L))
+    return (lambda i: i % k == 0), total_reads

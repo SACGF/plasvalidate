@@ -196,10 +196,12 @@ class TestPolishFailLoud(unittest.TestCase):
                          "Medaka exit 1:\tERROR\nlibgsl"),
         ])
         lines = out.read_text().splitlines()
-        self.assertEqual(lines[0], "barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\tmodel")
+        self.assertEqual(
+            lines[0],
+            "barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\tmodel\treads_sampled")
         # note field must not have leaked tabs/newlines (would corrupt the columns)
         self.assertEqual(len(lines), 2)
-        self.assertEqual(lines[1].count("\t"), 5)
+        self.assertEqual(lines[1].count("\t"), 6)
         self.assertIn("libgsl", lines[1])
 
     def test_bacteria_sets_model_field(self):

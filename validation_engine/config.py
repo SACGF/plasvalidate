@@ -169,6 +169,12 @@ class PipelineConfig:
     # Disable with --no-bacteria; when on, the bacterial model is used and `medaka_model`
     # is ignored.
     medaka_bacteria: bool = True
+    # Depth handed to Medaka, as a multiple of the draft length. A plasmid run is thousands
+    # of x deep (8,856x on a typical benchmark barcode) and Medaka's per-position call stops
+    # moving long before that, so everything past the cap is minimap2 and feature-generation
+    # time for nothing. Reads are taken as an even every-k-th sample over the whole run.
+    # 0 = hand Medaka every read.
+    medaka_max_depth: float = 400.0
 
     # -- refine (read-anchored consensus) ---------------------------------
     # A consensus column "agrees" when at least this fraction of the covering reads support
