@@ -139,7 +139,10 @@ def annotate_barcode(
         # Kill pLannotate AND its Infernal/BLAST children (a plain timeout only kills the
         # direct child, leaving the search running), same as the Flye/Medaka timeouts.
         _kill_proc_tree(proc.pid)
-        proc.communicate()
+        try:
+            proc.communicate(timeout=30)          # bounded drain
+        except subprocess.TimeoutExpired:
+            pass
         log.warning("%s: pLannotate exceeded the %.0fs timeout; killed and treating as "
                     "unannotated (the pipeline continues).", barcode, timeout)
         status = "failed"

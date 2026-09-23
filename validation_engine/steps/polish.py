@@ -294,7 +294,10 @@ def polish_barcode(
         returncode = proc.returncode
     except subprocess.TimeoutExpired:
         _kill_proc_tree(proc.pid)          # kill medaka + children, not the work-horse
-        proc.communicate()                 # drain the pipes after the kill
+        try:
+            proc.communicate(timeout=30)   # bounded drain; a wedged pipe must not hang us
+        except subprocess.TimeoutExpired:
+            pass
         returncode = -1
         stdout = f"ERROR: Medaka exceeded the {timeout}s timeout"
         log.warning("%s: Medaka exceeded the %ds timeout; killed and treating as a polish "
