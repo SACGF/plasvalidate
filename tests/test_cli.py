@@ -27,6 +27,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from validation_engine import __version__
 from validation_engine import cli
 from validation_engine.config import PipelineConfig
 
@@ -203,7 +204,7 @@ class TestVersionAction(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 parser.parse_args(["--version"])
         self.assertEqual(ctx.exception.code, 0)
-        self.assertEqual(buf.getvalue().strip(), "PlasValidate 0.1.0")
+        self.assertEqual(buf.getvalue().strip(), f"PlasValidate {__version__}")
 
 
 class TestMainDispatch(unittest.TestCase):

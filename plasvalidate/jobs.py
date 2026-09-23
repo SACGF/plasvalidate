@@ -719,6 +719,30 @@ def _write_size_candidates(best_sub: Path, barcode: str, runs: list, chosen: int
                      f"{subs}\t{ins}\t{dels}\n")
 
 
+# Scratch a finished candidate no longer needs: its reads, its per-subsample draws and the
+# assembler working dirs. Summary TSVs, FASTAs, annotations and the support track stay, which
+# is everything the scoring, the alternatives table and the deliverables read.
+_CANDIDATE_BULK = ("01_concat", "03_trim", "05_subsample", "06_assemble")
+
+
+def _prune_candidate_scratch(sub: Path) -> int:
+    freed = 0
+    for stage in _CANDIDATE_BULK:
+        d = sub / stage
+        if not d.is_dir():
+            continue
+        for f in d.rglob("*"):
+            if f.is_file() and f.suffix in (".fastq", ".gz", ".fa", ".fasta", ".gfa", ".bam", ".bai"):
+                if f.name in ("stats.tsv", "length_hist.tsv"):
+                    continue
+                try:
+                    freed += f.stat().st_size
+                    f.unlink()
+                except OSError:
+                    pass
+    return freed
+
+
 def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run_id, sheet,
                          baseline, alias="", owner_id=None) -> tuple:
     """Run the whole pipeline once per candidate size (the dominant one is the already-done
@@ -765,6 +789,11 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
         r = pl.run_barcode(barcode, raw_dir, sub, config, force_size=size)
         runs.append((size, sub, r))
         bake_candidate(size, sub)
+        # This candidate's deliverables are captured; everything that follows (scoring, the
+        # alternatives table, the winner's deliverables) reads only summary TSVs and FASTAs.
+        # Drop its bulk now instead of holding every candidate's reads and assemblies - in
+        # tmpfs, i.e. RAM - until the whole job ends. Up to 4 candidates run per barcode.
+        _prune_candidate_scratch(sub)
 
     marker.unlink(missing_ok=True)          # fan-out done - clear the "still running" flag
 
@@ -1047,11 +1076,14 @@ def run_reference_validation(validation_id: int) -> str:
         from validation_engine.benchmark import compare_detail   # lazy (mappy)
 
         # Score against every reference (full construct), then pick the best match.
+        # With a single reference there is nothing to rank, so build the MSA in the same pass
+        # instead of aligning the winner a second time below.
+        one = len(refs) == 1
         scored = []
         for ref in refs:
             full = references.load_seq(_Path(ref.full_path))
             if full:
-                scored.append((ref, compare_detail(our, full, want_msa=False)))
+                scored.append((ref, compare_detail(our, full, want_msa=one)))
         if not scored:
             raise ValueError("no readable reference sequences in the set")
         scored.sort(key=lambda rd: (-rd[1]["identity"],
@@ -1068,7 +1100,8 @@ def run_reference_validation(validation_id: int) -> str:
 
         best_ref, _ = scored[0]
         best_full = references.load_seq(_Path(best_ref.full_path))
-        full_detail = compare_detail(our, best_full, want_msa=True)      # with MSA + variants
+        full_detail = (scored[0][1] if scored[0][1].get("msa") is not None
+                       else compare_detail(our, best_full, want_msa=True))   # MSA + variants
         ident = round(full_detail["identity"] * 100, 3)
         v.reference_id = best_ref.id
         v.n_candidates = len(scored)
