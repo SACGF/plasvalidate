@@ -56,7 +56,9 @@ def _write_fasta(path: Path, name: str, seq: str, width: int = 60) -> None:
 
 def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
                    *, stem: str | None = None) -> ExportResult:
-    stem = stem or (sanitize_alias(alias) if alias else barcode)
+    # The barcode is a directory name from the uploaded run, so sanitise it too: a deliverable
+    # filename must never be able to escape its output directory (E8).
+    stem = stem or sanitize_alias(alias or barcode)
     fasta = _final_fasta(run_dir, barcode)
     if fasta is None:
         return ExportResult(barcode, alias, status="no_assembly")
@@ -103,7 +105,7 @@ def run(run_dir: Path, sample_sheet: Path | None, output_dir: Path) -> list[Expo
     results: list[ExportResult] = []
     used: set[str] = set()          # alias stems already written, to avoid silent overwrites
     for barcode, alias in entries:
-        stem = sanitize_alias(alias) if alias else barcode
+        stem = sanitize_alias(alias or barcode)
         if stem in used:
             # Two aliases sanitized to the same stem: writing both would silently overwrite
             # the first. Disambiguate with the (unique) barcode so both deliverables survive.

@@ -293,6 +293,22 @@ class TestRunEndToEnd(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 run(input_dir, output_dir)
 
+class TestBinInference(unittest.TestCase):
+    def test_gcd_of_gaps_not_the_smallest_gap(self):
+        from validation_engine.steps.predict import _infer_bin_size
+        self.assertEqual(_infer_bin_size([0, 100, 200, 300]), 100)
+        # a sparse histogram: gaps 100 and 150 -> the smallest gap (50 after the odd bin) would
+        # build a grid that misses real bins; the GCD recovers the true 50 bp spacing
+        self.assertEqual(_infer_bin_size([0, 100, 250, 350]), 50)
+        self.assertEqual(_infer_bin_size([500]), 100)          # single bin -> default
+
+    def test_sparse_histogram_still_predicts_the_peak(self):
+        hist = {1000: 5, 2000: 50, 2100: 40, 3500: 5}
+        predicted, _p, _t, _m = predict_size(hist, min_size=500)
+        self.assertGreater(predicted, 1500)
+        self.assertLess(predicted, 2600)
+
+
 class TestFragmentHeavyRescue(unittest.TestCase):
     """A fragment-heavy library can hold more READS in a short junk bin than in the plasmid's
     own bin; the size peak is then re-picked by sequence mass so the barcode isn't skipped."""

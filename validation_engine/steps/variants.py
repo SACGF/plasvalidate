@@ -563,7 +563,13 @@ def run(
 
     fastas = sorted(input_dir.glob("*.fasta"))
     if not fastas:
-        raise FileNotFoundError(f"No FASTAs found in {input_dir}.")
+        # No assembly to compare (e.g. the barcode produced none). That is a QC FAIL for the
+        # barcode, not a pipeline error: raising here turned it into status="error" and lost
+        # the rest of the report (E14).
+        log.warning("no FASTAs in %s; nothing to call variants against", input_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        write_summary(output_dir / SUMMARY_FILENAME, [])
+        return []
 
     reads_by_bc = dict(find_barcode_files(reads_dir)) if reads_dir else {}
 
