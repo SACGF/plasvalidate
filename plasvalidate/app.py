@@ -37,7 +37,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
@@ -1020,8 +1020,11 @@ def register(request: Request, email: str = Form(""), password: str = Form(""),
 # --------------------------------------------------------------------------- #
 # operator
 # --------------------------------------------------------------------------- #
+RUNS_PER_PAGE = 10
+
+
 @app.get("/dashboard", response_class=HTMLResponse)
-def dashboard(request: Request, op=Depends(auth.current_user),
+def dashboard(request: Request, page: int = 1, op=Depends(auth.current_user),
               db: Session = Depends(get_session)):
     # A normal user sees only their own runs; a superuser sees everyone's. Drafts (not yet
     # submitted from the configure screen) are hidden until submitted.
@@ -1030,11 +1033,18 @@ def dashboard(request: Request, op=Depends(auth.current_user),
          .order_by(models.Run.created_at.desc()))
     if not op.is_superuser:
         q = q.where(models.Run.owner_id == op.id)
-    runs = db.scalars(q).all()
+    # Paginate: every run renders its full sample table (collapsed runs are only hidden with
+    # CSS), so an operator with a few 96-barcode runs - or a superuser, who sees everyone's -
+    # was rendering thousands of rows per page load.
+    total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
+    pages = max(1, -(-total // RUNS_PER_PAGE))
+    page = max(1, min(page, pages))
+    runs = db.scalars(q.limit(RUNS_PER_PAGE).offset((page - 1) * RUNS_PER_PAGE)).all()
     clients = _clients_for(db, op)
     return templates.TemplateResponse(
         request, "dashboard.html",
         {"user": op, "runs": runs, "clients": clients,
+         "page": page, "pages": pages, "total_runs": total,
          "configs": _configs_for(db, op),
          "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs},
          "expiry": {r.id: _run_expiry_iso(r) for r in runs},

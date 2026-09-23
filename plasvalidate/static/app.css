@@ -441,3 +441,5 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
   .rsum{grid-template-columns:1fr}
   .nav-link{font-size:12px}
 }
+
+.pager{display:flex;align-items:center;gap:12px;justify-content:center;margin:18px 0 6px}
