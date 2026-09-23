@@ -281,15 +281,29 @@ def assemble_barcode_fallback(
     predicted: int | None = None,
     deconcat_reads: bool = True,
     deconcat_copy_tol: float = 0.15,
+    timeout: int = 0,
+    flye_max_gb: float = 0.0,
 ) -> "AssembleResult | None":
-    """Assemble one subsample with a NON-Flye fallback assembler.
+    """Assemble one subsample with a fallback assembler, after the primary conflicted.
 
-    ``miniasm`` (miniasm + minipolish) and ``canu`` are implemented. Returns an
+    ``miniasm`` (miniasm + minipolish), ``canu`` and ``flye`` are implemented. Returns an
     :class:`AssembleResult` in the *same shape* as :func:`assemble_barcode` (so the
     downstream de-concat -> reconcile path consumes it unchanged), or ``None`` if the
     assembler is unknown/unavailable or produced no usable contig. Missing tools are
-    non-fatal: the caller keeps the original Flye result.
+    non-fatal: the caller keeps the original result.
+
+    ``flye`` here is the inverted arrangement: a cheap overlap assembler runs first and
+    Flye's repeat graph is paid for only on the barcodes where the cheap one disagreed
+    with the read-length size prior, which is exactly where an overlap assembler collapses
+    a repeat. ``timeout`` and ``flye_max_gb`` apply to that path only.
     """
+    if assembler == "flye":
+        res = assemble_barcode(
+            barcode, reads_path, out_dir, threads=threads, predicted=predicted,
+            deconcat_reads=deconcat_reads, deconcat_copy_tol=deconcat_copy_tol,
+            timeout=timeout, flye_max_gb=flye_max_gb, assembler="flye",
+        )
+        return res if res.output is not None else None
     if assembler not in ("miniasm", "canu"):
         log.warning("%s: unknown fallback assembler %r; skipping", barcode, assembler)
         return None
