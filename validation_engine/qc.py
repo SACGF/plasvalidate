@@ -122,6 +122,29 @@ def detect_tandem(seq: str, ks=(6, 5, 4, 3, 2), min_identity: float = 0.90) -> t
     return 1, L
 
 
+def read_supported_tandem(seq: str, read_estimate: int | None) -> tuple[int, int]:
+    """:func:`detect_tandem`, overruled by the reads. A sequence of k near-identical copies is
+    a concatemer when the reads' full-length peak sits at the unit; when it sits nearer the
+    whole sequence, the reads show whole molecules of that length, so it is a plasmid built
+    from a long direct repeat (barcode75: two 2,325 bp copies, reads peaking at 4,650 bp)
+    and ``(1, len)`` is returned. With no read estimate the sequence call stands."""
+    copies, unit = detect_tandem(seq)
+    if (copies >= 2 and read_estimate
+            and abs(len(seq) - read_estimate) < abs(unit - read_estimate)):
+        return 1, len(seq)
+    return copies, unit
+
+
+def tandem_of(run_dir: Path, barcode: str) -> tuple[int, int] | None:
+    """:func:`read_supported_tandem` for a barcode's published sequence, with the read
+    estimate from its predict stage. None when there is no sequence."""
+    seq = _load_final_seq(run_dir, barcode)
+    if not seq:
+        return None
+    pred = _read_tsv(Path(run_dir) / "04_predict" / "predicted_sizes.tsv").get(barcode, {})
+    return read_supported_tandem(seq, _to_int(pred.get("read_estimate")))
+
+
 def _read_tsv(path: Path) -> dict[str, dict[str, str]]:
     """Read a TSV keyed by the first column."""
     rows: dict[str, dict[str, str]] = {}
@@ -401,7 +424,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         if rec.assembled:
             final_seq = _load_final_seq(run_dir, bc)
             if final_seq:
-                rec.tandem_copies, rec.tandem_unit = detect_tandem(final_seq)
+                rec.tandem_copies, rec.tandem_unit = read_supported_tandem(
+                    final_seq, rec.read_estimate)
 
         rec.circular = reconcile.get(bc, {}).get("circular", "").lower() == "yes"
         rec.size_conflict = reconcile.get(bc, {}).get("status", "") == "size_conflict"
