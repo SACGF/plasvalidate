@@ -88,6 +88,10 @@ cell, with PlasValidate given only the reads and EPI2ME given every clone's expe
 - **Capacity guards:** no-login uploads pause at 75% disk and signed-in uploads at 90%, with
   the reason shown; the per-user quota (now 50 GB) is enforced on every write rather than only
   when an upload starts; one no-login run per IP at a time, released when it finishes or fails.
+- **Safety caps on every job:** a 30 minute Medaka timeout (the longest pass on the benchmark
+  took 116 s) and a 16 GB Flye memory cap (one benchmark barcode drove Flye to ~46 GB). A
+  configuration can still set its own memory cap. The CLI keeps both off, so its output is
+  unchanged.
 - **Scale fixes:** the console poll went from 492 queries to 5, the retention sweeps from
   ~9,700 queries and 1.7 s per minute to one query, SQLite runs in WAL mode (it was taking an
   exclusive lock that blocked every reader), `sample.run_id` is indexed, the console is

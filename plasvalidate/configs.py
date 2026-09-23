@@ -34,6 +34,16 @@ BUILTIN_PRESETS: dict[str, tuple[dict, str]] = {
 }
 
 
+# Safety caps every portal job runs with, under any configuration's own overrides. The
+# engine leaves both off so CLI and benchmark output is unchanged; a public server should
+# not. The longest Medaka pass seen on the 384-clone benchmark took 116 s, and one benchmark
+# barcode drove Flye to ~46 GB, enough to take the host down.
+PORTAL_DEFAULTS: dict[str, Any] = {
+    "medaka_timeout": 1800,
+    "flye_max_gb": 16.0,
+}
+
+
 @dataclass(frozen=True)
 class Field:
     key: str
@@ -142,7 +152,7 @@ FIELDS: list[Field] = [
     Field("flye_max_gb", "Flye memory cap (GB)", "float",
           "Per-Flye-assembly memory cap in GB (address space). A pathological read set can make "
           "Flye's minimap2 balloon to tens of GB and OOM-kill the whole batch; with a cap the "
-          "runaway is treated as no-assembly, like the timeout. 0 disables the cap (default). "
+          "runaway is treated as no-assembly, like the timeout. Default 16; 0 disables the cap. "
           "Unix only."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
           "Skip barcodes whose predicted size is below this."),
@@ -248,14 +258,15 @@ def overrides_of(config: "models.Configuration") -> dict:
 
 
 def merge_pipeline_config(config: "models.Configuration | None", *, threads: int):
-    """Build a ``PipelineConfig`` = engine defaults + this config's overrides + threads.
+    """Build a ``PipelineConfig`` = engine defaults + ``PORTAL_DEFAULTS`` + this config's
+    overrides + threads.
 
     Only keys that are genuine PipelineConfig fields are applied (so a forward-looking key the
     engine does not yet have is safely ignored until it grows that field).
     """
     from validation_engine.config import PipelineConfig
 
-    kw: dict = {"threads": threads}
+    kw: dict = {"threads": threads, **PORTAL_DEFAULTS}
     if config is not None:
         valid = _pipeline_field_names()
         for k, v in overrides_of(config).items():
@@ -344,14 +355,17 @@ def config_name_for_sample(sample: "models.Sample") -> str:
 
 
 def engine_defaults() -> dict:
-    """The engine's default value for every editable field, so the Default config can
-    carry the full concrete settings (not an empty override set) and new configs can
-    clone a complete starting point."""
+    """The value a portal run uses for every editable field (the engine default, or the
+    portal's own where ``PORTAL_DEFAULTS`` sets one), so the Default config can carry the
+    full concrete settings (not an empty override set) and new configs can clone a
+    complete starting point."""
     from validation_engine.config import PipelineConfig
     pc = PipelineConfig()
     out: dict = {}
     for f in FIELDS:
-        if hasattr(pc, f.key):
+        if f.key in PORTAL_DEFAULTS:
+            out[f.key] = PORTAL_DEFAULTS[f.key]
+        elif hasattr(pc, f.key):
             out[f.key] = getattr(pc, f.key)
     return out
 
