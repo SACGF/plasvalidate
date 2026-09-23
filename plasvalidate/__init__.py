@@ -8,4 +8,4 @@ the runs they uploaded.
 This package is the *portal*; ``validation_engine`` is the *engine* it drives.
 """
 
-__version__ = "0.1.0"
+from validation_engine import __version__ as __version__   # one source of truth

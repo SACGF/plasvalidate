@@ -45,7 +45,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
 
-from . import auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
+from . import __version__, auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, settings)
 from .db import get_session, init_db
@@ -53,7 +53,7 @@ from .db import get_session, init_db
 log = logging.getLogger("plasvalidate")
 _HERE = Path(__file__).resolve().parent
 
-app = FastAPI(title="PlasValidate", version="0.1.0")
+app = FastAPI(title="PlasValidate", version=__version__)
 # 30-day session cookie; combined with a persisted secret_key (see config.py) a login
 # survives both browser restarts and server restarts.
 app.add_middleware(
