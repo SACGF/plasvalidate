@@ -1144,7 +1144,8 @@ def _dir_size(path: Path) -> int:
 
 def _reserve_session_bytes(session_dir: Path, want: int,
                            max_run_bytes: int | None = None, *,
-                           disk_pct: int | None = None) -> int:
+                           disk_pct: int | None = None,
+                           quota_remaining: int | None = None) -> int:
     """Atomically reserve up to *want* upload bytes for this run and return how many were
     granted (0 once the per-run cap or the disk ceiling is reached). ``max_run_bytes`` lets
     the anonymous no-login path enforce its own, tighter per-run cap; it defaults to the
@@ -1179,7 +1180,13 @@ def _reserve_session_bytes(session_dir: Path, want: int,
                 cur = int(raw) if raw else _dir_size(session_dir)
             except ValueError:
                 cur = _dir_size(session_dir)
-            granted = max(0, min(want, max_run_bytes - cur, disk_headroom))
+            # The per-user quota is a ceiling on every write, not just on session create:
+            # a user sitting at 49 of 50 GB passed that one check and could then upload a
+            # further 20 GB (the per-run cap) on top.
+            limits = [want, max_run_bytes - cur, disk_headroom]
+            if quota_remaining is not None:
+                limits.append(quota_remaining - cur)
+            granted = max(0, min(limits))
             fh.seek(0)
             fh.truncate()
             fh.write(str(cur + granted))
@@ -1354,7 +1361,8 @@ async def upload_run_file(
     # cap. file.size is the exact source length (the multipart part is fully buffered before we
     # run); when it is unknown we ask for the whole cap and let max_bytes below reject an overrun.
     want = file.size if file.size is not None else MAX_RUN_BYTES
-    granted = _reserve_session_bytes(base, want)
+    granted = _reserve_session_bytes(base, want,
+                                     quota_remaining=settings.user_quota_remaining(op.id))
     if want > 0 and granted <= 0:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -2597,8 +2605,14 @@ def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str) -> Non
     """Add one sample's baked report + its other deliverables under `folder/` in the stream.
     Members are registered lazily (files are read during streaming, not now), mirroring the
     old writestr(report.html)+write(deliverables) pairing exactly."""
-    zs.add(_static_report_html(sample).encode("utf-8"), f"{folder}/report.html")
     ddir = _deliverables_dir(sample)
+    baked = (ddir / "report.html") if ddir else None
+    if baked is not None and baked.is_file():
+        # Stream it like every other member: add(bytes) holds the whole file in memory until
+        # the response is written, and a 96-barcode run export is ~27 MB of report HTML.
+        zs.add_path(baked, f"{folder}/report.html")
+    else:
+        zs.add(_static_report_html(sample).encode("utf-8"), f"{folder}/report.html")
     if ddir:
         for f in sorted(ddir.iterdir()):
             if f.is_file() and f.name != "report.html":
