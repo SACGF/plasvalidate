@@ -8,6 +8,8 @@ Run (web env, repo root):  python -m unittest tests_web.test_report_done -v
 """
 from __future__ import annotations
 
+import tests_web.harness  # noqa: F401  - sets the temp-DB env BEFORE plasvalidate imports
+
 import json
 import tempfile
 import unittest

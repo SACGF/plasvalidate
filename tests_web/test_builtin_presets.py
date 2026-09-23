@@ -5,10 +5,12 @@ Run (web env, repo root):  python -m unittest tests_web.test_builtin_presets -v
 """
 from __future__ import annotations
 
+import tests_web.harness  # noqa: F401  - sets the temp-DB env BEFORE plasvalidate imports
+from tests_web.harness import PortalTest
+
 from fastapi.testclient import TestClient
 
 from plasvalidate import app as webapp, auth, configs, models
-from tests_web.harness import PortalTest
 
 
 class BuiltinPresetsTest(PortalTest):

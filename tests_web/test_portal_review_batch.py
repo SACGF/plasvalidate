@@ -5,6 +5,9 @@ Run (web env, repo root):  python -m unittest tests_web.test_portal_review_batch
 """
 from __future__ import annotations
 
+import tests_web.harness  # noqa: F401  - sets the temp-DB env BEFORE plasvalidate imports
+from tests_web.harness import PortalTest
+
 import io
 import tempfile
 import unittest
@@ -13,7 +16,6 @@ from pathlib import Path
 
 from plasvalidate import models, references, refreport, services
 from plasvalidate.config import settings
-from tests_web.harness import PortalTest
 
 
 class SampleSheetBomTest(PortalTest):

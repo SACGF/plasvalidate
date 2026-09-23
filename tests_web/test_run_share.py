@@ -6,13 +6,15 @@ Run (web env, repo root):  python -m unittest tests_web.test_run_share -v
 """
 from __future__ import annotations
 
+import tests_web.harness  # noqa: F401  - sets the temp-DB env BEFORE plasvalidate imports
+from tests_web.harness import PortalTest
+
 import shutil
 from collections import namedtuple
 
 from fastapi.testclient import TestClient
 
 from plasvalidate import app as webapp, auth, db as dbmod, jobs, models
-from tests_web.harness import PortalTest
 
 _DU = namedtuple("usage", "total used free")
 

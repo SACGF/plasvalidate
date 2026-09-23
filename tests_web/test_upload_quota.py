@@ -95,6 +95,16 @@ class UsageWalkTest(PortalTest):
     """user_usage_bytes runs on the upload path; it uses os.scandir (one syscall per entry)
     rather than rglob (a stat for is_file() and another for the size)."""
 
+    def setUp(self):
+        super().setUp()
+        # Own data dir per test: settings.data_dir depends on import order across the suite,
+        # and these tests write real files.
+        import tempfile
+        from pathlib import Path as _P
+        self._orig_data_dir = settings.data_dir
+        settings.data_dir = _P(tempfile.mkdtemp())
+        self.addCleanup(setattr, settings, "data_dir", self._orig_data_dir)
+
     def test_counts_every_file_including_nested_and_ignores_dirs(self):
         from pathlib import Path
         root = settings.user_root(4242)
