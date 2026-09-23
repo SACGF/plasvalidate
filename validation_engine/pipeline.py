@@ -210,6 +210,14 @@ def run_barcode(
                         compress=config.compress, progress=None,
                     )
 
+            # The concat (and host-filter) copies have now been consumed by trim, which
+            # wrote its own filtered copy. Free them if asked, leaving a marker so the
+            # stage still reads as done (the UI and the report stepper test the directory
+            # for ANY file, so an empty dir would read as "never ran").
+            if config.free_consumed_reads and active("trim"):
+                for stage in ("concat", "filter"):
+                    _free_stage_reads(d(stage), barcode)
+
             # -- predict (read-length size estimate) ------------------------------
             if active("predict"):
                 with timing.span("predict"):
@@ -453,6 +461,30 @@ _KNOWN_SUMMARIES = {name for _, name in _SUMMARY_FILES} | {"readdeconcat_summary
 # Stage dirs whose per-barcode *final* files are republished to the top level
 # (small deliverables only — big intermediates stay in the subtree).
 _ARTIFACT_DIRS = ["08_reconcile", "08b_refine", "09_polish", "10_reorient", "10b_polish", "11_annotate", "12_variants"]
+
+
+def _free_stage_reads(stage_dir: Path, barcode: str) -> int:
+    """Delete a consumed stage's FASTQ copies, leaving a small summary file behind.
+
+    Returns the bytes freed. The marker matters: ``services.current_stage`` and the report's
+    stage stepper both test the directory for any file at all, so emptying it would make the
+    stage look like it never ran (and the report would never complete)."""
+    if not stage_dir.is_dir():
+        return 0
+    freed = n = 0
+    for f in sorted(stage_dir.glob(f"{barcode}*")):
+        if f.is_file() and any(str(f).endswith(s) for s in (".fastq", ".fastq.gz", ".fq", ".fq.gz")):
+            try:
+                freed += f.stat().st_size
+                f.unlink()
+                n += 1
+            except OSError:
+                pass
+    if n:
+        (stage_dir / "freed_summary.tsv").write_text(
+            "barcode\tfiles_freed\tbytes_freed\n" f"{barcode}\t{n}\t{freed}\n",
+            encoding="utf-8")
+    return freed
 
 
 def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool, str]:

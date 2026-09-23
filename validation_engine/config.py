@@ -56,6 +56,11 @@ class PipelineConfig:
     # only recovering it on the hard-retry. Gated by detection (see subsample.py), so it
     # leaves well-behaved plasmids uniform. 0 disables.
     auto_length_bias: float = 2.0
+    # Delete a stage's read copy once the next stage has consumed it (concat/filter, once
+    # trim has written its own filtered copy). The portal turns this on: its scratch is tmpfs
+    # (RAM), and the concat copy is ~250 MB per running barcode that nothing reads again. Off
+    # for the CLI, where the copies are what ``--start trim`` resumes from.
+    free_consumed_reads: bool = False
     # Leave reads longer than this multiple of the predicted size out of the assembly
     # subsamples (see subsample.py). 0 disables. On FBC27737's 41 affected barcodes this
     # removed 44 of 50 Flye timeouts: same exact-match count, 63% less compute.
