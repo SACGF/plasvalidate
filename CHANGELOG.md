@@ -44,6 +44,15 @@ With that fixed, three real defects surfaced and were fixed:
   which nothing downstream can undo. The read-guided consensus now runs in that case too and
   is preferred when it is on size. Across the benchmark the signal fires on barcode75 alone,
   for both assemblers.
+- **Medaka misplaced reads on a long repeat.** It aligns reads to the draft as a linear
+  sequence, so a read that starts part-way round the circle can only align in two pieces. On
+  barcode75, built from two identical 2,325 bp copies, the aligner instead took one longer
+  alignment shifted by a whole copy, which put about half of each junction's reads on the
+  other junction. Every clone Medaka made worse in either benchmark was barcode75, including
+  two where refine had already produced the exact design. Reads that run across the origin
+  are now cut there first, placed on the doubled draft as refine places them. barcode75 is
+  now exact after Medaka on all four flow cells, and the six clones Medaka usually fixes
+  (barcodes 20, 22, 24, 25, 90, 91) stay exact on all four.
 
 Two further recoveries:
 
