@@ -53,6 +53,20 @@ Two further recoveries:
   sample across the run, and its counting is vectorised. On six barcodes no called base
   changed and agreement moved by at most 1.5 points, while the step fell from 20-92 s to
   4-9 s. The viewer says when it is showing a sample.
+- **Medaka polishes on a 400x sample, not every read.** A plasmid run carries thousands of x
+  over a few kb (44,903x on one benchmark barcode), and Medaka's consensus is a per-position
+  pileup call that stops moving far below that, so the surplus was minimap2 and feature
+  generation for nothing. Polish now hands it an even every-k-th sample of the reads
+  (`--medaka-max-depth`, 0 = every read), and the report says when it did. Across 32 barcodes
+  the delivered sequence was unchanged on 30, and polish fell from 37.0 s to 18.9 s per
+  barcode. Of the two that moved, the sample matched the design where the full pileup carried
+  a SNP, and the full pileup matched where the sample carried a 3 bp indel: Medaka's call at a
+  knife-edge homopolymer is not monotonic in depth, so neither is a systematic effect.
+- **A single-chunk barcode is no longer copied.** Concatenation is the point where a barcode's
+  reads are gathered into one file, but a web upload is usually already one FASTQ per barcode,
+  so the "concatenation" was a byte-for-byte copy of a few hundred MB. It is now a hardlink
+  when the one chunk is already in the container we want, falling back to copying across
+  filesystems (which is what the portal does, its scratch being tmpfs).
 - **Memory per running barcode roughly halved**: subsampling holds only the reads it draws
   (~380 MB -> ~30 MB), Medaka's alignment files are freed once the consensus is out, each
   stage's read copy is freed when the next stage has consumed it, and finished candidates in
@@ -82,6 +96,27 @@ cell, with PlasValidate given only the reads and EPI2ME given every clone's expe
   viewer's own.
 - **Reports:** the base viewer shows each base's percentage and deletions on click, and the
   live view waits for the support track instead of finishing without it.
+
+### Tried and rejected
+
+Kept here so they aren't re-tried. All were measured on real data, not reasoned about.
+
+- **Starting the adaptive assembler with 3 subsamples instead of 4** (same pool of 12). On the
+  32 hard-weighted clones it used 24% fewer Flye runs for 9% less compute, and lost two
+  clones: a 2-of-3 size majority is too easily won by two drafts that are merely within
+  tolerance of each other (7,222 and 7,226 bp outvoting the correct 7,221 the 4th draft finds).
+- **Cutting Flye's per-subsample coverage below 60x.** Not a safe dial in either direction: on
+  one barcode 60x and 20x both gave the right length and the 30x draw in between assembled a
+  7,363 bp contig for a 6,361 bp plasmid.
+- **Giving Flye more threads.** Byte-identical assemblies three times faster in wall-clock, but
+  the CPU cost is unchanged (~14 core-seconds either way), so it buys nothing when every core
+  is already running a barcode. Making it depend on how busy the server is would also make a
+  result depend on when it was submitted, which is not something a validation tool should do.
+- **Pinning Medaka's model instead of letting it auto-select.** No saving: Medaka unpacks the
+  model tarball seven times per pass either way, and that (not the read depth) is what is left
+  of its runtime once the depth cap is in.
+- **Vectorising the per-read mean quality in trim.** 0.8 s per barcode, but it moves the
+  computed quality by ~1e-12, which could flip a read sitting exactly on the quality threshold.
 
 ### Known limits
 

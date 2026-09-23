@@ -130,6 +130,11 @@ FIELDS: list[Field] = [
           "Dam/Dcm-context miscalls and single-base homopolymer indels plain models leave in. "
           "On by default (benchmark-confirmed, zero regressions); overrides the Medaka model "
           "above. Needs Medaka >= 2.0."),
+    Field("medaka_max_depth", "Medaka depth limit (×)", "float",
+          "Hand Medaka an even sample of about this fold-depth of the draft (default 400) "
+          "instead of every read. A plasmid run is thousands of × deep and the polished "
+          "consensus stops changing well below that, so the surplus is alignment time for "
+          "nothing. 0 = every read."),
     Field("flye_timeout", "Flye timeout (s)", "int",
           "Per-Flye-assembly wall-clock cap in seconds (default 600). A pathological read set "
           "can wedge Flye for hours; on timeout it is killed and treated as no-assembly. "

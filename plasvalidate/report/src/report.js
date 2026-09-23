@@ -553,7 +553,7 @@
     if(SEC.assembly) secs.push(['Assembly &amp; consensus','de novo Flye assemblies · reconciled to a consensus', a.ready?
       ('<div class="grid2"><div class="rows">'+
         row('Assembler',esc(D.assembler||'Flye (nano-hq)'))+row('Length agreement',esc(a.agreement||'-'))+
-        row('Consensus polishing',(D.polish&&D.polish.failed)?('<span style="color:var(--warn);font-weight:600">failed — un-polished draft</span>'+(D.polish.note?' ('+esc(D.polish.note)+')':'')):('Medaka · '+esc((D.polish&&D.polish.model)||'r1041 sup v5')))+
+        row('Consensus polishing',(D.polish&&D.polish.failed)?('<span style="color:var(--warn);font-weight:600">failed — un-polished draft</span>'+(D.polish.note?' ('+esc(D.polish.note)+')':'')):('Medaka · '+esc((D.polish&&D.polish.model)||'r1041 sup v5')+((D.polish&&D.polish.reads_sampled)?' · '+(+D.polish.reads_sampled).toLocaleString()+'-read sample':'')))+
         row('Terminal overlap trimmed',(a.trimmed||0)+' bp')+
         row('Final topology',a.circular?'<span class="pill g">circular</span>':'<span class="pill">linear</span>')+
       '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+

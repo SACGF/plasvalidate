@@ -23,8 +23,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..fastq import FASTQ_SUFFIXES
+from ..fastq import FASTQ_SUFFIXES, even_sample, iter_records, open_text, write_record
 from .assemble import _kill_proc_tree
+from .reconcile import _exact_terminal_overlap
 
 # Medaka's --bacteria auto-selects its bacterial methylation model, but only if it can read
 # the basecaller metadata from the reads' FASTQ headers. Reads whose headers were stripped
@@ -38,7 +39,11 @@ _BACTERIAL_MODEL = "r1041_e82_400bps_bacterial_methylation"
 _GUARD_MIN_AGREEMENT = 0.90
 _GUARD_MIN_DEPTH = 20
 _BACTERIA_INCOMPATIBLE = "--bacteria was specified but input data was not compatible"
-from .reconcile import _exact_terminal_overlap
+# Medaka's consensus is a per-position pileup call, and a plasmid run carries thousands of
+# reads over a few kb (8,856x on a typical benchmark barcode). Everything past a few hundred x
+# only makes minimap2 and the feature pass longer; the call itself stops moving well before
+# that. Reads are handed to Medaka as an even sample of ~this depth. 0 = every read.
+_SAMPLE_SUFFIX = ".medaka_reads.fastq.gz"
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -64,6 +69,7 @@ class PolishResult:
     trimmed_overlap: int = 0    # terminal self-overlap bp removed from the output
     note: str = ""              # failure reason (surfaced in QC when status == polish_failed)
     model: str = ""             # the Medaka model/mode used (for the report's provenance)
+    reads_sampled: int = 0      # reads handed to Medaka when the depth cap sampled them (0 = all)
 
 
 def _read_fasta(path: Path) -> list[tuple[str, str]]:
@@ -228,6 +234,39 @@ def _guard_medaka_substitutions(draft: str, polished: str, calls: dict) -> tuple
     return "".join(out), reverted
 
 
+def _depth_capped_reads(barcode: str, reads_path: Path, draft_path: Path, out_dir: Path,
+                        max_depth: float) -> "tuple[Path, int]":
+    """Return the reads to hand Medaka, capped to ``max_depth`` x of the draft.
+
+    Writes an every-k-th-read sample beside the output and returns ``(path, kept)``; when the
+    reads are already at or under the cap (or the cap is off, or anything goes wrong reading
+    them) it returns the original file and ``0``, so a failure here costs speed, never a
+    result. The sample is deleted once Medaka has run.
+    """
+    if not max_depth or max_depth <= 0:
+        return reads_path, 0
+    try:
+        draft_len = sum(len(seq) for _, seq in _read_fasta(draft_path))
+        keep, _ = even_sample(reads_path, draft_len, max_depth)
+        if keep(1):                       # k == 1: every read is already within the cap
+            return reads_path, 0
+        sampled = out_dir / f"{barcode}{_SAMPLE_SUFFIX}"
+        kept = 0
+        with open_text(sampled, "wt") as fh:
+            for i, rec in enumerate(iter_records(reads_path)):
+                if keep(i):
+                    write_record(fh, rec)
+                    kept += 1
+    except (OSError, ValueError) as exc:
+        log.warning("%s: could not sample reads for polishing (%s); using all of them",
+                    barcode, exc)
+        return reads_path, 0
+    if not kept:
+        return reads_path, 0
+    log.info("%s: polishing on %d reads (~%.0fx cap)", barcode, kept, max_depth)
+    return sampled, kept
+
+
 def _prune_work_dir(work_dir: Path) -> int:
     freed = 0
     for name in _WORK_HEAVY:
@@ -314,6 +353,7 @@ def polish_barcode(
     max_overlap: int = 200,
     bacteria: bool = False,
     timeout: int = 0,
+    max_depth: float = 0.0,
     progress: "BarcodeProgress | None" = None,
 ) -> PolishResult:
     """Polish one barcode's draft with Medaka.
@@ -338,8 +378,10 @@ def polish_barcode(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)     # don't depend on the caller having made it
     work_dir = out_dir / barcode
+    medaka_reads, reads_sampled = _depth_capped_reads(
+        barcode, reads_path, draft_path, out_dir, max_depth)
     cmd = shlex.split(medaka_cmd) + [
-        "-i", str(reads_path), "-d", str(draft_path),
+        "-i", str(medaka_reads), "-d", str(draft_path),
         "-o", str(work_dir), "-t", str(threads),
     ]
     # --bacteria selects Medaka's bacterial methylation model and overrides -m.
@@ -473,6 +515,11 @@ def polish_barcode(
             status = "failed"
             log.warning("%s: Medaka polish failed (%s) and no draft to deliver", barcode, note)
 
+    if reads_sampled:
+        try:
+            medaka_reads.unlink()      # transient: the full reads are still where they were
+        except OSError:
+            pass
     freed = _prune_work_dir(work_dir)
     if freed:
         log.debug("%s: freed %.0f MB of Medaka working files", barcode, freed / 1024**2)
@@ -481,27 +528,29 @@ def polish_barcode(
     if progress is not None:
         progress.finish()
     return PolishResult(barcode, output, polished_length, status, elapsed,
-                        trimmed_overlap, note, model=polisher)
+                        trimmed_overlap, note, model=polisher, reads_sampled=reads_sampled)
 
 
 def _polish_worker(task) -> PolishResult:
     (barcode, draft_path, reads_path, out_dir, model, threads,
-     medaka_cmd, max_overlap, bacteria, timeout) = task
+     medaka_cmd, max_overlap, bacteria, timeout, max_depth) = task
     return polish_barcode(
         barcode, draft_path, reads_path, out_dir,
         model=model, threads=threads, medaka_cmd=medaka_cmd,
-        max_overlap=max_overlap, bacteria=bacteria, timeout=timeout, progress=None,
+        max_overlap=max_overlap, bacteria=bacteria, timeout=timeout,
+        max_depth=max_depth, progress=None,
     )
 
 
 def write_summary(path: Path, results: list[PolishResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\tmodel\n")
+        fh.write("barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\tmodel\treads_sampled\n")
         for r in results:
             length = "" if r.polished_length is None else str(r.polished_length)
             note = (r.note or "").replace("\t", " ").replace("\n", " ").replace("\r", " ")
             model = (r.model or "").replace("\t", " ").replace("\n", " ").replace("\r", " ")
-            fh.write(f"{r.barcode}\t{length}\t{r.trimmed_overlap}\t{r.status}\t{note}\t{model}\n")
+            fh.write(f"{r.barcode}\t{length}\t{r.trimmed_overlap}\t{r.status}\t{note}\t{model}"
+                     f"\t{r.reads_sampled}\n")
 
 
 def run(
@@ -516,6 +565,7 @@ def run(
     max_overlap: int = 200,
     bacteria: bool = False,
     timeout: int = 0,
+    max_depth: float = 0.0,
     progress: "BarcodeProgress | None" = None,
 ) -> list[PolishResult]:
     """Polish every consensus FASTA in *drafts_dir* using reads from *reads_dir*."""
@@ -537,17 +587,17 @@ def run(
 
     tasks = [
         (draft.stem, draft, _find_reads(reads_dir, draft.stem), output_dir,
-         model, threads, medaka_cmd, max_overlap, bacteria, timeout)
+         model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth)
         for draft in drafts
     ]
 
     results: list[PolishResult] = []
     if processes == 1:
-        for bc, draft, reads, od, mdl, th, mcmd, mov, bact, tmo in tasks:
+        for bc, draft, reads, od, mdl, th, mcmd, mov, bact, tmo, mdep in tasks:
             results.append(
                 polish_barcode(bc, draft, reads, od, model=mdl, threads=th,
                                medaka_cmd=mcmd, max_overlap=mov, bacteria=bact,
-                               timeout=tmo, progress=progress)
+                               timeout=tmo, max_depth=mdep, progress=progress)
             )
     else:
         with mp.Pool(processes=processes) as pool:

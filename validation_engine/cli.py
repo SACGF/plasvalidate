@@ -248,6 +248,13 @@ def build_parser() -> argparse.ArgumentParser:
              "(the un-polished draft is delivered).",
     )
     polish_opt.add_argument(
+        "--medaka-max-depth", type=float, default=PipelineConfig.medaka_max_depth, metavar="X",
+        help="hand Medaka an even sample of about this fold-depth of the draft (every k-th read "
+             "across the whole file) instead of every read (default: %(default)s). A plasmid run "
+             "is thousands of x deep and the consensus stops moving well below that, so the "
+             "surplus is alignment time for nothing. 0 = every read.",
+    )
+    polish_opt.add_argument(
         "--polish-max-overlap", type=int, default=PipelineConfig.polish_max_overlap, metavar="BP",
         help="trim terminal self-overlap (wrap-around circular redundancy: the "
              "sequence's end repeating its start) up to this many bp from the "
@@ -1132,6 +1139,7 @@ def cmd_polish(args: argparse.Namespace) -> int:
         max_overlap=args.polish_max_overlap,
         bacteria=not getattr(args, "no_bacteria", False),
         timeout=args.medaka_timeout,
+        max_depth=args.medaka_max_depth,
         progress=progress,
     )
     _print_polish_summary(results, args.output)

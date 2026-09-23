@@ -22,7 +22,8 @@ from plasvalidate.report import generate_report as gr
 
 
 def _build_run(status="polish_failed", note="Medaka exit 1: bcftools libgsl.so.25",
-               assembler="miniasm", model="r1041_e82_400bps_bacterial_methylation"):
+               assembler="miniasm", model="r1041_e82_400bps_bacterial_methylation",
+               reads_sampled=0):
     run = Path(tempfile.mkdtemp())
     (run / "04_predict").mkdir()
     (run / "05_subsample").mkdir()
@@ -37,8 +38,8 @@ def _build_run(status="polish_failed", note="Medaka exit 1: bcftools libgsl.so.2
         "barcode\tconsensus_length\tcircular\tstatus\tassembler\n"
         f"barcode01\t5000\tyes\tok\t{assembler}\n")
     (run / "09_polish" / "polish_summary.tsv").write_text(
-        "barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\tmodel\n"
-        f"barcode01\t5000\t0\t{status}\t{note}\t{model}\n")
+        "barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\tmodel\treads_sampled\n"
+        f"barcode01\t5000\t0\t{status}\t{note}\t{model}\t{reads_sampled}\n")
     rnd = random.Random(42)
     seq = "".join(rnd.choice("ACGT") for _ in range(5000))
     (run / "09_polish" / "barcode01.fasta").write_text(">barcode01\n" + seq + "\n")
@@ -71,6 +72,17 @@ class TestReportPolishReflect(unittest.TestCase):
         self.assertEqual(rows["Consensus polished"][2], "pass")
         self.assertEqual(data["assembler"], "Flye (nano-hq)")
         self.assertEqual(data["polish"]["model"], "r1041_e82_400bps_sup_v5.0.0")
+
+
+    def test_a_depth_capped_polish_says_how_many_reads_it_used(self):
+        """The report must not imply a deeper pileup than the one that made the sequence."""
+        data = gr.extract(_build_run(status="ok", note="", assembler="flye",
+                                     reads_sampled=601), "barcode01")
+        self.assertEqual(data["polish"]["reads_sampled"], 601)
+
+    def test_an_uncapped_polish_says_nothing(self):
+        data = gr.extract(_build_run(status="ok", note="", assembler="flye"), "barcode01")
+        self.assertFalse(data["polish"]["reads_sampled"])
 
 
 if __name__ == "__main__":

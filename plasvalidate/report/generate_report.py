@@ -428,6 +428,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         "failed": _pstatus == "polish_failed",
         "note": (polish.get("note") if polish else "") or "",
         "model": (polish.get("model") if polish else "") or "Medaka",
+        # Reads handed to Medaka when the depth cap sampled them (0/None = every read). Shown
+        # so the report never implies a deeper pileup than the one that made the sequence.
+        "reads_sampled": _to_int(polish.get("reads_sampled")) if polish else None,
     }
 
     # ---- verdict ----
