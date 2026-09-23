@@ -56,9 +56,18 @@ def read_length_hist(path: Path) -> dict[str, dict[int, int]]:
 
 
 def _infer_bin_size(bins: list[int]) -> int:
-    """Smallest positive gap between histogram bins (the trim hist_bin)."""
+    """The histogram's bin width (the trim ``hist_bin``), from the GCD of the bin gaps.
+
+    The smallest gap alone is wrong on a sparse histogram whose bins don't all sit on the same
+    grid (a 150 bp gap between two 100 bp-spaced bins would infer 50, and the dense grid built
+    from it then lands between real bins). The GCD recovers the true spacing."""
+    import math
+    from functools import reduce
+
     gaps = [b - a for a, b in zip(bins, bins[1:]) if b - a > 0]
-    return min(gaps) if gaps else 100
+    if not gaps:
+        return 100
+    return max(1, reduce(math.gcd, gaps))
 
 
 # A read-length peak below this is fragment noise, not a molecule (mirrors qc.MIN_CREDIBLE_PEAK
