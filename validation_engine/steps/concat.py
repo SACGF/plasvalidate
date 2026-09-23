@@ -16,6 +16,7 @@ from __future__ import annotations
 import gzip
 import logging
 import multiprocessing as mp
+import os
 import shutil
 import time
 from dataclasses import dataclass
@@ -133,11 +134,27 @@ def concat_barcode(
         progress.start(barcode_dir.name, total)
 
     start = time.perf_counter()
-    with open(out_path, "wb") as out:
-        for i, chunk in enumerate(chunks, start=1):
-            _append_chunk(chunk, out, compress)
+    # One chunk already in the output's container (the usual web upload: a single FASTQ per
+    # barcode) needs no rewrite at all - hardlink it. The bytes are identical either way, and
+    # the link costs nothing instead of copying hundreds of MB. Unlinking the copy later (the
+    # portal frees it once trim has run) leaves the uploaded file untouched, as it is a
+    # separate name for the same inode. Falls back to copying across filesystems.
+    linked = False
+    if total == 1 and str(chunks[0]).endswith(".gz") == bool(compress):
+        try:
+            out_path.unlink(missing_ok=True)
+            os.link(chunks[0], out_path)
+            linked = True
             if progress is not None:
-                progress.update(i)
+                progress.update(1)
+        except OSError:
+            linked = False
+    if not linked:
+        with open(out_path, "wb") as out:
+            for i, chunk in enumerate(chunks, start=1):
+                _append_chunk(chunk, out, compress)
+                if progress is not None:
+                    progress.update(i)
     elapsed = time.perf_counter() - start
 
     n_bytes = out_path.stat().st_size
