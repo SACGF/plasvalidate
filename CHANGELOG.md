@@ -53,6 +53,11 @@ With that fixed, three real defects surfaced and were fixed:
   are now cut there first, placed on the doubled draft as refine places them. barcode75 is
   now exact after Medaka on all four flow cells, and the six clones Medaka usually fixes
   (barcodes 20, 22, 24, 25, 90, 91) stay exact on all four.
+- **A plasmid with a long direct repeat was failed as a concatemer.** The tandem check calls
+  any sequence of near-identical halves a self-ligated dimer and names the half as the true
+  size, and the portal then re-ran the sample at that size and ranked it first. barcode75's
+  exact design is such a sequence, while its reads peak at the full 4,690 bp. The check now
+  defers to the reads: a concatemer is one whose full-length read peak sits at the unit.
 
 Two further recoveries:
 

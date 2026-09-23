@@ -678,12 +678,11 @@ def _feature_count(sub: Path, barcode: str) -> int:
 
 
 def _tandem_copies_of(sub: Path, barcode: str) -> int:
-    """How many tandem copies the candidate's final sequence is (1 = not a tandem)."""
+    """How many tandem copies the candidate's final sequence is (1 = not a tandem), by the
+    same read-supported rule QC applies."""
     from validation_engine import qc as qc_mod
-    seq = qc_mod._load_final_seq(sub, barcode)
-    if not seq:
-        return 1
-    return qc_mod.detect_tandem(seq)[0]
+    found = qc_mod.tandem_of(sub, barcode)
+    return found[0] if found else 1
 
 
 def _size_run_score(sub: Path, barcode: str, result) -> tuple:
