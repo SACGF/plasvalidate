@@ -414,13 +414,25 @@ def system_status(resolve=None) -> dict:
     failed = [FailedJobRegistry(queue=q) for q in QUEUES]
     deferred = [DeferredJobRegistry(queue=q) for q in QUEUES]
 
+    def _fetch_many(job_ids):
+        """RQ jobs in ONE round trip instead of a fetch per id (this page polls every 2 s)."""
+        ids = list(job_ids)
+        if not ids:
+            return []
+        try:
+            return [j for j in RQJob.fetch_many(ids, connection=_redis) if j is not None]
+        except Exception:
+            out = []
+            for jid in ids:                      # older RQ, or a partial failure
+                try:
+                    out.append(RQJob.fetch(jid, connection=_redis))
+                except Exception:
+                    continue
+            return out
+
     def sample_list(job_ids, limit=40, with_error=False):
         out = []
-        for jid in list(job_ids)[:limit]:
-            try:
-                j = RQJob.fetch(jid, connection=_redis)
-            except Exception:
-                continue
+        for j in _fetch_many(list(job_ids)[:limit]):
             item = dict(resolve(arg0(j)) or {"sample_id": arg0(j)})
             if with_error and j.exc_info:
                 item["error"] = j.exc_info.strip().splitlines()[-1][:200]
@@ -430,11 +442,7 @@ def system_status(resolve=None) -> dict:
     # Waiting line spans both lanes in dequeue order (normal first, then the sample lane),
     # so each queued row carries its true 1-based position.
     queued = []
-    for i, jid in enumerate([j for q in QUEUES for j in q.job_ids][:40]):
-        try:
-            j = RQJob.fetch(jid, connection=_redis)
-        except Exception:
-            continue
+    for i, j in enumerate(_fetch_many([jid for q in QUEUES for jid in q.job_ids][:40])):
         item = dict(resolve(arg0(j)) or {"sample_id": arg0(j)})
         item["pos"] = i + 1
         queued.append(item)

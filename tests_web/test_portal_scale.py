@@ -9,13 +9,15 @@ Run (web env, repo root):  python -m unittest tests_web.test_portal_scale -v
 """
 from __future__ import annotations
 
+import tests_web.harness  # noqa: F401  - sets the temp-DB env BEFORE plasvalidate imports
+from tests_web.harness import PortalTest
+
 import datetime as dt
 
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
 from plasvalidate import app as webapp, auth, db as dbmod, models
-from tests_web.harness import PortalTest
 
 
 class _CountQueries:

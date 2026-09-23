@@ -8,6 +8,8 @@ Run (web env, repo root):  python -m unittest tests_web.test_candidate_prune -v
 """
 from __future__ import annotations
 
+import tests_web.harness  # noqa: F401  - sets the temp-DB env BEFORE plasvalidate imports
+
 import tempfile
 import unittest
 from pathlib import Path

@@ -6,11 +6,13 @@ Run (web env, repo root):  python -m unittest tests_web.test_retention -v
 """
 from __future__ import annotations
 
+import tests_web.harness  # noqa: F401  - sets the temp-DB env BEFORE plasvalidate imports
+from tests_web.harness import PortalTest
+
 import datetime as dt
 
 from plasvalidate import models, services
 from plasvalidate.config import ANON_OWNER_EMAIL, settings
-from tests_web.harness import PortalTest
 
 
 class RetentionTest(PortalTest):
