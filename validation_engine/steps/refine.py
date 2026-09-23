@@ -20,6 +20,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
 from ..fastq import find_barcode_files, iter_records
 from ._align import best_alignment
 from .predict import read_predicted_sizes
@@ -35,6 +37,11 @@ TRACK_SUFFIX = "agreement_track.tsv"
 CALLS_SUFFIX = "base_calls.tsv"
 _BASES = ("A", "C", "G", "T")
 _BIDX = {"A": 0, "C": 1, "G": 2, "T": 3}
+# byte -> base index (0-3); 4 = anything else (N, IUPAC), which is not counted. Same table
+# and the same vectorised walk the support pileup uses.
+_LUT = np.full(256, 4, dtype=np.int8)
+for _ch, _i in _BIDX.items():
+    _LUT[ord(_ch)] = _i
 
 # Long insertions (e.g. a 100-300 bp block Flye dropped at a contig's circular junction) are
 # carried by most reads, but nanopore errors make every copy a slightly different string, so
@@ -183,8 +190,8 @@ def refine_barcode(
         return RefineResult(barcode, L, L, status="no_reads")
     buf = mappy.ThreadBuffer()   # reuse one scratch buffer for every read (avoid a per-read alloc)
 
-    counts = [[0, 0, 0, 0] for _ in range(L)]      # A/C/G/T matches per draft position
-    dels = [0] * L                                 # reads deleting this position
+    counts = np.zeros((L, 4), dtype=np.int64)      # A/C/G/T matches per draft position
+    dels = np.zeros(L, dtype=np.int64)             # reads deleting this position
     inserts: list[Counter | None] = [None] * L     # inserted seq (before this position)
     long_n: dict[int, int] = {}                    # insertions >= _LONG_INS_MIN bp per position
     long_segs: dict[int, list[str]] = {}           # a bounded sample of those segments
@@ -213,6 +220,7 @@ def refine_barcode(
         if picked is None:
             continue
         best, q, r, qi = picked
+        qb = np.frombuffer(q.encode("ascii", "replace"), dtype=np.uint8)
         reads_used += 1
         covered_bp += best.q_en - best.q_st
         # Reference is DOUBLED (draft+draft) for circular wrap, so a tandem-dimer read
@@ -228,10 +236,12 @@ def refine_barcode(
                 break                               # reference budget spent; drop the redundant pass
             if op == 0:                             # M
                 take = min(length, span_cap - (r - r_start))
-                for i in range(take):
-                    j = _BIDX.get(q[qi + i])
-                    if j is not None:
-                        counts[(r + i) % L][j] += 1
+                # One pass over the circle, so each position is touched at most once here:
+                # the fancy-indexed += never sees a repeated index.
+                pos_ix = np.arange(r, r + take) % L
+                b = _LUT[qb[qi:qi + take]]
+                ok = b < 4
+                counts[pos_ix[ok], b[ok]] += 1
                 r += length
                 qi += length
             elif op == 1:                           # I: read has extra bases -> possible growth
@@ -248,8 +258,7 @@ def refine_barcode(
                 qi += length
             elif op in (2, 3):                      # D/N: read lacks these draft bases -> shrink
                 take = min(length, span_cap - (r - r_start))
-                for i in range(take):
-                    dels[(r + i) % L] += 1
+                dels[np.arange(r, r + take) % L] += 1
                 r += length
         if cap_bp is not None and covered_bp >= cap_bp:
             break            # depth budget spent; stop realigning (perf on high-read barcodes)
@@ -262,10 +271,12 @@ def refine_barcode(
     agree_sum = depth_sum = 0.0
     covered = subs = inserted_bp = deleted_bp = low = 0
     min_ag = 1.0
+    counts_list = counts.tolist()                  # one conversion, then plain Python ints
+    dels_list = dels.tolist()
     for pos in range(L):
-        m = counts[pos]
+        m = counts_list[pos]
         m_depth = m[0] + m[1] + m[2] + m[3]
-        depth = m_depth + dels[pos]                 # reads covering this reference position
+        depth = m_depth + dels_list[pos]            # reads covering this reference position
         # insertion before this position (grow) when a clear majority of reads insert here
         if pos in long_site:
             refined.append(long_site[pos])
@@ -277,9 +288,9 @@ def refine_barcode(
                 inserted_bp += len(seg)
         ag: float | None = None
         if depth >= min_depth:
-            if dels[pos] and dels[pos] / depth >= indel_frac:
+            if dels_list[pos] and dels_list[pos] / depth >= indel_frac:
                 deleted_bp += 1                     # shrink: majority of reads skip this base
-                ag = dels[pos] / depth
+                ag = dels_list[pos] / depth
             else:
                 j = max(range(4), key=m.__getitem__)
                 base = draft[pos]
