@@ -293,6 +293,43 @@ class TestRunEndToEnd(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 run(input_dir, output_dir)
 
+class TestFragmentHeavyRescue(unittest.TestCase):
+    """A fragment-heavy library can hold more READS in a short junk bin than in the plasmid's
+    own bin; the size peak is then re-picked by sequence mass so the barcode isn't skipped."""
+
+    def _hist(self, plasmid_bin, plasmid_reads, junk_reads):
+        # short-fragment ramp (0-900 bp) + the plasmid's own bin
+        h = {b: junk_reads for b in range(500, 1000, 100)}
+        h.update({b: junk_reads // 2 for b in range(1000, 1500, 100)})
+        h[plasmid_bin] = plasmid_reads
+        return h
+
+    def test_short_junk_peak_is_rescued_by_sequence_mass(self):
+        # 700 reads x 6.7 kb (4.7 Mb) vs 730 reads x ~0.6 kb (0.45 Mb): fragments win on
+        # count, the plasmid wins on bases.
+        hist = self._hist(6700, 700, 730)
+        predicted, _peak, _total, _multi = predict_size(hist, min_size=500)
+        self.assertAlmostEqual(predicted, 6750, delta=150)
+
+    def test_genuinely_small_plasmid_is_not_moved(self):
+        # a real ~800 bp molecule with no larger population: nothing to rescue to
+        hist = {600: 5, 700: 30, 800: 120, 900: 30, 1000: 5}
+        predicted, _p, _t, _m = predict_size(hist, min_size=500)
+        self.assertLess(predicted, 1000)
+
+    def test_concatemer_library_still_predicts_the_monomer(self):
+        # the 2x peak carries MORE bases; mass weighting alone would pick it, the gate stops that
+        hist = {700: 3, 800: 8, 900: 20, 1000: 50, 1100: 20, 1200: 8, 1300: 3,
+                1900: 5, 2000: 30, 2100: 5}
+        predicted, _p, _t, multimer = predict_size(hist, min_size=500)
+        self.assertEqual(predicted, 1050)
+        self.assertTrue(multimer)
+
+    def test_healthy_library_unchanged(self):
+        hist = {6900: 40, 7000: 300, 7100: 4378, 7200: 300, 7300: 40, 500: 20, 600: 15}
+        predicted, _p, _t, _m = predict_size(hist, min_size=500)
+        self.assertAlmostEqual(predicted, 7150, delta=120)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

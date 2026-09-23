@@ -61,6 +61,11 @@ def _infer_bin_size(bins: list[int]) -> int:
     return min(gaps) if gaps else 100
 
 
+# A read-length peak below this is fragment noise, not a molecule (mirrors qc.MIN_CREDIBLE_PEAK
+# and subsample's min_plasmid_size gate).
+_MIN_CREDIBLE_PEAK = 1000
+
+
 def _moving_average(values: list[float], window: int) -> list[float]:
     if window <= 1 or len(values) <= 1:
         return list(values)
@@ -109,6 +114,23 @@ def predict_size(
 
     smoothed = _moving_average([float(c) for c in counts], smooth_window)
     peak_i = max(range(len(smoothed)), key=smoothed.__getitem__)
+
+    # Fragment-heavy rescue: a library with many short fragments can hold more READS in a
+    # ~600 bp junk bin than in the plasmid's own bin, predicting ~690 bp - below the size
+    # gate, so the barcode was skipped and produced nothing (3 of 384 benchmark clones).
+    # Only when the count peak lands below molecule scale, re-pick it by SEQUENCE MASS
+    # (length x reads), where the plasmid always dominates (700 reads x 6.7 kb = 4.7 Mb vs
+    # ~0 for fragments). Gated this way, a healthy or concatemer-heavy library is untouched:
+    # mass weighting alone would prefer a dimer peak that carries more bases.
+    if bins[peak_i] + bin_size // 2 < _MIN_CREDIBLE_PEAK:
+        mass = _moving_average([(b + bin_size / 2) * c for b, c in zip(bins, counts)],
+                               smooth_window)
+        mass_i = max(range(len(mass)), key=mass.__getitem__)
+        if bins[mass_i] + bin_size // 2 >= _MIN_CREDIBLE_PEAK:
+            log.info("read-length peak %d bp is below molecule scale; using the "
+                     "sequence-mass peak %d bp instead (fragment-heavy library)",
+                     bins[peak_i] + bin_size // 2, bins[mass_i] + bin_size // 2)
+            peak_i = mass_i
     peak_bin = bins[peak_i]
     peak_count = hist.get(peak_bin, 0)
 
