@@ -29,6 +29,10 @@ log = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "refine_summary.tsv"
 TRACK_SUFFIX = "agreement_track.tsv"
+# Full-resolution per-base read support, written next to the draft. The agreement track above
+# is downsampled for the report; polish needs the real per-position numbers to tell whether a
+# Medaka substitution contradicts the reads (see polish._guard_medaka_substitutions).
+CALLS_SUFFIX = "base_calls.tsv"
 _BASES = ("A", "C", "G", "T")
 _BIDX = {"A": 0, "C": 1, "G": 2, "T": 3}
 
@@ -307,6 +311,10 @@ def refine_barcode(
     _, trimmed = recover_circularity(out_path, circular=False)
     final_len = len(seq) - trimmed
     _write_track(out_dir / f"{barcode}.{TRACK_SUFFIX}", track, L, track_bins)
+    with open(out_dir / f"{barcode}.{CALLS_SUFFIX}", "w", encoding="utf-8") as fh:
+        fh.write("pos\tdepth\tagreement\n")
+        for pos, depth, ag in track:
+            fh.write(f"{pos}\t{depth}\t{'' if ag is None else round(ag, 4)}\n")
 
     return RefineResult(
         barcode, L, final_len, reads_in_window, reads_used,

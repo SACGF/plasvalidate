@@ -30,6 +30,13 @@ from .assemble import _kill_proc_tree
 # the basecaller metadata from the reads' FASTQ headers. Reads whose headers were stripped
 # (many converters do) make it refuse; this is the same model, named explicitly.
 _BACTERIAL_MODEL = "r1041_e82_400bps_bacterial_methylation"
+# A Medaka SUBSTITUTION is reverted when the reads overwhelmingly say otherwise. Across the
+# 384-barcode benchmark Medaka made 6 substitutions: 3 agreed with the read majority, 1 had
+# too little depth to judge, and 2 contradicted >=90% of >=20 reads - and those 2 were exactly
+# the clones where the published design (and EPI2ME) had the other base. Indel corrections,
+# which is where Medaka earns its keep (homopolymers), are never touched.
+_GUARD_MIN_AGREEMENT = 0.90
+_GUARD_MIN_DEPTH = 20
 _BACTERIA_INCOMPATIBLE = "--bacteria was specified but input data was not compatible"
 from .reconcile import _exact_terminal_overlap
 
@@ -155,6 +162,70 @@ def _trim_self_overlap(seq: str, max_overlap: int = 1000, min_identity: float = 
 # the portal this sits in tmpfs (RAM) until the whole barcode finishes, twice over when the
 # repolish pass runs. Drop the heavy files, keep the small consensus for provenance.
 _WORK_HEAVY = ("calls_to_draft.bam", "calls_to_draft.bam.bai", "consensus_probs.hdf")
+
+
+def _read_base_calls(draft_path: Path) -> dict[int, tuple[float, float]]:
+    """{draft position: (depth, agreement)} from refine's full-resolution calls file, which
+    sits next to the draft. Empty when the draft didn't come from refine."""
+    from .refine import CALLS_SUFFIX
+
+    path = Path(draft_path).with_suffix("")
+    path = path.parent / f"{path.name}.{CALLS_SUFFIX}"
+    out: dict[int, tuple[float, float]] = {}
+    if not path.exists():
+        return out
+    try:
+        with open(path, encoding="utf-8") as fh:
+            next(fh, None)
+            for line in fh:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) < 3 or parts[2] == "":
+                    continue
+                out[int(parts[0])] = (float(parts[1]), float(parts[2]))
+    except (OSError, ValueError):
+        return {}
+    return out
+
+
+def _guard_medaka_substitutions(draft: str, polished: str, calls: dict) -> tuple[str, int]:
+    """Undo Medaka substitutions the reads contradict.
+
+    Aligns the pre-polish draft to the polished sequence (circular-aware, so a rotation or a
+    seam trim doesn't matter) and, at every single-base substitution, restores the draft base
+    when the reads behind it were >= _GUARD_MIN_AGREEMENT at >= _GUARD_MIN_DEPTH. Returns
+    ``(sequence, n_reverted)``; the sequence is unchanged when nothing qualifies.
+    """
+    if not calls or not draft or not polished:
+        return polished, 0
+    import mappy
+
+    aligner = mappy.Aligner(seq=polished + polished, preset="asm5")
+    if not aligner:
+        return polished, 0
+    hit = next((h for h in aligner.map(draft) if h.strand == 1), None)
+    if hit is None or hit.mlen < 0.9 * len(draft):
+        return polished, 0
+    out = list(polished)
+    L = len(polished)
+    r, q = hit.r_st, hit.q_st          # r: polished (doubled), q: draft
+    reverted = 0
+    for length, op in hit.cigar:
+        if op == 0:                    # M: compare base by base
+            for i in range(length):
+                dq, dr = draft[q + i], polished[(r + i) % L]
+                if dq == dr:
+                    continue
+                depth, agree = calls.get(q + i, (0.0, 0.0))
+                if depth >= _GUARD_MIN_DEPTH and agree >= _GUARD_MIN_AGREEMENT:
+                    out[(r + i) % L] = dq
+                    reverted += 1
+            r += length
+            q += length
+        elif op == 1:                  # I: the DRAFT has extra bases here (indel, left alone)
+            q += length
+        elif op in (2, 3):             # D/N: the polished sequence has extra bases
+            r += length
+    return "".join(out), reverted
 
 
 def _prune_work_dir(work_dir: Path) -> int:
@@ -356,10 +427,23 @@ def polish_barcode(
     if returncode == 0 and consensus.exists():
         # Trim any terminal self-overlap (wrap-around circular redundancy) before
         # writing the final FASTA, so the deliverable carries no duplicated seam.
-        records = [
-            (name, _trim_self_overlap(seq, max_overlap))
-            for name, seq in _read_fasta(consensus)
-        ]
+        # Undo any substitution Medaka made against overwhelming read evidence (see
+        # _guard_medaka_substitutions). Read support comes from refine's per-base calls,
+        # written next to the draft; without that file this is a no-op.
+        calls = _read_base_calls(draft_path)
+        guarded = []
+        reverted = 0
+        draft_seq = _read_fasta(draft_path)
+        draft_seq = draft_seq[0][1] if draft_seq else ""
+        for name, seq in _read_fasta(consensus):
+            seq, n_rev = _guard_medaka_substitutions(draft_seq, seq, calls)
+            reverted += n_rev
+            guarded.append((name, seq))
+        if reverted:
+            log.info("%s: kept the reads' base at %d position(s) Medaka had substituted "
+                     "against >=%.0f%% read support", barcode, reverted,
+                     _GUARD_MIN_AGREEMENT * 100)
+        records = [(name, _trim_self_overlap(seq, max_overlap)) for name, seq in guarded]
         length = sum(len(trimmed) for _, (trimmed, _) in records)
         if length > 0:
             trimmed_overlap = sum(cut for _, (_, cut) in records)
