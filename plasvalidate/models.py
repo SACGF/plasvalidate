@@ -178,7 +178,7 @@ class Sample(Base):
     __tablename__ = "sample"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    run_id: Mapped[int] = mapped_column(ForeignKey("run.id"))
+    run_id: Mapped[int] = mapped_column(ForeignKey("run.id"), index=True)
     # Unguessable capability token for login-free sharing of THIS ONE report: every sample
     # gets its own, and the read/download-only ``/r/<public_id>`` routes resolve a sample by
     # it. The share unit is a single report - a sample's token exposes only that sample's
@@ -297,7 +297,7 @@ class RefValidation(Base):
     __tablename__ = "ref_validation"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    sample_id: Mapped[int] = mapped_column(ForeignKey("sample.id"))
+    sample_id: Mapped[int] = mapped_column(ForeignKey("sample.id"), index=True)
     set_id: Mapped[Optional[int]] = mapped_column(ForeignKey("reference_set.id"), default=None)
     reference_id: Mapped[Optional[int]] = mapped_column(ForeignKey("reference.id"), default=None)  # best match
     n_candidates: Mapped[Optional[int]] = mapped_column(default=None)

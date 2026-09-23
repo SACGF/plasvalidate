@@ -38,7 +38,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
@@ -252,7 +252,8 @@ def _elapsed(start, end) -> float | None:
     return max(0.0, (end - start).total_seconds())
 
 
-def _job_row(sample: models.Sample, positions: dict | None = None) -> dict:
+def _job_row(sample: models.Sample, positions: dict | None = None,
+             expiry: "tuple[str | None, str | None] | None" = None) -> dict:
     job = sample.job
     stage = ""
     elapsed = None
@@ -286,9 +287,23 @@ def _job_row(sample: models.Sample, positions: dict | None = None) -> dict:
         "eta": None,
         "viewable": bool(job and job.is_viewable),
         "error": job.error if job else None,
-        "expires": _run_expiry_iso(sample.run),   # when this run's results auto-delete
-        "input_expires": _input_expiry_iso(sample.run),  # when the raw input is deleted
+        # Passed in by the caller, computed ONCE per run: both walk every sample of the run,
+        # so computing them per sample made the console poll quadratic in run size.
+        "expires": expiry[0] if expiry else _run_expiry_iso(sample.run),
+        "input_expires": expiry[1] if expiry else _input_expiry_iso(sample.run),
     }
+
+
+def _run_avg_duration(db: Session, run_id: int) -> float | None:
+    """Mean wall-clock of this run's finished jobs, in ONE query. Walking run.samples in
+    Python cost a query per sample on every report poll (97 of the poll's 98)."""
+    rows = db.execute(
+        select(models.Job.started_at, models.Job.finished_at)
+        .join(models.Sample, models.Sample.id == models.Job.sample_id)
+        .where(models.Sample.run_id == run_id, models.Job.status == models.JOB_DONE)
+    ).all()
+    durs = [d for started, finished in rows for d in (_elapsed(started, finished),) if d]
+    return (sum(durs) / len(durs)) if durs else None
 
 
 def _job_duration(job) -> float | None:
@@ -1016,7 +1031,7 @@ def dashboard(request: Request, op=Depends(auth.current_user),
     if not op.is_superuser:
         q = q.where(models.Run.owner_id == op.id)
     runs = db.scalars(q).all()
-    clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
+    clients = _clients_for(db, op)
     return templates.TemplateResponse(
         request, "dashboard.html",
         {"user": op, "runs": runs, "clients": clients,
@@ -1469,12 +1484,20 @@ def discard_run_route(run_id: int, op=Depends(auth.current_user), db: Session = 
 
 @app.get("/api/jobs")
 def api_jobs(op=Depends(auth.current_user), db: Session = Depends(get_session)):
-    q = (select(models.Sample).join(models.Run).where(models.Run.is_archived.is_(False)))
+    q = (select(models.Sample).join(models.Run).where(models.Run.is_archived.is_(False))
+         # eager-load what every row reads: otherwise each sample costs 2-3 more queries
+         .options(selectinload(models.Sample.job), joinedload(models.Sample.client),
+                  joinedload(models.Sample.run).selectinload(models.Run.samples)
+                  .selectinload(models.Sample.job)))
     if not op.is_superuser:          # a user's console shows only their own samples
         q = q.where(models.Run.owner_id == op.id)
-    samples = db.scalars(q).all()
+    samples = db.scalars(q).unique().all()
     positions = jobs.queue_positions()
-    rows = [_job_row(s, positions) for s in samples]
+    expiry: dict[int, tuple] = {}
+    for s in samples:                                   # once per RUN, not once per sample
+        if s.run_id not in expiry:
+            expiry[s.run_id] = (_run_expiry_iso(s.run), _input_expiry_iso(s.run))
+    rows = [_job_row(s, positions, expiry.get(s.run_id)) for s in samples]
     eta = _augment_eta(rows, settings.resources.pipeline_workers)
     summary = {
         "total": len(rows),
@@ -1592,11 +1615,15 @@ def admin_ban_user(uid: int, op=Depends(auth.require_superuser),
 
 @app.get("/api/logs")
 def api_logs(op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
-    samples = {s.id: s for s in db.scalars(select(models.Sample)).all()}
+    # Resolve only the sample ids the queue actually mentions (typically < 100) instead of
+    # loading every sample in the database on each 2 s poll.
+    samples: dict[int, models.Sample] = {}
 
     def resolve(sid):
         if sid is None:
             return None
+        if sid not in samples:
+            samples[sid] = db.get(models.Sample, sid)
         s = samples.get(sid)
         return {
             "sample_id": sid,
@@ -1618,6 +1645,18 @@ def purge_queue(op=Depends(auth.require_superuser)):
     return RedirectResponse("/logs", status_code=302)
 
 
+def _clients_for(db: Session, op) -> list:
+    """The lab/client labels to offer this user. The client table is global (names are
+    unique across the install), so listing all of it showed every other user's customer
+    names in the datalist; scope it to the ones this user's own samples already use."""
+    q = select(models.Client).order_by(models.Client.name)
+    if not op.is_superuser:
+        q = (q.join(models.Sample, models.Sample.client_id == models.Client.id)
+              .join(models.Run, models.Run.id == models.Sample.run_id)
+              .where(models.Run.owner_id == op.id).distinct())
+    return db.scalars(q).all()
+
+
 def _configs_for(db: Session, op) -> list:
     """This user's configurations, seeding the built-in presets (e.g. Fast) on first sight."""
     configs_mod.ensure_builtin_configs(db, op.id)
@@ -1630,7 +1669,7 @@ def _run_detail_context(op, db: Session, run: models.Run, error: str | None = No
     exactly how the raw-expiry error used to surface: the friendly error page itself failed to
     build (it was missing ``proc``), so the operator got an internal server error instead of
     the 'raw input has expired, upload again' message."""
-    clients = db.scalars(select(models.Client).order_by(models.Client.name)).all()
+    clients = _clients_for(db, op)
     return {
         "user": op, "run": run, "clients": clients,
         # a draft (unsubmitted) run renders as the configure screen: set sizes/configs,
@@ -2667,9 +2706,7 @@ def _report_data_payload(sample: models.Sample, *, public_id: str | None = None)
             # report and the dashboard always show the same number. No finished job to
             # learn from yet -> no ETA (matches the dashboard hiding it).
             if job and job.status == models.JOB_RUNNING:
-                durs = [d for s2 in sample.run.samples
-                        for d in (_job_duration(s2.job),) if d]
-                avg = (sum(durs) / len(durs)) if durs else None
+                avg = _run_avg_duration(db, sample.run_id)
                 elapsed = _elapsed(job.started_at, None) or 0.0
                 data["eta"] = round(max(0.0, avg - elapsed), 1) if avg is not None else None
             else:
