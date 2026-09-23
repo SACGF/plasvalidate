@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..fastq import find_barcode_files, iter_records, open_text, write_record
+from ..fastq import FastqRecord, find_barcode_files, iter_records, open_text, write_record
 from .predict import read_predicted_sizes
 
 if TYPE_CHECKING:
@@ -44,6 +44,15 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "subsample_summary.tsv"
+
+
+class _ReadLen:
+    """A read's length alone - all the draw and the coverage budget ever look at."""
+
+    __slots__ = ("length",)
+
+    def __init__(self, length: int):
+        self.length = length
 
 # Auto length-bias detection (see subsample_barcode). Near-full-length = >= this
 # fraction of the predicted size; auto-bias fires only when those reads can cover the
@@ -180,8 +189,16 @@ def subsample_barcode(
         log.info("%s: predicted %dbp < %dbp, skipped (too small)", barcode, predicted_size, min_plasmid_size)
         return SubsampleResult(barcode, predicted_size, 0, 0.0, status="too_small", seconds=elapsed)
 
-    all_reads = list(iter_records(in_path))
-    reads_in = len(all_reads)
+    # Two passes over the file instead of holding every read in memory: which reads a
+    # subsample keeps depends only on their LENGTHS (the draw weights by length and the
+    # coverage budget adds lengths), so pass 1 collects lengths and pass 2 re-reads only the
+    # handful actually drawn (~900 of 45,000 here). Peak memory drops from ~380 MB to ~30 MB
+    # per barcode, which is what limits how many barcodes the portal can run at once (its
+    # scratch is tmpfs, i.e. RAM). The draws, and the files written, are unchanged.
+    lengths = [rec.length for rec in iter_records(in_path)]
+    reads_in = len(lengths)
+    all_reads = [_ReadLen(n) for n in lengths]      # stand-ins: only .length is ever read
+    keep_index = list(range(reads_in))              # subset position -> position in the file
 
     # Length window relative to the plasmid size: prefer near-full-length reads so
     # the coverage budget isn't spent on fragments. Only applied when it still
@@ -191,9 +208,11 @@ def subsample_barcode(
     if predicted_size and predicted_size > 0 and window_low > 0:
         lo = window_low * predicted_size
         hi = window_high * predicted_size if window_high and window_high > 0 else float("inf")
-        w = [r for r in all_reads if lo <= r.length <= hi]
+        sel = [i for i, r in enumerate(all_reads) if lo <= r.length <= hi]
+        w = [all_reads[i] for i in sel]
         if sum(r.length for r in w) / predicted_size >= min_coverage:
             reads = w
+            keep_index = sel
             windowed = True
             log.info("%s: length window [%.0f,%s]bp kept %d/%d reads",
                      barcode, lo, "inf" if hi == float("inf") else f"{hi:.0f}", len(w), reads_in)
@@ -205,11 +224,13 @@ def subsample_barcode(
     # would starve coverage.
     if predicted_size and predicted_size > 0 and max_read_multiple > 0:
         cap = max_read_multiple * predicted_size
-        kept = [r for r in reads if r.length <= cap]
+        sel = [i for i, r in enumerate(reads) if r.length <= cap]
+        kept = [reads[i] for i in sel]
         if len(kept) < len(reads) and sum(r.length for r in kept) / predicted_size >= min_coverage:
             log.info("%s: left %d read(s) > %.0f bp (%.0fx the predicted size) out of the "
                      "assembly draw", barcode, len(reads) - len(kept), cap, max_read_multiple)
             reads = kept
+            keep_index = [keep_index[i] for i in sel]
 
     reads_used = len(reads)
     total_bases = sum(r.length for r in reads)
@@ -247,6 +268,7 @@ def subsample_barcode(
     per_subsample: list[int] = []
     first_bases = 0
     used_indices: set[int] = set()          # union of reads drawn across ALL subsamples
+    draws: list[list[int]] = []             # per subsample, the kept positions (draw order)
     for k in range(subsamples):
         idx = index_offset + k
         rng = random.Random(seed + idx)  # independent draw per subsample
@@ -264,15 +286,25 @@ def subsample_barcode(
             kept = order
             bases = total_bases
 
-        out_path = out_dir / f"{barcode}.sub{idx + 1}{ext}"
-        with open_text(out_path, "wt") as out:
-            for i in kept:
-                write_record(out, reads[i])
-        outputs.append(out_path)
+        outputs.append(out_dir / f"{barcode}.sub{idx + 1}{ext}")
+        draws.append(list(kept))
         per_subsample.append(len(kept))
         used_indices.update(kept)
         if k == 0:
             first_bases = bases
+
+    # Pass 2: re-read the file, keeping ONLY the records some subsample drew, then write each
+    # subsample in its own draw order (as before).
+    wanted = {keep_index[i] for i in used_indices}
+    records: dict[int, "FastqRecord"] = {}
+    if wanted:
+        for pos, rec in enumerate(iter_records(in_path)):
+            if pos in wanted:
+                records[pos] = rec
+    for out_path, kept in zip(outputs, draws):
+        with open_text(out_path, "wt") as out:
+            for i in kept:
+                write_record(out, records[keep_index[i]])
 
     denom = predicted_size if (predicted_size and predicted_size > 0) else 0
     achieved = first_bases / denom if denom else 0.0
