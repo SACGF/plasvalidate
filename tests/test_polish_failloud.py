@@ -255,6 +255,48 @@ class TestQcPolishFailed(unittest.TestCase):
         self.assertEqual(r.verdict, "WARN")
         self.assertTrue(any("polish failed" in x.lower() for x in r.reasons))
 
+class TestWorkDirPruning(unittest.TestCase):
+    """Medaka's read alignment (~60 MB) is dead weight once the consensus is out, and in the
+    portal it sits in tmpfs (RAM) until the whole barcode ends."""
+
+    def test_heavy_files_are_removed_and_the_consensus_kept(self):
+        tmp = Path(tempfile.mkdtemp())
+        draft = _draft(tmp, "A" * 3000)
+        reads = tmp / "r.fastq"; reads.write_text("@x\nACGT\n+\n!!!!\n")
+
+        def _write(cmd):
+            w = _work_dir_from_cmd(cmd); w.mkdir(parents=True, exist_ok=True)
+            (w / "consensus.fasta").write_text(">c\n" + "A" * 2990 + "\n")
+            (w / "calls_to_draft.bam").write_bytes(b"x" * 4096)
+            (w / "calls_to_draft.bam.bai").write_bytes(b"x" * 64)
+            (w / "consensus_probs.hdf").write_bytes(b"x" * 2048)
+            (w / "draft.mmi").write_bytes(b"x" * 1024)
+
+        class _Proc:
+            def __init__(self, cmd):
+                self.pid = 1; self.returncode = 0
+                _write(cmd)
+
+            def communicate(self, timeout=None):
+                return "", ""
+
+        orig_popen, orig_trim = P.subprocess.Popen, P._trim_self_overlap
+        P.subprocess.Popen = lambda cmd, **kw: _Proc(cmd)
+        P._trim_self_overlap = lambda seq, max_overlap=1000, min_identity=0.9: (seq, 0)
+        try:
+            res = P.polish_barcode("bc", draft, reads, tmp / "out", max_overlap=0)
+        finally:
+            P.subprocess.Popen, P._trim_self_overlap = orig_popen, orig_trim
+        work = tmp / "out" / "bc"
+        self.assertEqual(res.status, "ok")
+        self.assertEqual(res.polished_length, 2990)
+        self.assertTrue((tmp / "out" / "bc.fasta").exists())      # the deliverable
+        self.assertTrue((work / "consensus.fasta").exists())      # kept for provenance
+        for gone in ("calls_to_draft.bam", "calls_to_draft.bam.bai",
+                     "consensus_probs.hdf", "draft.mmi"):
+            self.assertFalse((work / gone).exists(), gone)
+
+
 class TestBacteriaModelRetry(unittest.TestCase):
     """Reads with stripped headers make --bacteria refuse; polish retries with the same
     bacterial methylation model named explicitly rather than delivering an un-polished draft."""

@@ -150,6 +150,32 @@ def _trim_self_overlap(seq: str, max_overlap: int = 1000, min_identity: float = 
     return seq, 0
 
 
+# Medaka's work dir keeps the full read alignment (calls_to_draft.bam, ~60 MB for a deep
+# barcode) and its probability store. Nothing reads them once the consensus is out, and in
+# the portal this sits in tmpfs (RAM) until the whole barcode finishes, twice over when the
+# repolish pass runs. Drop the heavy files, keep the small consensus for provenance.
+_WORK_HEAVY = ("calls_to_draft.bam", "calls_to_draft.bam.bai", "consensus_probs.hdf")
+
+
+def _prune_work_dir(work_dir: Path) -> int:
+    freed = 0
+    for name in _WORK_HEAVY:
+        f = work_dir / name
+        try:
+            if f.is_file():
+                freed += f.stat().st_size
+                f.unlink()
+        except OSError:
+            pass
+    for mmi in work_dir.glob("*.mmi"):               # minimap2 index, also regenerable
+        try:
+            freed += mmi.stat().st_size
+            mmi.unlink()
+        except OSError:
+            pass
+    return freed
+
+
 def _fasta_length(path: Path) -> int:
     total = 0
     with open(path, encoding="utf-8") as fh:
@@ -317,7 +343,10 @@ def polish_barcode(
             returncode = proc.returncode
         except subprocess.TimeoutExpired:
             _kill_proc_tree(proc.pid)
-            proc.communicate()
+            try:
+                proc.communicate(timeout=30)          # bounded drain, as on the first attempt
+            except subprocess.TimeoutExpired:
+                pass
             returncode = -1
             stdout = f"ERROR: Medaka exceeded the {timeout}s timeout"
         if returncode == 0:
@@ -359,6 +388,10 @@ def polish_barcode(
         else:
             status = "failed"
             log.warning("%s: Medaka polish failed (%s) and no draft to deliver", barcode, note)
+
+    freed = _prune_work_dir(work_dir)
+    if freed:
+        log.debug("%s: freed %.0f MB of Medaka working files", barcode, freed / 1024**2)
 
     elapsed = time.perf_counter() - start
     if progress is not None:
