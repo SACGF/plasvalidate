@@ -173,15 +173,26 @@ class Settings:
     def user_usage_bytes(self, uid: int) -> int:
         """Total persistent bytes a user occupies (their whole per-user tree) - the number
         the 5 GB quota is measured against."""
-        root = self.user_root(uid)
+        # os.scandir, not rglob: DirEntry carries the type and the size from one syscall,
+        # where rglob pays a stat for is_file() and another for st_size (~5x slower on a
+        # large tree, and this runs on the upload path).
+        import os
+
         total = 0
-        if root.exists():
-            for p in root.rglob("*"):
-                try:
-                    if p.is_file():
-                        total += p.stat().st_size
-                except OSError:
-                    continue
+        stack = [str(self.user_root(uid))]
+        while stack:
+            try:
+                with os.scandir(stack.pop()) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                total += entry.stat(follow_symlinks=False).st_size
+                        except OSError:
+                            continue
+            except OSError:
+                continue
         return total
 
     def user_quota_remaining(self, uid: int) -> int:
