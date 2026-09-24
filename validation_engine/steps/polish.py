@@ -287,6 +287,16 @@ def _piece_header(header: str, tag: str) -> str:
     return f"{header}{tag}"
 
 
+def _longest_hit(hits):
+    """The placement covering the most of the read (the first of equals), or None: the one a
+    read is cut by, as refine places reads."""
+    best = None
+    for h in hits:
+        if best is None or (h.q_en - h.q_st) > (best.q_en - best.q_st):
+            best = h
+    return best
+
+
 def _origin_cut(hit, qlen: int, L: int) -> int | None:
     """Index in the read, as sequenced, that *hit* (on the doubled draft) aligns to the
     draft's origin, or None when the alignment does not run across it."""
@@ -332,10 +342,7 @@ def _split_at_origin(barcode: str, reads_path: Path, draft_path: Path,
         cut_reads = 0
         with open_text(out, "wt") as fh:
             for rec in iter_records(reads_path):
-                best = None
-                for h in aligner.map(rec.seq, buf=buf):
-                    if best is None or (h.q_en - h.q_st) > (best.q_en - best.q_st):
-                        best = h
+                best = _longest_hit(aligner.map(rec.seq, buf=buf))
                 cut = _origin_cut(best, len(rec.seq), L) if best is not None else None
                 if cut is None:
                     write_record(fh, rec)
