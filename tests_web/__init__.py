@@ -5,7 +5,9 @@ is pointed at a throwaway directory: its database engine, data dir, scratch dir 
 key are all built from the environment when ``plasvalidate`` is first imported, so the
 environment has to be right before that happens. The values are forced rather than
 defaulted, so a DATABASE_URL in the developer's shell can never be the database a test
-drops. The directory is removed when the test process exits.
+drops. Temporary files the tests make, and those of anything they start, go in there too
+(``tempfile`` and ``TMPDIR``), instead of piling up in /tmp. The directory is removed when
+the test process exits.
 
 Run the suite with the repo root as the top-level directory, so every module is imported
 through this package:
@@ -32,4 +34,9 @@ TEST_ENV = {
 }
 os.environ.update(TEST_ENV)
 os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/0")   # never actually connected
+TEMP_FILES = os.path.join(TMP, "tmp")
+os.mkdir(TEMP_FILES)
+tempfile.tempdir = TEMP_FILES
+for _var in ("TMPDIR", "TEMP", "TMP"):
+    os.environ[_var] = TEMP_FILES
 atexit.register(shutil.rmtree, TMP, True)
