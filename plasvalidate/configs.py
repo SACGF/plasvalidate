@@ -28,9 +28,10 @@ DEFAULT_NAME = "Default"
 # (thorough, up to 12 subsamples) and stays a read-only non-row.
 BUILTIN_PRESETS: dict[str, tuple[dict, str]] = {
     "Fast": ({"subsamples": 3, "max_subsamples": 3},
-             "Quicker: assembles 3 subsamples per barcode instead of up to 12. About a third "
-             "less assembly work; on hard plasmids (large repeats, concatemers) the thorough "
-             "default recovers a few more clones."),
+             "Assembles 3 subsamples per barcode instead of up to 12. With miniasm, the default "
+             "assembler, the thorough setting usually stops after 4 anyway, so this saves little: "
+             "on the 384-clone benchmark it took as long as the default and reproduced 368 "
+             "designs against 372."),
 }
 
 
@@ -101,9 +102,10 @@ FIELDS: list[Field] = [
           "what is shown. Default 2000; 0 = unlimited (every read). Display only: never changes "
           "the sequence or the verdict.", section="Report"),
     Field("assembler", "Assembler", "choice",
-          "Primary assembly backend for each subsample: Flye, or miniasm (miniasm+minipolish, "
-          "much faster). Canu is offered only where the canu binary is installed. The fallback "
-          "assembler below still applies when this one fails.",
+          "Primary assembly backend for each subsample: miniasm (miniasm+minipolish, the "
+          "default; on the benchmark it reproduced more clones than Flye in about a quarter of "
+          "the time) or Flye. Canu is offered only where the canu binary is installed. The "
+          "fallback assembler below still applies when this one fails.",
           choices=("flye", "miniasm", "canu")),
     Field("fallback_assembler", "Fallback assembler", "choice",
           "Assembler tried when the primary produces no assembly at all, or none matching the "
@@ -140,11 +142,11 @@ FIELDS: list[Field] = [
           "One extra high-coverage attempt when no cluster matches the expected size."),
     Field("two_pass_sketch", "Two-pass sketch re-depth", "bool",
           "Opt-in: a cheap miniasm sketch estimates the plasmid length, then the pool draw "
-          "is re-depthed to a fixed coverage of that length before Flye (self-calibrates "
+          "is re-depthed to a fixed coverage of that length before assembly (self-calibrates "
           "coverage, helps repeats). Costs one extra assembly; off by default."),
     Field("sketch_redepth_coverage", "Two-pass re-depth coverage (×)", "float",
           "When two-pass sketch is on, re-depth the pool draw to this fold-coverage of the "
-          "sketch length before Flye (default 100)."),
+          "sketch length before assembly (default 100)."),
     Field("medaka_model", "Medaka model", "str",
           "Polishing model; 'auto' lets Medaka choose."),
     Field("medaka_bacteria", "Methylation-aware polishing", "bool",
@@ -157,15 +159,16 @@ FIELDS: list[Field] = [
           "instead of every read. A plasmid run is thousands of × deep and the polished "
           "consensus stops changing well below that, so the surplus is alignment time for "
           "nothing. Between 50 and 1000 on this server."),
-    Field("flye_timeout", "Flye timeout (s)", "int",
-          "Per-Flye-assembly wall-clock cap in seconds (default 600). A pathological read set "
-          "can wedge Flye for hours; on timeout it is killed and treated as no-assembly. "
-          "Between 60 and 1800 on this server."),
-    Field("flye_max_gb", "Flye memory cap (GB)", "float",
-          "Per-Flye-assembly memory cap in GB (address space). A pathological read set can make "
-          "Flye's minimap2 balloon to tens of GB and OOM-kill the whole batch; with a cap the "
-          "runaway is treated as no-assembly, like the timeout. Default 16; between 1 and 16 "
-          "on this server."),
+    Field("flye_timeout", "Assembly timeout (s)", "int",
+          "Wall-clock cap in seconds on each assembly, whichever assembler runs (default 600). "
+          "A pathological read set can wedge an assembler for hours; on timeout it is killed "
+          "and treated as no-assembly. Between 60 and 1800 on this server."),
+    Field("flye_max_gb", "Assembly memory cap (GB)", "float",
+          "Memory cap in GB (address space) on each assembly, whichever assembler runs. A "
+          "pathological read set can drive an assembler to tens of GB (one benchmark barcode "
+          "took Flye to ~46 GB) and OOM-kill the whole batch; with a cap the runaway is "
+          "treated as no-assembly, like the timeout. Default 16; between 1 and 16 on this "
+          "server."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
           "Skip barcodes whose predicted size is below this."),
     Field("refine_min_agreement", "Read-consensus agreement floor", "float",
@@ -186,7 +189,9 @@ FIELDS: list[Field] = [
           "so this bounds runtime on high-read samples. 0 = no cap (use all reads)."),
     Field("het_enabled", "Mixed-clone detection", "bool",
           "Detect a two-species prep (co-segregating minority SNPs) and flag it as MIXED, "
-          "instead of averaging two plasmids into one confident-but-wrong consensus. On by default."),
+          "instead of averaging two plasmids into one confident-but-wrong consensus, and fail a "
+          "sample when more than 10% of its plasmid-length reads come from a second, different "
+          "plasmid. On by default."),
     Field("het_purity", "Mixed-clone purity threshold", "float",
           "Flag a sample 'mixed' when the majority species' purity drops below this (default 0.90 "
           "= a second population above ~10%)."),
@@ -231,8 +236,10 @@ FIELDS: list[Field] = [
           "FAIL when fewer than this fraction of consensus columns clear the agreement "
           "floor (0–1) - the reads don't broadly support the consensus.", section="QC"),
     Field("qc_disable_tandem_fail", "Disable tandem-repeat FAIL", "bool",
-          "When on, don't FAIL an assembly that is a tandem repeat (k identical copies of one "
-          "unit / a concatemer). Leave off to flag them.", section="QC"),
+          "When on, don't FAIL an assembly made of near-identical copies of one sequence: "
+          "neither a concatemer (the reads show whole molecules of the single unit) nor a "
+          "duplicated molecule (the reads show the doubled length, as a collapsed repeat "
+          "doubled by the assembler also does). Leave off to flag them.", section="QC"),
     # Read support is failed on consensus DEPTH, not on an aligned-read fraction: the reads
     # that align to the consensus must reach the "Target coverage" (Pipeline section). A low
     # aligned fraction is fine; too little depth from the aligned reads is the failure.
