@@ -469,23 +469,25 @@ quote these same settings.
 | Variable | Default | Notes |
 |---|---|---|
 | `PLASVALIDATE_ANNOTATE_TIMEOUT` | 1800 | pLannotate limit per barcode, in seconds; a barcode that hits it is reported unannotated. 0 = none. |
-| `PLASVALIDATE_FALLBACK_TIMEOUT` | 1800 | Limit for a miniasm or Canu run that has no per-assembly limit. Portal jobs always have one (below), so it only applies on the command line with `--flye-timeout 0`. |
-| `PLASVALIDATE_FLYE_MAX_GB` | 0 (off) | Older assembly memory cap, used only when none is configured; portal jobs always have one. |
+| `PLASVALIDATE_FALLBACK_TIMEOUT` | 1800 | Limit for a miniasm or Canu run that has no assembly timeout. Portal jobs always have one (below), so it only applies on the command line with `--flye-timeout 0`. |
+| `PLASVALIDATE_FLYE_MAX_GB` | 0 (off) | Older assembly memory cap (either assembler), used only when none is configured; portal jobs always have one. |
 | `PLASVALIDATE_MEDAKA_WRAPPER` | off | 1 runs Medaka through `medaka_consensus` instead of calling its steps directly. |
 
 ## Limits built into the code
 
 Every portal job runs within these limits, whatever its configuration asks. A configuration can
-lower them but not raise or remove them, and a 0 (the engine's "no limit") runs at the top of
-the range. The command line keeps the engine's own defaults. To change them, edit
+tighten them but not lift or remove them, and a 0 (the engine's "no limit") runs at the top of
+the range. The assembly caps apply to each assembly, whichever assembler runs it (miniasm as
+the primary, Flye as the fallback); their configuration keys still carry the older `flye_`
+names. The command line keeps the engine's own defaults. To change the limits, edit
 `PORTAL_DEFAULTS` and `PORTAL_LIMITS` in `plasvalidate/configs.py`.
 
-| Limit | Range | Default |
-|---|---|---|
-| Memory per assembly (miniasm or Flye) | 1 to 16 GB | 16 GB |
-| Time per assembly | 60 to 1800 s | 600 s |
-| Time per Medaka pass | 60 to 600 s | 600 s |
-| Depth given to Medaka | 50 to 1000× | 400× |
+| Limit | Configuration key | Range | Default |
+|---|---|---|---|
+| Assembly memory cap, per assembly | `flye_max_gb` | 1 to 16 GB | 16 GB |
+| Assembly timeout, per assembly | `flye_timeout` | 60 to 1800 s | 600 s |
+| Medaka timeout, per pass | `medaka_timeout` | 60 to 600 s | 600 s (10 minutes) |
+| Medaka depth limit | `medaka_max_depth` | 50 to 1000× | 400× |
 
 No-login use (`/demo`), per client:
 
