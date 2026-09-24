@@ -5,20 +5,24 @@ dead weight after trim has written its own filtered copy. It cannot simply be de
 progress line and the report stepper both treat an EMPTY stage directory as "never ran", so
 a marker file has to stay behind.
 
+The portal side (its worker really does switch this on, and writes plain intermediates) is
+tested against the real worker in tests_web/test_wse_portal_job_config.py.
+
 Run:  python -m unittest tests.test_free_consumed_reads -v
 """
 from __future__ import annotations
 
-import tempfile
 import unittest
 from pathlib import Path
 
 from validation_engine.pipeline import _free_stage_reads
 
+from tests._support import temp_dir
+
 
 class TestFreeStageReads(unittest.TestCase):
     def _stage(self, names):
-        d = Path(tempfile.mkdtemp())
+        d = temp_dir(self)
         for n in names:
             (d / n).write_bytes(b"x" * 1024)
         return d
@@ -49,8 +53,6 @@ class TestFreeStageReads(unittest.TestCase):
 
 
 class TestConfigDefaults(unittest.TestCase):
-    def test_off_by_default_on_for_the_portal(self):
+    def test_off_by_default_for_the_cli(self):
         from validation_engine.config import PipelineConfig
         self.assertFalse(PipelineConfig().free_consumed_reads)
-        src = Path("plasvalidate/jobs.py").read_text()
-        self.assertIn("config.free_consumed_reads = True", src)
