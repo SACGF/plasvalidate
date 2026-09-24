@@ -91,6 +91,43 @@ class TestThePipelineHandsItOn(unittest.TestCase):
         self.assertEqual(res.status, "ok", res.error)
         self.assertEqual(stages.call("heterogeneity")["params"].min_variable, 5)
 
+    def test_a_stored_value_below_three_runs_as_three(self):
+        # A read is only phased when it covers 3 variable positions, so 1 or 2 never did
+        # anything; a configuration saved with one runs as the floor it always behaved as.
+        stages = _RecordingStages()
+        raw = temp_dir(self) / "raw"
+        raw.mkdir()
+        with ExitStack() as stack:
+            for patch in stages.patches():
+                stack.enter_context(patch)
+            res = pipeline.run_barcode("barcode07", raw, raw.parent / "subtree",
+                                       PipelineConfig(het_min_variable=1))
+        self.assertEqual(res.status, "ok", res.error)
+        self.assertEqual(stages.call("heterogeneity")["params"].min_variable, 3)
+
+
+class TestTheCommandLineFloor(unittest.TestCase):
+    def _parse(self, value):
+        import contextlib
+        import io
+        from validation_engine import cli
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            args = cli.build_parser().parse_args(
+                ["auto", "reads", "-o", "out", "--het-min-variable", value])
+        return args, err.getvalue()
+
+    def test_fewer_than_three_sites_is_refused(self):
+        for value in ("1", "2"):
+            with self.subTest(value=value), self.assertRaises(SystemExit):
+                self._parse(value)
+
+    def test_three_or_more_is_accepted(self):
+        for value in (3, 5):
+            with self.subTest(value=value):
+                args, _ = self._parse(str(value))
+                self.assertEqual(PipelineConfig.from_args(args).het_min_variable, value)
+
 
 if __name__ == "__main__":
     unittest.main()

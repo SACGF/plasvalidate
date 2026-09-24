@@ -39,7 +39,7 @@ from pathlib import Path
 from . import __version__
 from . import adaptive
 from . import timing
-from .config import COMPRESS_CHOICES, PipelineConfig
+from .config import COMPRESS_CHOICES, HET_MIN_SITES, PipelineConfig
 from .fastq import barcode_name, is_fastq
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
@@ -619,7 +619,9 @@ def run_barcode(
             if active("support") and config.het_enabled and config.assembly_needed:
                 with timing.span("heterogeneity"):
                     hp = heterogeneity_step.HetParams(
-                        min_variable=config.het_min_variable,
+                        # a configuration saved with 1 or 2 runs as the floor it always
+                        # behaved as: fewer sites than a read must cover can't call anything
+                        min_variable=max(config.het_min_variable, HET_MIN_SITES),
                         minor_lo=config.het_minor_lo, minor_hi=config.het_minor_hi,
                         min_fraction=round(max(0.0, 1.0 - config.het_purity), 4),
                         min_mapq=config.align_min_mapq,
