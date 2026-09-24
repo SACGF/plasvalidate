@@ -22,6 +22,7 @@ from tempfile import TemporaryDirectory
 
 from validation_engine.steps.concat import (
     BarcodeConcat,
+    NoReadsError,
     _append_chunk,
     concat_barcode,
     find_barcode_dirs,
@@ -199,31 +200,22 @@ class TestConcatBarcode(unittest.TestCase):
             self.assertEqual(decompressed, payload)
             self.assertNotIn(b"readme", decompressed)
 
-    def test_empty_barcode_dir_creates_empty_output(self):
-        # Zero-chunk boundary: total==0, the output is still created, the
-        # enumerate(chunks, start=1) loop never runs, and progress records a
-        # start with total 0, no updates, and a single finish.
+    def test_a_barcode_dir_with_no_fastq_is_a_clear_error(self):
+        # Zero-chunk boundary: a stray non-FASTQ file is not a chunk. A folder with no FASTQ
+        # used to give an empty output and later a bare "no assembly produced"; it now says
+        # what the folder holds instead, before writing anything or starting progress.
         with TemporaryDirectory() as d:
             tmp = Path(d)
             bdir = tmp / "barcode09"
             bdir.mkdir()
-            # A stray non-FASTQ file must not be counted as a chunk.
             (bdir / "notes.txt").write_bytes(b"not a fastq file\n")
 
             out_path = tmp / "barcode09.fastq.gz"
             progress = FakeProgress()
-            result = concat_barcode(bdir, out_path, compress=True, progress=progress)
-
-            self.assertEqual(result.barcode, "barcode09")
-            self.assertEqual(result.n_chunks, 0)
-            self.assertTrue(out_path.exists())
-            # Nothing was written, so the file is empty (0 bytes, no gzip header).
-            self.assertEqual(out_path.read_bytes(), b"")
-            self.assertEqual(result.n_bytes, 0)
-
-            self.assertEqual(progress.started, ("barcode09", 0))
-            self.assertEqual(progress.updates, [])
-            self.assertEqual(progress.finished, 1)
+            with self.assertRaisesRegex(NoReadsError, r"1 \.txt file"):
+                concat_barcode(bdir, out_path, compress=True, progress=progress)
+            self.assertFalse(out_path.exists())
+            self.assertIsNone(progress.started)
 
 
 class TestFindBarcodeDirs(unittest.TestCase):

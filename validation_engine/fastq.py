@@ -63,16 +63,27 @@ class FastqRecord:
         return mean_quality(self.qual)
 
 
+class FastqFormatError(ValueError):
+    """A FASTQ file that is truncated or malformed."""
+
+
+def is_gz(path: Path) -> bool:
+    """True if *path* is gzipped by its name, in any case (.gz, .GZ)."""
+    return str(path).lower().endswith(".gz")
+
+
 def is_fastq(path: Path) -> bool:
-    """True if *path* looks like a FASTQ file by extension."""
-    return path.name.endswith(FASTQ_SUFFIXES)
+    """True if *path* looks like a FASTQ file by extension, in any case (.fastq, .FQ.GZ).
+    Hidden files are not reads: a macOS copy leaves ``._name.fastq.gz`` AppleDouble files
+    beside the real ones, and concatenating one in failed the barcode."""
+    return not path.name.startswith(".") and path.name.lower().endswith(FASTQ_SUFFIXES)
 
 
 def barcode_name(path: Path) -> str:
-    """Barcode name from a per-barcode FASTQ path (strips the FASTQ suffix)."""
+    """Barcode name from a per-barcode FASTQ path (strips the FASTQ suffix, any case)."""
     name = path.name
     for suffix in FASTQ_SUFFIXES:
-        if name.endswith(suffix):
+        if name.lower().endswith(suffix):
             return name[: -len(suffix)]
     return path.stem
 
@@ -93,7 +104,7 @@ def open_text(path: Path, mode: str = "rt", *, compresslevel: int = 1) -> IO[str
     output) re-read once, so fast-and-slightly-bigger beats slow-and-small. Pass a
     higher ``compresslevel`` for anything durable.
     """
-    if str(path).endswith(".gz"):
+    if is_gz(path):
         return gzip.open(path, mode, compresslevel=compresslevel, encoding="utf-8")
     return open(path, mode, encoding="utf-8")
 
@@ -101,9 +112,9 @@ def open_text(path: Path, mode: str = "rt", *, compresslevel: int = 1) -> IO[str
 def iter_records(path: Path) -> Iterator[FastqRecord]:
     """Yield :class:`FastqRecord` objects from a FASTQ file.
 
-    Raises ``ValueError`` on a truncated final record or an obviously malformed
-    header/separator line, so problems surface loudly rather than silently
-    corrupting downstream steps.
+    Raises :class:`FastqFormatError` (a ``ValueError``) on a truncated final record or an
+    obviously malformed header/separator line, so problems surface loudly rather than
+    silently corrupting downstream steps.
     """
     with open_text(path, "rt") as fh:
         while True:
@@ -116,7 +127,7 @@ def iter_records(path: Path) -> Iterator[FastqRecord]:
             plus = fh.readline()
             qual = fh.readline()
             if not qual:
-                raise ValueError(f"Truncated FASTQ record at end of {path}")
+                raise FastqFormatError(f"Truncated FASTQ record at end of {path}")
 
             header = header.rstrip("\n")
             seq = seq.rstrip("\n")
@@ -124,11 +135,11 @@ def iter_records(path: Path) -> Iterator[FastqRecord]:
             qual = qual.rstrip("\n")
 
             if not header.startswith("@"):
-                raise ValueError(f"Malformed FASTQ header in {path}: {header[:40]!r}")
+                raise FastqFormatError(f"Malformed FASTQ header in {path}: {header[:40]!r}")
             if not plus.startswith("+"):
-                raise ValueError(f"Malformed FASTQ separator in {path}: {plus[:40]!r}")
+                raise FastqFormatError(f"Malformed FASTQ separator in {path}: {plus[:40]!r}")
             if len(seq) != len(qual):
-                raise ValueError(
+                raise FastqFormatError(
                     f"Sequence/quality length mismatch in {path} for {header[:40]!r}"
                 )
 
