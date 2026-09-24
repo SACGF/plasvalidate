@@ -17,14 +17,28 @@ Run:  python -m unittest tests.test_polish_failloud -v
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from validation_engine.steps import polish as P
 from validation_engine.steps.polish import PolishResult
 from validation_engine import qc
 from validation_engine.qc import QCRecord, QCThresholds, evaluate
+
+# These fake medaka_consensus itself, so pin polish to the wrapper path: with Medaka installed
+# it would otherwise run the steps directly (tests/test_wsc_medaka_direct.py covers that path).
+_PIN_WRAPPER = mock.patch.dict(os.environ, {P._FORCE_WRAPPER_ENV: "1"})
+
+
+def setUpModule():
+    _PIN_WRAPPER.start()
+
+
+def tearDownModule():
+    _PIN_WRAPPER.stop()
 
 
 class _FakeProc:

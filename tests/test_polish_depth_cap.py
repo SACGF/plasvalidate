@@ -16,9 +16,11 @@ Run:  python -m unittest tests.test_polish_depth_cap -v
 from __future__ import annotations
 
 import gzip
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from validation_engine.steps import polish as P
 
@@ -96,9 +98,15 @@ class TestDepthCappedReads(unittest.TestCase):
 
 @unittest.skipUnless(_HAVE_MAPPY, _NEEDS_MAPPY)
 class TestPolishUsesTheSample(unittest.TestCase):
-    """polish_barcode hands Medaka the sample, records it, and tidies it away."""
+    """polish_barcode hands Medaka the sample, records it, and tidies it away.
+
+    These fake medaka_consensus itself, so they pin polish to the wrapper path (with Medaka
+    installed it would otherwise run the steps directly; see test_wsc_medaka_direct)."""
 
     def setUp(self):
+        pin = mock.patch.dict(os.environ, {P._FORCE_WRAPPER_ENV: "1"})
+        pin.start()
+        self.addCleanup(pin.stop)
         self._tmp = TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
