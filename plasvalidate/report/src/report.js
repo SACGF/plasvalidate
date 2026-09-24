@@ -17,7 +17,7 @@
   function durf(s){if(s==null)return '-';if(s<1)return Math.round(s*1000)+'ms';if(s<60)return (Math.round(s*10)/10)+'s';return dur(s);}
   function wfColor(name){var n=String(name).split(':')[0].split('.')[0];
     return {concat:'#7A4FB0',trim:'#2A7DAE',predict:'#B7791F',subsample:'#2A7DAE',assemble:'#0B6E64',
-      flye:'#0B6E64',deconcat:'#5AA79F',reconcile:'#0A544C',polish:'#7A4FB0',reorient:'#B7791F',
+      flye:'#0B6E64',miniasm:'#0B6E64',canu:'#0B6E64',deconcat:'#5AA79F',reconcile:'#0A544C',polish:'#7A4FB0',reorient:'#B7791F',
       annotate:'#2A7DAE',variants:'#C0392B'}[n]||'#7C8A87';}
   function buildWaterfall(tl){
     if(!tl||!tl.spans||!tl.spans.length)return '';

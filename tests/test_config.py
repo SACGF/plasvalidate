@@ -57,7 +57,7 @@ class TestDefaults(unittest.TestCase):
     def test_scalar_defaults(self):
         cfg = PipelineConfig()
         self.assertEqual(cfg.variants_backend, "python")
-        self.assertEqual(cfg.fallback_assembler, "miniasm")
+        self.assertEqual(cfg.fallback_assembler, "flye")
         self.assertEqual(cfg.flye_timeout, 600)
         self.assertEqual(cfg.flye_max_gb, 0.0)
 

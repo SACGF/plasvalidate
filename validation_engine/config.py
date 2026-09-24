@@ -96,11 +96,13 @@ class PipelineConfig:
     sketch_redepth_coverage: float = 100.0   # re-depth the real pool draw to this x sketch_len
 
     # -- assemble ---------------------------------------------------------
-    # Primary assembler for each subsample. "flye" (--nano-hq) is the default and what the
-    # adaptive size-reconcile logic is tuned around; "canu" routes the primary assembly
-    # through Canu instead (same result shape; needs canu on PATH; not supported on ARM). The
+    # Primary assembler for each subsample. "miniasm" (miniasm + minipolish) is the default:
+    # on the 384-clone benchmark it reproduced the design for 367 clones against Flye's 362,
+    # never missed a clone Flye got right, ran 4.3x faster, had none of Flye's timeouts, and
+    # gave identical output on identical re-runs where Flye's answer on hard clones changed.
+    # "flye" (--nano-hq) and "canu" (needs canu on PATH; not on ARM) remain selectable. The
     # fallback_assembler below still applies on failure regardless of this choice.
-    assembler: str = "flye"
+    assembler: str = "miniasm"
     # threads is the ONLY per-stage parallelism: handed to the external
     # multi-threaded tools (Flye, Medaka). Everything else stays single-threaded
     # Python, so one barcode = one CPU-bound thread + optional tool threads.
@@ -148,15 +150,13 @@ class PipelineConfig:
     hard_retry_coverage: float = 3.0
 
     # -- fallback / ensemble assembly (Feature 01) ------------------------
-    # When Flye (even after the hard-retry) yields no on-size assembly (size_conflict)
-    # or nothing usable, retry that barcode with a DIFFERENT assembler that circularises
-    # where Flye collapses. "miniasm" = miniasm+minipolish; "canu" = Canu (needs canu on
-    # PATH); "none" disables. Fires only on failure, so the common Flye path is unchanged.
-    # "flye" is the inverted arrangement, paired with assembler="miniasm": the cheap overlap
-    # assembler runs on every subsample and Flye's repeat graph is paid for only where the
-    # cheap one disagreed with the read-length size prior, which is where an overlap
-    # assembler collapses a repeat to a fraction of the molecule.
-    fallback_assembler: str = "miniasm"
+    # When the primary (even after the hard-retry) yields no on-size assembly (size_conflict)
+    # or nothing usable, retry that barcode with a DIFFERENT assembler. The default is Flye
+    # behind miniasm: a different algorithm (a repeat graph, not overlap-layout) for the
+    # cases the benchmark does not cover, such as large or repeat-rich plasmids, paid for only
+    # where miniasm failed or disagreed with the read-length size prior. "miniasm" and "canu"
+    # (needs canu on PATH) are the choices behind a Flye primary; "none" disables.
+    fallback_assembler: str = "flye"
     # Opt-in multi-assembler consensus: run the fallback on EVERY barcode and reconcile
     # across assemblers as well as subsamples (Autocycler-style). WIRED but NOT YET
     # IMPLEMENTED — off by default; the on-failure fallback above still applies.
