@@ -126,7 +126,7 @@ class RunGuardLifetimeTest(_AnonBase):
         self.redis.forget_everything()                      # 2 h later, or Redis restarted
         again = self._start(c)
         self.assertEqual(again.status_code, 409, again.text)
-        self.assertIn("/r/run/", again.json()["run_url"])
+        self.assertNotIn("/r/run/", again.text)          # never names the running run
 
     def test_a_session_opened_earlier_cannot_finalize_a_second_run(self):
         c = self._client()

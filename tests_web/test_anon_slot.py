@@ -1,6 +1,8 @@
 """One no-login run in flight per IP: the slot frees once that run has nothing queued or
-running, frees if starting the run fails, and a second upload meanwhile is told why (409 with
-the link), up front, instead of being silently sent to the old run.
+running, frees if starting the run fails, and a second upload meanwhile is told why (409), up
+front, instead of being silently sent to the old run. The refusal never names the running
+run: the client key is an IP (or an IPv6 /64), which everyone behind one NAT shares, so its
+link would hand a colleague's results to whoever tries next.
 
 Run (web env, repo root):  python -m unittest tests_web.test_anon_slot -v
 """
@@ -62,14 +64,31 @@ class AnonSlotTest(PortalTest):
             j.status = models.JOB_DONE
         self.db.commit()
 
-    def test_second_upload_while_running_is_refused_up_front_with_link(self):
+    def _share_id(self, response) -> str:
+        return response.json()["report_url"].rstrip("/").rsplit("/", 1)[-1]
+
+    def test_second_upload_while_running_is_refused_without_naming_the_run(self):
         first = self._upload()
         self.assertEqual(first.status_code, 200)
-        run_url = first.json()["report_url"]
         r = self.client.post("/demo/upload")              # refused before any bytes move
         self.assertEqual(r.status_code, 409)
         self.assertIn("in progress", r.json()["detail"])
-        self.assertEqual(r.json()["run_url"], run_url)
+        self.assertNotIn(self._share_id(first), r.text)
+
+    def test_the_sample_button_does_not_open_a_running_upload(self):
+        first = self._upload()
+        r = self.client.post("/demo/run", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertNotIn(self._share_id(first), r.headers["location"])
+        self.assertIn("still in progress", self.client.get(r.headers["location"]).text)
+
+    def test_a_second_sample_click_goes_back_to_the_running_sample(self):
+        # The bundled sample's run page holds nobody's data, so a repeat click can open it.
+        r1 = self.client.post("/demo/run", follow_redirects=False)
+        r2 = self.client.post("/demo/run", follow_redirects=False)
+        self.assertEqual(r1.status_code, 303)
+        self.assertTrue(r1.headers["location"].startswith("/r/"), r1.headers["location"])
+        self.assertEqual(r2.headers["location"], r1.headers["location"])
 
     def test_slot_frees_when_the_run_finishes(self):
         first = self._upload()
