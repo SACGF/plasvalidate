@@ -91,5 +91,28 @@ class TestMiniasmCaps(_Base):
         self.assertTrue(all(c["preexec_fn"] is None for c in self.calls))
 
 
+class TestDeconcatNaming(_Base):
+    """The same path runs miniasm as the primary assembler and as a fallback, so the reads it
+    de-concatenates are named for the assembler, not labelled 'fallback' on every run."""
+
+    def test_deconcat_reads_are_named_for_the_assembler(self):
+        real = (S.count_tandem_reads, S.deconcatenate_fastq)
+        self.addCleanup(lambda: (setattr(S, "count_tandem_reads", real[0]),
+                                 setattr(S, "deconcatenate_fastq", real[1])))
+        written = []
+
+        def deconcat(src, dst, predicted, **kw):
+            written.append(Path(dst))
+            Path(dst).write_text("@r\nACGT\n+\nIIII\n")
+
+        S.count_tandem_reads = lambda path, predicted, **kw: (10, 2, 7000)
+        S.deconcatenate_fastq = deconcat
+        with self.assertLogs(S.log, level="INFO") as logs:
+            S.assemble_barcode("bc.sub1", self.reads, self.out, assembler="miniasm",
+                               predicted=7221)
+        self.assertEqual([p.name for p in written], ["bc.sub1.miniasm.deconcat.fastq"])
+        self.assertFalse([m for m in logs.output if "fallback" in m], logs.output)
+
+
 if __name__ == "__main__":
     unittest.main()
