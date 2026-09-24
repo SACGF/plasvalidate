@@ -177,7 +177,7 @@ Two console scripts are installed:
 
 | Command | Purpose | Subcommands |
 |---|---|---|
-| `plasvalidate` | the web portal | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login` |
+| `plasvalidate` | the web portal | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `drain`, `resume` |
 | `validation-engine` | the pipeline directly | `auto`, `run-barcode`, `benchmark`, `qc`, `export`, plus each individual stage |
 
 Pipeline-wide flags (for example `-p` for parallelism) are parsed by the top-level parser

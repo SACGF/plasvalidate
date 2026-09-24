@@ -262,7 +262,9 @@ with miniasm the thorough setting usually stops after 4 subsamples.
 - **Reliability:** `plasvalidate serve` exits non-zero when its web tier dies, so systemd
   restarts it; jobs the queue lost in a Redis restart are queued again; the watchdog no longer
   stops a healthy multi-size job after 15 minutes; the live report shows progress again; and
-  downloads work for any sample name, pUC19-ΔlacZ included.
+  downloads work for any sample name, pUC19-ΔlacZ included. `scripts/redeploy.sh` now drains
+  the queue first (`plasvalidate drain`): running barcodes finish instead of being killed and
+  ending as errored, and the workers resume only once the new code answers.
 - **Uploads:** a folder of differently named FASTQs is refused rather than merged into one
   barcode, `fastq_fail` is skipped, and extensions are matched in any case. Saving a
   configuration keeps what the form shows (it used to switch off every on-by-default option

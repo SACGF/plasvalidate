@@ -1,0 +1,157 @@
+"""scripts/redeploy.sh drains the queue before it stops anything, and resumes only a live site.
+
+The script is run with stand-ins for systemctl, sudo, git, curl, journalctl, pkill/pgrep, sleep
+and the service's plasvalidate command, each recording its call, so the order of what it does
+is checked without touching a real service:
+
+- a normal redeploy drains, stops, pulls, starts, checks the site answers, then resumes;
+- a drain that times out, or finds no workers (the wrong Redis), stops nothing;
+- a checkout that can't fast-forward is refused before anything is drained or stopped;
+- a site that doesn't answer after the restart keeps the workers suspended, and says how to
+  resume them;
+- --now skips the drain, and a stopped service has nothing to drain;
+- the drain talks to the Redis the service uses, read from its unit.
+
+Run (web env, repo root):  python -m unittest tests_web.test_redeploy_script -v
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "redeploy.sh"
+
+_SHIMS = {
+    "systemctl": r'''
+echo "systemctl $*" >> "$LOG"
+case "$1" in
+  list-unit-files) echo "plasvalidate.service enabled enabled" ;;
+  is-active) exit "${FAKE_ACTIVE:-0}" ;;
+  show)
+    case "$3" in
+      Environment) echo "PATH=/opt/conda/envs/plasvalidate/bin:/usr/bin REDIS_URL=${FAKE_SERVICE_REDIS:-redis://127.0.0.1:6379/0}" ;;
+      ExecStart) echo "{ path=$FAKE_PV ; argv[]=$FAKE_PV serve ; ignore_errors=no }" ;;
+      *) echo "" ;;
+    esac ;;
+esac
+exit 0''',
+    "sudo": r'''exec "$@"''',
+    "journalctl": r'''exit 0''',
+    "pkill": r'''exit 0''',
+    "pgrep": r'''exit 1''',
+    "sleep": r'''exit 0''',
+    "curl": r'''echo "curl $*" >> "$LOG"; exit "${FAKE_CURL:-0}"''',
+    "git": r'''
+echo "git $*" >> "$LOG"
+case "$1" in
+  status) printf '%s' "${FAKE_DIRTY:-}" ;;
+  merge-base) exit "${FAKE_FF:-0}" ;;
+  log) echo "abc1234 the new release" ;;
+esac
+exit 0''',
+    "plasvalidate": r'''
+echo "plasvalidate $* REDIS_URL=${REDIS_URL:-}" >> "$LOG"
+case "$1" in
+  drain) exit "${FAKE_DRAIN_RC:-0}" ;;
+esac
+exit 0''',
+}
+
+
+class RedeployScriptTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        for name, body in _SHIMS.items():
+            path = self.bin / name
+            path.write_text("#!/usr/bin/env bash\n" + body.strip() + "\n")
+            path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.log = self.tmp / "calls.log"
+        self.log.write_text("")
+
+    def _run(self, *args, **fake):
+        env = {
+            "PATH": f"{self.bin}:/usr/bin:/bin",
+            "HOME": str(self.tmp),
+            "LOG": str(self.log),
+            "FAKE_PV": str(self.bin / "plasvalidate"),
+            "PLASVALIDATE_REPO_DIR": str(self.repo),
+        }
+        env.update({k: str(v) for k, v in fake.items()})
+        proc = subprocess.run(["bash", str(SCRIPT), *args], env=env, capture_output=True,
+                              text=True, timeout=60)
+        calls = self.log.read_text().splitlines()
+        return proc, calls
+
+    @staticmethod
+    def _index(calls, prefix):
+        return next((i for i, c in enumerate(calls) if c.startswith(prefix)), None)
+
+    def test_a_normal_redeploy_drains_stops_pulls_starts_checks_and_resumes(self):
+        proc, calls = self._run()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        order = [self._index(calls, p) for p in (
+            "plasvalidate drain", "systemctl stop", "git pull", "systemctl start", "curl",
+            "plasvalidate resume")]
+        self.assertNotIn(None, order, calls)
+        self.assertEqual(order, sorted(order), calls)
+
+    def test_a_drain_that_times_out_stops_nothing(self):
+        proc, calls = self._run(FAKE_DRAIN_RC=1)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(self._index(calls, "systemctl stop"), calls)
+        self.assertIsNone(self._index(calls, "git pull"), calls)
+
+    def test_no_workers_in_that_redis_stops_nothing(self):
+        proc, calls = self._run(FAKE_DRAIN_RC=3)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(self._index(calls, "systemctl stop"), calls)
+
+    def test_a_checkout_that_cannot_fast_forward_is_refused_before_draining(self):
+        proc, calls = self._run(FAKE_FF=1)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(self._index(calls, "plasvalidate drain"), calls)
+        self.assertIsNone(self._index(calls, "systemctl stop"), calls)
+
+    def test_local_changes_are_refused_before_draining(self):
+        proc, calls = self._run(FAKE_DIRTY=" M plasvalidate/app.py\n")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(self._index(calls, "plasvalidate drain"), calls)
+
+    def test_a_site_that_does_not_answer_keeps_the_queue_suspended(self):
+        proc, calls = self._run(FAKE_CURL=7)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(self._index(calls, "plasvalidate resume"), calls)
+        self.assertIn("resume", proc.stdout + proc.stderr)
+
+    def test_now_skips_the_drain(self):
+        proc, calls = self._run("--now")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIsNone(self._index(calls, "plasvalidate drain"), calls)
+        self.assertIsNotNone(self._index(calls, "systemctl stop"), calls)
+        self.assertIsNotNone(self._index(calls, "plasvalidate resume"), calls)
+
+    def test_a_stopped_service_has_nothing_to_drain(self):
+        proc, calls = self._run(FAKE_ACTIVE=3)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIsNone(self._index(calls, "plasvalidate drain"), calls)
+        self.assertIsNotNone(self._index(calls, "plasvalidate resume"), calls)
+
+    def test_the_drain_uses_the_services_redis(self):
+        proc, calls = self._run(FAKE_SERVICE_REDIS="redis://10.0.0.5:6390/2")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        drain = calls[self._index(calls, "plasvalidate drain")]
+        self.assertIn("REDIS_URL=redis://10.0.0.5:6390/2", drain)
+
+
+if __name__ == "__main__":
+    unittest.main()
