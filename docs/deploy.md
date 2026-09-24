@@ -288,6 +288,18 @@ workers the `plasvalidate` group from step 1.
   running at once, or point `PLASVALIDATE_SCRATCH_DIR` at disk on a small-RAM machine.
 - **Workers.** One pipeline worker per core left after the 4 web workers, each running one
   barcode at a time. Set `PLASVALIDATE_PIPELINE_WORKERS` for fewer.
+- **What the privacy page promises.** It says runs are deleted after the retention period, data
+  goes to no other service, and internet addresses are held briefly and expire on their own.
+  Three things on the host can quietly break that, so settle them before launch:
+  - backups stay on machines you run and expire within the results retention (30 days by
+    default), as under [Backups](#backups);
+  - NGINX's access log records every visitor's address and the share-link URLs they open, so
+    rotate it within a week (`daily` and `rotate 7` in `/etc/logrotate.d/nginx`);
+  - the portal's own log, the systemd journal, names the client address of each no-login
+    sample run, and journald keeps up to 4 GB by default, which can be months: set
+    `MaxRetentionSec=7day` in `/etc/systemd/journald.conf`.
+
+  If any of these has to be kept longer, change the privacy page first.
 
 ## 8. Checks after deploying
 
