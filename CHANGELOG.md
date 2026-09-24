@@ -182,7 +182,7 @@ Two further recoveries:
 
 ### Speed
 
-- **miniasm is the assembler and Flye the fallback, in both presets.** Measured before the
+- **miniasm is the assembler and Flye the fallback.** Measured before the
   other changes here, miniasm+minipolish reproduced 367 designs against Flye's 362 in 37.6
   minutes against 163, never missed a clone Flye got right, had none of Flye's 25 timeouts or
   its ~46 GB memory spikes, and gave the same output on identical re-runs where Flye's answer
@@ -236,10 +236,10 @@ Two further recoveries:
 Measured against EPI2ME `wf-clone-validation` on the same machine and the same 12 workers,
 with PlasValidate given only the reads and EPI2ME given every clone's expected size: on
 FBC24981, **93/96 in 7.3 min against 87/96 in 82 min** (EPI2ME's Canu workflow run here; its
-published outputs give 86/96). Over all four flow cells the thorough default takes 27.4 min
-for the 384 clones, where the same pipeline with Flye as its assembler took 163 min for
-362/384. The fast setting no longer saves anything worth having (28.8 min, 368/384), because
-with miniasm the thorough setting usually stops after 4 subsamples.
+published outputs give 86/96). Over all four flow cells the default takes 27.4 min for the
+384 clones, where the same pipeline with Flye as its assembler took 163 min for 362/384. A
+3-subsample setting saved nothing worth having (28.8 min, 368/384), because with miniasm the
+default usually stops after 4 subsamples.
 
 ### Command line and outputs
 
@@ -272,6 +272,13 @@ with miniasm the thorough setting usually stops after 4 subsamples.
 
 ### The web server
 
+- **One configuration, called Default.** The portal no longer seeds a Fast preset. An A/B of
+  every setting (294 changes, each at -80% to +80% or flipped, on 16 hard samples, and the 10
+  that helped re-tested on 93) found nothing worth a second configuration: at full depth
+  nothing beat the defaults, and the one change that helped, assembling from 24x, is now the
+  default. "Fast" in an older sample sheet still means the default. An untouched, unused copy
+  of the old 3-subsample Fast preset is removed; one a user edited or used is kept, renamed
+  "Fast (legacy)".
 - **No-login runs work end to end.** An upload of up to 96 barcodes now lands on its own
   shareable run page listing every sample with live status, instead of returning only the
   first barcode's report (the rest were unreachable without an account).
@@ -373,10 +380,10 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   carries barcode69's 10 bp deletion at 16-20% and warns on one flow cell of four.
 - **Mixtures are failed, not separated.** A sample holding a second plasmid FAILs with the
   majority plasmid as its sequence. The second plasmid is not assembled, and which molecule is
-  delivered can change between runs (the fast setting shipped a different one for barcode11 on
-  one flow cell). A second plasmid below 10% of the plasmid-length reads is not reported at all:
-  barcode26 carries one at 6.5-8.6%.
+  delivered can change between runs (the old 3-subsample setting shipped a different one for
+  barcode11 on one flow cell). A second plasmid below 10% of the plasmid-length reads is not
+  reported at all: barcode26 carries one at 6.5-8.6%.
 - **A homopolymer beside a methylation site depends on the draft.** barcode90 has a run of six
   Gs running into a GATC (Dam) site. The reads' support there depends on the draft they are
-  aligned to, and Medaka's answer on that draft: the thorough setting is exact on all four flow
-  cells, the fast setting a base off on three.
+  aligned to, and Medaka's answer on that draft: the default is exact on all four flow cells,
+  the old 3-subsample setting a base off on three.

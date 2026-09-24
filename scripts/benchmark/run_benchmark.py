@@ -19,7 +19,7 @@ See scripts/benchmark/README.md for the exact settings behind the published numb
 
 usage:
   python scripts/benchmark/run_benchmark.py --data ONT_DATA --out OUT
-         [--flow-cell FBC24981 ...] [--preset thorough] [--preset fast]
+         [--flow-cell FBC24981 ...] [--preset default] [--preset thorough_legacy]
          [--assembler NAME] [--fallback-assembler NAME] [--workers 12] [--threads 1]
          [--flye-max-gb 16] [--basecalls sup] [--keep-intermediates] [--dry-run]
          [-- EXTRA AUTO ARGS]
@@ -42,17 +42,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 FLOW_CELLS = ["FBC24981", "FBC27737", "FBC27807", "FBC27848"]
-# "fast" is the engine's defaults, which were called thorough up to 1.0 (up to 12 subsamples).
-# "thorough" is fast that also assembles barcodes with 24x to 48x of plasmid-length reads
-# (0.4 of the 60x target, where fast stops at 0.8); QC still holds each consensus to 60x. It
-# was the one setting in the A/B that recovered more than a coin-toss sample without breaking
-# a hard clone. "thorough_legacy" keeps the engine's defaults under their old name, so a run
-# can be set beside the published thorough numbers; "fast_legacy" is the old 3-subsample fast.
+# "default" is the engine's defaults, the one configuration PlasValidate ships. The legacy
+# presets reproduce earlier published settings so a run can be set beside those numbers:
+# "thorough_legacy" is the default as published up to 1.0, when it assembled only from 0.8 of
+# the target coverage (48x) rather than 0.4 (24x), and "fast_legacy" the old 3-subsample fast.
 PRESETS = {
-    "fast": [],
-    "thorough": ["--min-coverage-frac", "0.4"],
-    "thorough_legacy": [],
-    "fast_legacy": ["--subsamples", "3", "--max-subsamples", "3"],
+    "default": [],
+    "thorough_legacy": ["--min-coverage-frac", "0.8"],
+    "fast_legacy": ["--subsamples", "3", "--max-subsamples", "3", "--min-coverage-frac", "0.8"],
 }
 # Bulky intermediates removed after scoring (reads copies, Medaka's BAM and probabilities);
 # the results, summaries and timings stay.
@@ -108,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--flow-cell", action="append", dest="flow_cells",
                     help=f"repeatable (default: all four: {' '.join(FLOW_CELLS)})")
     ap.add_argument("--preset", action="append", choices=list(PRESETS), dest="presets",
-                    help="repeatable (default: thorough and fast)")
+                    help="repeatable (default: default)")
     ap.add_argument("--assembler", help="passed to auto (default: the engine's default)")
     ap.add_argument("--fallback-assembler", help="passed to auto")
     ap.add_argument("--workers", type=int, default=12, help="auto -p (default: %(default)s)")
@@ -128,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(
         filter(None, [str(REPO), os.environ.get("PYTHONPATH")])))
     fcs = a.flow_cells or FLOW_CELLS
-    presets = a.presets or ["fast"]
+    presets = a.presets or ["default"]
     if not a.dry_run:
         a.out.mkdir(parents=True, exist_ok=True)
     log = a.out / "run.log"

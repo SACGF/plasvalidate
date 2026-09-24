@@ -23,14 +23,15 @@ from . import models
 
 log = logging.getLogger("plasvalidate")
 
-# The built-in default: the engine's hardcoded PipelineConfig (up to 12 subsamples, published
-# as thorough up to 1.0), shown as a read-only non-row. "Default" stays reserved too, so
-# nothing else can be mistaken for it.
-DEFAULT_NAME = "Fast"
-RESERVED_NAMES = {DEFAULT_NAME.lower(), "default"}
+# The one built-in configuration: the engine's hardcoded PipelineConfig, shown as a read-only
+# non-row. The Fast/Thorough A/B found no setting worth a second one. "Fast", its name before
+# release (and the old 3-subsample preset's before that), is reserved too and resolves to it,
+# so an older sample sheet naming it still works and nothing else can be mistaken for it.
+DEFAULT_NAME = "Default"
+RESERVED_NAMES = {DEFAULT_NAME.lower(), "fast"}
 
 # Built-in starting points seeded for each user (editable and deletable like any other
-# configuration). Empty while Thorough is chosen by A/B testing.
+# configuration). None: the default is the only built-in.
 BUILTIN_PRESETS: dict[str, tuple[dict, str]] = {}
 
 # Presets the portal used to seed and no longer offers: name -> the overrides it was seeded
