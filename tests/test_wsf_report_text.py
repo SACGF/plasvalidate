@@ -51,7 +51,8 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
            lengths="6361,6361,6361,6361", agreement="4/4",
            names=f"{BC}.sub10,{BC}.sub11,{BC}.sub1,{BC}.sub4", assembler="miniasm",
            available_coverage="8877.0", achieved="60.5", reorient_status="no_gene",
-           provenance=None, stages=True, seq=None, het=False, split_sites="") -> Path:
+           provenance=None, stages=True, seq=None, het=False, split_sites="",
+           het_verdict="homogeneous") -> Path:
     run = tmp / BC
     run.mkdir(parents=True)
     (run / "qc_config.json").write_text(json.dumps({
@@ -119,7 +120,8 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
         (run / "14_heterogeneity").mkdir()
         (run / "14_heterogeneity" / "heterogeneity_summary.tsv").write_text(
             "barcode\tverdict\tminority_fraction\tpurity\tn_variable\treads_phased\tn_peaks\t"
-            "status\n" f"{BC}\thomogeneous\t0.0\t1.0\t0\t0\t1\tok\n")
+            "status\n" f"{BC}\t{het_verdict}\t"
+            f"{'0.3' if het_verdict == 'mixed' else '0.0'}\t1.0\t4\t200\t1\tok\n")
     return run
 
 
@@ -177,6 +179,10 @@ class SplitSiteRowTest(unittest.TestCase):
         row = _check(d, "Single clone (not mixed)")
         self.assertEqual(row[2], "warn", row)
         self.assertIn("1,681", row[1])
+
+    def test_a_mixed_clone_makes_the_row_fail(self):
+        d = _extract(het=True, het_verdict="mixed")
+        self.assertEqual(_check(d, "Single clone (not mixed)")[2], "fail")
 
     def test_without_one_the_row_is_one_population(self):
         d = _extract(het=True)

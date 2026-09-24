@@ -112,13 +112,15 @@ class TestHeterogeneity(unittest.TestCase):
 
 
 class TestQcVerdict(unittest.TestCase):
-    def test_mixed_is_warn_with_reason(self):
+    def test_mixed_is_a_fail_with_reason(self):
+        # A mixed colony shouldn't be used, so two versions whose differences line up in the
+        # same reads FAIL, like a second, different plasmid does.
         from validation_engine.qc import QCRecord, QCThresholds, evaluate
         rec = QCRecord(barcode="bc", assembled=True, length=5000, circular=True,
                        heterogeneous=True, mixed_fraction=0.30, het_label="mixed (~70% : 30%)")
         evaluate(rec, QCThresholds())
-        self.assertEqual(rec.verdict, "WARN")
-        self.assertTrue(any("mixed clone" in r.lower() for r in rec.reasons))
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertTrue(any("mixed clone" in r.lower() for r in rec.failures), rec.failures)
 
     def test_homogeneous_no_warn(self):
         from validation_engine.qc import QCRecord, QCThresholds, evaluate

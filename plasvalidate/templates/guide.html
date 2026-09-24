@@ -76,8 +76,9 @@
       <li><b>Not a single plasmid (FAIL).</b> Fewer than about 90% of the full-length reads match the delivered
         sequence, so the sample holds more than one plasmid, for example a second clone or a contaminant.
         The report gives the share of reads that match. Re-streak and pick a single colony.</li>
-      <li><b>Mixed clone (WARN).</b> The reads split into two populations that differ at several of the same
-        positions, so the consensus averages two closely related plasmids and is a faithful copy of neither.</li>
+      <li><b>Mixed clone (FAIL).</b> The reads split into two populations that differ at several of the same
+        positions, so the consensus averages two closely related plasmids and is a faithful copy of neither.
+        Re-streak and pick a single colony.</li>
       <li><b>Possible second version (WARN).</b> Shown in the single-clone row. At a position where nanopore reads
         don't usually go wrong (not in a homopolymer or a methylation site), 20% or more of the reads carry a
         different base or miss a few bases. The sample may hold two versions of the plasmid that differ there,

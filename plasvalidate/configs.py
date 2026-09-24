@@ -191,9 +191,9 @@ FIELDS: list[Field] = [
           "Realigning every read is slow and past a few hundred × the consensus is unchanged, "
           "so this bounds runtime on high-read samples. 0 = no cap (use all reads)."),
     Field("het_enabled", "Mixed-clone detection", "bool",
-          "Detect a two-species prep (co-segregating minority SNPs) and flag it as MIXED, "
-          "instead of averaging two plasmids into one confident-but-wrong consensus, and fail a "
-          "sample when more than 10% of its plasmid-length reads come from a second, different "
+          "Fail a prep holding two versions of the plasmid (co-segregating minority SNPs) "
+          "instead of averaging them into one confident-but-wrong consensus, and fail a sample "
+          "when more than 10% of its plasmid-length reads come from a second, different "
           "plasmid. On by default."),
     Field("het_purity", "Mixed-clone purity threshold", "float",
           "Flag a sample 'mixed' when the majority species' purity drops below this (default 0.90 "

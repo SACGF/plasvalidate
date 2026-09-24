@@ -466,9 +466,13 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
                     f"come from a different molecule that this sequence does not explain, so "
                     f"the sample is a mixture")
 
+    # Mixed clone: two versions of the plasmid whose differences line up in the same reads at
+    # 3 or more positions, so the consensus averages them. A mixed colony shouldn't be used,
+    # so this FAILs, like a second, different plasmid does.
     if record.heterogeneous:
-        warn.append(f"mixed clone - two plasmid populations detected "
-                    f"({record.het_label or 'mixed'}); the consensus averages them")
+        fail.append(f"mixed clone: two versions of the plasmid are in the reads "
+                    f"({record.het_label or 'mixed'}) and the consensus averages them; "
+                    f"re-streak and pick a single colony")
     # Two versions that differ at only 1 or 2 bases, which the mixed-clone check (3 sites or
     # more) can't see: a position where a share of the reads carries another base, outside the
     # contexts where nanopore reads go wrong on their own. Not repeated for a sample already

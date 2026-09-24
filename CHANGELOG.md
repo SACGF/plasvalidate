@@ -109,6 +109,10 @@ Checks that used to pass a wrong answer:
   outside homopolymers and Dam or Dcm sites, where nanopore reads go wrong on their own. Over
   the 768 benchmark runs that is those three samples on every run and no clean clone, and QC
   and the report name each position and its share of reads.
+- **A mixed clone now FAILs.** Two versions whose differences line up in the same reads at 3
+  or more positions were a WARN. A mixed colony shouldn't be used, so it FAILs, as a second,
+  different plasmid does. A second version at only one or two positions stays a WARN: that
+  evidence rests on single positions, and a minority near the 20% line can flip between runs.
 - **The read-guided consensus runs only for a barcode the draw accepted.** It used to run on
   barcodes the draw refused on purpose, so an unused barcode with 15 crosstalk reads, or a
   900 bp circle under the 1 kb floor, came out as a plausible sequence with only a WARN. Both
