@@ -60,8 +60,10 @@ class QCRecord:
     target_coverage: float | None = None   # the depth floor this run's consensus was held to
     size_conflict: bool = False            # reconcile's replicates matched no size anchor
     annotation_failed: bool = False        # pLannotate did not complete (features unknown)
-    tandem_copies: int = 1                 # k>1 = the assembly is k tandem copies of one unit
+    tandem_copies: int = 1                 # k>1 = a concatemer: k copies of one unit (the true size)
     tandem_unit: int | None = None         # length of the repeated unit (the likely true size)
+    duplicate_copies: int = 1              # k>1 = k near-identical copies, reads at the full length
+    duplicate_unit: int | None = None
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     ref_status: str | None = None          # variants verdict: ok|identical|partial|low_coverage|...
@@ -102,37 +104,110 @@ def _load_final_seq(run_dir: Path, barcode: str) -> str | None:
     return None
 
 
-def detect_tandem(seq: str, ks=(6, 5, 4, 3, 2), min_identity: float = 0.90) -> tuple[int, int]:
-    """Is a (circular) sequence just k tandem copies of a shorter unit? A genuine plasmid is
-    never k near-identical copies of itself, so a strong self-match at period L/k means the
-    assembly is a k× concatemer (self-ligation / unresolved tandem) — the true molecule is the
-    unit. Returns ``(copies, unit_len)``; ``(1, len)`` if not a tandem. Tests largest k first so
-    the smallest (fundamental) repeat unit wins."""
+# A candidate tandem at all: consecutive copies of period L/k differ by at most this share of
+# the unit (edits, indels allowed), i.e. they are at least 90% identical.
+_TANDEM_MAX_DIVERGENCE = 0.10
+# Copies that differ by no more than this are ONE sequence twice (a concatemer, or a long
+# repeat an assembler collapsed and doubled), not a plasmid built from a repeat. Measured on
+# the benchmark: the doubled collapses shipped for barcode75 differ by 0-3 edits per
+# 2,345 bp copy, barcode75's own design copies by 14 (20 as counted here, with the differing
+# junction soft-clipped), and every other final sequence by at least 20% of the unit.
+_DUPLICATE_MAX_EDITS = 5
+_DUPLICATE_MAX_FRAC = 0.001
+
+
+def _copy_edits(a: str, b: str) -> int | None:
+    """Edits (mismatches, indel bases and unaligned ends) between copy *a* and copy *b*, or
+    None when *a* does not align to *b* on the forward strand. *b* should run a little past
+    the copy so an indel that shifts the boundary costs nothing extra."""
+    import mappy
+
+    aligner = mappy.Aligner(seq=b, preset="map-ont")
+    if not aligner:
+        return None
+    best = None
+    for hit in aligner.map(a):
+        if hit.strand == 1 and (best is None or hit.mlen > best.mlen):
+            best = hit
+    if best is None:
+        return None
+    return best.NM + best.q_st + (len(a) - best.q_en)
+
+
+def copy_divergence(seq: str, k: int) -> int | None:
+    """The most edits between any two consecutive copies of a circular *seq* cut into *k*
+    copies, or None when some pair does not align. Unlike a position-by-position comparison
+    this survives an indel between the copies, which shifts every later position."""
+    L = len(seq)
+    p = round(L / k)
+    slack = max(20, p // 30)
+    dbl = seq + seq
+    worst = 0
+    for i in range(k - 1):
+        e = _copy_edits(dbl[i * p:(i + 1) * p], dbl[(i + 1) * p:(i + 2) * p + slack])
+        if e is None:
+            return None
+        worst = max(worst, e)
+    return worst
+
+
+def _tandem_candidate(seq: str, ks=(6, 5, 4, 3, 2),
+                      min_identity: float = 1.0 - _TANDEM_MAX_DIVERGENCE):
+    """``(copies, unit, edits)`` for the largest k whose copies are at least *min_identity*
+    alike, else ``(1, len, None)``."""
     L = len(seq)
     if L < 400:
-        return 1, L
+        return 1, L, None
     for k in ks:
         p = round(L / k)
         if p < 100:
             continue
-        # circular shift by one unit: seq[i] should equal seq[i+p] for a k-copy tandem
-        match = sum(1 for i in range(L) if seq[i] == seq[(i + p) % L])
-        if match / L >= min_identity:
-            return k, p
-    return 1, L
+        d = copy_divergence(seq, k)
+        if d is not None and d <= (1.0 - min_identity) * p:
+            return k, p, d
+    return 1, L, None
+
+
+def detect_tandem(seq: str, ks=(6, 5, 4, 3, 2), min_identity: float = 0.90) -> tuple[int, int]:
+    """Is a (circular) sequence k copies of a shorter unit, at least *min_identity* alike?
+    Returns ``(copies, unit_len)``, or ``(1, len)`` if not. Tests the largest k first so the
+    smallest (fundamental) unit wins. This only finds the repeat: :func:`classify_tandem`
+    decides whether it is one molecule duplicated or a plasmid built from a repeat."""
+    k, p, _ = _tandem_candidate(seq, ks, min_identity)
+    return k, p
+
+
+def classify_tandem(seq: str, read_estimate: int | None) -> tuple[str, int, int]:
+    """``(kind, copies, unit)`` for a circular sequence:
+
+    * ``"none"``: not k copies of a unit.
+    * ``"distinct"``: k copies that really differ (more than polishing noise), so a plasmid
+      built from a long repeat, like barcode75's design. Never a concatemer, whatever the
+      reads show, since a concatemer is copies of ONE molecule.
+    * ``"concatemer"``: near-identical copies and the reads' full-length peak sits at the
+      unit (or no read estimate): the plasmid is the unit, assembled k times over.
+    * ``"duplicate"``: near-identical copies, but the reads show whole molecules nearer the
+      full length: a k-copy form in the prep, or a long repeat collapsed and doubled.
+    """
+    k, p, edits = _tandem_candidate(seq)
+    if k < 2:
+        return "none", 1, len(seq)
+    if edits > max(_DUPLICATE_MAX_EDITS, _DUPLICATE_MAX_FRAC * p):
+        return "distinct", k, p
+    if read_estimate and abs(len(seq) - read_estimate) < abs(p - read_estimate):
+        return "duplicate", k, p
+    return "concatemer", k, p
 
 
 def read_supported_tandem(seq: str, read_estimate: int | None) -> tuple[int, int]:
-    """:func:`detect_tandem`, overruled by the reads. A sequence of k near-identical copies is
-    a concatemer when the reads' full-length peak sits at the unit; when it sits nearer the
-    whole sequence, the reads show whole molecules of that length, so it is a plasmid built
-    from a long direct repeat (barcode75: two 2,325 bp copies, reads peaking at 4,650 bp)
-    and ``(1, len)`` is returned. With no read estimate the sequence call stands."""
-    copies, unit = detect_tandem(seq)
-    if (copies >= 2 and read_estimate
-            and abs(len(seq) - read_estimate) < abs(unit - read_estimate)):
-        return 1, len(seq)
-    return copies, unit
+    """The portal's question: is this a concatemer to re-run at the unit size? ``(copies,
+    unit)`` for a :func:`classify_tandem` concatemer, else ``(1, len)``. A duplicate whose
+    reads peak at the full length is not re-run at the unit: those reads hold no unit-sized
+    molecules to assemble (QC fails it separately)."""
+    kind, copies, unit = classify_tandem(seq, read_estimate)
+    if kind == "concatemer":
+        return copies, unit
+    return 1, len(seq)
 
 
 def tandem_of(run_dir: Path, barcode: str) -> tuple[int, int] | None:
@@ -242,6 +317,19 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             f"{f' of a ~{unit} bp unit' if unit else ''} — the same plasmid duplicated "
             f"(concatemer / self-ligation), not a unique {record.length} bp plasmid"
             f"{f'; true size ~{unit} bp' if unit else ''}")
+    # The same kind of duplication, but the reads show whole molecules of the doubled length,
+    # so the unit is not simply the answer: either the prep holds a k-copy form, or an
+    # assembler collapsed a long repeat and doubled it (barcode75 with the read-guided
+    # consensus off). Its copies are identical where the real repeat copies differ.
+    if not t.disable_tandem and record.duplicate_copies and record.duplicate_copies >= 2:
+        unit = record.duplicate_unit
+        fail.append(
+            f"recovered {record.length} bp is {record.duplicate_copies} near-identical copies"
+            f"{f' of a ~{unit} bp sequence' if unit else ''}, while the reads show whole "
+            f"molecules of ~{record.read_estimate} bp: either the prep carries a "
+            f"{record.duplicate_copies}-copy form of the plasmid, or the assembly collapsed a "
+            f"long repeat and doubled it. The read-guided consensus, or the design supplied as "
+            f"a reference, tells them apart")
 
     # Assembly length vs the READ-length prediction (always available): a big divergence —
     # e.g. reads predict ~1.3 kb but the assembly is 10 kb — is a WARN (the assembly doesn't
@@ -424,8 +512,11 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         if rec.assembled:
             final_seq = _load_final_seq(run_dir, bc)
             if final_seq:
-                rec.tandem_copies, rec.tandem_unit = read_supported_tandem(
-                    final_seq, rec.read_estimate)
+                kind, copies, unit = classify_tandem(final_seq, rec.read_estimate)
+                if kind == "concatemer":
+                    rec.tandem_copies, rec.tandem_unit = copies, unit
+                elif kind == "duplicate":
+                    rec.duplicate_copies, rec.duplicate_unit = copies, unit
 
         rec.circular = reconcile.get(bc, {}).get("circular", "").lower() == "yes"
         rec.size_conflict = reconcile.get(bc, {}).get("status", "") == "size_conflict"
