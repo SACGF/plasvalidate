@@ -23,7 +23,9 @@ import multiprocessing as mp
 from . import __version__
 from . import pipeline as pipeline_mod
 from .config import COMPRESS_CHOICES, PipelineConfig, _compress_from_args
+from .fastq import find_barcode_files
 from .progress import BarcodeProgress
+from .tsv import read_tsv
 from .steps import annotate as annotate_step
 from .steps import assemble as assemble_step
 from .steps import concat as concat_step
@@ -944,7 +946,8 @@ def _print_predict_summary(results, output: Path) -> None:
 
 def cmd_predict(args: argparse.Namespace) -> int:
     approx = (
-        samplesheet_mod.read_approx_sizes(args.sample_sheet)
+        samplesheet_mod.read_approx_sizes(
+            args.sample_sheet, [bc for bc, _ in find_barcode_files(args.input)])
         if args.sample_sheet else None
     )
     results = predict_step.run(
@@ -1296,9 +1299,38 @@ def cmd_benchmark(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_barcode_names(run: Path) -> list[str]:
+    """The barcodes a finished run holds (its subtrees, or for a flat run-barcode output the
+    barcodes its stage summaries name). A path that holds no pipeline output is an error:
+    `qc` on a mistyped path used to fail with a misleading message, and `export` exited 0
+    after creating an empty folder."""
+    run = Path(run)
+    if not run.is_dir():
+        raise FileNotFoundError(f"{run} does not exist")
+    bdir = run / "barcodes"
+    if bdir.is_dir():
+        names = sorted(p.name for p in bdir.iterdir() if p.is_dir())
+    else:
+        found: set[str] = set()
+        for rel in ("03_trim/stats.tsv", "05_subsample/subsample_summary.tsv",
+                    "09_polish/polish_summary.tsv"):
+            p = run / rel
+            if p.is_file():
+                _header, rows = read_tsv(p)
+                found |= {r[0] for r in rows if r and r[0]}
+        names = sorted(found)
+    if not names:
+        raise FileNotFoundError(
+            f"no pipeline output under {run} (expected the -o folder of an 'auto' or "
+            f"'run-barcode' run)")
+    return names
+
+
 def cmd_qc(args: argparse.Namespace) -> int:
-    records = qc_mod.run(args.run, args.sample_sheet)
-    out_path = args.output or (Path(args.run) / "qc_summary.tsv")
+    run = Path(args.run)
+    sheet = _sheet_for_run(args.sample_sheet, _run_barcode_names(run), run)
+    records = qc_mod.run(run, sheet)
+    out_path = args.output or (run / "qc_summary.tsv")
     qc_mod.write_tsv(out_path, records)
 
     order = {"PASS": 0, "WARN": 1, "FAIL": 2}
@@ -1322,8 +1354,10 @@ def cmd_qc(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    out_dir = args.output or (Path(args.run) / "export")
-    results = export_mod.run(args.run, args.sample_sheet, out_dir)
+    run = Path(args.run)
+    sheet = _sheet_for_run(args.sample_sheet, _run_barcode_names(run), run)
+    out_dir = args.output or (run / "export")
+    results = export_mod.run(run, sheet, out_dir)
     exported = [r for r in results if r.status == "ok"]
     n_files = sum(len(r.files) for r in exported)
     print(f"\nExported {len(exported)} sample(s), {n_files} file(s) -> {out_dir}")
@@ -1376,17 +1410,10 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
     sample, isolated in its own -o.
     """
     out = args.output
-    out.mkdir(parents=True, exist_ok=True)
-    # Start marker so a live report can time the stages.
-    (out / "_start.json").write_text(json.dumps({"t": time.time()}), encoding="utf-8")
-
     config = PipelineConfig.from_args(args)
-    approx = (
-        samplesheet_mod.read_approx_sizes(args.sample_sheet)
-        if args.sample_sheet else {}
-    )
 
-    # Resolve the barcode's raw directory from the input (concat only).
+    # Resolve the barcode's raw directory from the input (concat only), and check the
+    # sample sheet, before creating -o.
     raw_dir = out  # unused when concat is skipped (--start past concat)
     if args.start == "concat":
         if args.input is None:
@@ -1398,6 +1425,14 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
                 f"barcode directory '{args.barcode}' not found under {resolved}"
             )
         raw_dir = cand
+    elif not out.is_dir():
+        raise FileNotFoundError(f"cannot start at '{args.start}': {out} does not exist")
+    sheet = _sheet_for_run(args.sample_sheet, [args.barcode], out, single=True)
+
+    out.mkdir(parents=True, exist_ok=True)
+    # Start marker so a live report can time the stages.
+    (out / "_start.json").write_text(json.dumps({"t": time.time()}), encoding="utf-8")
+    approx = samplesheet_mod.read_approx_sizes(sheet) if sheet else {}
 
     res = pipeline_mod.run_barcode(
         args.barcode, raw_dir, out, config,
@@ -1414,7 +1449,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
     print(f"{args.barcode}: {length} {circ}{agree}  "
           f"({_format_duration(res.seconds)}) -> {out}")
 
-    qc_records = qc_mod.run(out, args.sample_sheet)
+    qc_records = qc_mod.run(out, sheet)
     if qc_records:
         qc_mod.write_tsv(out / "qc_summary.tsv", qc_records)
         print(f"QC: {qc_records[0].verdict}  -> {out / 'qc_summary.tsv'}")
@@ -1452,17 +1487,64 @@ def _auto_barcodes(args: argparse.Namespace, out: Path):
     return [(p.name, p) for p in subs]  # raw_dir unused when concat is skipped
 
 
+def _preview(names, limit: int = 6) -> str:
+    names = list(names)
+    more = f", ... ({len(names) - limit} more)" if len(names) > limit else ""
+    return ", ".join(names[:limit]) + more
+
+
+def _sheet_for_run(sheet: Path | None, barcode_names: list[str], out: Path, *,
+                   single: bool = False) -> Path | None:
+    """Check a sample sheet against the barcodes actually being processed, and return the
+    sheet the run should use.
+
+    Sheet barcodes are matched to folder names ignoring case and zero-padding; when that
+    changed any name, a normalised copy is written to ``<out>/sample_sheet.used.csv`` and
+    returned, because QC and the report look barcodes up by exact name. A sheet matching no
+    barcode at all is an error: it used to give 0 QC records and no qc_summary.tsv, silently.
+    """
+    if sheet is None:
+        return None
+    entries = samplesheet_mod.load_sample_sheet(sheet, barcodes=barcode_names)
+    listed = [e.barcode for e in entries]
+    names = set(barcode_names)
+    if not any(b in names for b in listed):
+        raise ValueError(
+            f"none of the {len(listed)} barcode(s) in sample sheet {sheet} "
+            f"({_preview(listed) or 'no rows'}) matches a barcode being run "
+            f"({_preview(sorted(names))})")
+    if not single:
+        unmatched = [b for b in listed if b not in names]
+        if unmatched:
+            print(f"warning: the sample sheet lists {len(unmatched)} barcode(s) with no "
+                  f"folder: {_preview(unmatched)}")
+        left_out = sorted(names - set(listed))
+        if left_out:
+            print(f"warning: {len(left_out)} barcode folder(s) are not in the sample sheet "
+                  f"and are left out of QC: {_preview(left_out)}")
+    as_written = [e.barcode for e in samplesheet_mod.load_sample_sheet(sheet)]
+    if as_written == listed:
+        return sheet
+    out.mkdir(parents=True, exist_ok=True)
+    used = out / "sample_sheet.used.csv"
+    samplesheet_mod.write_sample_sheet(used, entries)
+    renamed = [f"{a} -> {b}" for a, b in zip(as_written, listed) if a != b]
+    print(f"sample sheet barcodes matched to folder names: {_preview(renamed)} "
+          f"(normalised copy: {used})")
+    return used
+
+
 def cmd_auto(args: argparse.Namespace) -> int:
     start = time.perf_counter()
     out = args.output
-    out.mkdir(parents=True, exist_ok=True)
 
     config = PipelineConfig.from_args(args)
-    approx = (
-        samplesheet_mod.read_approx_sizes(args.sample_sheet)
-        if args.sample_sheet else {}
-    )
+    # Find the barcodes and check the sample sheet against them BEFORE creating -o, so a
+    # mistyped run folder or a sheet that matches nothing fails without leaving a folder.
     barcodes = _auto_barcodes(args, out)
+    sheet = _sheet_for_run(args.sample_sheet, [bc for bc, _ in barcodes], out)
+    out.mkdir(parents=True, exist_ok=True)
+    approx = samplesheet_mod.read_approx_sizes(sheet) if sheet else {}
     n = len(barcodes)
     workers = max(1, args.processes)
 
@@ -1516,7 +1598,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
 
     # --- QC verdict (aggregates the published summaries; always runs) -----
     print("\n== qc ==")
-    qc_records = qc_mod.run(out, args.sample_sheet)
+    qc_records = qc_mod.run(out, sheet)
     if qc_records:
         qc_mod.write_tsv(out / "qc_summary.tsv", qc_records)
         counts = {v: sum(1 for r in qc_records if r.verdict == v) for v in ("PASS", "WARN", "FAIL")}
