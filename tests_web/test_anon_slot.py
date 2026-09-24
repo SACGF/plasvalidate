@@ -22,6 +22,12 @@ _DU = namedtuple("usage", "total used free")
 class AnonSlotTest(PortalTest):
     def setUp(self):
         super().setUp()
+        # Each test starts from a fresh DB (user ids restart at 1), so start from a fresh
+        # data tree too: earlier tests' open no-login sessions would count against this
+        # client's open-session cap.
+        import shutil as _shutil
+        from plasvalidate.config import settings as _settings
+        _shutil.rmtree(_settings.data_dir / "user", ignore_errors=True)
         self.client = TestClient(webapp.app)
         self.addCleanup(self.client.close)
         self.slots: dict[str, str] = {}             # in-memory stand-in for the Redis keys

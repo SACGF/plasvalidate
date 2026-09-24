@@ -22,6 +22,12 @@ _DU = namedtuple("usage", "total used free")
 class RunShareTest(PortalTest):
     def setUp(self):
         super().setUp()
+        # Each test starts from a fresh DB (user ids restart at 1), so start from a fresh
+        # data tree too: earlier tests' open no-login sessions would count against this
+        # client's open-session cap.
+        import shutil as _shutil
+        from plasvalidate.config import settings as _settings
+        _shutil.rmtree(_settings.data_dir / "user", ignore_errors=True)
         self.client = TestClient(webapp.app)
         self.addCleanup(self.client.close)
         self._patch(jobs, "sample_run_guard", lambda ip: (True, None))
@@ -79,6 +85,9 @@ class RunShareTest(PortalTest):
     def test_run_page_shows_only_its_own_run(self):
         a = self._upload(["barcode01"])
         run_a = self._latest_run()
+        for s in run_a.samples:            # one no-login run per client at a time: A finishes
+            s.job.status = models.JOB_DONE
+        self.db.commit()
         b = self._upload(["barcode02"])
         run_b = self._latest_run()
         self.assertNotEqual(a, b)
