@@ -142,7 +142,12 @@ class TestQcWarns(unittest.TestCase):
     def test_a_sample_already_called_mixed_is_not_warned_twice(self):
         rec = qc.evaluate(self._record(split_sites=["base 1,681: 31% G instead of A"],
                                        heterogeneous=True))
+        self.assertEqual(rec.verdict, "FAIL")                  # the mixed-clone call stands
         self.assertFalse(any("two versions" in r for r in rec.warnings), rec.warnings)
+
+    def test_a_second_version_alone_stays_a_warning(self):
+        rec = qc.evaluate(self._record(split_sites=["base 1,681: 31% G instead of A"]))
+        self.assertEqual((rec.verdict, rec.failures), ("WARN", []))
 
     def test_qc_reads_the_sites_from_the_support_summary(self):
         d = temp_dir(self)

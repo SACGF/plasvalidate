@@ -16,12 +16,13 @@ with a polished, shareable result for each plasmid.
 
 Because that verdict is derived de novo from the reads alone, no reference or expected size
 is required, so a wrong plasmid or an unexpected size is detected rather than silently
-accepted. It also flags mixed clones, preparations that contain two plasmid populations, by
+accepted. It also fails mixed clones, preparations that contain two versions of a plasmid, by
 testing whether the minority disagreements co-segregate across the same reads instead of
 scattering as basecalling noise; a single consensus would otherwise average the two into one
 confident-but-wrong sequence, a silent failure that comparable tools do not report. A sample
-that also holds a second, different plasmid fails too, from the plasmid-length reads the
-delivered sequence does not explain. And when
+that holds a second, different plasmid fails too, from the plasmid-length reads the delivered
+sequence does not explain, and a second version that differs at only one or two positions is
+flagged with where it differs. And when
 the reads and the assemblies genuinely disagree on the size, the report says so
 (`size conflict`) rather than presenting a confident wrong sequence.
 
@@ -62,7 +63,7 @@ are all produced together, with no intermediate files to move between tools.
 | **Reference-free de novo assembly** | Reconstructs the plasmid with no expected sequence, so unexpected outcomes (wrong plasmid, unintended size, junk) are detectable rather than silently accommodated. |
 | **Adaptive, size-aware recovery** | Predicts plasmid size from the read-length distribution, then subsamples and assembles until independent replicates agree, rebuilding the consensus from all usable reads. Where the reads support several sizes, each candidate is assembled and the best-supported one selected. |
 | **Tandem / concatemer handling** | Detects assemblies that are *k* copies of a single unit (self-ligation) and recovers the monomer, and tells them from a plasmid built from a long repeat by how the copies differ. |
-| **Mixed-clone detection** | Flags preparations containing two plasmid populations by testing whether minority disagreements co-segregate across the same reads, and fails a sample holding a second, different plasmid. A single averaged consensus of two clones is a silent failure mode that comparable tools do not report. |
+| **Mixed-clone detection** | Fails a preparation holding two versions of a plasmid, found by testing whether minority disagreements co-segregate across the same reads, or a second, different plasmid, and flags a second version that differs at only one or two positions. A single averaged consensus of two clones is a silent failure mode that comparable tools do not report. |
 | **A fixed start** | Starts every plasmid at its origin of replication on the forward strand, so the same clone is written the same way on every run. |
 | **Explainable QC** | PASS / WARN / FAIL where every check reports its measured value against its threshold, and every threshold is operator-tunable. |
 | **Base-support viewer** | Sanger-style per-base view of read support for the consensus, with zoom and a linked marker on the plasmid map. |
@@ -114,9 +115,11 @@ Stages worth knowing about:
   the reads support before Medaka runs.
 - **Mixed-clone detection** (`steps/heterogeneity.py`) identifies variable positions, then
   tests whether the same reads carry the alternate base across many of them. Random
-  basecalling error scatters; a genuine second species co-segregates. It also places every
-  plasmid-length read on the delivered sequence: reads it does not explain but that overlap
-  one another are a second plasmid, and above 10% of those reads the sample fails.
+  basecalling error scatters; a genuine second version co-segregates, and the sample fails. It
+  also places every plasmid-length read on the delivered sequence: reads it does not explain
+  but that overlap one another are a second plasmid, and above 10% of those reads the sample
+  fails. A second version at only one or two positions, which this test can't see, is flagged
+  from the base-support pileup (`split_sites.py`).
 - **Configurations.** The built-in default is the thorough setting (up to 12 subsamples per
   barcode). A **Fast** configuration (3 subsamples) is offered alongside it in the portal, and
   on the command line as `--max-subsamples 3`. With miniasm it saves

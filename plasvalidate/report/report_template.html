@@ -355,7 +355,7 @@ html+='<div class="tanbanner"><b>⚠ Tandem repeat - the same plasmid duplicated
 var het=D.heterogeneity;
 if(het&&het.mixed){
 html+='<div class="mixbanner"><b>⚠ Mixed clone - two plasmid populations.</b> The reads split into two co-segregating haplotypes ('+esc(het.label||'mixed')+')'+
-(het.n_variable?(' across '+n(het.n_variable)+' positions'):'')+', so this single consensus <b>averages</b> them and is not a faithful copy of either.</div>';
+(het.n_variable?(' across '+n(het.n_variable)+' positions'):'')+', so this single consensus <b>averages</b> them and is not a faithful copy of either. Re-streak and pick a single colony.</div>';
 }
 var svv=D.structural;
 if(svv&&svv.detected){
