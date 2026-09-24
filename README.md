@@ -119,7 +119,8 @@ Stages worth knowing about:
   also places every plasmid-length read on the delivered sequence: reads it does not explain
   but that overlap one another are a second plasmid, and above 10% of those reads the sample
   fails. A second version at only one or two positions, which this test can't see, is flagged
-  from the base-support pileup (`split_sites.py`).
+  from the base-support pileup (`split_sites.py`). Where more than half the reads disagree with
+  the delivered sequence instead, the sequence is likely wrong there, and the sample fails.
 - **Configurations.** The built-in default, called Fast in the portal, assembles up to 12
   subsamples per barcode; a Thorough setting is being chosen by A/B testing. The old 3-subsample
   setting is no longer offered in the portal (`--max-subsamples 3` on the command line): with

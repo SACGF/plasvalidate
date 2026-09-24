@@ -168,5 +168,69 @@ class TestQcWarns(unittest.TestCase):
         self.assertTrue(any("two versions" in r for r in rec.reasons), rec.reasons)
 
 
+def _qc_record(**kw):
+    base = dict(barcode="bc", assembled=True, length=5000, expected_size=5000,
+                read_estimate=5000, features=5, coverage=60, unique_coverage=200,
+                target_coverage=60, consensus_depth=500, circular=True)
+    base.update(kw)
+    return qc.QCRecord(**base)
+
+
+def _support_run(sites):
+    """A run QC can read, whose support summary lists *sites*."""
+    from tests.test_report_depth_agreement_fail import _build_run
+    run = _build_run(achieved_cov=60, mean_depth=500, covered=4990, low_agree=10,
+                     reads_in=400, reads_used=380)
+    (run / "13_support").mkdir()
+    (run / "13_support" / "support_summary.tsv").write_text(
+        "barcode\tlength\treads_total\treads_used\tmean_depth\tstatus\treads_sampled\t"
+        "max_depth\tsplit_sites\n"
+        f"barcode01\t5000\t5000\t4800\t500\tok\t5000\t2000\t{support.encode_sites(sites)}\n")
+    return run
+
+
+class TestMostReadsDisagree(unittest.TestCase):
+    """More than half the reads disagreeing with the sequence is the sequence being wrong.
+
+    barcode34 on FBC27848, run from 100x of its reads, came out with 27 bases in a repeat that
+    89-91% of its reads lack, and QC called them a possible second version (a WARN). The
+    consensus is meant to follow the reads, so where most reads carry another base, outside
+    the contexts nanopore gets wrong on its own, the sequence is wrong there and QC FAILs it.
+    Half or less stays a possible second version.
+    """
+
+    MOST = support.SplitSite(977, 982, "TCGTGT", "-", 0.89)
+    HALF = support.SplitSite(899, 899, "C", "T", 0.5)
+    SOME = support.SplitSite(1680, 1680, "A", "G", 0.31)
+
+    def test_a_site_most_reads_disagree_with_fails(self):
+        rec = qc.evaluate(_qc_record(disagree_sites=[self.MOST.label()]))
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(rec.failures, [
+            "most reads disagree with the sequence (bases 978-983 missing in 89% of reads), "
+            "outside any homopolymer or methylation site, so the sequence is likely wrong "
+            "there"])
+        self.assertEqual(rec.warnings, [])
+
+    def test_qc_divides_the_sites_at_half_the_reads(self):
+        run = _support_run([self.HALF, self.MOST, self.SOME])
+        rec = qc.run(run)[0]
+        self.assertEqual(rec.disagree_sites, [self.MOST.label()])
+        self.assertEqual(rec.split_sites, [self.HALF.label(), self.SOME.label()])
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertTrue(any("978-983" in r for r in rec.failures), rec.failures)
+        second = [r for r in rec.warnings if "two versions" in r]
+        self.assertEqual(len(second), 1, rec.warnings)
+        self.assertNotIn("978-983", second[0])
+
+    def test_the_report_shows_it_against_consensus_agreement(self):
+        from plasvalidate.report import generate_report as gr
+        data = gr.extract(_support_run([self.MOST]), "barcode01")
+        rows = {i[0]: i for i in data["checks"]["items"]}
+        self.assertEqual(data["verdict"]["status"], "FAIL")
+        self.assertEqual(rows["Consensus agreement"][2], "fail")
+        self.assertIn("bases 978-983 missing in 89% of reads", rows["Consensus agreement"][1])
+
+
 if __name__ == "__main__":
     unittest.main()

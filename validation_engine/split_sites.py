@@ -12,6 +12,10 @@ barcode69 (a 10 bp deletion, 29-31%) and barcode30 (a 3 bp deletion, 27-28%) on 
 each the same on both strands, and no clean clone (all 13% or less). barcode68 carries
 barcode69's deletion at 16-20%, so it sits on the line.
 
+A site where more than ``MOST_READS`` of the reads carry the other base is not a second
+version: the consensus is meant to follow the reads, so the sequence is wrong there (barcode34
+at 100x kept 27 bases that 89-91% of its reads lack). QC fails those and warns about the rest.
+
 Pure Python, so QC can read the sites without the pileup's dependencies.
 """
 
@@ -21,6 +25,7 @@ from dataclasses import dataclass
 
 SPLIT_MIN_FRACTION = 0.20       # the mixed-clone check's lower bound too (het_minor_lo)
 SPLIT_MIN_DEPTH = 20            # fewer reads can't give a share worth reporting
+MOST_READS = 0.5                # above this share the reads disagree with the sequence
 HOMOPOLYMER_MIN = 4
 _METHYLATION_MOTIFS = ("GATC", "CCAGG", "CCTGG")    # Dam; Dcm (CCWGG). All palindromic.
 
