@@ -165,14 +165,30 @@ class TestPolishUsesTheSample(unittest.TestCase):
 
 
 class TestWiring(unittest.TestCase):
-    def test_the_config_default_is_carried_to_both_medaka_passes(self):
-        import inspect
-
+    def test_the_configured_cap_reaches_both_medaka_passes(self):
+        # Runs pipeline.run_barcode with every stage faked and a real rotation, so both the
+        # polish pass and the repolish pass run, and records the depth each was handed. It
+        # used to count "max_depth=config.medaka_max_depth" in pipeline.py's source.
         from validation_engine.config import PipelineConfig
 
+        from tests._support import temp_dir
+        try:
+            from test_wsb_pipeline_wiring import FakeStages, run_barcode
+        except ImportError:
+            from tests.test_wsb_pipeline_wiring import FakeStages, run_barcode
+
+        class Recording(FakeStages):
+            def polish_run(self, drafts_dir, reads_dir, output_dir, **kw):
+                super().polish_run(drafts_dir, reads_dir, output_dir, **kw)
+                self.calls[-1][1]["max_depth"] = kw.get("max_depth")
+
         self.assertEqual(PipelineConfig.medaka_max_depth, 400.0)
-        src = inspect.getsource(__import__("validation_engine.pipeline", fromlist=["x"]))
-        self.assertEqual(src.count("max_depth=config.medaka_max_depth"), 2)
+        for cap in (PipelineConfig.medaka_max_depth, 123.0, 0.0):
+            stages = Recording(rotate=True)
+            run_barcode(stages, temp_dir(self) / "subtree",
+                        PipelineConfig(repolish=True, medaka_max_depth=cap))
+            passes = [kw["max_depth"] for name, kw in stages.calls if name == "polish"]
+            self.assertEqual(passes, [cap, cap], f"medaka_max_depth={cap}")
 
     @unittest.skipUnless(_HAVE_MAPPY, _NEEDS_MAPPY)
     def test_run_passes_the_cap_to_each_barcode(self):
