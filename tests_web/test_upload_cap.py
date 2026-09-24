@@ -13,23 +13,19 @@ Web-stack test, so it lives in ``tests_web/`` (see harness.py). Run in the web e
 
 from __future__ import annotations
 
-import os
+# First: the tests_web package forces the portal onto a throwaway database, data dir and
+# secret before plasvalidate is imported. (This module used to set them itself with
+# setdefault, so a DATABASE_URL in the shell won.)
+import tests_web  # noqa: F401
+
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
-# Settings are built from the environment at import time; point them at throwaway dirs BEFORE
-# importing any plasvalidate module (mirrors tests_web/harness.py).
-_TMP = tempfile.mkdtemp(prefix="pv-upcap-test-")
-os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TMP}/test.db")
-os.environ.setdefault("PLASVALIDATE_DATA_DIR", f"{_TMP}/data")
-os.environ.setdefault("PLASVALIDATE_SCRATCH_DIR", f"{_TMP}/scratch")
-os.environ.setdefault("PLASVALIDATE_SECRET_KEY", "test-secret-key")
-os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/0")   # never actually connected
+from plasvalidate import app as web
 
-from pathlib import Path  # noqa: E402
-
-from plasvalidate import app as web  # noqa: E402
+_TMP = tests_web.TMP
 
 
 class UploadCapReserveTest(unittest.TestCase):
