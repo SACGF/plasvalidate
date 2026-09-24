@@ -249,6 +249,17 @@ class BarcodeResult:
     seconds: float = 0.0
 
 
+SALVAGE_FILENAME = "salvaged_chunks.tsv"
+
+
+def _write_salvage_note(concat_dir: Path, salvaged: list[tuple[str, int, str]]) -> None:
+    """Record which raw chunks were damaged and how many complete reads each kept."""
+    with open(concat_dir / SALVAGE_FILENAME, "w", encoding="utf-8") as fh:
+        fh.write("chunk\treads_kept\terror\n")
+        for name, kept, err in salvaged:
+            fh.write(f"{name}\t{kept}\t{err.replace(chr(9), ' ')}\n")
+
+
 def _has_fastq(directory: Path) -> bool:
     return directory.is_dir() and any(
         is_fastq(p) for p in directory.iterdir() if p.is_file()
@@ -321,23 +332,57 @@ def run_barcode(
 
     try:
         with timing.use(rec):
+            concat_out = d("concat") / f"{barcode}{ext}"
+
+            def salvage_concat() -> None:
+                # A damaged chunk (a truncated gzip from an interrupted copy, a record cut
+                # short): the byte-level concat can't see where, so re-read every chunk
+                # record by record, keep every complete read and name the damaged chunks.
+                res = concat_step.concat_barcode(raw_dir, concat_out, compress=config.compress,
+                                                 salvage=True, progress=None)
+                _write_salvage_note(d("concat"), res.salvaged)
+
+            def host_filter() -> None:
+                hostfilter_step.run(
+                    d("concat"), d("filter"), host_reference,
+                    processes=1, min_coverage=config.host_min_coverage,
+                    compress=config.compress, progress=None,
+                )
+
+            def trim(trim_input: Path) -> None:
+                stats_step.run(
+                    trim_input, d("trim"),
+                    processes=1,
+                    min_length=config.min_length,
+                    max_length=config.max_length,
+                    min_quality=config.min_quality,
+                    hist_bin=config.hist_bin,
+                    compress=config.compress, progress=None,
+                )
+
             # -- concat (per-barcode worker; the one stage whose input is raw) -----
             if active("concat"):
                 with timing.span("concat"):
                     d("concat").mkdir(parents=True, exist_ok=True)
-                    concat_step.concat_barcode(
-                        raw_dir, d("concat") / f"{barcode}{ext}",
-                        compress=config.compress, progress=None,
-                    )
+                    try:
+                        concat_step.concat_barcode(raw_dir, concat_out,
+                                                   compress=config.compress, progress=None)
+                    except concat_step.ChunkReadError as exc:
+                        log.warning("%s; salvaging the complete reads", exc)
+                        salvage_concat()
 
             # -- filter (host, optional) ------------------------------------------
             if active("filter") and host_reference is not None:
                 with timing.span("filter"):
-                    hostfilter_step.run(
-                        d("concat"), d("filter"), host_reference,
-                        processes=1, min_coverage=config.host_min_coverage,
-                        compress=config.compress, progress=None,
-                    )
+                    try:
+                        host_filter()
+                    except concat_step.READ_ERRORS as exc:
+                        if not active("concat"):
+                            raise
+                        log.warning("%s: reads unreadable at filter (%s: %s); salvaging",
+                                    barcode, type(exc).__name__, exc)
+                        salvage_concat()
+                        host_filter()
 
             # reads for trim = host-filtered when a host reference was given, else concat
             # output (a resume without -r must not pick up an earlier run's filtered reads).
@@ -347,15 +392,19 @@ def run_barcode(
             # -- trim (length/quality + read-length histogram) --------------------
             if active("trim"):
                 with timing.span("trim"):
-                    stats_step.run(
-                        trim_input, d("trim"),
-                        processes=1,
-                        min_length=config.min_length,
-                        max_length=config.max_length,
-                        min_quality=config.min_quality,
-                        hist_bin=config.hist_bin,
-                        compress=config.compress, progress=None,
-                    )
+                    try:
+                        trim(trim_input)
+                    except concat_step.READ_ERRORS as exc:
+                        # Raw gzip chunks are copied without decompressing, so a truncated
+                        # one first shows up here. Salvage needs the raw reads (a concat run).
+                        if not active("concat"):
+                            raise
+                        log.warning("%s: reads unreadable at trim (%s: %s); salvaging",
+                                    barcode, type(exc).__name__, exc)
+                        salvage_concat()
+                        if host_reference is not None and active("filter"):
+                            host_filter()
+                        trim(trim_input)
 
             # The concat (and host-filter) copies have now been consumed by trim, which
             # wrote its own filtered copy. Free them if asked, leaving a marker so the

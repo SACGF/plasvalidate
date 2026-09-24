@@ -19,11 +19,13 @@ import multiprocessing as mp
 import os
 import shutil
 import time
-from dataclasses import dataclass
+import zlib
+from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
-from ..fastq import is_fastq
+from ..fastq import FastqFormatError, is_fastq, is_gz, iter_records, open_text, write_record
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -43,6 +45,19 @@ _BUFSIZE = 1024 * 1024  # 1 MiB
 _GZIP_LEVEL = 1
 
 
+# What a damaged chunk raises when read: a truncated or corrupt gzip stream, or FASTQ text
+# that stops mid-record or is not FASTQ at all.
+READ_ERRORS = (FastqFormatError, EOFError, gzip.BadGzipFile, zlib.error, UnicodeDecodeError)
+
+
+class NoReadsError(ValueError):
+    """A barcode folder holding no FASTQ file at all."""
+
+
+class ChunkReadError(ValueError):
+    """A FASTQ chunk that cannot be read to the end (truncated or corrupt)."""
+
+
 @dataclass
 class BarcodeConcat:
     """Result of concatenating one barcode."""
@@ -52,6 +67,26 @@ class BarcodeConcat:
     n_chunks: int
     n_bytes: int
     seconds: float = 0.0
+    # (chunk name, complete reads kept, error) for each chunk a salvage pass cut short
+    salvaged: list[tuple[str, int, str]] = field(default_factory=list)
+
+
+def _no_reads_message(barcode_dir: Path) -> str:
+    """Why *barcode_dir* has no reads, naming what it holds instead."""
+    others = [p for p in barcode_dir.iterdir() if p.is_file() and not p.name.startswith(".")]
+    if not others:
+        return f"no FASTQ reads in {barcode_dir}: the folder is empty"
+    kinds = Counter("".join(p.suffixes[-2:]).lower() or p.name for p in others)
+    found = ", ".join(f"{n} {k} file(s)" for k, n in kinds.most_common(4))
+    hint = ""
+    if any(".bam" in k or ".sam" in k for k in kinds):
+        hint = "; BAM/SAM is not supported, convert it with 'samtools fastq'"
+    elif any(k.endswith((".fasta", ".fa", ".fna")) or k.endswith((".fasta.gz", ".fa.gz"))
+             for k in kinds):
+        hint = "; FASTA reads have no qualities and are not supported"
+    elif any(k.endswith((".bz2", ".xz", ".zip")) for k in kinds):
+        hint = "; only plain or gzipped FASTQ is supported"
+    return f"no FASTQ reads in {barcode_dir}: found {found}{hint}"
 
 
 def resolve_input_dir(input_dir: Path) -> Path:
@@ -100,7 +135,7 @@ def _append_chunk(chunk: Path, out: IO[bytes], out_compressed: bool) -> None:
     (fast path — this is the ``cat`` case). Otherwise the chunk is decompressed
     or compressed on the fly, still without per-record parsing.
     """
-    in_compressed = str(chunk).endswith(".gz")
+    in_compressed = is_gz(chunk)
     if in_compressed == out_compressed:
         # Same container: copy raw bytes. For .gz this yields a valid
         # multi-member gzip stream; for plain FASTQ it is a plain concatenation.
@@ -120,27 +155,77 @@ def _append_chunk(chunk: Path, out: IO[bytes], out_compressed: bool) -> None:
             gz.close()
 
 
+def _salvage_chunk(chunk: Path, out: IO[str]) -> tuple[int, str | None]:
+    """Copy *chunk* record by record, stopping at the first unreadable byte. Returns
+    ``(complete reads written, error or None)``."""
+    kept = 0
+    try:
+        for rec in iter_records(chunk):
+            write_record(out, rec)
+            kept += 1
+    except READ_ERRORS as exc:
+        return kept, f"{type(exc).__name__}: {exc}"
+    return kept, None
+
+
+def _salvage(chunks: list[Path], out_path: Path, barcode_dir: Path) -> list[tuple[str, int, str]]:
+    """Re-read every chunk record by record into *out_path*, keeping all complete reads.
+
+    The byte-level fast path cannot tell where a damaged chunk goes wrong (a raw gzip copy
+    does not decompress at all); this slower pass runs only after a read error, keeps every
+    complete record, and names each chunk it had to cut short."""
+    salvaged: list[tuple[str, int, str]] = []
+    total = 0
+    with open_text(out_path, "wt") as out:
+        for chunk in chunks:
+            kept, err = _salvage_chunk(chunk, out)
+            total += kept
+            if err is not None:
+                salvaged.append((chunk.name, kept, err))
+                log.warning("%s: %s is damaged (%s); kept its %d complete read(s)",
+                            barcode_dir.name, chunk.name, err, kept)
+    if total == 0:
+        detail = "; ".join(f"{name}: {err}" for name, _kept, err in salvaged)
+        raise ChunkReadError(f"no readable reads in {barcode_dir}: {detail}")
+    return salvaged
+
+
 def concat_barcode(
     barcode_dir: Path,
     out_path: Path,
     *,
     compress: bool = True,
+    salvage: bool = False,
     progress: "BarcodeProgress | None" = None,
 ) -> BarcodeConcat:
-    """Byte-level concatenation of one barcode's FASTQ chunks into *out_path*."""
+    """Concatenate one barcode's FASTQ chunks into *out_path*.
+
+    Normally byte-level (see the module docstring). A chunk that cannot be read to the end
+    raises :class:`ChunkReadError` naming it; ``salvage=True`` instead re-reads every chunk
+    record by record and keeps all complete reads. A folder with no FASTQ at all raises
+    :class:`NoReadsError` saying what it holds instead.
+    """
     chunks = sorted(p for p in barcode_dir.iterdir() if p.is_file() and is_fastq(p))
     total = len(chunks)
+    if not chunks:
+        raise NoReadsError(_no_reads_message(barcode_dir))
     if progress is not None:
         progress.start(barcode_dir.name, total)
 
     start = time.perf_counter()
+    if salvage:
+        salvaged = _salvage(chunks, out_path, barcode_dir)
+        if progress is not None:
+            progress.finish()
+        return BarcodeConcat(barcode_dir.name, out_path, total, out_path.stat().st_size,
+                             time.perf_counter() - start, salvaged)
     # One chunk already in the output's container (the usual web upload: a single FASTQ per
     # barcode) needs no rewrite at all - hardlink it. The bytes are identical either way, and
     # the link costs nothing instead of copying hundreds of MB. Unlinking the copy later (the
     # portal frees it once trim has run) leaves the uploaded file untouched, as it is a
     # separate name for the same inode. Falls back to copying across filesystems.
     linked = False
-    if total == 1 and str(chunks[0]).endswith(".gz") == bool(compress):
+    if total == 1 and is_gz(chunks[0]) == bool(compress):
         try:
             out_path.unlink(missing_ok=True)
             os.link(chunks[0], out_path)
@@ -152,7 +237,12 @@ def concat_barcode(
     if not linked:
         with open(out_path, "wb") as out:
             for i, chunk in enumerate(chunks, start=1):
-                _append_chunk(chunk, out, compress)
+                try:
+                    _append_chunk(chunk, out, compress)
+                except READ_ERRORS as exc:
+                    raise ChunkReadError(
+                        f"{barcode_dir.name}: cannot read {chunk.name} to the end "
+                        f"({type(exc).__name__}: {exc})") from exc
                 if progress is not None:
                     progress.update(i)
     elapsed = time.perf_counter() - start
@@ -163,10 +253,21 @@ def concat_barcode(
     return BarcodeConcat(barcode_dir.name, out_path, total, n_bytes, elapsed)
 
 
-def _concat_worker(task: tuple[Path, Path, bool]) -> BarcodeConcat:
+def _concat_or_skip(barcode_dir: Path, out_path: Path, compress: bool,
+                    progress) -> BarcodeConcat | None:
+    """One barcode of a multi-barcode run: a folder with no FASTQ is skipped with a warning
+    rather than stopping every other barcode."""
+    try:
+        return concat_barcode(barcode_dir, out_path, compress=compress, progress=progress)
+    except NoReadsError as exc:
+        log.warning("skipping %s: %s", barcode_dir.name, exc)
+        return None
+
+
+def _concat_worker(task: tuple[Path, Path, bool]) -> BarcodeConcat | None:
     """Picklable entry point for one barcode in a worker process (no progress)."""
     barcode_dir, out_path, compress = task
-    return concat_barcode(barcode_dir, out_path, compress=compress, progress=None)
+    return _concat_or_skip(barcode_dir, out_path, compress, None)
 
 
 def run(
@@ -204,12 +305,16 @@ def run(
     results: list[BarcodeConcat] = []
     if processes == 1:
         for bdir, out_path, comp in tasks:
-            results.append(concat_barcode(bdir, out_path, compress=comp, progress=progress))
+            result = _concat_or_skip(bdir, out_path, comp, progress)
+            if result is not None:
+                results.append(result)
     else:
         with mp.Pool(processes=processes) as pool:
             # imap_unordered yields results as each barcode finishes, so progress
             # reflects real completion order.
             for result in pool.imap_unordered(_concat_worker, tasks):
+                if result is None:
+                    continue
                 results.append(result)
                 if progress is not None:
                     progress.complete(result.barcode, result.n_chunks, result.seconds)
