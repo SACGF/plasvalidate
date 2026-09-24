@@ -96,6 +96,26 @@ def _present_barcodes(fastq_pass: Path) -> set[str]:
     }
 
 
+# approx_size cells that mean "no size, predict it from the reads"
+_NO_SIZE = {"", "predict", "auto", "-", "na", "n/a", "none"}
+
+
+def _sheet_size(barcode: str, raw: str) -> int | None:
+    """An approx_size cell as a whole number of bp, read the way the engine reads it ('3,000'
+    and '3000.0' are 3000), or None for a blank or a 'predict' placeholder. Anything else is
+    refused with the barcode and value named: 'inf' used to raise OverflowError (a 500), and
+    a size the operator typed but the portal quietly dropped would silently change what the
+    size checks test against."""
+    from validation_engine.samplesheet import _parse_approx
+    if raw.strip().lower() in _NO_SIZE:
+        return None
+    size = _parse_approx(raw)
+    if size is None:
+        raise ValueError(f"sample sheet: approx_size '{raw}' for {barcode} isn't a whole number "
+                         "of base pairs (leave it blank to predict the size from the reads)")
+    return size
+
+
 def _read_sheet(path: Path) -> dict[str, dict]:
     """Read barcode -> {alias, approx_size, client, config} from a sample sheet CSV.
 
@@ -121,15 +141,10 @@ def _read_sheet(path: Path) -> dict[str, dict]:
             bc = (r.get(bc_col) or "").strip()
             if not bc:
                 continue
-            size = None
             # A short CSV row makes DictReader fill missing cells with None, so
             # r.get(sz_col, "") returns None (the key exists) and None.strip() crashed.
             sz_raw = (r.get(sz_col) or "").strip() if sz_col else ""
-            if sz_raw:
-                try:
-                    size = int(float(sz_raw))
-                except ValueError:
-                    size = None
+            size = _sheet_size(bc, sz_raw)
             rows[bc] = {
                 "alias": (r.get(al_col) or bc).strip() if al_col else bc,
                 "approx_size": size,
