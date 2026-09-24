@@ -540,13 +540,21 @@ class TestMaxReadMultiple(_Tmp):
 
 
 class TestAdaptivePassesMaxReadMultiple(unittest.TestCase):
+    """Every draw the adaptive loop makes (the pool, the hard retry, the fallback assembler's
+    draw and the two-pass sketch) must keep giant reads out, or one 50-200 kb artefact can
+    eat a subsample's coverage and wedge the assembler. Drives the real loop down its whole
+    failure path with the tools faked, and checks what each draw was handed."""
+
     def test_every_assembly_draw_gets_the_cap(self):
-        import inspect
-        from validation_engine import adaptive
-        src = inspect.getsource(adaptive)
-        calls = src.count("subsample_step.subsample_barcode(")
-        self.assertGreater(calls, 0)
-        self.assertEqual(src.count("max_read_multiple=config.max_read_multiple"), calls)
+        from tests._support import FakeAdaptiveRun
+
+        fake = FakeAdaptiveRun(self, primary_len=2345, fallback_len=4690)
+        fake.run(assembler="flye", fallback_assembler="miniasm", hard_retry=True,
+                 two_pass_sketch=True, max_read_multiple=3.3, read_consensus_enabled=False)
+        offsets = {c["index_offset"] for c in fake.subsample_calls}
+        self.assertGreaterEqual(len(offsets), 4, "pool, hard retry, fallback and sketch draws")
+        for call in fake.subsample_calls:
+            self.assertEqual(call["max_read_multiple"], 3.3, call)
 
 
 if __name__ == "__main__":

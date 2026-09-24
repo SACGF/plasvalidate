@@ -71,13 +71,32 @@ class AnonDiskPauseTest(PortalTest):
         self.assertIn("try again later", detail)
         self.assertNotIn("Sign in", detail)
 
-    def test_default_ceilings_anon_75_signed_in_90(self):
+    def _ceilings(self, **env_vars):
+        """The (signed-in, no-login) ceilings a freshly imported portal uses. The values are
+        read once, at import, so this imports the app in a subprocess."""
         import os
-        for k in ("PLASVALIDATE_MAX_DISK_PCT", "PLASVALIDATE_ANON_MAX_DISK_PCT"):
-            self.assertNotIn(k, os.environ)
-        src = open(webapp.__file__, encoding="utf-8").read()
-        self.assertIn('"PLASVALIDATE_MAX_DISK_PCT", "90"', src)
-        self.assertIn('"PLASVALIDATE_ANON_MAX_DISK_PCT", "75"', src)
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("PLASVALIDATE_MAX_DISK_PCT", "PLASVALIDATE_ANON_MAX_DISK_PCT")}
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(root), env.get("PYTHONPATH")]))
+        env.update(env_vars)
+        code = ("import tests_web\nfrom plasvalidate import app\n"
+                "print('ceilings', app._MAX_DISK_PCT, app._ANON_MAX_DISK_PCT)\n")
+        out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env,
+                             capture_output=True, text=True, check=True).stdout
+        line = [ln for ln in out.splitlines() if ln.startswith("ceilings ")][-1]
+        return tuple(int(x) for x in line.split()[1:])
+
+    def test_default_ceilings_anon_75_signed_in_90(self):
+        self.assertEqual(self._ceilings(), (90, 75))
+
+    def test_ceilings_follow_the_environment(self):
+        self.assertEqual(self._ceilings(PLASVALIDATE_MAX_DISK_PCT="85",
+                                        PLASVALIDATE_ANON_MAX_DISK_PCT="60"), (85, 60))
 
     def test_signed_in_upload_allowed_between_75_and_90(self):
         self._disk(80)
