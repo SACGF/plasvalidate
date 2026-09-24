@@ -296,6 +296,162 @@ def _stage_times(run_dir: Path):
 _SUPPORT_SUFFIX = "base_support.tsv"
 
 
+# Stages that run only when a section needs them (pipeline.run_barcode): the assembly chain
+# when any sequence-dependent section is selected, annotation only for its own section.
+_ASSEMBLY_STAGES = {"subsample", "assemble", "reconcile", "refine", "polish"}
+
+
+def _stage_expected(tkey: str, sections: dict) -> bool:
+    """Will this stage run for a report with *sections* selected? Stages that won't must not
+    hold the report open (with annotation off it used to wait for Annotate for ever)."""
+    assembly_needed = sections["assembly"] or sections["annotation"] or sections["base_support"]
+    if tkey in _ASSEMBLY_STAGES:
+        return assembly_needed
+    if tkey == "annotate":
+        return sections["annotation"]
+    return True
+
+
+# Assembler names as a reader should see them (the reconcile summary stores internal keys).
+_ASM_NAMES = {"flye": "Flye (nano-hq)", "miniasm": "miniasm + minipolish", "canu": "Canu",
+              "read-poa": "read-guided consensus from full-length reads"}
+_ASM_SHORT = {"flye": "Flye", "miniasm": "miniasm", "canu": "Canu"}
+
+
+def _read_provenance(run_dir: Path, barcode: str) -> dict | None:
+    """The versions (and, when recorded, the configured assemblers) the engine wrote to
+    ``provenance.json`` in the barcode's subtree, or None for runs from before it did."""
+    for path in (run_dir / "provenance.json", run_dir / "barcodes" / barcode / "provenance.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def _assembler_label(recon: dict | None, provenance: dict | None) -> tuple[str, str]:
+    """``(key, label)`` for the assembler behind the emitted draft. A primary assembly is
+    named plainly; "(fallback)" is added only when the run recorded a different primary."""
+    if not recon:
+        return "", ""
+    key = (recon.get("assembler") or "flye").strip().lower()   # pre-column runs were Flye
+    label = _ASM_NAMES.get(key, key)
+    prov = provenance or {}
+    primary = ((prov.get("config") or {}).get("assembler") or prov.get("assembler") or "")
+    if primary and key != "read-poa" and key != str(primary).strip().lower():
+        label += " (fallback)"
+    return key, label
+
+
+def _replicates(recon: dict | None) -> dict:
+    """Every draft reconcile weighed, including assemblies that produced no contig (their
+    length is "-") and the read-guided consensus, which is not an assembly attempt."""
+    if not recon:
+        return {"lengths": [], "names": [], "attempted": 0, "failed": 0, "read_consensus": False,
+                "agreed": None, "text": ""}
+    lengths = [x.strip() for x in (recon.get("subsample_lengths") or "").split(",") if x.strip()]
+    names = [x.strip() for x in (recon.get("subsample_names") or "").split(",")]
+    names += [""] * (len(lengths) - len(names))
+    is_rc = [n.endswith(".readpoa") for n in names[:len(lengths)]]
+    failed = [l in ("-", "") for l in lengths]
+    attempted = sum(1 for rc in is_rc if not rc)
+    n_failed = sum(1 for f, rc in zip(failed, is_rc) if f and not rc)
+    read_consensus = any(rc and not f for f, rc in zip(failed, is_rc))
+    try:
+        agreed = int((recon.get("agreement") or "").split("/")[0])
+    except ValueError:
+        agreed = None
+    noun = "assembly" if attempted == 1 else "assemblies"
+    if agreed is None:
+        text = ""
+    elif read_consensus:
+        text = (f"{agreed} of {attempted + 1} drafts agree on the length ({attempted} {noun} "
+                f"and the read-guided consensus"
+                + (f"; {n_failed} of the assemblies produced no contig" if n_failed else "")
+                + ")")
+    else:
+        text = (f"{agreed} of {attempted} {noun} agree on the length"
+                + (f" ({n_failed} produced no contig)" if n_failed else ""))
+    return {"lengths": lengths, "names": names[:len(lengths)], "failed_flags": failed,
+            "is_rc": is_rc, "attempted": attempted, "failed": n_failed,
+            "read_consensus": read_consensus, "agreed": agreed, "text": text}
+
+
+def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assembly_ran: bool,
+             polish: dict | None, reorient_status: str, repolished: bool, annotated: bool,
+             has_reference: bool, provenance: dict | None) -> dict:
+    """The methods paragraph and provenance rows, from what the run recorded. Built here, not
+    in the page script, so the wording is tested against real summaries."""
+    q = cfg.get("min_quality")
+    parts = [f"Reads were concatenated, quality-filtered ({f'min Q{float(q):.0f}' if q is not None else 'a read-quality floor'}) "
+             "and the plasmid size was predicted from the read-length distribution."]
+    if assembly_ran:
+        cov = cfg.get("target_coverage")
+        draw = (f"subsampled to {float(cov):.0f}× coverage" if cov else "drawn")
+        asm_name = _ASM_SHORT.get(asm_key, asm_label) if asm_key != "read-poa" else "the configured assembler"
+        reps = (f"{n_attempted} independent replicate{'' if n_attempted == 1 else 's'}"
+                if n_attempted else "independent replicates")
+        parts.append(f"Full-length reads were {draw} and assembled with {asm_name} in {reps}, "
+                     "de-concatenated and reconciled to one draft by length agreement.")
+        if asm_key == "read-poa":
+            parts.append("The draft carried forward was a read-guided consensus built directly "
+                         "from the full-length reads.")
+        parts.append("Every read was then realigned to the draft to call a read-anchored "
+                     "consensus, which adds or removes bases where the reads disagree with it.")
+        pstatus = (polish or {}).get("status")
+        model = (polish or {}).get("model") or "Medaka"
+        sampled = _to_int((polish or {}).get("reads_sampled"))
+        if pstatus == "polish_failed":
+            parts.append("Medaka polishing failed, so the read-anchored consensus was delivered "
+                         "unpolished.")
+        elif pstatus:
+            if "bacterial" in model.lower():
+                with_model = "Medaka's bacterial methylation model"
+            elif model.lower() in ("auto", "medaka"):
+                with_model = "Medaka, with the model chosen automatically"
+            else:
+                with_model = f"Medaka (model {model})"
+            parts.append(f"The read-anchored consensus was polished with {with_model}"
+                         + (f", using an even sample of {sampled:,} reads" if sampled else "")
+                         + ".")
+        start = {"ok": "The sequence was rotated to start where the supplied reference starts",
+                 "canonical": "The sequence was rotated to start at a canonical start gene "
+                              "(dnaapler)"}.get(reorient_status,
+                                                "The sequence starts where the assembly placed "
+                                                "its start; it was not rotated")
+        parts.append(start + (" and polished again after the rotation." if repolished else "."))
+        if annotated:
+            parts.append("Features were annotated with pLannotate.")
+    if has_reference:
+        parts.append("The sequence was compared with the supplied reference.")
+    else:
+        parts.append("No reference sequence was supplied, so the sequence was not compared with "
+                     "a design. To compare it base by base, pass one with --references on the "
+                     "command line; in the portal, signed-in users can run a reference "
+                     "validation from the sample's page.")
+
+    prov = provenance or {}
+    version = prov.get("plasvalidate")
+    rows = [["Pipeline", "PlasValidate" + (f" {version}" if version else "")]]
+    if assembly_ran:
+        rows.append(["Assembler", asm_label or "-"])
+        pstatus = (polish or {}).get("status")
+        rows.append(["Polisher", "none (polishing failed)" if pstatus == "polish_failed"
+                     else f"Medaka · {(polish or {}).get('model') or 'Medaka'}"])
+    if annotated:
+        rows.append(["Annotation", "pLannotate"])
+    rows.append(["Verification", "reference supplied" if has_reference else "no reference supplied"])
+    tools = prov.get("tools") or {}
+    versions = [f"{name} {ver}" for name, ver in sorted(tools.items()) if ver]
+    if prov.get("python"):
+        versions.append(f"Python {prov['python']}")
+    if versions:
+        rows.append(["Tool versions", " · ".join(versions)])
+    return {"text": " ".join(parts), "rows": rows}
+
+
 def _report_sections(run_dir: Path) -> dict:
     """Which report sections to SHOW, read from qc_config.json (written by the pipeline).
     Defaults all-on so older runs without the keys render in full."""
@@ -342,17 +498,26 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # (checklist says assembled, body shows nothing). The un-polished caveat is surfaced
     # separately as a banner + checklist row below.
     assembled = bool(polish and polish.get("status") in ("ok", "polish_failed") and length)
-    circular = bool(recon and recon.get("circular", "").lower() == "yes")
 
     # QC verdict + checklist (reuse the pipeline's qc module).
     rec = next((r for r in qc_mod.run(run_dir, sample_sheet) if r.barcode == barcode), None)
+    # Topology as QC judged it, so the headline and the checklist can't disagree with the
+    # verdict (QC reads the same reconcile summary for runs that predate its own source).
+    circular = (bool(rec.circular) if rec is not None
+                else bool(recon and recon.get("circular", "").lower() == "yes"))
+    sections = _report_sections(run_dir)
 
     # progress + per-stage timing. Done/active keys off the same summary-file markers
     # the sections read, so the stepper can't say "Annotate" while assembly is blank.
+    # Only the stages this run will actually execute are listed: a stage switched off with
+    # its report section (annotation) never writes its marker and must not hold the report.
     times, total_elapsed, start_epoch = _stage_times(run_dir)
     marker_by_key = dict(_STAGE_MARKERS)
-    progress, done_keys = [], set()
+    progress, done_keys, expected_keys = [], set(), set()
     for d, label, tkey in _STAGES:
+        if not _stage_expected(tkey, sections):
+            continue
+        expected_keys.add(tkey)
         done = _marker_done(run_dir, marker_by_key[tkey])
         if done:
             done_keys.add(tkey)
@@ -366,8 +531,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # called itself done at annotate stopped polling before the viewer's data existed: the
     # live view finished without the base-support panel until the user reloaded. Wait for the
     # track when the run is producing one.
-    if all_done and _report_sections(run_dir)["base_support"]:
+    if all_done and sections["base_support"]:
         all_done = (run_dir / "13_support" / f"{barcode}.{_SUPPORT_SUFFIX}").exists()
+    annotated = "annotate" in done_keys
 
     data: dict = {
         "sample": {
@@ -379,15 +545,17 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         "progress": progress,
         "elapsed": total_elapsed,
         "timeline": _read_timeline(run_dir),   # fine-grained step waterfall (if captured)
-        "sections": _report_sections(run_dir), # which report panels to render
+        "sections": sections,                  # which report panels to render
     }
 
-    # ---- provenance ---- the assembler behind the CHOSEN consensus + the Medaka model
-    # actually used, so the report reflects a fallback (miniasm) assembly or methylation-aware
-    # polishing instead of hardcoded strings.
-    _ASM_LABEL = {"flye": "Flye (nano-hq)", "miniasm": "miniasm + minipolish (fallback)"}
-    _asm = ((recon.get("assembler") if recon else "") or "flye").lower()
-    data["assembler"] = _ASM_LABEL.get(_asm, _asm or "Flye (nano-hq)")
+    # ---- provenance ---- the assembler behind the CHOSEN draft + the Medaka model actually
+    # used + the versions the engine recorded, so the report states what ran instead of
+    # hardcoded strings. A primary miniasm assembly is not a "fallback".
+    provenance = _read_provenance(run_dir, barcode)
+    data["provenance"] = provenance
+    asm_key, asm_label = _assembler_label(recon, provenance)
+    data["assembler"] = asm_label
+    reps = _replicates(recon)
 
     # ---- heterogeneity / mixed-clone verdict (Feature 04) ----
     het = _tsv_row(run_dir / "14_heterogeneity" / "heterogeneity_summary.tsv", barcode)
@@ -540,26 +708,40 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     else:
         data["subsampling"] = {"ready": bool(sub)}
 
-    depth = _to_float(sub["achieved_coverage"]) if sub else None
-    data["coverage"] = {"ready": bool(sub), "depth": depth,
-                        "reads_used": _to_int(sub["reads_windowed"]) if sub else None}
+    # Two different depths, kept apart: ``drawn`` is what each assembly subsample was
+    # downsampled to (~the target, whatever the sample holds), ``sample_depth`` is the
+    # sample's own depth (all passing read bases over the plasmid length). The headline
+    # used to show the draw, ~60x on samples thousands of x deep.
+    drawn = _to_float(sub.get("achieved_coverage")) if sub else None
+    sample_depth = _to_float(sub.get("available_coverage")) if sub else None
+    if not sample_depth:
+        _bases = _to_int(trim.get("bases_out")) if trim else None
+        _size = length or predicted
+        sample_depth = (_bases / _size) if (_bases and _size) else None
+    data["coverage"] = {"ready": bool(sub), "depth": drawn, "sample_depth": sample_depth,
+                        "reads_used": _to_int(sub.get("reads_windowed")) if sub else None}
 
     if assembled:
-        sub_lengths = (recon.get("subsample_lengths", "") if recon else "").split(",")
-        sub_names_raw = (recon.get("subsample_names", "") if recon else "").split(",")
         # short sub name for hover, e.g. "barcode28.sub7" -> "sub7" (helps diagnose which
         # subsample a slow/odd assembly came from against the timing waterfall).
         def _short_sub(nm):
             nm = (nm or "").strip()
+            if nm.endswith(".readpoa"):
+                return "read consensus"
             return ("sub" + nm.rsplit(".sub", 1)[1]) if ".sub" in nm else nm
-        pairs = [(l, sub_names_raw[i] if i < len(sub_names_raw) else "")
-                 for i, l in enumerate(sub_lengths) if l]
+        _hint = (f"de novo {_ASM_SHORT[asm_key]} assemblies · reconciled to a consensus"
+                 if asm_key in _ASM_SHORT else
+                 "replicate assemblies · read-guided consensus from full-length reads"
+                 if asm_key == "read-poa" else "replicate assemblies · reconciled to a consensus")
         data["assembly"] = {
             "ready": True, "length": length, "circular": circular,
             "agreement": recon.get("agreement", "") if recon else "",
-            "sub_lengths": [l for l, _ in pairs],
-            "sub_names": [_short_sub(n) for _, n in pairs],
+            "agreement_text": reps["text"],
+            # every draft reconcile weighed; None = an assembly that produced no contig
+            "sub_lengths": [None if f else l for l, f in zip(reps["lengths"], reps["failed_flags"])],
+            "sub_names": [_short_sub(n) for n in reps["names"]],
             "trimmed": _to_int(polish.get("trimmed_overlap")) or 0,
+            "method": _hint,
         }
         # Feature 15: copy number + orientation as first-class headline stats.
         # Copies is always shown (1 = single, >=2 = tandem); orientation reports the BASIS
@@ -569,7 +751,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         _reo = _tsv_row(run_dir / "10_reorient" / "reorient_summary.tsv", barcode)
         _orient = _orientation_label(_reo.get("status") if _reo else "")
         data["glance"] = {
-            "ready": True, "length": length, "circular": circular, "depth": depth,
+            "ready": True, "length": length, "circular": circular, "depth": sample_depth,
             "expected": approx, "mean_q": data["reads"].get("mean_q"),
             "features_n": len(feats) if feats is not None else None,   # 0 = ran, none found
             "copies": _copies, "orientation": _orient,
@@ -668,27 +850,51 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             return "fail" if detail == "-" else _sev(*keys)
 
         _tc = getattr(rec, "tandem_copies", 1) or 1
+        _tu = getattr(rec, "tandem_unit", None)
+        _dc = getattr(rec, "duplicate_copies", 1) or 1       # absent before QC recorded it
+        _du = getattr(rec, "duplicate_unit", None)
+        if _tc >= 2:
+            dup_row = [f"{_tc}× repeat of ~{_tu:,} bp" if _tu else f"{_tc}× repeat",
+                       _sev("tandem repeat", "concatemer")]
+        elif _dc >= 2:
+            dup_row = [(f"{_dc} near-identical copies" + (f" of ~{_du:,} bp" if _du else "")
+                        + (f"; reads show whole {read_est:,} bp molecules" if read_est else "")),
+                       _sev("near-identical copies")]
+        else:
+            dup_row = ["unique sequence", "pass"]
+        # What the depth check tests: whether the reads could supply the target depth for
+        # each assembly subsample (QC warns "low depth" when they could not). The sample's
+        # own depth is shown alongside, not as the thing compared with the target.
         _dtarget = getattr(rec, "target_coverage", None) or qc_mod.MIN_COVERAGE_WARN
-        depth_txt = f"{depth:.0f}× / {_dtarget:.0f}×" if depth else "-"
+        depth_txt = (f"{drawn:.0f}× per subsample / {_dtarget:.0f}× target"
+                     + (f" · {sample_depth:,.0f}× available" if sample_depth else "")
+                     if drawn else "-")
         items = [
             ["Assembly produced", "single contig recovered" if rec.assembled else "no assembly",
              "pass" if rec.assembled else "fail"],
-            ["Not a tandem duplication",
-             (f"{_tc}× repeat of ~{rec.tandem_unit:,} bp" if _tc >= 2 and rec.tandem_unit else "unique sequence"),
-             _sev("tandem repeat", "concatemer")],
+            ["Not a tandem duplication", *dup_row],
             ["Read length supports size",
              f"reads ~{read_est:,} bp vs expected {approx:,} bp" if (read_est and approx) else "no expected size (predict)",
              _sev("reads indicate", "read-length")],
-            ["Circular topology", "3/3 agreement" if circular else "not circularised",
+            ["Circular topology",
+             ("circular" + (f" · {reps['text']}" if reps["text"] else "")
+              if circular else "not circularised"),
              "pass" if circular else "warn"],
             ["Size within expected",
              f"{length:,} bp vs {approx:,} bp" if (length and approx) else "no expected size (predict)",
              _sev("outside the expected")],
-            ["Depth ≥ target", depth_txt, _sev_support(depth_txt, "low depth")],
-            ["Genes annotated",
-             f"{rec.features:,} feature(s)" if rec.features else ("none found" if rec.assembled else "-"),
-             "pass" if rec.features else "fail"],
+            ["Reads reach target depth", depth_txt, _sev_support(depth_txt, "low depth")],
         ]
+        # Genes: only once annotation has finished (a pending one is not "none found"), and
+        # never when the annotation section is off (nothing ran, so nothing failed).
+        if sections["annotation"] and annotated:
+            if rec.features:
+                items.append(["Genes annotated", f"{rec.features:,} feature(s)", "pass"])
+            elif getattr(rec, "annotation_failed", False):
+                items.append(["Genes annotated", "annotation did not complete",
+                              _sev("annotation failed")])
+            else:
+                items.append(["Genes annotated", "none found", "fail"])
         # Single clone (not mixed) - WARN (amber) when two plasmid populations co-segregate.
         if het:
             items.append([
@@ -774,11 +980,19 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             {"ext": "FASTA", "name": f"{stem}.final.fasta",
              "desc": (f"un-polished read-anchored draft · {length:,} bp"
                       if data["polish"]["failed"] else f"polished sequence · {length:,} bp")},
-            {"ext": "GBK", "name": f"{stem}.annotations.gbk", "desc": f"GenBank · {len(feats) if feats else 0} features"},
-            {"ext": "HTML", "name": f"{stem}.plasmid_map.html", "desc": "interactive circular map"},
-            {"ext": "CSV", "name": f"{stem}.annotations.csv", "desc": "feature table"},
         ]
-        if data["verification"]["has_reference"]:
+        # Only files the run actually wrote: with annotation off (or failed) there are no
+        # pLannotate outputs, and a listed file that doesn't exist is a broken download.
+        _ann = run_dir / "11_annotate"
+        for _suffix, ext, name, desc in (
+                ("_pLann.gbk", "GBK", f"{stem}.annotations.gbk",
+                 f"GenBank · {len(feats) if feats else 0} features"),
+                ("_pLann.html", "HTML", f"{stem}.plasmid_map.html", "interactive circular map"),
+                ("_pLann.csv", "CSV", f"{stem}.annotations.csv", "feature table")):
+            if (_ann / f"{barcode}{_suffix}").is_file():
+                files.append({"ext": ext, "name": name, "desc": desc})
+        if (data["verification"]["has_reference"]
+                and (run_dir / "12_variants" / f"{barcode}.vcf").is_file()):
             files.append({"ext": "VCF", "name": f"{stem}.variants.vcf", "desc": "variant calls vs reference"})
         data["deliverables"] = {"ready": True, "files": files}
     else:
@@ -795,7 +1009,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     data["eta"] = None
     has_ref = data["verification"].get("has_reference")
     if not all_done and data.get("elapsed"):
-        w_total = sum(w for k, w in _STAGE_WEIGHTS.items() if k != "variants" or has_ref)
+        w_total = sum(w for k, w in _STAGE_WEIGHTS.items()
+                      if k in expected_keys or (k == "variants" and has_ref))
         w_done = sum(_STAGE_WEIGHTS.get(k, 0.0) for k in done_keys)
         if w_done > 0 and w_total > 0:
             frac = min(0.98, w_done / w_total)
@@ -811,9 +1026,17 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     data["params"] = {
         "min_quality": _cfg.get("min_quality"),
         "target_coverage": _cfg.get("target_coverage"),
-        "n_subsamples": len((data.get("assembly") or {}).get("sub_lengths") or []),
+        # assemblies attempted (the read-guided consensus is not an assembly replicate)
+        "n_subsamples": reps["attempted"],
         "has_reference": bool(has_ref),
     }
+    _reo = _tsv_row(run_dir / "10_reorient" / "reorient_summary.tsv", barcode)
+    data["methods"] = _methods(
+        cfg=_cfg, asm_key=asm_key, asm_label=asm_label, n_attempted=reps["attempted"],
+        assembly_ran=bool(recon), polish=polish,
+        reorient_status=(_reo.get("status") if _reo else "") or "",
+        repolished=(run_dir / "10b_polish" / "polish_summary.tsv").exists(),
+        annotated=annotated, has_reference=bool(has_ref), provenance=provenance)
     return data
 
 

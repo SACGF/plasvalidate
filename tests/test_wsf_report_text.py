@@ -1,0 +1,297 @@
+"""What the report says must match what the run did.
+
+Each case below was a report reading something other than the run's own summaries:
+  * with annotation switched off the report never finished and showed a red
+    "Genes annotated: none found" while QC passed;
+  * the checklist said "3/3 agreement" for every circular plasmid;
+  * "Length agreement" counted only the assemblies that produced a contig, so 2 of 6
+    attempts read as "2/2";
+  * the headline "Sequencing depth" was the per-subsample draw (~60x), not the sample's
+    depth, and the depth check compared that draw with the target it was drawn to;
+  * a primary miniasm assembly was labelled "(fallback)", the read-guided consensus showed
+    its internal name "read-poa", and the methods text named Flye whatever ran.
+
+The fixture rows are copied from a real run (bench_mini FBC24981 barcode01) and edited
+per case. Tool-free: generate_report.extract only needs validation_engine.qc.
+
+Run:  python -m unittest tests.test_wsf_report_text -v
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+from plasvalidate.report import generate_report as gr
+
+BC = "barcode01"
+
+_TRIM = ("barcode\treads_in\treads_out\tfrac_kept\tbases_in\tbases_out\tmean_len_in\t"
+         "mean_len_out\tmean_q_in\tmean_q_out\n"
+         f"{BC}\t13468\t13211\t0.9809\t56584433\t56333570\t4201.4\t4264.1\t23.28\t23.59\n")
+_PREDICT = ("barcode\tpredicted_size\tpeak_count\ttotal_reads\tmultimer\tsource\tread_estimate\n"
+            f"{BC}\t6346\t6314\t11816\tno\treads\t6346\n")
+_SUB_HDR = ("barcode\tpredicted_size\treads_in\treads_windowed\twindowed\tavailable_coverage\t"
+            "status\tn_subsamples\treads_per_subsample\tachieved_coverage\tunique_coverage\t"
+            "unique_reads\n")
+_RECON_HDR = ("barcode\tsubsample_lengths\tconsensus_length\tcircular\tagreement\tstatus\t"
+              "subsample_names\tassembler\n")
+_REFINE = ("barcode\tdraft_length\tlength\treads_in_window\treads_used\tmean_agreement\t"
+           "min_agreement\tmean_depth\tsubs\tinserted_bp\tdeleted_bp\ttrimmed\tlow_agreement\t"
+           "covered\tstatus\n"
+           f"{BC}\t6361\t6361\t1552\t1357\t0.9968\t0.9418\t995.7\t0\t0\t0\t0\t0\t6361\tok\n")
+_POLISH_HDR = "barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\tmodel\treads_sampled\n"
+
+
+def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=True,
+           read_qc=True, assembly=True, base_support=True,
+           lengths="6361,6361,6361,6361", agreement="4/4",
+           names=f"{BC}.sub10,{BC}.sub11,{BC}.sub1,{BC}.sub4", assembler="miniasm",
+           available_coverage="8877.0", achieved="60.5", reorient_status="no_gene",
+           provenance=None, stages=True, seq=None) -> Path:
+    run = tmp / BC
+    run.mkdir(parents=True)
+    (run / "qc_config.json").write_text(json.dumps({
+        "target_coverage": 60.0, "min_quality": 9.0, "refine_min_agreement": 0.7,
+        "report_read_qc": read_qc, "report_assembly": assembly,
+        "report_annotation": annotation, "report_base_support": base_support}))
+    (run / "01_concat").mkdir()
+    (run / "01_concat" / "freed_summary.tsv").write_text("barcode\tfiles_freed\tbytes_freed\n")
+    (run / "03_trim").mkdir()
+    (run / "03_trim" / "stats.tsv").write_text(_TRIM)
+    (run / "04_predict").mkdir()
+    (run / "04_predict" / "predicted_sizes.tsv").write_text(_PREDICT)
+    if provenance is not None:
+        (run / "provenance.json").write_text(json.dumps(provenance))
+    if not stages:
+        return run
+    (run / "05_subsample").mkdir()
+    (run / "05_subsample" / "subsample_summary.tsv").write_text(
+        _SUB_HDR + f"{BC}\t6346\t13211\t13211\tno\t{available_coverage}\tok\t12\t"
+        f"93,87,87,90\t{achieved}\t695.1\t1024\n")
+    (run / "06_assemble").mkdir()
+    (run / "06_assemble" / "assembly_summary.tsv").write_text(
+        "barcode\tn_contigs\tlength\tcircular\n" f"{BC}.sub10\t1\t6361\tyes\n")
+    (run / "08_reconcile").mkdir()
+    (run / "08_reconcile" / "reconcile_summary.tsv").write_text(
+        _RECON_HDR + f"{BC}\t{lengths}\t6361\tyes\t{agreement}\tok\t{names}\t{assembler}\n")
+    (run / "08b_refine").mkdir()
+    (run / "08b_refine" / "refine_summary.tsv").write_text(_REFINE)
+    (run / "09_polish").mkdir()
+    if seq is None:
+        rnd = random.Random(1)
+        seq = "".join(rnd.choice("ACGT") for _ in range(6361))
+    (run / "09_polish" / "polish_summary.tsv").write_text(
+        _POLISH_HDR + f"{BC}\t{len(seq)}\t0\tok\t\tbacterial methylation (--bacteria)\t575\n")
+    (run / "09_polish" / f"{BC}.fasta").write_text(f">{BC}\n{seq}\n")
+    (run / "10_reorient").mkdir()
+    (run / "10_reorient" / "reorient_summary.tsv").write_text(
+        "barcode\tlength\tref_coverage\tstatus\n" f"{BC}\t6361\t0.00\t{reorient_status}\n")
+    if annotation and annotated:
+        ann = run / "11_annotate"
+        ann.mkdir()
+        (ann / "annotation_summary.tsv").write_text(
+            "barcode\tn_features\tgbk\thtml\tstatus\n"
+            f"{BC}\t{n_features}\t{BC}_pLann.gbk\t{BC}_pLann.html\tok\n")
+        rows = "".join(f"f{i},CDS,{i * 100 + 1},{i * 100 + 50},1,100.0,,50,100.0\n"
+                       for i in range(n_features))
+        (ann / f"{BC}_pLann.csv").write_text(
+            "Feature,Type,start location,end location,strand,percent identity,Description,"
+            "length of found feature,percent match length\n" + rows)
+        (ann / f"{BC}_pLann.gbk").write_text("LOCUS x\n")
+        (ann / f"{BC}_pLann.html").write_text("<html></html>\n")
+    if support:
+        sup = run / "13_support"
+        sup.mkdir()
+        (sup / "support_summary.tsv").write_text(
+            "barcode\tlength\treads_total\treads_used\tmean_depth\tstatus\treads_sampled\t"
+            "max_depth\n" f"{BC}\t6361\t13211\t2333\t1741.4\tok\t2643\t2000\n")
+        (sup / f"{BC}.base_support.tsv").write_text(
+            "pos\tbase\tdepth\tA\tC\tG\tT\tmd\n" + "".join(
+                f"{i}\t{b}\t10\t{10 if b == 'A' else 0}\t{10 if b == 'C' else 0}\t"
+                f"{10 if b == 'G' else 0}\t{10 if b == 'T' else 0}\t0\n"
+                for i, b in enumerate(seq)))
+    return run
+
+
+def _extract(**kw):
+    run = _build(Path(tempfile.mkdtemp()), **kw)
+    return gr.extract(run, BC)
+
+
+def _check(data, label):
+    for item in data["checks"]["items"]:
+        if item[0] == label:
+            return item
+    return None
+
+
+class AnnotationOffTest(unittest.TestCase):
+    def test_report_completes_when_annotation_is_off(self):
+        d = _extract(annotation=False)
+        self.assertTrue(d["_done"])
+        self.assertNotIn("Annotate", [s["label"] for s in d["progress"]])
+
+    def test_no_failing_genes_row_when_annotation_is_off(self):
+        d = _extract(annotation=False)
+        self.assertIsNone(_check(d, "Genes annotated"))
+
+    def test_deliverables_are_only_the_files_that_exist(self):
+        d = _extract(annotation=False)
+        self.assertTrue(d["deliverables"]["ready"])
+        self.assertEqual([f["ext"] for f in d["deliverables"]["files"]], ["FASTA"])
+
+    def test_genes_row_waits_while_annotation_is_still_running(self):
+        d = _extract(annotation=True, annotated=False, support=False)
+        self.assertFalse(d["_done"])
+        genes = _check(d, "Genes annotated")
+        self.assertTrue(genes is None or genes[2] != "fail", genes)
+
+    def test_a_finished_empty_annotation_still_fails(self):
+        d = _extract(n_features=0)
+        self.assertEqual(_check(d, "Genes annotated")[2], "fail")
+
+    def test_read_qc_only_run_completes_without_assembly_stages(self):
+        d = _extract(assembly=False, annotation=False, base_support=False, stages=False,
+                     support=False)
+        self.assertTrue(d["_done"])
+        self.assertEqual([s["label"] for s in d["progress"]],
+                         ["Concatenate", "Read QC", "Size"])
+
+
+class AgreementTest(unittest.TestCase):
+    def test_circular_row_does_not_claim_3_of_3(self):
+        d = _extract(lengths="6361,-,-,6361,-,-", agreement="2/2")
+        detail = _check(d, "Circular topology")[1]
+        self.assertNotIn("3/3", detail)
+        self.assertIn("2 of 6", detail)
+
+    def test_agreement_counts_the_attempts_that_failed(self):
+        d = _extract(lengths="6361,-,-,6361,-,-", agreement="2/2",
+                     names=",".join(f"{BC}.sub{i}" for i in range(1, 7)))
+        text = d["assembly"]["agreement_text"]
+        self.assertIn("2 of 6", text)
+        self.assertIn("4 produced no contig", text)
+
+    def test_failed_attempts_are_shown_as_such(self):
+        d = _extract(lengths="6361,-,-,6361,-,-", agreement="2/2",
+                     names=",".join(f"{BC}.sub{i}" for i in range(1, 7)))
+        self.assertEqual(d["assembly"]["sub_lengths"], ["6361", None, None, "6361", None, None])
+
+    def test_the_read_guided_consensus_is_not_counted_as_an_assembly(self):
+        d = _extract(lengths="2345,2345,4690,2345,4691", agreement="2/5", assembler="read-poa",
+                     names=f"{BC}.sub10,{BC}.sub1,{BC}.sub7,{BC}.sub12,{BC}.readpoa")
+        text = d["assembly"]["agreement_text"]
+        self.assertIn("4 assemblies", text)
+        self.assertIn("read-guided consensus", text)
+        self.assertEqual(d["params"]["n_subsamples"], 4)
+
+
+class DuplicationRowTest(unittest.TestCase):
+    """The checklist row must agree with the QC verdict for both kinds of duplication."""
+
+    def _doubled(self):
+        rnd = random.Random(7)
+        unit = "".join(rnd.choice("ACGT") for _ in range(3180))
+        s = list(unit + unit)
+        for p in (300, 4100):                     # polishing noise between the copies
+            s[p] = {"A": "C", "C": "G", "G": "T", "T": "A"}[s[p]]
+        return "".join(s)
+
+    def test_a_duplicate_with_reads_at_full_length_fails_the_row(self):
+        d = _extract(seq=self._doubled())             # reads peak at 6,346: whole molecules
+        self.assertEqual(d["verdict"]["status"], "FAIL")
+        row = _check(d, "Not a tandem duplication")
+        self.assertEqual(row[2], "fail")
+        self.assertIn("near-identical copies", row[1])
+        self.assertIsNone(d["tandem"])                # no re-run at the unit size is offered
+
+    def test_a_unique_sequence_passes_the_row(self):
+        row = _check(_extract(), "Not a tandem duplication")
+        self.assertEqual((row[1], row[2]), ("unique sequence", "pass"))
+
+
+class DepthTest(unittest.TestCase):
+    def test_headline_depth_is_the_samples_depth(self):
+        d = _extract()
+        self.assertAlmostEqual(d["glance"]["depth"], 8877.0)
+
+    def test_headline_depth_falls_back_to_bases_over_length(self):
+        d = _extract(available_coverage="")
+        self.assertAlmostEqual(d["glance"]["depth"], 56333570 / 6361, places=0)
+
+    def test_depth_row_says_what_it_checks(self):
+        d = _extract()
+        self.assertIsNone(_check(d, "Depth ≥ target"))
+        row = _check(d, "Reads reach target depth")
+        self.assertIsNotNone(row)
+        self.assertIn("60× per subsample", row[1])
+        self.assertIn("60× target", row[1])
+        self.assertIn("8,877×", row[1])
+
+    def test_shallow_sample_warns(self):
+        d = _extract(available_coverage="35.0", achieved="35.0")
+        self.assertEqual(_check(d, "Reads reach target depth")[2], "warn")
+
+
+class ProvenanceTest(unittest.TestCase):
+    def test_a_primary_miniasm_assembly_is_not_called_a_fallback(self):
+        self.assertEqual(_extract(assembler="miniasm")["assembler"], "miniasm + minipolish")
+
+    def test_the_read_guided_consensus_is_named_in_words(self):
+        label = _extract(assembler="read-poa")["assembler"]
+        self.assertNotIn("read-poa", label)
+        self.assertIn("read-guided consensus", label)
+
+    def test_a_fallback_is_labelled_when_the_run_records_its_primary(self):
+        d = _extract(assembler="miniasm", provenance={"plasvalidate": "1.0.0",
+                                                      "config": {"assembler": "flye"}})
+        self.assertEqual(d["assembler"], "miniasm + minipolish (fallback)")
+
+    def test_assembly_hint_names_the_assembler_that_ran(self):
+        hint = _extract(assembler="miniasm")["assembly"]["method"]
+        self.assertIn("miniasm", hint)
+        self.assertNotIn("Flye", hint)
+
+    def test_methods_text_covers_refine_and_orientation(self):
+        text = _extract(assembler="miniasm")["methods"]["text"]
+        self.assertIn("read-anchored consensus", text)
+        self.assertIn("start", text)            # where the published sequence starts
+        self.assertNotIn("Flye", text)
+
+    def test_orientation_basis_is_stated(self):
+        self.assertIn("supplied reference",
+                      _extract(reorient_status="ok")["methods"]["text"])
+
+    def test_methods_text_skips_annotation_when_it_did_not_run(self):
+        text = _extract(annotation=False)["methods"]["text"]
+        self.assertNotIn("pLannotate", text)
+
+    def test_verification_wording_matches_who_can_run_it(self):
+        text = _extract()["methods"]["text"]
+        self.assertNotIn("on request", text)
+        self.assertIn("--references", text)
+        self.assertIn("signed-in", text)
+
+    def test_versions_are_shown_when_recorded(self):
+        d = _extract(provenance={"plasvalidate": "1.0.0", "python": "3.10.20",
+                                 "tools": {"medaka": "2.2.2", "minimap2": "2.31"}})
+        self.assertEqual(d["provenance"]["plasvalidate"], "1.0.0")
+        rows = dict(d["methods"]["rows"])
+        self.assertEqual(rows["Pipeline"], "PlasValidate 1.0.0")
+        self.assertIn("medaka 2.2.2", rows["Tool versions"])
+        self.assertIn("minimap2 2.31", rows["Tool versions"])
+
+    def test_versions_are_omitted_for_older_runs(self):
+        d = _extract()
+        self.assertIsNone(d["provenance"])
+        rows = dict(d["methods"]["rows"])
+        self.assertEqual(rows["Pipeline"], "PlasValidate")
+        self.assertNotIn("Tool versions", rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

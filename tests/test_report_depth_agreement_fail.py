@@ -69,8 +69,8 @@ class TestDepthAgreementDash(unittest.TestCase):
         # the three read-support rows: dash -> fail (not the old green pass / amber warn)
         self.assertEqual(rows["Consensus agreement"][1], "-")
         self.assertEqual(rows["Consensus agreement"][2], "fail")
-        self.assertEqual(rows["Depth ≥ target"][1], "-")
-        self.assertEqual(rows["Depth ≥ target"][2], "fail")
+        self.assertEqual(rows["Reads reach target depth"][1], "-")
+        self.assertEqual(rows["Reads reach target depth"][2], "fail")
         # consensus depth has a value (4x) and is below target -> fail from the qc reason
         self.assertEqual(rows["Consensus depth ≥ target"][2], "fail")
 
@@ -80,7 +80,7 @@ class TestDepthAgreementDash(unittest.TestCase):
             reads_in=400, reads_used=380))
         self.assertEqual(rows["Consensus agreement"][2], "pass")
         self.assertEqual(rows["Consensus depth ≥ target"][2], "pass")
-        self.assertEqual(rows["Depth ≥ target"][2], "pass")
+        self.assertEqual(rows["Reads reach target depth"][2], "pass")
         self.assertNotEqual(rows["Consensus agreement"][1], "-")
 
 

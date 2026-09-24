@@ -60,8 +60,10 @@ class TestReportPolishReflect(unittest.TestCase):
         rows = {i[0]: i for i in data["checks"]["items"]}
         self.assertIn("Consensus polished", rows)
         self.assertEqual(rows["Consensus polished"][2], "warn")
-        # provenance reflects the ACTUAL assembler + model used (Feature 01/02), not hardcoded
-        self.assertEqual(data["assembler"], "miniasm + minipolish (fallback)")
+        # provenance reflects the ACTUAL assembler + model used (Feature 01/02), not hardcoded.
+        # No primary recorded, so miniasm is named plainly: it is the default primary too, and
+        # calling every miniasm draft "(fallback)" misdescribed primary runs.
+        self.assertEqual(data["assembler"], "miniasm + minipolish")
         self.assertEqual(data["polish"]["model"], "r1041_e82_400bps_bacterial_methylation")
 
     def test_ok_polish_has_green_row_no_banner(self):

@@ -162,6 +162,7 @@
   .subs{display:flex;gap:8px;margin-top:4px;flex-wrap:wrap}
   .sub{font-family:var(--mono);font-size:12px;border:1px solid var(--line-strong);border-radius:7px;padding:5px 10px;background:#fafcfb;font-variant-numeric:tabular-nums}
   .sub.win{border-color:#1e8a5a55;background:var(--pass-soft);color:var(--pass)}
+  .sub.nocontig{color:var(--muted);border-style:dashed;background:none}
 
   .ftbl{width:100%;border-collapse:collapse;font-size:12.5px}
   .ftbl th{text-align:left;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--line-strong)}
