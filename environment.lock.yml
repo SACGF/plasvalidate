@@ -29,9 +29,6 @@ dependencies:
   - infernal=1.1.5
   - diamond=2.1.10
   - blast=2.16.0
-  - pyrodigal=3.7.1
-  - dnaapler=1.4.0
-  - mmseqs2=18.8cc5c
   - samtools=1.23.1
   - htslib=1.23.1
   - bcftools=1.24

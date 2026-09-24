@@ -1,4 +1,4 @@
-# PlasValidate — conda environment for a fresh machine.
+# PlasValidate: conda environment for a fresh machine.
 #
 #   mamba env create -f environment.yml      # (or: conda env create -f environment.yml)
 #   conda activate plasvalidate
@@ -19,41 +19,37 @@ dependencies:
   - python=3.10
 
   # --- pipeline: external bioinformatics tools (called via subprocess) ---
-  - flye>=2.9.6          # assembler (06_assemble)
-  # Fallback assembler (Feature 01): retried only when Flye fails to yield an on-size
-  # (or any) assembly. miniasm circularises tandem-repeat plasmids where Flye collapses;
-  # minipolish (wraps racon) base-polishes its raw unitigs. All lightweight C tools.
-  - miniasm>=0.3         # overlap-layout fallback assembler
+  # The assembler (06_assemble): miniasm lays out the read overlaps and minipolish (which
+  # runs racon) base-polishes its unitigs. All lightweight C tools.
+  - miniasm>=0.3         # overlap-layout assembler
   - minipolish>=0.2.1    # polishes the miniasm graph
   - racon>=1.5.0         # base-level polisher used by minipolish
-  - medaka>=2.2.1        # consensus polishing (09_polish); pulls tensorflow/pytorch. v2+
-                         # ships the bacterial methylation model used by --bacteria (Feature
-                         # 02) and uses the non-bcftools consensus path (medaka_consensus).
-  - plannotate>=2.0.0    # annotation (11_annotate)
-  # Reference-free canonical rotation (10_reorient, Feature 02/05): rotates each circular
-  # plasmid to a canonical start gene (repA/dnaA/terL) when no reference is given, so the
-  # emitted start/strand is deterministic run-to-run. Pulls mmseqs2 (its search backend);
-  # both are lightweight on a single small plasmid. Optional: the step passes the assembly
-  # through unchanged if dnaapler is absent.
-  - dnaapler>=1.4.0      # canonical rotation (10_reorient)
+  - flye>=2.9.6          # fallback assembler, run only when miniasm's replicates fail or
+                         # disagree with the size the reads show
+  - medaka>=2.2.1        # consensus polishing (09_polish); pulls pytorch. v2+ ships the
+                         # bacterial methylation model polishing uses by default
+                         # (--no-bacteria turns it off)
+  - plannotate>=2.0.0    # annotation (11_annotate), and the origin of replication each
+                         # plasmid is rotated to start at (10_reorient)
   - minimap2>=2.31       # alignment (mappy is its Python binding)
-  # Let the solver pick a consistent samtools/bcftools/htslib set (exact-version pins
-  # can demand a libdeflate that isn't in every channel snapshot). Only gsl is pinned:
-  # bcftools links libgsl.so.25 (GSL 2.7); a newer gsl 2.8 ships libgsl.so.27 and breaks
-  # it ("bcftools: libgsl.so.25: cannot open shared object").
-  - samtools             # BAM handling (medaka / assembly stats)
-  - bcftools             # variant calls (medaka / 12_variants)
+  # Medaka's package depends on samtools, bcftools and htslib; PlasValidate itself only calls
+  # samtools, for the optional Clair3 backend. Let the solver pick a consistent set
+  # (exact-version pins can demand a libdeflate that isn't in every channel snapshot). Only
+  # gsl is pinned: bcftools links libgsl.so.25 (GSL 2.7); a newer gsl 2.8 ships
+  # libgsl.so.27 and breaks it ("bcftools: libgsl.so.25: cannot open shared object").
+  - samtools             # BAM handling (by Medaka and the optional Clair3 backend)
+  - bcftools             # a Medaka dependency
   - htslib               # kept in lockstep by the solver
   - gsl=2.7              # provides libgsl.so.25 (the soname bcftools links)
   # Optional read-level variant caller (Feature 09): the default variants backend is the
   # pure-Python assembly-vs-reference diff, and `--variants-backend clair3` degrades to it
-  # when Clair3 is absent — so this is OFF by default and left OUT of the base solve. Clair3
+  # when Clair3 is absent, so this is OFF by default and left OUT of the base solve. Clair3
   # pulls its own ML stack (on top of medaka's) and can complicate/slow the conda solve, so
   # uncomment only if you want the read-level backend (its `run_clair3.sh` also downloads a
   # model on first use).
   #   - clair3>=1.0        # read-level variant caller (12_variants, --variants-backend clair3)
 
-  # --- job queue broker (portal) — provides the `redis-server` binary ---
+  # --- job queue broker (portal): provides the `redis-server` binary ---
   - redis-server         # conda-forge package that ships the redis-server daemon (serve auto-starts it)
 
   # --- Python libraries ---
@@ -79,8 +75,8 @@ dependencies:
       - redis>=5.0                # Redis Python CLIENT (distinct from the server above)
       - rq>=1.16                  # task queue over Redis
       # --- auth (pluggable backend, PLASVALIDATE_AUTH_BACKEND) ---
-      - bcrypt>=4.0               # password hashing (backend: local — testing/default)
-      # Directory bind (backend: ldap — deployment); pure-Python. Uncomment when the
+      - bcrypt>=4.0               # password hashing (backend: local, the default)
+      # Directory bind (backend: ldap); pure-Python. Uncomment when the
       # ldap auth backend is implemented (it currently raises NotImplementedError):
       #   - ldap3>=2.9
       # OAuth ("Sign in with GitHub", additive to the email/password backend). Enabled at
