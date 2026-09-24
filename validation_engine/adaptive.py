@@ -255,23 +255,34 @@ def run_adaptive(
     #    it through the same reconcile → anchor check: it recovers the molecule or stays
     #    honestly size_conflict. Last resort, so the common path is untouched; needs a size
     #    anchor to know what "full-length" is.
-    #    It also runs when the replicates show a repeat collapse even though one of them is
-    #    on-size: that one is typically the collapsed copy doubled (miniasm on barcode75), with
-    #    identical junctions no later stage can separate, so an on-size read consensus is
-    #    preferred to it.
-    collapsed = reconcile_step.has_repeat_collapse(
+    #    It also runs when most replicates collapsed a long repeat (their length is 1/2, 1/3
+    #    or 1/4 of a size anchor) and the on-size ones are a minority: an on-size replicate is
+    #    then most likely the collapsed copy doubled (miniasm on barcode75), with identical
+    #    junctions no later stage can separate, so an on-size read consensus is preferred to
+    #    it. When most replicates are on size the assembler resolved the repeat, and stands.
+    #    The full-length window is anchored on the reads' own peak first: an operator's size
+    #    that is a little off must not move it off the molecules.
+    collapsed = (reconcile_step.has_repeat_collapse(
         subassemblies, config.reconcile_tolerance, predicted=predicted, expected=expected)
+        and reconcile_step.on_size_minority(
+            subassemblies, predicted=predicted, expected=expected,
+            anchor_tol=config.size_anchor_tol))
     if (config.read_consensus_enabled
             and (rec.status in ("size_conflict", "failed") or collapsed)
             and (predicted or expected)):
         sub = _read_consensus_fallback(barcode, in_path, config,
-                                       expected or predicted, deconcat_dir)
+                                       predicted or expected, deconcat_dir)
         if sub is not None:
             subassemblies.append(sub)
             log.info("%s: read-guided consensus produced a %s bp draft (%s)%s",
                      barcode, sub.length, "circular" if sub.circular else "linear",
                      "; replicates show a repeat collapse" if collapsed else "")
             rec = _flush_and_reconcile(prefer=sub.subname if collapsed else None)
+    if collapsed:
+        # Record whether the collapse was rescued, so QC can warn when it was not (the read
+        # consensus switched off, failed, or came back off size).
+        rec.repeat_collapse = "rescued" if rec.assembler == "read-poa" else "unrescued"
+        reconcile_step.write_summary(reconcile_dir / reconcile_step.SUMMARY_FILENAME, [rec])
     return rec
 
 

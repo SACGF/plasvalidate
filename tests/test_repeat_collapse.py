@@ -52,6 +52,26 @@ class TestRepeatCollapseSignal(unittest.TestCase):
     def test_no_anchor_no_signal(self):
         self.assertFalse(R.has_repeat_collapse(_subs(2345, 2345, 4690), 0.1))
 
+    def test_an_anchor_sized_cluster_is_never_a_collapse(self):
+        # the operator typed the dimer size (9,380) but the reads peak at the monomer: on-size
+        # monomer replicates are a sub-multiple of the expected size, yet they ARE the molecule
+        self.assertFalse(R.has_repeat_collapse(_subs(4690, 4690, 4691), 0.1,
+                                               predicted=4650, expected=9380))
+
+
+class TestOnSizeMinority(unittest.TestCase):
+    def test_minority(self):
+        self.assertTrue(R.on_size_minority(_subs(2345, 2345, 4690, 2345), predicted=4650))
+
+    def test_majority(self):
+        self.assertFalse(R.on_size_minority(_subs(2345, 4690, 4690), predicted=4650))
+
+    def test_half_is_not_a_minority(self):
+        self.assertFalse(R.on_size_minority(_subs(2345, 4690), predicted=4650))
+
+    def test_nothing_produced(self):
+        self.assertFalse(R.on_size_minority([], predicted=4650))
+
 
 class TestPreferredRepresentative(unittest.TestCase):
     def test_preferred_member_wins_when_on_size(self):
@@ -81,6 +101,7 @@ class _Harness:
         self.rc_len = rc_len
         self.predicted = predicted
         self.rc_calls = 0
+        self.rc_anchor = None
 
     def _subsample(self, barcode, in_path, subsample_dir, predicted, *, subsamples,
                    index_offset=0, **kw):
@@ -106,6 +127,7 @@ class _Harness:
 
     def _read_consensus(self, barcode, reads_path, predicted, params=None, **kw):
         self.rc_calls += 1
+        self.rc_anchor = predicted
         return ReadConsensusResult(barcode, _RC[:self.rc_len], self.rc_len, False,
                                    7000, 60, "ok")
 
@@ -131,21 +153,24 @@ class _Harness:
          adaptive.read_consensus_step.build_read_consensus) = self._orig
 
 
-def _run(harness, **cfg_over):
+def _run(harness, approx_size=None, **cfg_over):
     root = Path(tempfile.mkdtemp())
     dirs = {k: root / k for k in ("subsample", "assemble", "deconcat", "reconcile", "predict")}
     for d in dirs.values():
         d.mkdir(parents=True, exist_ok=True)
     (dirs["predict"] / "predicted_sizes.tsv").write_text("barcode\tpredicted_size\n")
-    cfg = PipelineConfig(subsamples=4, max_subsamples=4, assembler="miniasm",
-                         fallback_assembler="none", **cfg_over)
+    kw = dict(subsamples=4, max_subsamples=4, assembler="miniasm", fallback_assembler="none")
+    kw.update(cfg_over)
+    cfg = PipelineConfig(**kw)
     with harness:
         rec = adaptive.run_adaptive(
             "barcode", root, cfg,
             trim_dir=root, predict_dir=dirs["predict"],
             subsample_dir=dirs["subsample"], assemble_dir=dirs["assemble"],
             deconcat_dir=dirs["deconcat"], reconcile_dir=dirs["reconcile"],
+            approx_size=approx_size,
         )
+    harness.summary = (dirs["reconcile"] / "reconcile_summary.tsv").read_text()
     emitted = "".join(ln.strip() for ln in
                       (dirs["reconcile"] / "barcode.fasta").read_text().splitlines()[1:])
     return rec, emitted
@@ -180,6 +205,89 @@ class TestCollapseRoutesToReadConsensus(unittest.TestCase):
         rec, _ = _run(h, read_consensus_enabled=False)
         self.assertEqual(h.rc_calls, 0)
 
+    def test_an_unrescued_collapse_is_recorded(self):
+        # read consensus off (a portal setting): the doubled copy is emitted, but the summary
+        # must say the collapse was not rescued so QC can warn
+        h = _Harness([2345, 2345, 4690, 2345])
+        rec, _ = _run(h, read_consensus_enabled=False)
+        self.assertEqual(rec.repeat_collapse, "unrescued")
+        header, row = h.summary.splitlines()[:2]
+        self.assertEqual(dict(zip(header.split("\t"), row.split("\t")))["repeat_collapse"],
+                         "unrescued")
+
+    def test_a_rescued_collapse_is_recorded(self):
+        h = _Harness([2345, 2345, 4690, 2345])
+        rec, _ = _run(h)
+        self.assertEqual(rec.repeat_collapse, "rescued")
+
+    def test_a_clean_run_records_no_collapse(self):
+        h = _Harness([4690, 4690, 4691, 4690])
+        rec, _ = _run(h)
+        self.assertEqual(rec.repeat_collapse, "")
+
+    def test_an_on_size_majority_is_not_overridden(self):
+        # two half-size replicates beside five on-size ones: the assembler resolved the repeat
+        # on most draws, so the read consensus must not displace it (adversarial review A6)
+        h = _Harness([2345, 4690, 2345, 4690, 4690, 4690, 4690])
+        rec, emitted = _run(h, subsamples=7, max_subsamples=7)
+        self.assertEqual(h.rc_calls, 0)
+        self.assertEqual(rec.assembler, "miniasm")
+        self.assertEqual(emitted, _ASM[:4690])
+        self.assertEqual(rec.repeat_collapse, "")
+
+    def test_read_consensus_is_anchored_on_the_reads_own_peak(self):
+        # an operator size 5% off must not move the full-length window off the reads' peak
+        h = _Harness([2345, 2345, 4690, 2345])
+        _run(h, approx_size=4920)
+        self.assertEqual(h.rc_anchor, 4650)
+
+    def test_the_preferred_draft_is_never_reoriented(self):
+        from validation_engine.steps import reconcile as R
+        calls = []
+        real = R.reorient_representative
+        def spy(rep, *a, **k):
+            calls.append(rep.subname)
+            return real(rep, *a, **k)
+        R.reorient_representative = spy
+        try:
+            h = _Harness([2345, 2345, 4690, 2345])
+            rec, _ = _run(h)
+        finally:
+            R.reorient_representative = real
+        self.assertEqual(rec.assembler, "read-poa")
+        self.assertNotIn("barcode.readpoa", calls)
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestQcWarnsOnAnUnrescuedCollapse(unittest.TestCase):
+    def _run_dir(self, flag):
+        from validation_engine import qc
+        seq = _ASM[:4690]
+        d = Path(tempfile.mkdtemp())
+        for sub in ("04_predict", "05_subsample", "08_reconcile", "09_polish"):
+            (d / sub).mkdir()
+        (d / "04_predict" / "predicted_sizes.tsv").write_text(
+            "barcode\tpredicted_size\tread_estimate\tsource\nbc01\t4650\t4650\treads\n")
+        (d / "05_subsample" / "subsample_summary.tsv").write_text(
+            "barcode\tachieved_coverage\tunique_coverage\nbc01\t60\t150\n")
+        (d / "08_reconcile" / "reconcile_summary.tsv").write_text(
+            "barcode\tsubsample_lengths\tconsensus_length\tcircular\tagreement\tstatus\t"
+            "subsample_names\tassembler\trepeat_collapse\n"
+            f"bc01\t2345,2345,4690,2345\t4690\tyes\t1/4\tok\ts1,s2,s3,s4\tminiasm\t{flag}\n")
+        (d / "09_polish" / "polish_summary.tsv").write_text(
+            "barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\nbc01\t4690\t0\tok\t\n")
+        (d / "09_polish" / "bc01.fasta").write_text(f">bc01\n{seq}\n")
+        return qc.run(d)[0]
+
+    def test_unrescued_collapse_warns(self):
+        rec = self._run_dir("unrescued")
+        self.assertTrue(any("collapsed a long repeat" in r for r in rec.reasons), rec.reasons)
+        self.assertIn(rec.verdict, ("WARN", "FAIL"))
+
+    def test_rescued_or_no_collapse_is_silent(self):
+        for flag in ("rescued", ""):
+            rec = self._run_dir(flag)
+            self.assertFalse(any("collapsed a long repeat" in r for r in rec.reasons), rec.reasons)

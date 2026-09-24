@@ -46,6 +46,9 @@ class ReconcileResult:
     output: Path | None = None
     subsample_names: list = field(default_factory=list)   # parallel to subsample_lengths
     assembler: str = "flye"         # assembler behind the CHOSEN consensus ("flye" | "miniasm")
+    # A long repeat collapsed on most replicates: "rescued" when the read-guided consensus
+    # replaced them, "unrescued" when it could not (off, failed or off-size), "" otherwise.
+    repeat_collapse: str = ""
 
 
 def read_assembly_summary(path: Path) -> list[SubAssembly]:
@@ -131,6 +134,19 @@ def has_repeat_collapse(subs: list[SubAssembly], tolerance: float, *,
                and _is_collapse_length(statistics.median(m.length for m in cl), anchors,
                                        collapse_tol)
                for cl in cluster_lengths(valid, tolerance))
+
+
+def on_size_minority(subs: list[SubAssembly], *, predicted: int | None = None,
+                     expected: int | None = None, anchor_tol: float = 0.03) -> bool:
+    """Fewer than half of the replicates that produced a contig match a size anchor. With a
+    repeat collapse, that is when an on-size replicate is the odd one out, most likely the
+    collapsed copy doubled; when most replicates are on size, the assembler resolved the
+    repeat and its answer stands."""
+    produced = [s for s in subs if s.length]
+    if not produced:
+        return False
+    on = sum(1 for s in produced if size_matches_anchor(s.length, expected, predicted, anchor_tol))
+    return on * 2 < len(produced)
 
 
 def size_matches_anchor(length: float, expected=None, predicted=None, tol: float = 0.03) -> bool:
@@ -386,14 +402,15 @@ def recover_circularity(fasta_path: Path | None, circular: bool) -> tuple[bool, 
 
 def write_summary(path: Path, results: list[ReconcileResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tsubsample_lengths\tconsensus_length\tcircular\tagreement\tstatus\tsubsample_names\tassembler\n")
+        fh.write("barcode\tsubsample_lengths\tconsensus_length\tcircular\tagreement\tstatus\t"
+                 "subsample_names\tassembler\trepeat_collapse\n")
         for r in results:
             lengths = ",".join(str(x) if x else "-" for x in r.subsample_lengths)
             names = ",".join(str(x) for x in r.subsample_names)
             cons = "" if r.consensus_length is None else str(r.consensus_length)
             fh.write(
                 f"{r.barcode}\t{lengths}\t{cons}\t{'yes' if r.circular else 'no'}\t"
-                f"{r.agreement}\t{r.status}\t{names}\t{r.assembler}\n"
+                f"{r.agreement}\t{r.status}\t{names}\t{r.assembler}\t{r.repeat_collapse}\n"
             )
 
 
