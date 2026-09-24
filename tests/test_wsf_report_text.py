@@ -214,6 +214,16 @@ class DuplicationRowTest(unittest.TestCase):
         self.assertEqual((row[1], row[2]), ("unique sequence", "pass"))
 
 
+class MissingSummaryTest(unittest.TestCase):
+    def test_a_polished_run_without_a_reconcile_summary_still_renders(self):
+        import shutil
+        run = _build(Path(tempfile.mkdtemp()))
+        shutil.rmtree(run / "08_reconcile")
+        d = gr.extract(run, BC)
+        self.assertTrue(d["assembly"]["ready"])
+        self.assertEqual(d["assembly"]["sub_lengths"], [])
+
+
 class DepthTest(unittest.TestCase):
     def test_headline_depth_is_the_samples_depth(self):
         d = _extract()
