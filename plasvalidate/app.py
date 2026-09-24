@@ -693,6 +693,11 @@ def contact_page(request: Request, user=Depends(auth.optional_user)):
     return templates.TemplateResponse(request, "contact.html", {"user": user})
 
 
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_page(request: Request, user=Depends(auth.optional_user)):
+    return templates.TemplateResponse(request, "privacy.html", {"user": user})
+
+
 # The demo is deliberately a *pre-generated* report rather than a live run: with a
 # single pipeline worker, letting anonymous callers queue an assembly would let one
 # visitor occupy the worker for the length of a run and starve signed-in users. This

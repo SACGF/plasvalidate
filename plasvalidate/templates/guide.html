@@ -11,8 +11,8 @@
   <div class="card guide-lead">
     <p style="margin:0">PlasValidate turns Oxford Nanopore reads of your plasmid into a complete, self-contained
       validation report for each sample. It assembles the plasmid from scratch with no reference needed, then polishes,
-      annotates and QCs it, and shows the per-base read support behind every call. Everything runs in
-      your browser, with nothing to install.</p>
+      annotates and QCs it, and shows the per-base read support behind every call. The analysis runs on the server
+      that hosts this site; all you need is a web browser to upload reads and read the reports.</p>
   </div>
 
   <h2 class="gh"><span class="gnum">1</span> Get started</h2>
@@ -21,9 +21,13 @@
       <b>run a real sample in one click</b>, or <b>upload your own reads</b> and validate them through the
       live pipeline, with no sign-in and no email. You get a private, bookmarkable link to your run,
       listing every sample with a link to its report.</p>
+    <p style="margin:0 0 10px"><b>No-login limits.</b> By default a run without an account can hold up to
+      <b>96 barcodes</b> and <b>5 GB</b> of reads, and each internet address can have <b>one run at a time</b>
+      in progress. A whole flow cell of sup reads is often 11 to 13 GB, so upload only the barcodes you need.
+      No-login uploads also pause while the server is short of storage.</p>
     <p style="margin:0 0 10px"><b>Prefer an account?</b> <a href="/register">Registering</a> is optional.
-      It keeps a dashboard of your runs, keeps results and raw reads for longer, lets you reuse
-      configurations, and restricts access to your own data.</p>
+      It keeps a dashboard of your runs, keeps results and raw reads for longer, allows larger uploads, lets you
+      reuse configurations, and restricts access to your own data.</p>
     <p style="margin:0"><b>No data handy?</b> The <a href="/demo">Demo</a> page has a downloadable example
       FASTQ and a pre-computed, interactive <a href="/demo/report">example report</a> to explore.</p>
   </div>
@@ -51,21 +55,66 @@
       read this. It behaves exactly like the report a real run produces.</p>
     <ul class="gbul">
       <li><b>QC verdict.</b> PASS, WARN or FAIL, with every check shown as its value against the threshold,
-        so you can see exactly why the verdict landed where it did.</li>
+        so you can see exactly why the verdict landed where it did. Section 4 explains each check.</li>
       <li><b>Plasmid map and features.</b> The circular map alongside the annotation table from pLannotate.</li>
       <li><b>Base-support viewer.</b> A Sanger-style, per-base view of how the reads support the consensus,
         with zoom and a marker that tracks onto the map.</li>
-      <li><b>Multiple sizes and tandems.</b> If the reads suggest several plasmid sizes, each is assembled
-        and the strongest is shown, with the alternatives listed. If a result is a tandem repeat (a
-        concatemer), the monomer is recovered automatically and shown as the primary result.</li>
-      <li><b>Un-polished draft (WARN).</b> If the final Medaka polishing step fails, PlasValidate still
-        delivers the read-anchored consensus draft, flagged with an amber <b>Un-polished draft</b> banner
-        and a WARN verdict. That draft can carry residual basecalling errors, so treat it as provisional
-        and re-run once the issue is resolved.</li>
+      <li><b>Multiple sizes.</b> If no expected size was given and the reads suggest several plasmid sizes,
+        each is assembled and the strongest is shown, with the alternatives listed.</li>
+      <li><b>Methods and provenance.</b> The footer states how this sample was processed: the assembler, how many
+        replicate assemblies agreed, the polishing model, where the published sequence starts, and the software
+        versions when the run recorded them.</li>
     </ul>
   </div>
 
-  <h2 class="gh"><span class="gnum">4</span> Storage and retention</h2>
+  <h2 class="gh"><span class="gnum">4</span> Reading the verdict</h2>
+  <div class="card">
+    <p style="margin:0 0 12px"><b>PASS</b> means every check passed. <b>WARN</b> means the sequence was
+      delivered but something deserves a look before you rely on it. <b>FAIL</b> means the result should not
+      be used as it stands. Each check below appears in the report's QC checklist or as a banner.</p>
+    <ul class="gbul">
+      <li><b>Not a single plasmid (FAIL).</b> Fewer than about 90% of the full-length reads match the delivered
+        sequence, so the sample holds more than one plasmid, for example a second clone or a contaminant.
+        The report gives the share of reads that match. Re-streak and pick a single colony.</li>
+      <li><b>Mixed clone (WARN).</b> The reads split into two populations that differ at several of the same
+        positions, so the consensus averages two closely related plasmids and is a faithful copy of neither.</li>
+      <li><b>Structural variant (WARN).</b> A subpopulation of the reads carries a large deletion or insertion
+        that the consensus does not include, a sign that a recombined or rearranged plasmid is present.</li>
+      <li><b>Tandem repeat (FAIL).</b> The sequence is two or more copies of one shorter unit and the reads show
+        molecules of the unit's size: a concatemer or self-ligation, not a real plasmid of the doubled size.
+        The portal re-runs the sample at the unit size and shows that result.</li>
+      <li><b>Two near-identical copies (FAIL).</b> The sequence is two or more near-identical copies, but the
+        reads show whole molecules of the doubled size. Either the prep carries a two-copy form of the plasmid,
+        or the assembly collapsed a long repeat and doubled it. Supplying the design as a reference tells the
+        two apart. A plasmid designed with a long repeat whose copies differ is not flagged.</li>
+      <li><b>Size conflict (WARN).</b> The replicate assemblies did not settle on a length that matches the size
+        the reads indicate. Check the length before using the sequence.</li>
+      <li><b>Size checks.</b> <b>Size within expected</b> (FAIL outside the expected-size window) and
+        <b>Read length supports size</b> (WARN or FAIL when the read lengths disagree with the expected size)
+        apply only when you gave an expected size. <b>Size matches read prediction</b> is a WARN when the
+        assembly and the size predicted from the reads differ by more than 30%.</li>
+      <li><b>Not circularised (WARN).</b> The pipeline could not confirm that the recovered sequence closes into
+        a circle.</li>
+      <li><b>Reads reach target depth (WARN).</b> The sample does not hold enough reads to draw the target depth
+        for each replicate assembly. The report also shows the sample's own depth over all passing reads.</li>
+      <li><b>Consensus depth (FAIL).</b> Too few reads aligned to the final consensus to support it at the
+        target depth.</li>
+      <li><b>Consensus agreement (FAIL).</b> At more than 10% of positions, fewer than 70% of the reads agree
+        with the consensus base (both thresholds can be changed in a configuration).</li>
+      <li><b>Read diversity (WARN).</b> The replicate assemblies reused largely the same reads, so they are less
+        independent than they look.</li>
+      <li><b>Genes annotated (FAIL).</b> pLannotate found no features at all, so the sequence is unlikely to be a
+        real plasmid. Not shown when annotation is switched off.</li>
+      <li><b>Un-polished draft (WARN).</b> If the final Medaka polishing step fails, PlasValidate still delivers
+        the read-anchored consensus, flagged with an amber <b>Un-polished draft</b> banner. That draft can
+        carry residual basecalling errors, so treat it as provisional and re-run once the issue is resolved.</li>
+      <li><b>Comparison to a reference.</b> With a design sequence supplied, the report adds identity (FAIL
+        below 95%, WARN below 99%), variant calls (WARN), and FAILs an assembly that does not cover the whole
+        reference.</li>
+    </ul>
+  </div>
+
+  <h2 class="gh"><span class="gnum">5</span> Storage and retention</h2>
   <div class="card">
     <ul class="gbul">
       <li><b>Raw reads are kept for {{ retention_policy.input }}</b> after a run finishes with an account,
@@ -78,16 +127,17 @@
         removed automatically. Download anything you want to keep before then.</li>
       <li><b>Each run has an upload limit,</b> and uploads pause automatically if the server is running low
         on space.</li>
+      <li>The <a href="/privacy">privacy statement</a> sets out what is stored and who can see it.</li>
     </ul>
   </div>
 
-  <h2 class="gh"><span class="gnum">5</span> Configurations</h2>
+  <h2 class="gh"><span class="gnum">6</span> Configurations</h2>
   <div class="card">
     <p style="margin:0">A <b>configuration</b> bundles the pipeline and QC settings you want to reuse.
       Everyone gets the built-in <b>Default</b> (read-only); create your own under
-      <a href="/configurations">Configs</a> to tune assembly (including the <b>fallback assembler</b> used
-      when Flye cannot recover a plasmid, and <b>methylation-aware polishing</b>), the QC thresholds, or
-      which report sections to include, then assign it to samples on the configure screen.</p>
+      <a href="/configurations">Configs</a> to tune assembly (including the <b>primary and fallback
+      assemblers</b> and <b>methylation-aware polishing</b>), the QC thresholds, or which report sections to
+      include, then assign it to samples on the configure screen.</p>
   </div>
 
   <h2 class="gh"><span class="gnum help">?</span> Need help?</h2>

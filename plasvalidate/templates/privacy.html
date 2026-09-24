@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Privacy · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Privacy</h1>
+  <span class="sp"></span>
+  {% if user %}<a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>{% endif %}
+</div>
+
+<div class="guide">
+  <div class="card guide-lead">
+    <p style="margin:0">This page sets out what PlasValidate stores when you use it, where your data is
+      processed, how long it is kept and who can see it.</p>
+  </div>
+
+  <h2 class="gh"><span class="gnum">1</span> What is stored</h2>
+  <div class="card">
+    <ul class="gbul">
+      <li><b>Your reads and results.</b> The FASTQ files you upload, and anything you add to a run (a sample
+        sheet, expected sizes, configurations and, with an account, reference sequences), together with the
+        sequences, annotations and reports the pipeline produces from them.</li>
+      <li><b>An account, if you make one.</b> Your email address and a hash of your password (never the
+        password itself), or the email address from GitHub if you sign in with GitHub, plus the time and
+        internet address of your last sign-in.</li>
+      <li><b>Internet addresses, briefly.</b> The server holds your internet address for a short time to limit
+        no-login runs to one at a time per address, to slow repeated failed sign-ins, and to rate-limit
+        share-link lookups. These records expire on their own.</li>
+    </ul>
+  </div>
+
+  <h2 class="gh"><span class="gnum">2</span> Where it is processed</h2>
+  <div class="card">
+    <p style="margin:0 0 10px">Every step of the analysis runs on the server that hosts this site. Your reads
+      and results are not sent to any other service.</p>
+    <p style="margin:0">One file makes a request elsewhere: the interactive plasmid map
+      (<span class="mono">.plasmid_map.html</span>) loads its plotting library from the Bokeh project's
+      servers (<span class="mono">cdn.bokeh.org</span>) when you open it, so your browser contacts that site.
+      Signing in with GitHub goes through GitHub's own sign-in page.</p>
+  </div>
+
+  <h2 class="gh"><span class="gnum">3</span> How long it is kept</h2>
+  <div class="card">
+    <ul class="gbul">
+      <li><b>With an account:</b> raw reads are kept for {{ retention_policy.input }} after a run finishes,
+        and results for {{ retention_policy.results }}.</li>
+      <li><b>Without an account:</b> raw reads are kept for {{ retention_policy.anon_input }} after a run
+        finishes, and results for {{ retention_policy.anon_results }}.</li>
+      <li>After that, the run and its files are deleted automatically. You can delete your own runs
+        sooner from the console.</li>
+    </ul>
+  </div>
+
+  <h2 class="gh"><span class="gnum">4</span> Who can see it</h2>
+  <div class="card">
+    <ul class="gbul">
+      <li><b>Share links.</b> Every run and every report has its own share link. The links are long and
+        random, so they cannot be guessed, but anyone you pass one to can open what it points to.</li>
+      <li><b>With an account,</b> your runs are listed only in your own console; other people can see a run
+        or report only through a share link you give them.</li>
+      <li><b>Without an account,</b> your run page is itself a share link: keep it private if the data is.</li>
+      <li>The server's administrators can see every run, to operate and support the service.</li>
+    </ul>
+  </div>
+
+  <h2 class="gh"><span class="gnum">5</span> Cookies and tracking</h2>
+  <div class="card">
+    <p style="margin:0">If you sign in, one essential cookie keeps you signed in. Your browser also remembers
+      that you dismissed the cookie notice. There are no analytics, advertising or other third-party
+      trackers.</p>
+  </div>
+
+  <h2 class="gh"><span class="gnum help">?</span> Questions</h2>
+  <div class="card">
+    {# TODO(coordinator): confirm with the user which address should receive privacy enquiries;
+       this links the existing contact page until then. #}
+    <p style="margin:0">To ask about your data, or to have your account and runs removed sooner, use the
+      <a href="/contact">contact page</a>.</p>
+  </div>
+</div>
+{% endblock %}
