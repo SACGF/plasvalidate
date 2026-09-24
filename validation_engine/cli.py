@@ -49,6 +49,11 @@ AUTO_STAGES = [
     "concat", "filter", "trim", "predict", "subsample", "assemble", "deconcat",
     "reconcile", "refine", "polish", "reorient", "repolish", "annotate", "variants", "support",
 ]
+_START_HELP = (
+    "start at this stage, one of: " + ", ".join(AUTO_STAGES) + ". The stages before it are "
+    "reused from -o; it and every later stage are re-run, and what an earlier run left in "
+    "them is cleared first (default: concat)"
+)
 
 
 def _format_duration(seconds: float) -> str:
@@ -166,14 +171,19 @@ def build_parser() -> argparse.ArgumentParser:
              "fraction of the predicted size (default: %(default)s)",
     )
 
-    reconcile_opt = argparse.ArgumentParser(add_help=False)
-    reconcile_opt.add_argument(
+    # --reconcile-tolerance is the one reconcile option the standalone `reconcile` step uses;
+    # everything in reconcile_opt below is the adaptive size logic, which only `auto` and
+    # `run-barcode` run.
+    reconcile_tol_opt = argparse.ArgumentParser(add_help=False)
+    reconcile_tol_opt.add_argument(
         "--reconcile-tolerance", type=float, default=PipelineConfig.reconcile_tolerance, metavar="F",
         help="relative length tolerance for treating two subsample assembly "
              "lengths as the same size (default: %(default)s = 2%%). A strict >50%% "
              "cluster within this tolerance is required for a size consensus; "
              "loosen it if genuine same-plasmid subsamples vary more.",
     )
+
+    reconcile_opt = argparse.ArgumentParser(add_help=False)
     reconcile_opt.add_argument(
         "--size-anchor-tol", type=float, default=PipelineConfig.size_anchor_tol, metavar="F",
         help="how close a subsample-length cluster must be to a size anchor "
@@ -575,7 +585,10 @@ def build_parser() -> argparse.ArgumentParser:
     assemble = subparsers.add_parser(
         "assemble", parents=[prog_opt, asm_opt],
         help="assemble reads per barcode (Flye)",
-        description="Refined de novo assembly; reports contig length + circularity.",
+        description="Refined de novo assembly with Flye; reports contig length + circularity. "
+                    "This standalone step always uses Flye: --assembler (miniasm, canu), the "
+                    "fallback assembler and the adaptive size logic run inside 'auto' and "
+                    "'run-barcode'.",
     )
     assemble.add_argument(
         "-i", "--input", required=True, type=Path,
@@ -641,9 +654,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     # --- reconcile: consensus of the per-barcode subsample assemblies ----
     reconcile = subparsers.add_parser(
-        "reconcile", parents=[reconcile_opt],
+        "reconcile", parents=[reconcile_tol_opt],
         help="reconcile per-subsample assemblies into one consensus per barcode",
-        description="Majority-length consensus across a barcode's subsample assemblies.",
+        description="Majority-length consensus across a barcode's subsample assemblies. "
+                    "The size anchors (expected and read-length sizes), the hard retry, the "
+                    "fallback assembler and the read-guided consensus are not part of this "
+                    "standalone step; they run inside 'auto' and 'run-barcode'.",
     )
     reconcile.add_argument(
         "-i", "--input", required=True, type=Path,
@@ -798,13 +814,13 @@ def build_parser() -> argparse.ArgumentParser:
     run_bc = subparsers.add_parser(
         "run-barcode",
         parents=[comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
-                 subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
+                 subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
                  reorient_opt, refine_opt, het_opt, structural_opt],
         help="run the whole pipeline for ONE named barcode into a flat output dir",
         description="Run every stage for a single barcode, isolated and "
                     "single-threaded (external-tool threads via --threads). This is "
                     "the per-barcode unit a Celery task (or the live console) wraps; "
-                    "outputs land flat in -o (01_concat … 12_variants), no 'barcodes/' "
+                    "outputs land flat in -o (01_concat … 15_structural), no 'barcodes/' "
                     "nesting, so a report can read it directly as it fills.",
     )
     run_bc.add_argument("barcode", help="barcode to run, e.g. barcode33")
@@ -823,7 +839,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_bc.add_argument(
         "-s", "--start", choices=AUTO_STAGES, default="concat", metavar="STAGE",
-        help="start at this stage (earlier outputs must exist in -o; default: concat)",
+        help=_START_HELP,
     )
     run_bc.set_defaults(func=cmd_run_barcode)
 
@@ -831,16 +847,20 @@ def build_parser() -> argparse.ArgumentParser:
     auto = subparsers.add_parser(
         "auto",
         parents=[prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
-                 subsample_opt, asm_opt, deconcat_opt, reconcile_opt, polish_opt,
+                 subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
                  reorient_opt, refine_opt, het_opt, structural_opt],
         help="run the whole pipeline on a run folder",
-        description="Run all steps: concat -> filter -> trim -> predict -> "
-                    "subsample -> assemble.",
+        description="Run every stage for every barcode: concat -> filter (with -r) -> trim -> "
+                    "predict -> subsample, assemble, deconcat and reconcile (the adaptive "
+                    "unit) -> refine -> polish -> reorient -> repolish -> annotate -> "
+                    "variants (with --references) -> support (base support, mixed-clone and "
+                    "structural checks), then publish the per-barcode results and write the "
+                    "qc verdicts.",
     )
     auto.add_argument(
         "run", type=Path, nargs="?", default=None,
         help="MinKNOW run folder (or a fastq_pass directory); "
-             "required for step 1, ignored when resuming with --start >1",
+             "required when starting at concat, ignored when resuming with --start",
     )
     auto.add_argument(
         "-o", "--output", required=True, type=Path,
@@ -852,8 +872,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     auto.add_argument(
         "-s", "--start", choices=AUTO_STAGES, default="concat", metavar="STAGE",
-        help="start at this stage: concat, filter, trim, subsample. Earlier stages' "
-             "outputs must already exist in -o (default: concat)",
+        help=_START_HELP,
     )
     auto.add_argument(
         "--include-unclassified", action="store_true",

@@ -50,5 +50,45 @@ class TestMissingRun(_Tmp):
         self.assertFalse(dest.exists())
 
 
+def _help(command: str) -> str:
+    parser = cli.build_parser()
+    sub = next(a for a in parser._actions if a.__class__.__name__ == "_SubParsersAction")
+    return " ".join(sub.choices[command].format_help().split())      # unwrap the lines
+
+
+class TestHelpTellsTheTruth(unittest.TestCase):
+    def test_start_lists_every_stage(self):
+        for command in ("auto", "run-barcode"):
+            text = _help(command)
+            for stage in cli.AUTO_STAGES:
+                self.assertIn(stage, text, f"{command} --start help lacks {stage}")
+
+    def test_auto_describes_the_whole_pipeline(self):
+        text = _help("auto")
+        for stage in ("refine", "polish", "annotate", "support", "qc"):
+            self.assertIn(stage, text)
+
+    def test_run_barcode_names_every_output_folder(self):
+        self.assertIn("15_structural", _help("run-barcode"))
+
+    def test_standalone_reconcile_offers_only_what_it_uses(self):
+        text = _help("reconcile")
+        self.assertIn("--reconcile-tolerance", text)
+        for flag in ("--assembler", "--size-anchor-tol", "--fallback-assembler",
+                     "--no-read-consensus", "--anchor-confirm"):
+            self.assertNotIn(flag, text)
+        self.assertIn("auto", text)                   # says where the size logic runs
+
+    def test_standalone_assemble_says_it_is_flye_only(self):
+        self.assertIn("Flye", _help("assemble"))
+        self.assertIn("auto", _help("assemble"))
+
+    def test_auto_still_offers_the_adaptive_options(self):
+        text = _help("auto")
+        for flag in ("--reconcile-tolerance", "--assembler", "--size-anchor-tol",
+                     "--fallback-assembler", "--no-read-consensus"):
+            self.assertIn(flag, text)
+
+
 if __name__ == "__main__":
     unittest.main()
