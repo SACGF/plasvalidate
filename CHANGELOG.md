@@ -120,6 +120,17 @@ Checks that used to pass a wrong answer:
   out with 27 extra bases in a repeat that 89-91% of the reads lack; it now FAILs, and the
   report names the bases in the consensus agreement row. No full-depth benchmark run has such
   a site.
+- **Flye no longer asks for read overlaps as long as the plasmid.** Flye sets its minimum
+  overlap to the reads' N90 rounded to the nearest 1,000 bp. Given whole-plasmid reads that
+  lands at about the plasmid's own length, and past it when the length ends in 500 to 999 bp;
+  then no two reads of the circle overlap enough, and Flye assembles nothing or a doubled
+  circle. Where Flye's own overlap would be 90% of the predicted size or more, it now gets 80%
+  of the predicted size, and if that gives no circle of about the predicted size, Flye runs
+  again with its own setting and the run with the plasmid is kept. On the 390 such runs in the
+  Flye-first benchmark that gets the plasmid in 214 against Flye's own 99, and in 17 of the 43
+  where Flye's overlap was longer than the plasmid, against 3. As the fallback behind miniasm,
+  Flye rarely meets this: 2 of 39 fallback runs in the final benchmarks, where both settings
+  come to Flye's 1,000 bp floor.
 - **A thin sample is assembled from 24x of reads, not 48x.** A barcode's plasmid-length reads
   had to reach 0.8 of the 60x target (48x), as in EPI2ME, before anything was assembled. On
   copies of the benchmark thinned to 30x that assembled none of the 384 clones; from 0.4 (24x)
