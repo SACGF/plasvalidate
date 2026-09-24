@@ -1438,6 +1438,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
         args.barcode, raw_dir, out, config,
         host_reference=args.host_reference, references=args.references,
         approx_size=approx.get(args.barcode), start=args.start,
+        alias=_sheet_aliases(sheet).get(args.barcode),
     )
     if res.status == "error":
         print(f"error: {res.error}", file=sys.stderr)
@@ -1534,6 +1535,35 @@ def _sheet_for_run(sheet: Path | None, barcode_names: list[str], out: Path, *,
     return used
 
 
+def _sheet_aliases(sheet: Path | None) -> dict[str, str]:
+    """{barcode: alias} from a (checked) sample sheet: how an alias-named reference is found."""
+    if sheet is None:
+        return {}
+    return {e.barcode: e.alias for e in samplesheet_mod.load_sample_sheet(sheet) if e.alias}
+
+
+_REFERENCE_PROBLEMS = {"reference_not_found": "no reference file matched",
+                       "reference_unusable": "the reference file could not be used"}
+
+
+def _report_reference_problems(out: Path) -> None:
+    """Name each barcode that asked for a reference check but did not get one."""
+    problems: dict[str, str] = {}
+    for rel in ("10_reorient/reorient_summary.tsv", "12_variants/variant_summary.tsv"):
+        p = out / rel
+        if not p.is_file():
+            continue
+        header, rows = read_tsv(p)
+        if "status" not in header:
+            continue
+        si = header.index("status")
+        for row in rows:
+            if len(row) > si and row[si] in _REFERENCE_PROBLEMS:
+                problems.setdefault(row[0], _REFERENCE_PROBLEMS[row[si]])
+    for bc, why in sorted(problems.items()):
+        print(f"warning: {bc}: {why}; it was NOT checked against a reference")
+
+
 def cmd_auto(args: argparse.Namespace) -> int:
     start = time.perf_counter()
     out = args.output
@@ -1545,17 +1575,20 @@ def cmd_auto(args: argparse.Namespace) -> int:
     sheet = _sheet_for_run(args.sample_sheet, [bc for bc, _ in barcodes], out)
     out.mkdir(parents=True, exist_ok=True)
     approx = samplesheet_mod.read_approx_sizes(sheet) if sheet else {}
+    aliases = _sheet_aliases(sheet)
     n = len(barcodes)
     workers = max(1, args.processes)
 
     print(f"== auto: {n} barcode(s), {workers} concurrent, "
           f"{config.threads} tool-thread(s) each, start='{args.start}' ==")
 
-    # One task per barcode: (barcode, raw_dir, subtree, config, host, refs, approx, start)
+    # One task per barcode:
+    # (barcode, raw_dir, subtree, config, host, refs, approx, start, alias)
     tasks = [
         (
             bc, raw, out / "barcodes" / bc, config,
             args.host_reference, args.references, approx.get(bc), args.start,
+            aliases.get(bc),
         )
         for bc, raw in barcodes
     ]
@@ -1590,6 +1623,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
     # Collect the isolated subtrees into the canonical top-level layout.
     print("\n== publish ==")
     pipeline_mod.publish(out)
+    if args.references is not None:
+        _report_reference_problems(out)
 
     errored = [r.barcode for r in results if r.status == "error"]
     produced = sum(1 for r in results if r.produced)

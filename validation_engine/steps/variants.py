@@ -29,7 +29,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..fastq import find_barcode_files
-from .reorient import _longest_seq, find_reference, reorient_sequence, revcomp
+from .reorient import (REFERENCE_NOT_FOUND, REFERENCE_UNUSABLE, ReferenceError, _longest_seq,
+                       find_reference, load_reference, reorient_sequence, revcomp)
+
+# A reference base that is an IUPAC ambiguity code matches any base it stands for: an N or an
+# R in the design is not a definite base, so an assembly base it allows is not a variant.
+_IUPAC = {"A": "A", "C": "C", "G": "G", "T": "T", "U": "T", "R": "AG", "Y": "CT", "S": "CG",
+          "W": "AT", "K": "GT", "M": "AC", "B": "CGT", "D": "AGT", "H": "ACT", "V": "ACG",
+          "N": "ACGT"}
+
+
+def _base_matches(ref_base: str, asm_base: str) -> bool:
+    return asm_base in _IUPAC.get(ref_base, ref_base)
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -112,7 +123,7 @@ def _call_from_cigar(ref2: str, query: str, hit, reflen: int, q_start: int) -> l
     for length, op in hit.cigar:
         if op == 0:                       # M: match or mismatch — compare bases
             for i in range(length):
-                if ref2[r + i] != query[q + i]:
+                if not _base_matches(ref2[r + i], query[q + i]):
                     variants.append(Variant(pos1(r + i), ref2[r + i], query[q + i], "SNP"))
             r += length
             q += length
@@ -214,6 +225,9 @@ def call_variants(
 
     Returns (variants, identity, status).
     """
+    # Case carries no meaning here (a design exported with lower-case feature regions gave
+    # one fake SNP per lower-case base: 6,361 on an exact clone).
+    assembly, reference = assembly.upper(), reference.upper()
     reflen = len(reference)
     if reflen == 0:
         return [], 0.0, "no_alignment"
@@ -276,18 +290,21 @@ def _classify_variant_status(
     a longer assembly (insertion beyond one turn) caps ``ref_covered`` at 1 but
     ``asm_len`` exceeds ``reflen``. So "identical" requires near-full coverage AND a
     matching length; otherwise the verdict is "partial" and the truncation/insertion
-    surfaces instead of being masked.
+    surfaces instead of being masked. Reference coverage is checked before the variants: a
+    35%-truncated assembly with one real SNP used to be "ok" (a WARN) while the same
+    truncation without the SNP was "partial" (a FAIL). A full-coverage assembly whose extra
+    length is called as insertions is "ok": the variants describe the difference.
     """
     if reflen <= 0:
         return "no_alignment"
     if ref_covered < min_coverage:
         return "low_coverage"
+    if ref_covered < full_cover:
+        return "partial"
     if has_variants:
         return "ok"
     length_ok = full_cover <= (asm_len / reflen) <= (2.0 - full_cover)   # ~[0.98, 1.02]x
-    if ref_covered >= full_cover and length_ok:
-        return "identical"
-    return "partial"
+    return "identical" if length_ok else "partial"
 
 
 # --------------------------------------------------------------------------- #
@@ -464,26 +481,36 @@ def variant_barcode(
     clair3_model: str | None = None,
     clair3_cmd: str = "run_clair3.sh",
     threads: int = 1,
+    alias: str | None = None,
+    reference_requested: bool = False,
     progress: "BarcodeProgress | None" = None,
 ) -> VariantResult:
     if progress is not None:
         progress.start(barcode, 0)
     start = time.perf_counter()
 
-    assembly = _longest_seq(assembly_path)
+    assembly = (_longest_seq(assembly_path) or "").upper()
     if not assembly:
         if progress is not None:
             progress.finish()
         return VariantResult(barcode, None, None, None, status="empty",
                              seconds=time.perf_counter() - start)
 
-    if reference_path is None:
+    def no_call(status: str) -> VariantResult:
         if progress is not None:
             progress.finish()
-        return VariantResult(barcode, None, None, len(assembly), status="no_reference",
+        return VariantResult(barcode, None, None, len(assembly), status=status,
                              seconds=time.perf_counter() - start)
 
-    reference = _longest_seq(reference_path) or ""
+    if reference_path is None:
+        # Asked for (--references) but nothing matched this barcode: say so, so the sample
+        # is not taken for one that was checked against its design.
+        return no_call(REFERENCE_NOT_FOUND if reference_requested else "no_reference")
+    try:
+        reference = load_reference(reference_path, barcode, alias)
+    except (ReferenceError, OSError) as exc:
+        log.warning("%s: reference not usable: %s", barcode, exc)
+        return no_call(REFERENCE_UNUSABLE)
     if backend == "clair3":
         variants, identity, status = call_variants_clair3(
             assembly, reference, reads_path, out_path.parent,
@@ -516,11 +543,12 @@ def variant_barcode(
 
 def _variant_worker(task) -> VariantResult:
     (barcode, assembly_path, reference_path, out_path, min_coverage,
-     backend, reads_path, clair3_model, clair3_cmd, threads) = task
+     backend, reads_path, clair3_model, clair3_cmd, threads, alias, requested) = task
     return variant_barcode(
         barcode, assembly_path, reference_path, out_path,
         min_coverage=min_coverage, backend=backend, reads_path=reads_path,
-        clair3_model=clair3_model, clair3_cmd=clair3_cmd, threads=threads, progress=None,
+        clair3_model=clair3_model, clair3_cmd=clair3_cmd, threads=threads,
+        alias=alias, reference_requested=requested, progress=None,
     )
 
 
@@ -549,6 +577,7 @@ def run(
     clair3_model: str | None = None,
     clair3_cmd: str = "run_clair3.sh",
     threads: int = 1,
+    aliases: dict[str, str] | None = None,
     progress: "BarcodeProgress | None" = None,
 ) -> list[VariantResult]:
     """Call variants for every FASTA in *input_dir* against a matching reference.
@@ -556,7 +585,9 @@ def run(
     ``backend`` selects the caller: ``"python"`` (default) is the pure-Python
     assembly-vs-reference diff; ``"clair3"`` is the read-level Clair3 caller, which needs
     the reads (``reads_dir``) and degrades to the Python diff if Clair3 isn't installed.
+    *aliases* maps a barcode to its sample-sheet alias, for alias-named references.
     """
+    aliases = aliases or {}
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
     processes = max(1, processes)
@@ -575,20 +606,22 @@ def run(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     tasks = [
-        (fasta.stem, fasta, find_reference(references, fasta.stem),
+        (fasta.stem, fasta, find_reference(references, fasta.stem, aliases.get(fasta.stem)),
          output_dir / f"{fasta.stem}.vcf", min_coverage,
-         backend, reads_by_bc.get(fasta.stem), clair3_model, clair3_cmd, threads)
+         backend, reads_by_bc.get(fasta.stem), clair3_model, clair3_cmd, threads,
+         aliases.get(fasta.stem), references is not None)
         for fasta in fastas
     ]
 
     results: list[VariantResult] = []
     if processes == 1:
         for (bc, fasta, ref, out_path, min_cov,
-             be, reads_path, c3_model, c3_cmd, thr) in tasks:
+             be, reads_path, c3_model, c3_cmd, thr, alias, requested) in tasks:
             results.append(
                 variant_barcode(bc, fasta, ref, out_path, min_coverage=min_cov,
                                 backend=be, reads_path=reads_path, clair3_model=c3_model,
-                                clair3_cmd=c3_cmd, threads=thr, progress=progress)
+                                clair3_cmd=c3_cmd, threads=thr, alias=alias,
+                                reference_requested=requested, progress=progress)
             )
     else:
         with mp.Pool(processes=processes) as pool:
