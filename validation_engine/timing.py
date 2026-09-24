@@ -7,6 +7,13 @@ for the current context, so nothing changes for un-instrumented callers or stand
 stage CLIs. ``run_barcode`` activates one recorder per barcode via ``timing.use`` and
 writes the spans to ``<subtree>/_timings.json`` for the report to render.
 
+Each span also records what the step cost, for profiling and for sizing a server:
+``cpu_self`` and ``cpu_children`` (CPU seconds of this process, and of the tools it ran and
+waited for), and ``rss_start_kb`` / ``rss_peak_kb`` (this process's resident memory at the
+start and at its peak during the span). The peak comes from Linux's VmHWM, reset at the
+start of every span, so it is only recorded where that reset works. None of this can fail a
+run: any error just leaves the fields out.
+
 Uses a ``ContextVar`` so it's process/task-local (each barcode in the pool has its own
 recorder) with zero signature churn through the stage functions.
 """
@@ -18,6 +25,11 @@ import json
 import time
 from contextlib import contextmanager
 
+try:                                  # Unix only; without it spans just carry no CPU fields
+    import resource
+except ImportError:                   # pragma: no cover - Windows
+    resource = None
+
 _current: "contextvars.ContextVar[Recorder | None]" = contextvars.ContextVar(
     "timing_recorder", default=None
 )
@@ -25,23 +37,85 @@ _current: "contextvars.ContextVar[Recorder | None]" = contextvars.ContextVar(
 TIMINGS_FILENAME = "_timings.json"
 
 
+def _cpu() -> tuple[float, float]:
+    """(CPU seconds of this process, CPU seconds of its waited-for children)."""
+    own = resource.getrusage(resource.RUSAGE_SELF)
+    kids = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return own.ru_utime + own.ru_stime, kids.ru_utime + kids.ru_stime
+
+
+def _status_kb(key: str) -> int:
+    """A kB field of /proc/self/status, e.g. "VmRSS:" or "VmHWM:"."""
+    with open("/proc/self/status", encoding="ascii") as fh:
+        for line in fh:
+            if line.startswith(key):
+                return int(line.split()[1])
+    raise KeyError(key)
+
+
+def _reset_peak() -> None:
+    """Reset this process's peak resident memory (VmHWM) to its current size."""
+    with open("/proc/self/clear_refs", "w", encoding="ascii") as fh:
+        fh.write("5")
+
+
 class Recorder:
-    """Collects nested wall-clock spans in start order."""
+    """Collects nested spans in start order."""
 
     def __init__(self) -> None:
         self.spans: list[dict] = []
         self._stack: list[int] = []
+        self._peaks: dict[int, int] = {}     # span index -> highest peak seen while it was open
+
+    def _open_telemetry(self, entry: dict, parents: list[int]) -> tuple | None:
+        try:
+            cpu = _cpu()
+        except Exception:
+            cpu = None
+        peak_ok = False
+        try:
+            # Credit the open parents with the peak so far, before the reset below clears it.
+            hwm = _status_kb("VmHWM:")
+            for p in parents:
+                self._peaks[p] = max(self._peaks.get(p, 0), hwm)
+            _reset_peak()
+            entry["rss_start_kb"] = _status_kb("VmRSS:")
+            peak_ok = True
+        except Exception:
+            entry.pop("rss_start_kb", None)
+        return cpu, peak_ok
+
+    def _close_telemetry(self, entry: dict, idx: int, opened: tuple | None) -> None:
+        cpu0, peak_ok = opened if opened else (None, False)
+        try:
+            if cpu0 is not None:
+                own, kids = _cpu()
+                entry["cpu_self"] = round(own - cpu0[0], 3)
+                entry["cpu_children"] = round(kids - cpu0[1], 3)
+        except Exception:
+            pass
+        if not peak_ok:
+            return
+        try:
+            peak = max(self._peaks.pop(idx, 0), _status_kb("VmHWM:"))
+            entry["rss_peak_kb"] = peak
+            for p in self._stack[:-1]:              # the parents still open
+                self._peaks[p] = max(self._peaks.get(p, 0), peak)
+        except Exception:
+            entry.pop("rss_start_kb", None)
 
     @contextmanager
     def span(self, name: str):
         entry = {"name": name, "start": time.time(), "end": None, "depth": len(self._stack)}
         idx = len(self.spans)
+        opened = self._open_telemetry(entry, list(self._stack))
         self.spans.append(entry)
         self._stack.append(idx)
         try:
             yield
         finally:
             entry["end"] = time.time()
+            self._close_telemetry(entry, idx, opened)
             self._stack.pop()
 
 
