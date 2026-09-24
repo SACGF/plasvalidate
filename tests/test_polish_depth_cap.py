@@ -22,6 +22,13 @@ from tempfile import TemporaryDirectory
 
 from validation_engine.steps import polish as P
 
+try:                        # polish trims the seam with mappy; a bare CI runner may not have it
+    import mappy  # noqa: F401
+    _HAVE_MAPPY = True
+except ImportError:
+    _HAVE_MAPPY = False
+_NEEDS_MAPPY = "needs mappy (minimap2's Python binding), which polish uses to trim the seam"
+
 
 def _write_reads(path: Path, n: int, read_len: int) -> None:
     with gzip.open(path, "wt") as fh:
@@ -87,6 +94,7 @@ class TestDepthCappedReads(unittest.TestCase):
         self.assertEqual(kept, 0)
 
 
+@unittest.skipUnless(_HAVE_MAPPY, _NEEDS_MAPPY)
 class TestPolishUsesTheSample(unittest.TestCase):
     """polish_barcode hands Medaka the sample, records it, and tidies it away."""
 
@@ -158,6 +166,7 @@ class TestWiring(unittest.TestCase):
         src = inspect.getsource(__import__("validation_engine.pipeline", fromlist=["x"]))
         self.assertEqual(src.count("max_depth=config.medaka_max_depth"), 2)
 
+    @unittest.skipUnless(_HAVE_MAPPY, _NEEDS_MAPPY)
     def test_run_passes_the_cap_to_each_barcode(self):
         seen = []
         real = P.polish_barcode
