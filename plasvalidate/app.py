@@ -1010,6 +1010,9 @@ def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get
             status.HTTP_400_BAD_REQUEST,
             f"no-login runs are limited to {MAX_ANON_BARCODES} barcodes; this upload has "
             f"{len(bc_dirs)}. Create a free account to validate larger sets.")
+    problem = _flat_sample_problem(base)
+    if problem:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, problem)
     ip = _client_ip(request)
     acquired, existing = _claim_anon_slot(db, ip)
     if not acquired:
@@ -1582,6 +1585,48 @@ def create_upload_session(op=Depends(auth.current_user)):
     return JSONResponse({"token": token})
 
 
+_FAIL_DIR_RE = re.compile(r"(^|/)fastq_fail(/|$)", re.IGNORECASE)
+_CHUNK_INDEX_RE = re.compile(r"(_\d+)+$")      # MinKNOW's ..._0, ..._1 chunk numbering
+
+
+def _normalised_fastq_name(name: str) -> str:
+    """Lower-case the FASTQ extension ("READS.FASTQ.GZ" -> "READS.fastq.gz"): uploads accept
+    any case, and the pipeline's FASTQ test matches the lower-case extensions."""
+    m = _FASTQ_RE.search(name)
+    return name[: m.start()] + m.group(0).lower() if m else name
+
+
+def _note_flat_sample(base: Path, relpath: str, name: str) -> None:
+    """Record which sample a barcode-less FASTQ appears to belong to: its folder plus its name
+    without the extension and any MinKNOW chunk number. Finalize refuses a session whose
+    barcode-less files look like more than one sample, rather than merging them."""
+    folder = relpath.rsplit("/", 1)[0] if "/" in relpath else ""
+    stem = _CHUNK_INDEX_RE.sub("", name[: _FASTQ_RE.search(name).start()])
+    key = f"{folder}/{stem}" if folder else stem
+    try:
+        with open(base / ".flat_samples", "a", encoding="utf-8") as fh:
+            fh.write(key.replace("\n", " ") + "\n")
+    except OSError:
+        pass
+
+
+def _flat_sample_problem(base: Path) -> str | None:
+    """Why this session can't be registered as uploaded, or None: its barcode-less FASTQs
+    look like more than one sample (a flat folder of sampleA/sampleB files, or sample
+    subfolders without barcode names), which would otherwise be validated as one clone."""
+    try:
+        keys = sorted({k for k in (base / ".flat_samples").read_text(encoding="utf-8").splitlines() if k})
+    except OSError:
+        return None
+    if len(keys) < 2:
+        return None
+    shown = ", ".join(keys[:3]) + (f" and {len(keys) - 3} more" if len(keys) > 3 else "")
+    return (f"These FASTQ files are not in barcodeNN folders, and they look like {len(keys)} "
+            f"different samples ({shown}). Put each sample's reads in its own barcode01, "
+            "barcode02, ... folder and upload again, or upload one sample at a time, so that "
+            "separate samples are never merged into one.")
+
+
 def _reserve_for_request(request: Request, base: Path, cap: int, *, disk_pct: int | None = None,
                          quota_remaining: int | None = None) -> int:
     """Reserve this request's bytes against the run's budget BEFORE its body is read.
@@ -1607,14 +1652,20 @@ async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResp
     placed: dict = {}
 
     def open_sink(fields: dict, filename: str):
-        relpath = fields.get("relpath") or filename
+        relpath = (fields.get("relpath") or filename).replace("\\", "/")
         if not _FASTQ_RE.search(filename or relpath or ""):
             return None                     # not a FASTQ: skipped, not an error
+        if _FAIL_DIR_RE.search(relpath):
+            return None                     # reads that failed basecalling QC are not used
+        name = _normalised_fastq_name(Path(filename or "reads").name)
         # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
-        # flat folder of FASTQs is treated as a SINGLE barcode ("barcode01").
+        # flat folder of FASTQs is ONE sample ("barcode01"), which finalize checks.
         m = _BARCODE_RE.search(relpath)
-        barcode = m.group(1).lower() if m else "barcode01"
-        name = Path(filename or "reads").name
+        if m:
+            barcode = m.group(1).lower()
+        else:
+            barcode = "barcode01"
+            _note_flat_sample(base, relpath, name)
         # Store uploads AS-IS for speed while the volume has room; once it passes the compress
         # threshold (default 50%), gzip plain FASTQ on arrival to slow the fill. Already-gzipped
         # uploads are never recompressed. The pipeline reads both plain and .gz natively.
@@ -1697,6 +1748,9 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
     base = _upload_session_dir(op.id, token)
     if not base.is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    problem = _flat_sample_problem(base)
+    if problem:
+        return JSONResponse({"ok": False, "error": problem}, status_code=400)
     sheet = base / "sample_sheet.csv"
     try:
         run, n = services.register_run(
