@@ -1,7 +1,7 @@
 """Database engine + session wiring (SQLAlchemy 2.0).
 
-One ``DATABASE_URL`` selects the backend: ``sqlite:///…`` for local dev,
-``postgresql+psycopg2://…`` for deploy. No code changes to switch.
+One ``DATABASE_URL`` selects the backend: ``sqlite:///…`` (the default, a file in the data
+dir, which suits a single host) or ``postgresql+psycopg2://…``. No code changes to switch.
 """
 
 from __future__ import annotations
@@ -61,7 +61,13 @@ def get_session():
 
 
 def init_db() -> None:
-    """Create tables (dev convenience; use Alembic migrations in production)."""
+    """Create any missing tables, then bring an existing database up to date: add the
+    columns later releases introduced, backfill the share tokens, create the indexes and
+    make sure the default configuration exists.
+
+    There are no Alembic migrations; this is how a schema change reaches a deployed database.
+    Every step is idempotent, and it runs on every start (``plasvalidate serve`` once, then
+    each web worker), as well as from ``initdb`` and ``createuser``."""
     from . import models  # noqa: F401  (register mappers)
     settings.ensure_dirs()
     Base.metadata.create_all(engine)
@@ -82,10 +88,12 @@ def init_db() -> None:
 
 
 def _ensure_columns() -> None:
-    """Add newly-introduced columns to existing tables (dev-only; Alembic later).
+    """Add the columns introduced since the first release to existing tables.
 
     ``create_all`` never ALTERs an existing table, so a schema change would silently
-    break an older SQLite/Postgres DB. This adds the handful of additive columns.
+    break an older SQLite/Postgres DB. This adds the handful of additive columns. Only
+    additive changes can ship this way: renaming a column or changing its type needs a
+    hand-written migration.
 
     Must be idempotent AND race-safe: several web workers run this at startup at
     once, so the ``ALTER`` is wrapped - a concurrent worker (or a prior run) having
