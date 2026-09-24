@@ -2041,7 +2041,7 @@ def download_run_samplesheet(run_id: int, op=Depends(auth.current_user),
     fn = f"{_safe_filename(run.name)}_samplesheet.csv"
     return Response(
         services.samplesheet_csv(run), media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+        headers={"Content-Disposition": _attachment(fn)},
     )
 
 
@@ -2430,7 +2430,7 @@ def ref_validation_report_html(sample_id: int, validation_id: int,
     fn = f"{_safe_filename(sample.alias or sample.barcode)}.reference_validation.html"
     return HTMLResponse(
         _ref_report_html(sample, v),
-        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+        headers={"Content-Disposition": _attachment(fn)},
     )
 
 
@@ -2475,6 +2475,21 @@ def portal(request: Request, user=Depends(auth.current_user)):
 # --------------------------------------------------------------------------- #
 def _safe_filename(name: str) -> str:
     return "".join(c if (c.isalnum() or c in "._-") else "_" for c in (name or "sample"))
+
+
+def _attachment(filename: str) -> str:
+    """A Content-Disposition value for *filename* that every client can parse.
+
+    Header values go out as latin-1, so a plasmid name such as "pUC19-ΔlacZ" written straight
+    into ``filename="..."`` made the response fail, and a quote or CR/LF would break the header.
+    The plain ``filename`` is an ASCII-only fallback; the exact name rides in RFC 5987
+    ``filename*``, which browsers prefer when present."""
+    fallback = "".join(c if (c.isascii() and (c.isalnum() or c in "._-")) else "_"
+                       for c in filename) or "download"
+    value = f'attachment; filename="{fallback}"'
+    if fallback != filename:
+        value += f"; filename*=UTF-8''{quote(filename, safe='')}"
+    return value
 
 
 def _deliverables_dir(sample: models.Sample) -> Path | None:
@@ -2648,7 +2663,7 @@ def _zip_download(zs: ZipStream, filename: str) -> StreamingResponse:
     headers and application/zip media type the old in-memory zips used."""
     return StreamingResponse(
         zs, media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": _attachment(filename)},
     )
 
 
@@ -2689,7 +2704,7 @@ def _download_report_html(sample: models.Sample) -> HTMLResponse:
     fn = f"{_safe_filename(sample.alias or sample.barcode)}.report.html"
     return HTMLResponse(
         _static_report_html(sample),
-        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+        headers={"Content-Disposition": _attachment(fn)},
     )
 
 
@@ -2881,8 +2896,10 @@ def _serve_artifact(sample: models.Sample, artifact: str) -> Response:
             # File isn't under data_dir (unexpected): stream it directly rather than emit an
             # internal URI NGINX can't resolve.
             return FileResponse(path, filename=filename)
-        internal = f"{xaccel.rstrip('/')}/{rel}"
-        headers = {"X-Accel-Redirect": internal, "Content-Disposition": f'attachment; filename="{filename}"'}
+        # Percent-encode the path: NGINX decodes it before mapping onto the file, and a raw
+        # '?', '#' or non-ASCII byte in an alias would otherwise end or garble the URI.
+        internal = f"{xaccel.rstrip('/')}/{quote(rel.as_posix(), safe='/')}"
+        headers = {"X-Accel-Redirect": internal, "Content-Disposition": _attachment(filename)}
         return Response(headers=headers)
     return FileResponse(path, filename=filename)
 
