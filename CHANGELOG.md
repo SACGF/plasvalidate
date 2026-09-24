@@ -7,6 +7,12 @@ The first release. Everything below is measured on the public `plasmid_2025.04` 
 assembly reproduces the design sequence exactly: same length, no substitutions, no indels, no
 missing or extra bases, judged circularly so rotation and strand don't matter.
 
+**PlasValidate 1.0 reproduces 372 of the 384 designs exactly; EPI2ME's published outputs
+reproduce 345.** It takes 27 minutes for all four flow cells on one 8-core workstation. The 12
+it misses are three clones that differ from their published design by one base, where its
+sequence is byte-identical to EPI2ME's: it reproduces every clone whose design is right, and
+every clone EPI2ME does.
+
 ### Accuracy
 
 **A scoring bug hid real errors.** The benchmark scorer counted only bases that our assembly
@@ -32,18 +38,24 @@ With that fixed, three real defects surfaced and were fixed:
   when the reads behind it were >=90% at >=20x. Across 384 barcodes Medaka makes 6
   substitutions, so this fires twice; its indel corrections are untouched.
 
+barcode75, a 4,690 bp plasmid built from two identical 2,325 bp copies joined by two
+different 20 bp junctions, exposed five more:
+
 - **The read-guided consensus built its draft from chimeras.** It took the 60 longest reads
   in a 0.85-1.5x window, which on a clone with a long read tail are the chimeras at the top of
-  that window, not the molecule. On barcode75 (4,690 bp) that gave 5,979-6,601 bp drafts on all
-  four flow cells, and it is where two of Flye's four wrong barcode75 answers (6,008 and
-  7,700 bp) came from. It now takes the reads nearest the full-length peak, and the draft
-  refines to the exact design on all four.
+  that window, not the molecule. On barcode75 that gave 5,979-6,601 bp drafts on all four
+  flow cells, and two of Flye's four wrong barcode75 answers were built on such drafts. It now
+  takes the reads nearest the full-length peak, and the draft refines to the exact design on
+  all four.
 - **A doubled repeat collapse no longer passes as the molecule.** When most replicates collapse
   a long repeat to one copy (their length is 1/2, 1/3 or 1/4 of the size the reads show), an
   on-size replicate is usually that copy doubled, with every repeat junction the same sequence,
   which nothing downstream can undo. The read-guided consensus now runs in that case too and
-  is preferred when it is on size. Across the benchmark the signal fires on barcode75 alone,
-  for both assemblers.
+  is preferred when it is on size, as long as the on-size replicates are the minority (when
+  most are on size the assembler resolved the repeat, and its answer stands). Across the
+  benchmark the signal fires on barcode75 alone, for both assemblers. When a collapse is not
+  rescued (the read-guided consensus off, failed or off size), QC warns that the repeat
+  copies were not checked against full-length reads.
 - **Medaka misplaced reads on a long repeat.** It aligns reads to the draft as a linear
   sequence, so a read that starts part-way round the circle can only align in two pieces. On
   barcode75, built from two identical 2,325 bp copies, the aligner instead took one longer
@@ -56,14 +68,75 @@ With that fixed, three real defects surfaced and were fixed:
 - **A plasmid with a long direct repeat was failed as a concatemer.** The tandem check calls
   any sequence of near-identical halves a self-ligated dimer and names the half as the true
   size, and the portal then re-ran the sample at that size and ranked it first. barcode75's
-  exact design is such a sequence, while its reads peak at the full 4,690 bp. The check now
-  defers to the reads: a concatemer is one whose full-length read peak sits at the unit.
+  exact design is such a sequence. The copies are now compared by alignment: a concatemer, or
+  a collapsed repeat doubled, is copies of one sequence and differs only by polishing noise
+  (0-3 edits per copy on barcode75's doubled collapses), while barcode75's design copies
+  differ at their junctions and every other benchmark sequence's halves by at least 20% of the
+  unit. Copies within 5 bp or 0.1% FAIL, as a concatemer when the reads peak at the unit and
+  as a duplicated molecule otherwise (with no re-run at half size); copies that differ are a
+  plasmid.
 - **A read-guided draft is called circular when its reads wrap the circle.** Its ends overlap
   by only a few bases, because the reads were rotated to one frame first, so the 20 bp seam
   test never fired and barcode75 WARNed "not circularised" with the exact sequence. Full-length
   reads of a circular plasmid start anywhere round it, while a linear molecule's reads all
-  start at one end, so the draft is now circular when most of its reads needed rotating.
-  barcode75 now PASSes, exact, on all four flow cells.
+  start at one end, so the draft is now circular when at least 75% of its reads needed
+  rotating (a linear molecule's reads, cut at random, give about half). barcode75 now
+  PASSes, exact, on all four flow cells.
+
+Checks that used to pass a wrong answer:
+
+- **A sample that is two plasmids now FAILs.** barcodes 11 and 17 are mixtures on every flow
+  cell: barcode17 is 67% its own plasmid and 31% sample_24's, and barcode11 holds three
+  species. On one flow cell Flye shipped the other plasmid as barcode11 with a PASS. The
+  mixed-clone check could not see them, because it only phases reads that already align to
+  the consensus, and a different insert's reads don't. Every read of at least 0.3x the
+  plasmid length is now placed on the delivered sequence; reads it does not explain but that
+  overlap each other are a second molecule at plasmid depth, while scattered host DNA does
+  not overlap itself and drops out. Above 10% of those reads the sample FAILs as "not a
+  single plasmid". Over all 768 benchmark runs exactly the 16 barcode11 and barcode17 runs
+  fail (29-81%); the highest clean clone is barcode26 at 6.5-8.6%, a real ~8.5 kb second
+  plasmid below the line.
+- **The contig most reads support is carried forward, not the longest.** On a two-plasmid
+  mixture the longest circle is often the minority: a 60:40 mix of barcodes 20 and 37 came out
+  as barcode37's exact design with a PASS, and barcode26's miniasm runs picked its low-level
+  ~8 kb second plasmid (depth 6-9) over the 7,221 bp plasmid (depth ~47) in three
+  subsamples. The primary contig is now the deepest.
+- **The read-guided consensus runs only for a barcode the draw accepted.** It used to run on
+  barcodes the draw refused on purpose, so an unused barcode with 15 crosstalk reads, or a
+  900 bp circle under the 1 kb floor, came out as a plausible sequence with only a WARN. Both
+  now end as not assembled, and QC says why: too few reads, or below the minimum size.
+
+Other fixes:
+
+- **Circularity is judged by the reads across the delivered sequence's origin.** QC took
+  "circular" from the draft before refine repaired its seam, so correct plasmids shipped with
+  "assembly not circularised": all 20 such clones in the benchmark have reads crossing the
+  origin at the mean depth. A sequence is now circular when at least half the mean depth
+  (and 5 reads) runs from its end straight into its start.
+- **Small plasmids assemble.** miniasm's minimum overlap defaults to 2,000 bp, which a 2.2 kb
+  plasmid cannot supply many of: 12 of 36 subsample assemblies of barcodes 68 and 69 gave no
+  contig and none was circular at the design length. Below 4 kb the overlap is now half the
+  predicted size: 36 of 36 exact. The per-assembly timeout and memory cap now apply to miniasm
+  too; they used to reach Flye only.
+- **The Medaka guard reads support at the right position.** Refine recorded each base's read
+  support by position in the draft it was given, while the guard looks it up by position in
+  the sequence refine wrote, so any base refine inserted or deleted shifted every later
+  lookup: 95 of 768 benchmark runs, 2 guard decisions changed, one of them reverting Medaka
+  where the true support was 36%.
+- **Every plasmid starts at its origin of replication.** Without a reference the sequence
+  started wherever the assembler linearised it, so 0 of 94 exact clones came out identical
+  across the four flow cells, and dnaapler, meant to fix that, found no start gene on any
+  cloning vector (768 of 768 runs). The sequence now starts at its highest-ranked origin of
+  replication on the forward strand (pLannotate's origin finder), in a fixed sequence-based
+  frame when none is recognised, and the smallest rotation when the origin occurs twice.
+  All 96 barcodes now come out byte-identical across the four flow cells.
+- **References are found and read the way labs name and write them.** A reference had to be
+  named exactly <barcode>.fasta, so an alias-named file (EPI2ME's convention), .FASTA, .fa.gz
+  or GenBank was "no reference" and the sample PASSed unchecked. A lower-case reference gave
+  one false SNP per base (6,361 on an exact clone), and a truncated assembly was a WARN when it
+  also carried a variant and a FAIL when it didn't. References are now found by barcode or
+  alias in any case, gzipped or GenBank; a reference asked for but not found is a WARN that
+  the sequence was not checked; and coverage is checked before variants.
 
 Two further recoveries:
 
@@ -77,6 +150,28 @@ Two further recoveries:
 
 ### Speed
 
+- **miniasm is the assembler and Flye the fallback, in both presets.** Measured before the
+  other changes here, miniasm+minipolish reproduced 367 designs against Flye's 362 in 37.6
+  minutes against 163, never missed a clone Flye got right, had none of Flye's 25 timeouts or
+  its ~46 GB memory spikes, and gave the same output on identical re-runs where Flye's answer
+  on hard clones changed.
+  Flye stays as the fallback for what the benchmark does not cover (large or repeat-rich
+  plasmids), run only where miniasm fails or disagrees with the size the reads show, and on
+  an ordinary read draw: the long-read draw it used to get raised the minimum overlap Flye
+  picks from the read N50, and 40 of the 43 Flye runs that asked for an overlap at least the
+  plasmid's length produced nothing.
+- **Medaka's steps run directly.** medaka_consensus starts Python and torch six times before
+  it aligns a read, 14.5 s of a 22 s polish. Polish now runs the three real steps with the
+  wrapper's own arguments and resolves the model once per process. Output is byte-identical
+  (279 of 279 files on 16 barcodes) and polish CPU fell 2.4x.
+- **Rotation costs 0.5 s instead of 5 s, and the second Medaka pass is opt-in.** Polish already
+  cuts reads at the draft's origin, so the first pass polishes the seam; on 16 barcodes rotated
+  to their origin a second pass changed no base. `--repolish` turns it back on.
+- **Intermediates are written plain while the disk has room.** Gzipping the intermediate read
+  files cost about 12% of a run's CPU. They are now plain below 50% disk use and gzip from 50%
+  (`--compress auto`, the default), a barcode that arrives as one plain FASTQ is linked rather
+  than copied, and the biggest barcodes start first so none is left running alone at the end.
+  Output is byte-identical either way.
 - **Giant reads no longer wedge the assembler.** A single 50-200 kb artefact (poly-G, or an
   irregular concatemer) could eat a subsample's coverage budget and hang Flye until its 600 s
   timeout; those timeouts were about a third of all compute. Reads longer than 4x the predicted
@@ -106,9 +201,35 @@ Two further recoveries:
   the multi-size fan-out are pruned. This is what bounds how many barcodes a server runs at
   once, since scratch is RAM.
 
-Measured against EPI2ME `wf-clone-validation` on the same machine, same 12 workers, same flow
-cell, with PlasValidate given only the reads and EPI2ME given every clone's expected size:
-**91/96 in 35.8 min (thorough) and 89/96 in 20.4 min (fast), against 87/96 in 82 min.**
+Measured against EPI2ME `wf-clone-validation` on the same machine and the same 12 workers,
+with PlasValidate given only the reads and EPI2ME given every clone's expected size: on
+FBC24981, **93/96 in 7.3 min against 87/96 in 82 min** (EPI2ME's Canu workflow run here; its
+published outputs give 86/96). Over all four flow cells the thorough default takes 27.4 min
+for the 384 clones, where the same pipeline with Flye as its assembler took 163 min for
+362/384. The fast setting no longer saves anything worth having (28.8 min, 368/384), because
+with miniasm the thorough setting usually stops after 4 subsamples.
+
+### Command line and outputs
+
+- **Nothing fails silently.** `auto` exits non-zero when any barcode errored, a failed barcode
+  leaves `_error.json` (the step and the error), and QC lists it with that reason instead of
+  leaving it out of `qc_summary.tsv`. A barcode the draw refused says why (too few reads, or
+  below the minimum size), and QC names damaged read files it salvaged reads from.
+- **Every barcode records what produced it.** `provenance.json` holds the PlasValidate
+  version, the tool versions, the assemblers configured and whether intermediates were
+  compressed, and `_timings.json` now records each step's CPU and peak memory.
+- **Re-running into the same folder gives a fresh run's result.** Stage output from an earlier
+  run (a 10b_polish, a 12_variants from a run with references, a host-filtered read set) used
+  to outrank or feed the new run; it is cleared from the stage a run starts at. A re-run is
+  byte-identical to a fresh run in all 154 files.
+- **Sample sheets are read as spreadsheets export them.** Barcodes are matched to folders
+  ignoring case and zero padding (Barcode1 finds barcode01), the delimiter is sniffed, cp1252
+  is read, a barcode listed twice is refused, and a decimal comma no longer turns 4690,0 into
+  46,900 bp. A sheet that matches none of the barcodes is an error before anything runs.
+- **Reads folders from real machines work.** macOS `._` files are skipped, FASTQ and gzip are
+  recognised in any case, a truncated gzip keeps its complete reads (named in
+  `salvaged_chunks.tsv`) instead of failing the barcode, and a folder of BAM or FASTA says so.
+- **The help describes the whole pipeline**: all 15 stages, and what `--start` reuses.
 
 ### The web server
 
@@ -120,19 +241,58 @@ cell, with PlasValidate given only the reads and EPI2ME given every clone's expe
   clocks and the wording, so they cannot drift apart.
 - **Capacity guards:** no-login uploads pause at 75% disk and signed-in uploads at 90%, with
   the reason shown; the per-user quota (now 50 GB) is enforced on every write rather than only
-  when an upload starts; one no-login run per IP at a time, released when it finishes or fails.
-- **Safety caps on every job:** a 30 minute Medaka timeout (the longest pass on the benchmark
-  took 116 s) and a 16 GB Flye memory cap (one benchmark barcode drove Flye to ~46 GB). A
-  configuration can still set its own memory cap. The CLI keeps both off, so its output is
-  unchanged.
+  when an upload starts. No-login limits hold per client whatever the client does: 96
+  barcodes, 5 GB across at most three open uploads, and one run at a time, with an IPv6
+  client counted by its /64.
+- **Safety caps on every job:** a 10 minute Medaka timeout (the longest pass on the benchmark
+  took 116 s) and a 16 GB memory cap on the assembler (one benchmark barcode drove Flye to
+  ~46 GB). A configuration can tighten the caps but not lift them. The CLI keeps both off, so
+  its output is unchanged.
+- **Security:** upload bodies are read only after the request is allowed, straight to their
+  destination, so an unauthenticated request can no longer fill the disk; a GitHub sign-in
+  never enters an existing password account (the owner signs in with the password and links
+  GitHub from the console); downloads and exports are read only from the owner's deliverables
+  tree; `createuser` no longer takes a password on the command line; and tests now fail if any
+  ownership, password or ban check is removed. A no-login client is known only by its IP (or
+  IPv6 /64), which a whole campus shares behind NAT, so a refused second upload, or a click on
+  "Run sample data", no longer hands over the link to the run already going from that network.
+- **Reliability:** `plasvalidate serve` exits non-zero when its web tier dies, so systemd
+  restarts it; jobs the queue lost in a Redis restart are queued again; the watchdog no longer
+  stops a healthy multi-size job after 15 minutes; the live report shows progress again; and
+  downloads work for any sample name, pUC19-ΔlacZ included.
+- **Uploads:** a folder of differently named FASTQs is refused rather than merged into one
+  barcode, `fastq_fail` is skipped, and extensions are matched in any case. Saving a
+  configuration keeps what the form shows (it used to switch off every on-by-default option
+  the configuration hadn't stored, the read-guided consensus and the mixed-clone check
+  among them). `PLASVALIDATE_MAX_REF_SET_MB` now sets the reference-set limit; a hard-coded
+  32 MB request cap used to override it.
 - **Scale fixes:** the console poll went from 492 queries to 5, the retention sweeps from
   ~9,700 queries and 1.7 s per minute to one query, SQLite runs in WAL mode (it was taking an
   exclusive lock that blocked every reader), `sample.run_id` is indexed, the console is
   paginated, exports stream instead of buffering, and uploads no longer block the event loop.
 - **Privacy:** the lab/customer autocomplete listed every user's labels; it is scoped to the
-  viewer's own.
-- **Reports:** the base viewer shows each base's percentage and deletions on click, and the
-  live view waits for the support track instead of finishing without it.
+  viewer's own. The site has a privacy statement, and the public pages say that the analysis
+  runs on the server, not in the browser.
+- **Reports:** the report describes what the run actually did (the assembler that ran, the
+  real replicate agreement, the sample's own depth, where the sequence starts), finishes when
+  annotation is switched off, and names the tool versions. The base viewer shows each base's
+  percentage and deletions on click, and the live view waits for the support track instead of
+  finishing without it. The /demo report is rebuilt from the current pipeline, with a script
+  to rebuild it.
+
+### Packaging and testing
+
+- CI installs the real dependencies and runs both suites on Python 3.10-3.12. numpy is
+  declared (a pip-only install could not start the engine), and a test fails any third-party
+  import that `pyproject.toml` doesn't declare. Biopython is the optional `genbank` extra.
+- `environment.lock.yml` pins the exact toolchain behind these numbers; `environment.yml`
+  floors each tool at it. dnaapler, MMseqs2 and Pyrodigal are gone.
+- `THIRD-PARTY-NOTICES.md` covers every tool and library, and ships in the sdist and wheel.
+  The licence is declared as the SPDX expression CC-BY-NC-4.0.
+- The benchmark driver and the strict design scorer are in `scripts/benchmark/`, so the
+  numbers here can be reproduced from the repo.
+- `run_barcode`'s stage wiring and the design scorer have tests that run the code rather than
+  grep it, and neither suite leaves files in /tmp.
 
 ### Tried and rejected
 
@@ -149,20 +309,26 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   the CPU cost is unchanged (~14 core-seconds either way), so it buys nothing when every core
   is already running a barcode. Making it depend on how busy the server is would also make a
   result depend on when it was submitted, which is not something a validation tool should do.
-- **Pinning Medaka's model instead of letting it auto-select.** No saving: Medaka unpacks the
-  model tarball seven times per pass either way, and that (not the read depth) is what is left
-  of its runtime once the depth cap is in.
+- **Pinning Medaka's model instead of letting it auto-select.** No saving: the wrapper
+  unpacked the model tarball seven times per pass either way. Running Medaka's steps directly
+  removed that instead (see Speed).
+- **Rotating to a start gene (dnaA, repA, terL) with dnaapler.** Cloning vectors carry none of
+  them, so it rotated nothing on 768 of 768 runs, for 7% of the CPU and 0.9 GB of memory.
 - **Vectorising the per-read mean quality in trim.** 0.8 s per barcode, but it moves the
   computed quality by ~1e-12, which could flip a read sitting exactly on the quality threshold.
 
 ### Known limits
 
-- **Long homopolymers.** Where reads split roughly evenly on the length of a run of 10 or more
-  identical bases, no Medaka model tested (bacterial methylation, sup v5.0, sup v5.2) recovers
-  the right length. Three clones.
-- **Large invertible segments.** The orientation cannot be determined from reads alone; we and
-  EPI2ME produce locally identical sequences that differ from the published design in
-  arrangement. Two clones.
-- **The design is not always right.** On 12 of 384 clones our sequence is byte-identical to
-  EPI2ME's and differs from the published design by a single base: the clone itself differs.
-  Scoring "vs design" counts these against both tools.
+- **The design is not always right.** On 12 of 384 clones (barcodes 02, 19 and 51, on all four
+  flow cells) our sequence is byte-identical to EPI2ME's and differs from the published design
+  by a single base: the clone itself differs. Scoring "vs design" counts these against both
+  tools.
+- **Mixtures are failed, not separated.** A sample holding a second plasmid FAILs with the
+  majority plasmid as its sequence. The second plasmid is not assembled, and which molecule is
+  delivered can change between runs (the fast setting shipped a different one for barcode11 on
+  one flow cell). A second plasmid below 10% of the plasmid-length reads is not reported at all:
+  barcode26 carries one at 6.5-8.6%.
+- **A homopolymer beside a methylation site depends on the draft.** barcode90 has a run of six
+  Gs running into a GATC (Dam) site. The reads' support there depends on the draft they are
+  aligned to, and Medaka's answer on that draft: the thorough setting is exact on all four flow
+  cells, the fast setting a base off on three.
