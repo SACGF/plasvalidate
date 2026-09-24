@@ -42,7 +42,15 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 FLOW_CELLS = ["FBC24981", "FBC27737", "FBC27807", "FBC27848"]
-PRESETS = {"thorough": [], "fast": ["--subsamples", "3", "--max-subsamples", "3"]}
+# "fast" is the engine's defaults, which were called thorough up to 1.0 (up to 12 subsamples).
+# "thorough_legacy" keeps those settings under their old name, so a run can be set beside the
+# published thorough numbers; "fast_legacy" is the old 3-subsample fast. The new "thorough" is
+# being chosen by A/B testing and joins here once it is.
+PRESETS = {
+    "fast": [],
+    "thorough_legacy": [],
+    "fast_legacy": ["--subsamples", "3", "--max-subsamples", "3"],
+}
 # Bulky intermediates removed after scoring (reads copies, Medaka's BAM and probabilities);
 # the results, summaries and timings stay.
 PRUNE_GLOBS = ["barcodes/*/01_concat/*.fastq*", "barcodes/*/03_trim/*.fastq*",
@@ -117,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(
         filter(None, [str(REPO), os.environ.get("PYTHONPATH")])))
     fcs = a.flow_cells or FLOW_CELLS
-    presets = a.presets or ["thorough", "fast"]
+    presets = a.presets or ["fast"]
     if not a.dry_run:
         a.out.mkdir(parents=True, exist_ok=True)
     log = a.out / "run.log"
