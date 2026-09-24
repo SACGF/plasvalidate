@@ -138,6 +138,71 @@ async def _share_link_hardening(request: Request, call_next):
     return response
 
 
+# Request-body ceilings. Every form a route parses with request.form() is read whole, any file
+# part spooled to a temp file, before the route's own byte budget applies; this bounds them
+# all. The upload routes stream their bodies themselves and enforce the per-run caps exactly;
+# the ceilings here only stop a body that could never fit.
+_MAX_FORM_BYTES = 4 * 1024**2        # login, settings and bulk-action forms are tiny
+_BODY_SLACK = 64 * 1024              # multipart headers and the relpath field around a file
+_RUN_FILE_PATH = re.compile(r"^/runs/upload/[^/]+/file$")
+_ANON_FILE_PATH = re.compile(r"^/demo/upload/[^/]+/file$")
+_SHEET_PATH = re.compile(r"^/runs/upload/[^/]+/sheet$")
+
+
+def _body_limit(path: str) -> int:
+    if _RUN_FILE_PATH.match(path):
+        return MAX_RUN_BYTES + _BODY_SLACK
+    if _ANON_FILE_PATH.match(path):
+        return MAX_ANON_RUN_BYTES + _BODY_SLACK
+    if _SHEET_PATH.match(path):
+        return _MAX_SHEET_BYTES + _BODY_SLACK
+    if path == "/references":
+        return _MAX_REFSET_BYTES + _BODY_SLACK
+    return _MAX_FORM_BYTES
+
+
+class _RequestSizeLimit:
+    """Refuse a request body larger than its route allows: up front from Content-Length, and
+    by counting as it arrives when the body is chunked."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+        limit = _body_limit(scope["path"])
+        declared = None
+        for key, value in scope.get("headers", []):
+            if key == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    declared = None
+        if declared is not None and declared > limit:
+            await JSONResponse({"detail": "request body too large"},
+                               status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)(
+                scope, receive, send)
+            return
+        seen = 0
+
+        async def counted():
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > limit:
+                    raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                                        "request body too large")
+            return message
+
+        await self.app(scope, counted, send)
+
+
+app.add_middleware(_RequestSizeLimit)
+
+
 @app.on_event("startup")
 def _startup() -> None:
     settings.ensure_dirs()
@@ -906,40 +971,23 @@ def demo_upload_start(request: Request, db: Session = Depends(get_session)):
 
 
 @app.post("/demo/upload/{token}/file")
-async def demo_upload_file(token: str, relpath: str = Form(...),
-                           file: UploadFile = File(...), db: Session = Depends(get_session)):
+async def demo_upload_file(token: str, request: Request, db: Session = Depends(get_session)):
     """Receive one FASTQ of a no-login upload, reserved against the tighter anonymous per-run
-    cap. Same streaming + FASTQ validation + barcode routing as the authenticated path."""
+    cap and disk ceiling. Same streaming, FASTQ validation and barcode routing as the signed-in
+    path; the body is read only once the session is known to exist and the bytes fit."""
     su = _sample_user(db)
     base = _upload_session_dir(su.id, token)
     if not (base / "fastq_pass").is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
-    if not _FASTQ_RE.search(file.filename or relpath or ""):
-        return JSONResponse({"skipped": True})
-    want = file.size if file.size is not None else MAX_ANON_RUN_BYTES
     if _anon_uploads_paused():
         raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, _anon_paused_message())
-    granted = _reserve_session_bytes(base, want, MAX_ANON_RUN_BYTES, disk_pct=_ANON_MAX_DISK_PCT)
-    if want > 0 and granted <= 0:
+    granted = _reserve_for_request(request, base, MAX_ANON_RUN_BYTES, disk_pct=_ANON_MAX_DISK_PCT)
+    if granted < 0:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"upload paused - the server is at its {_ANON_MAX_DISK_PCT}% no-login storage "
             f"limit, or this run hit the {MAX_ANON_RUN_BYTES // 1024**3} GB no-login cap.")
-    m = _BARCODE_RE.search(relpath or "")
-    barcode = m.group(1).lower() if m else "barcode01"
-    name = Path(file.filename or "reads").name
-    already_gz = name.endswith(".gz")
-    compress = (not already_gz) and (_COMPRESS_UPLOADS or _disk_pct() >= _COMPRESS_ABOVE_PCT)
-    dest = base / "fastq_pass" / barcode / (name + ".gz" if compress else name)
-    written = 0
-    try:
-        written = await _stream_to(file, dest, compress=compress, input_gz=already_gz,
-                                   max_bytes=granted, require_first=b"@")
-    except _UploadRejected as exc:
-        raise HTTPException(exc.status_code, exc.detail)
-    finally:
-        _release_session_bytes(base, granted - written)
-    return JSONResponse({"ok": True, "barcode": barcode, "bytes": written})
+    return await _receive_fastq(request, base, granted)
 
 
 @app.post("/demo/upload/{token}/finalize")
@@ -1258,75 +1306,232 @@ def _upload_session_dir(uid: int, token: str) -> Path:
     return settings.user_uploads_dir(uid) / f"session-{token}"
 
 
-def _first_decoded_byte(decoder, chunk: bytes) -> bytes:
-    """First decompressed byte from a gzip stream so far (b'' if not enough data yet)."""
-    import zlib
-    try:
-        return decoder.decompress(chunk, 1)[:1]
-    except zlib.error:
-        return b""
+class _UploadSink:
+    """One uploaded file on its way to *dest*.
+
+    Validates it as it arrives: a FASTQ must start with '@' (read through gzip when the source
+    is gzip, which must also decode cleanly to its end), and the stream is aborted with 413
+    past ``max_bytes`` source bytes. ``compress`` gzips a plain source at a fast level. The file
+    is opened on the first byte, so an empty part leaves nothing behind, and writes run off
+    the event loop (gzip at level 1 is ~10-15 ms per MiB, which inline would stall every other
+    request the worker is serving). ``abort`` removes the partial file; ``written`` is the
+    number of source bytes kept."""
+
+    def __init__(self, dest: Path, *, compress: bool = False, input_gz: bool = False,
+                 max_bytes: int | None = None, require_first: bytes | None = None):
+        self.dest = dest
+        self.compress = compress
+        self.max_bytes = max_bytes
+        self.require_first = require_first
+        self.written = 0
+        self._first_ok = require_first is None
+        self._raw = None
+        self._out = None
+        self._inflate = _GzipCheck() if input_gz else None
+
+    async def write(self, chunk: bytes) -> None:
+        if chunk:
+            await anyio.to_thread.run_sync(self._write, chunk)
+
+    def _write(self, chunk: bytes) -> None:
+        decoded = self._inflate.feed(chunk) if self._inflate is not None else chunk
+        if not self._first_ok and decoded:
+            self._first_ok = True
+            if decoded[:1] != self.require_first:
+                raise _UploadRejected(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"not a valid FASTQ - each file must start with "
+                    f"'{self.require_first.decode()}'")
+        if self.max_bytes is not None and self.written + len(chunk) > self.max_bytes:
+            raise _UploadRejected(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                                  "upload would exceed your available storage")
+        if self._raw is None:
+            import gzip
+            self.dest.parent.mkdir(parents=True, exist_ok=True)
+            self._raw = self.dest.open("wb")
+            self._out = (gzip.GzipFile(fileobj=self._raw, mode="wb", compresslevel=1)
+                         if self.compress else self._raw)
+        self._out.write(chunk)
+        self.written += len(chunk)
+
+    async def finish(self) -> None:
+        """Flush and close; a gzip source must also have ended cleanly."""
+        await anyio.to_thread.run_sync(self._finish)
+
+    def _finish(self) -> None:
+        self._close()
+        if self._inflate is not None and self.written:
+            self._inflate.finish()
+
+    def _close(self) -> None:
+        # Close the gzip wrapper (writing its trailer) THEN the file, each independently, so a
+        # failure writing the trailer (e.g. disk full) still closes the file handle.
+        out, raw = self._out, self._raw
+        self._out = self._raw = None
+        try:
+            if out is not None and out is not raw:
+                out.close()
+        finally:
+            if raw is not None:
+                raw.close()
+
+    def abort(self) -> None:
+        try:
+            self._close()
+        except OSError:
+            pass
+        self.dest.unlink(missing_ok=True)
+        self.written = 0
 
 
-async def _stream_to(upload: UploadFile, dest: Path, *, compress: bool = False,
-                     input_gz: bool = False, max_bytes: int | None = None,
-                     require_first: bytes | None = None) -> int:
-    """Stream an UploadFile to *dest* in chunks; returns the number of *source* bytes read.
+# Nanopore FASTQ gzips to roughly a third or a quarter of its size. Anything that expands far
+# beyond that is not sequencing data, and would later unpack into the job's RAM-backed scratch.
+_MAX_GZ_EXPANSION = 20
+_GZ_EXPANSION_FLOOR = 64 * 1024**2      # a small file is never refused on its ratio alone
 
-    By default uploads are stored AS-IS (no compression) for maximum upload speed - with
-    ample disk, on-the-fly gzip only wastes CPU and throttles the transfer. ``compress``
-    (opt-in) gzips a plain FASTQ at a fast level. ``input_gz`` says the SOURCE is gzip, so
-    the FASTQ first-byte check decompresses to read the real first base; a plain source is
-    checked directly. ``max_bytes`` aborts (413) past that many source bytes. A rejected
-    upload removes its partial file.
-    """
-    import contextlib
-    import gzip
-    import zlib
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    total = 0
-    first_ok = require_first is None
-    # Decode only when the SOURCE is gzip; a plain source is validated on its raw first byte.
-    decoder = zlib.decompressobj(31) if (require_first is not None and input_gz) else None
-    rejected: _UploadRejected | None = None
-    try:
-        # ExitStack closes out (flushing the gzip trailer) THEN raw, each independently: if
-        # out.close() raises mid-upload (e.g. disk full writing the trailer) raw is still
-        # closed, and for the non-compress case out IS raw so it is never double-closed.
-        with contextlib.ExitStack() as stack:
-            raw = stack.enter_context(dest.open("wb"))
-            out = (stack.enter_context(gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1))
-                   if compress else raw)
-            while True:
-                chunk = await upload.read(_UPLOAD_CHUNK)
-                if not chunk:
+
+class _GzipCheck:
+    """Decompress a gzip source as it streams in, without keeping the output: returns the
+    first decoded byte (for the FASTQ check), refuses a stream that is corrupt, truncated or
+    expands past _MAX_GZ_EXPANSION, and follows multi-member files (bgzip, concatenated .gz)."""
+
+    _STEP = 1 << 20
+
+    def __init__(self):
+        import zlib
+        self._zlib = zlib
+        self._d = zlib.decompressobj(31)
+        self._in = 0
+        self._out = 0
+        self._head = b""
+
+    def feed(self, chunk: bytes) -> bytes:
+        self._in += len(chunk)
+        data = chunk
+        while data:
+            if self._d.eof:
+                rest = self._d.unused_data + data
+                if not rest.strip(b"\x00"):         # zero padding after the last member
                     break
-                if not first_ok:
-                    fb = _first_decoded_byte(decoder, chunk) if decoder is not None else chunk[:1]
-                    if fb:
-                        first_ok = True
-                        if fb != require_first:
-                            rejected = _UploadRejected(
-                                status.HTTP_400_BAD_REQUEST,
-                                f"not a valid FASTQ - each file must start with "
-                                f"'{require_first.decode()}'")
-                            break
-                # Off the event loop: gzip at level 1 is ~10-15 ms per MiB, and this
-                # handler is async, so compressing inline stalled every other request the
-                # worker was serving (including the 1.5 s polls) for the whole upload.
-                await anyio.to_thread.run_sync(out.write, chunk)
-                total += len(chunk)
-                if max_bytes is not None and total > max_bytes:
-                    rejected = _UploadRejected(
-                        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        "upload would exceed your available storage")
-                    break
-    finally:
-        await upload.close()
-    if rejected is not None:
-        dest.unlink(missing_ok=True)
-        raise rejected
-    return total
+                self._d = self._zlib.decompressobj(31)
+                data = rest
+            try:
+                out = self._d.decompress(data, self._STEP)
+            except self._zlib.error:
+                raise _UploadRejected(
+                    status.HTTP_400_BAD_REQUEST,
+                    "not a valid gzip file - it may be corrupt, or not gzip at all")
+            self._out += len(out)
+            if not self._head and out:
+                self._head = out[:1]
+            if self._out > max(_GZ_EXPANSION_FLOOR, _MAX_GZ_EXPANSION * self._in):
+                raise _UploadRejected(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"this .gz file expands more than {_MAX_GZ_EXPANSION}-fold, which "
+                    "sequencing reads never do, so it was refused")
+            data = self._d.unconsumed_tail
+        return self._head
 
+    def finish(self) -> None:
+        if not self._d.eof:
+            raise _UploadRejected(
+                status.HTTP_400_BAD_REQUEST,
+                "this .gz file is truncated - the copy may have been cut off; "
+                "please upload it again")
+
+
+async def _receive_upload(request: Request, open_sink, *,
+                          max_field_bytes: int = 16 * 1024) -> "_UploadSink | None":
+    """Read a multipart upload straight off the request stream: the small text fields are
+    collected (bounded), and the single file part goes to ``open_sink(fields, filename)``,
+    which returns an ``_UploadSink``, or None to skip the file (its bytes are discarded).
+
+    Call this only once the route's own checks (session, token, quota) have passed: nothing
+    is read before that, and nothing is spooled to a temp file. Returns the finished sink, or
+    None when the file was skipped or absent. On any error the partial file is removed."""
+    from python_multipart.multipart import MultipartParser, parse_options_header
+
+    ctype, params = parse_options_header(request.headers.get("content-type", ""))
+    boundary = params.get(b"boundary")
+    if ctype != b"multipart/form-data" or not boundary:
+        raise _UploadRejected(status.HTTP_400_BAD_REQUEST, "expected a multipart file upload")
+
+    fields: dict[str, str] = {}
+    part = {"name": "", "is_file": False, "skip": False, "buf": bytearray(),
+            "hname": b"", "hval": b"", "disp": b""}
+    upload = {"sink": None, "files": 0}
+    pending: list[bytes] = []
+
+    def on_part_begin():
+        part.update(name="", is_file=False, skip=False, buf=bytearray(), disp=b"")
+
+    def on_header_field(data, start, end):
+        part["hname"] += data[start:end]
+
+    def on_header_value(data, start, end):
+        part["hval"] += data[start:end]
+
+    def on_header_end():
+        if part["hname"].lower() == b"content-disposition":
+            part["disp"] = part["hval"]
+        part["hname"] = part["hval"] = b""
+
+    def on_headers_finished():
+        _, opts = parse_options_header(part["disp"])
+        part["name"] = opts.get(b"name", b"").decode("utf-8", "replace")
+        if b"filename" in opts:
+            upload["files"] += 1
+            if upload["files"] > 1:
+                raise _UploadRejected(status.HTTP_400_BAD_REQUEST, "send one file per request")
+            part["is_file"] = True
+            sink = open_sink(fields, opts[b"filename"].decode("utf-8", "replace"))
+            upload["sink"] = sink
+            part["skip"] = sink is None
+        elif len(fields) >= 20:
+            raise _UploadRejected(status.HTTP_400_BAD_REQUEST, "too many form fields")
+
+    def on_part_data(data, start, end):
+        if part["is_file"]:
+            if not part["skip"]:
+                pending.append(bytes(data[start:end]))
+            return
+        part["buf"] += data[start:end]
+        if len(part["buf"]) > max_field_bytes:
+            raise _UploadRejected(status.HTTP_400_BAD_REQUEST, "form field too long")
+
+    def on_part_end():
+        if not part["is_file"] and part["name"]:
+            fields[part["name"]] = part["buf"].decode("utf-8", "replace")
+
+    parser = MultipartParser(boundary, {
+        "on_part_begin": on_part_begin, "on_part_data": on_part_data,
+        "on_part_end": on_part_end, "on_header_field": on_header_field,
+        "on_header_value": on_header_value, "on_header_end": on_header_end,
+        "on_headers_finished": on_headers_finished,
+    })
+    try:
+        async for chunk in request.stream():
+            parser.write(chunk)
+            for data in pending:
+                await upload["sink"].write(data)
+            pending.clear()
+        parser.finalize()
+        if upload["sink"] is not None:
+            await upload["sink"].finish()
+    except BaseException:
+        if upload["sink"] is not None:
+            upload["sink"].abort()
+        raise
+    return upload["sink"]
+
+
+def _declared_length(request: Request) -> int | None:
+    """The request's Content-Length, when the client sent a usable one."""
+    try:
+        n = int(request.headers.get("content-length", ""))
+    except ValueError:
+        return None
+    return n if n >= 0 else None
 
 def _storage_full() -> bool:
     """True once the data volume is at/above the signed-in upload ceiling (default 90%)."""
@@ -1377,75 +1582,111 @@ def create_upload_session(op=Depends(auth.current_user)):
     return JSONResponse({"token": token})
 
 
-@app.post("/runs/upload/{token}/file")
-async def upload_run_file(
-    token: str, op=Depends(auth.current_user),
-    relpath: str = Form(...), file: UploadFile = File(...),
-):
-    """Receive one file of the picked folder, placed by its barcode. Non-FASTQ files and
-    paths without a barcodeNN/unclassified component are skipped (not an error). Enforces the
-    per-run cap and the global disk ceiling (the per-user quota is checked up front when the
-    session is created) and validates each file is really a FASTQ (starts with '@')."""
-    base = _upload_session_dir(op.id, token)
-    if not (base / "fastq_pass").is_dir():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
-    if not _FASTQ_RE.search(file.filename or relpath or ""):
-        return JSONResponse({"skipped": True})
-    # Reserve this file's bytes against the 20 GB per-run cap and the disk ceiling (90%) BEFORE
-    # streaming, atomically, so parallel uploads in one session reserve against each other's
-    # in-flight bytes instead of all reading the same pre-increment total and blowing past the
-    # cap. file.size is the exact source length (the multipart part is fully buffered before we
-    # run); when it is unknown we ask for the whole cap and let max_bytes below reject an overrun.
-    want = file.size if file.size is not None else MAX_RUN_BYTES
-    granted = _reserve_session_bytes(base, want,
-                                     quota_remaining=settings.user_quota_remaining(op.id))
-    if want > 0 and granted <= 0:
-        raise HTTPException(
-            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit, or this run "
-            "hit the 20 GB cap. Try again once space frees up.")
-    # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
-    # flat folder of FASTQs is treated as a SINGLE barcode ("barcode01").
-    m = _BARCODE_RE.search(relpath or "")
-    barcode = m.group(1).lower() if m else "barcode01"
-    name = Path(file.filename or "reads").name
-    # Store uploads AS-IS for speed while the volume has room; once it passes the compress
-    # threshold (default 50%), gzip plain FASTQ on arrival to slow the fill. Already-gzipped
-    # uploads are never recompressed. The pipeline reads both plain and .gz natively.
-    already_gz = name.endswith(".gz")
-    compress = (not already_gz) and (_COMPRESS_UPLOADS or _disk_pct() >= _COMPRESS_ABOVE_PCT)
-    dest = base / "fastq_pass" / barcode / (name + ".gz" if compress else name)
-    written = 0
+def _reserve_for_request(request: Request, base: Path, cap: int, *, disk_pct: int | None = None,
+                         quota_remaining: int | None = None) -> int:
+    """Reserve this request's bytes against the run's budget BEFORE its body is read.
+
+    The declared Content-Length (the whole multipart body, so a few hundred bytes over the
+    file itself) must fit; a request that can't is refused without reading a byte of it. With
+    no declared length the whole remaining budget is reserved and the sink's byte cap enforces
+    it as the file streams in. The caller gives back what it doesn't use."""
+    declared = _declared_length(request)
+    want = declared if declared is not None else cap
+    granted = _reserve_session_bytes(base, want, cap, disk_pct=disk_pct,
+                                     quota_remaining=quota_remaining)
+    if (declared is not None and granted < declared) or (want > 0 and granted <= 0):
+        _release_session_bytes(base, granted)
+        return -1
+    return granted
+
+
+async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResponse:
+    """Stream one uploaded FASTQ into the session, placed by its barcode. Shared by the
+    signed-in and no-login upload routes, which have already checked the session and reserved
+    ``granted`` bytes; whatever isn't written is given back."""
+    placed: dict = {}
+
+    def open_sink(fields: dict, filename: str):
+        relpath = fields.get("relpath") or filename
+        if not _FASTQ_RE.search(filename or relpath or ""):
+            return None                     # not a FASTQ: skipped, not an error
+        # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
+        # flat folder of FASTQs is treated as a SINGLE barcode ("barcode01").
+        m = _BARCODE_RE.search(relpath)
+        barcode = m.group(1).lower() if m else "barcode01"
+        name = Path(filename or "reads").name
+        # Store uploads AS-IS for speed while the volume has room; once it passes the compress
+        # threshold (default 50%), gzip plain FASTQ on arrival to slow the fill. Already-gzipped
+        # uploads are never recompressed. The pipeline reads both plain and .gz natively.
+        already_gz = name.endswith(".gz")
+        compress = (not already_gz) and (_COMPRESS_UPLOADS or _disk_pct() >= _COMPRESS_ABOVE_PCT)
+        placed["barcode"] = barcode
+        return _UploadSink(base / "fastq_pass" / barcode / (name + ".gz" if compress else name),
+                           compress=compress, input_gz=already_gz, max_bytes=granted,
+                           require_first=b"@")
+
+    sink = None
     try:
-        written = await _stream_to(file, dest, compress=compress, input_gz=already_gz,
-                                   max_bytes=granted, require_first=b"@")
+        sink = await _receive_upload(request, open_sink)
     except _UploadRejected as exc:
         raise HTTPException(exc.status_code, exc.detail)
     finally:
-        # Give back whatever we reserved but didn't write (a rejected upload, or a client that
-        # sent fewer bytes than it declared) so the running total tracks bytes actually stored.
-        _release_session_bytes(base, granted - written)
-    return JSONResponse({"ok": True, "barcode": barcode, "bytes": written})
+        # Give back whatever was reserved but not kept (a skipped or rejected file, or a
+        # client that sent fewer bytes than it declared), so the total tracks bytes on disk.
+        _release_session_bytes(base, granted - (sink.written if sink is not None else 0))
+    if sink is None or not sink.written:
+        return JSONResponse({"skipped": True})
+    return JSONResponse({"ok": True, "barcode": placed["barcode"], "bytes": sink.written})
+
+
+@app.post("/runs/upload/{token}/file")
+async def upload_run_file(token: str, request: Request, op=Depends(auth.current_user)):
+    """Receive one file of the picked folder, placed by its barcode. Non-FASTQ files are
+    skipped (not an error). The body is read only after the session is known to be this
+    user's and its bytes fit the per-run cap, the user's quota and the disk ceiling, and it
+    goes straight to its destination, validated as a FASTQ as it arrives."""
+    base = _upload_session_dir(op.id, token)
+    if not (base / "fastq_pass").is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    granted = _reserve_for_request(request, base, MAX_RUN_BYTES,
+                                   quota_remaining=settings.user_quota_remaining(op.id))
+    if granted < 0:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit, this run "
+            f"hit the {MAX_RUN_BYTES // 1024**3} GB cap, or your storage quota is used up.")
+    return await _receive_fastq(request, base, granted)
 
 
 @app.post("/runs/upload/{token}/sheet")
-async def upload_run_sheet(token: str, op=Depends(auth.current_user), file: UploadFile = File(...)):
-    """Optional: attach a sample sheet to the upload session. Must be a .csv."""
+async def upload_run_sheet(token: str, request: Request, op=Depends(auth.current_user)):
+    """Optional: attach a sample sheet to the upload session. Must be a .csv, capped in size so
+    an oversized ".csv" can't fill the disk; read only after the session check."""
     base = _upload_session_dir(op.id, token)
     if not base.is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
-    if not (file.filename or "").lower().endswith(".csv"):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "sample sheet must be a .csv file")
     if _storage_full():
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit")
+    declared = _declared_length(request)
+    if declared is not None and declared > _MAX_SHEET_BYTES + 64 * 1024:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            "the sample sheet is too large")
+    wrong_type = []
+
+    def open_sink(fields: dict, filename: str):
+        if not (filename or "").lower().endswith(".csv"):
+            wrong_type.append(filename)
+            return None
+        return _UploadSink(base / "sample_sheet.csv", max_bytes=_MAX_SHEET_BYTES)
+
     try:
-        # Cap the sheet so an oversized/streamed ".csv" can't fill the disk (an unbounded
-        # write here was a disk-fill DoS); _stream_to raises _UploadRejected past the cap.
-        await _stream_to(file, base / "sample_sheet.csv", max_bytes=_MAX_SHEET_BYTES)
+        sink = await _receive_upload(request, open_sink)
     except _UploadRejected as exc:
         raise HTTPException(exc.status_code, exc.detail)
+    if wrong_type or sink is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "sample sheet must be a .csv file")
     return JSONResponse({"ok": True})
 
 
