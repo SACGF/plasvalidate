@@ -32,20 +32,26 @@ class TestDriverCommands(unittest.TestCase):
         self.args = types.SimpleNamespace(workers=12, threads=1, flye_max_gb=16.0,
                                           assembler=None, fallback_assembler=None, extra=[])
 
-    def test_thorough_is_the_published_command(self):
-        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "thorough", self.args)
-        self.assertEqual(cmd, ["py", "-m", "validation_engine", "-p", "12", "auto", "reads",
-                               "-o", "out", "--threads", "1", "--no-progress",
-                               "--flye-max-gb", "16.0"])
+    def test_fast_and_thorough_legacy_are_the_published_command(self):
+        # The engine's defaults, published as thorough up to 1.0 and now the fast preset.
+        for preset in ("fast", "thorough_legacy"):
+            with self.subTest(preset=preset):
+                cmd = self.rb.auto_command("py", Path("reads"), Path("out"), preset, self.args)
+                self.assertEqual(cmd, ["py", "-m", "validation_engine", "-p", "12", "auto",
+                                       "reads", "-o", "out", "--threads", "1", "--no-progress",
+                                       "--flye-max-gb", "16.0"])
 
-    def test_fast_adds_three_subsamples(self):
-        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "fast", self.args)
+    def test_fast_legacy_adds_three_subsamples(self):
+        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "fast_legacy", self.args)
         self.assertEqual(cmd[-4:], ["--subsamples", "3", "--max-subsamples", "3"])
+
+    def test_the_new_thorough_is_not_defined_yet(self):
+        self.assertNotIn("thorough", self.rb.PRESETS)
 
     def test_assembler_and_extra_arguments_pass_through(self):
         self.args.assembler, self.args.fallback_assembler = "miniasm", "flye"
         self.args.extra = ["--max-subsamples", "8"]
-        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "thorough", self.args)
+        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "fast", self.args)
         self.assertEqual(cmd[-6:], ["--assembler", "miniasm", "--fallback-assembler", "flye",
                                     "--max-subsamples", "8"])
 
