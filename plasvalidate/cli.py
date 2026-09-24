@@ -1,7 +1,7 @@
 """PlasValidate operator CLI - set up and launch the portal.
 
     python -m plasvalidate initdb
-    python -m plasvalidate createuser --email you@lab.org --password ... --superuser
+    python -m plasvalidate createuser --email you@lab.org --superuser   # prompts for the password
     python -m plasvalidate serve                 # gunicorn web tier + RQ pipeline workers
     python -m plasvalidate dev                    # single-process uvicorn (local testing)
     python -m plasvalidate worker                 # one RQ pipeline worker (manual scaling)
@@ -20,7 +20,10 @@ import subprocess
 import sys
 import time
 
+from . import __version__
 from .resources import plan
+
+_MAX_WORKER_RESTARTS_PER_MINUTE = 5
 
 
 def _apply_env(res) -> None:
@@ -40,19 +43,45 @@ def cmd_initdb(args) -> int:
     return 0
 
 
+def _new_password(args) -> str | None:
+    """The new user's password: from stdin (--password-stdin), or prompted for twice. Never
+    from the command line, where every user on the machine can read it in `ps` and it lands
+    in the shell history. Programmatic callers may pass it as ``args.password``."""
+    import getpass
+    if getattr(args, "password_argv", None):
+        print("createuser: don't put a password on the command line (it shows in `ps` and your "
+              "shell history). Pipe it in with --password-stdin, or leave it out to be prompted.",
+              file=sys.stderr)
+        return None
+    if getattr(args, "password_stdin", False):
+        return sys.stdin.readline().rstrip("\r\n")
+    if getattr(args, "password", None) is not None:
+        return args.password
+    first = getpass.getpass("Password: ")
+    if first != getpass.getpass("Password again: "):
+        print("createuser: the passwords didn't match", file=sys.stderr)
+        return ""
+    return first
+
+
 def cmd_createuser(args) -> int:
     from sqlalchemy.exc import IntegrityError
 
     from .db import SessionLocal, init_db
     from . import auth, models
 
+    password = _new_password(args)
+    if password is None:
+        return 2
+    if not password:
+        return 1
     init_db()
     db = SessionLocal()
     try:
         user = models.User(
             email=args.email.strip().lower(),
             is_superuser=bool(args.superuser),
-            password_hash=auth.hash_password(args.password),
+            password_hash=auth.hash_password(password),
         )
         db.add(user)
         try:
@@ -124,8 +153,6 @@ def cmd_serve(args) -> int:
     from .db import init_db
     init_db()
 
-    procs: list[subprocess.Popen] = []
-
     # Web tier: gunicorn with UvicornWorker (Linux/WSL).
     # Timeouts are explicit: gunicorn's default 30 s silently kills a worker mid-request
     # (dropping every other request on it, including a streaming export). Uploads and big
@@ -138,28 +165,57 @@ def cmd_serve(args) -> int:
         "--timeout", web_timeout, "--graceful-timeout", "30",
         "plasvalidate.app:app",
     ])
-    procs.append(web)
 
     # Pipeline tier: one RQ worker per pipeline worker (each is `plasvalidate worker`,
     # which runs the RQ worker via the API). They inherit REDIS_URL from the env.
-    for _ in range(res.pipeline_workers):
-        procs.append(subprocess.Popen([sys.executable, "-m", "plasvalidate", "worker"]))
+    def _spawn_worker():
+        return subprocess.Popen([sys.executable, "-m", "plasvalidate", "worker"])
+    workers = [_spawn_worker() for _ in range(res.pipeline_workers)]
 
     print(f"  web:  http://{args.host}:{args.port}   ({res.web_workers} worker[s])")
     print(f"  pipeline workers: {res.pipeline_workers}   (Ctrl+C to stop all)")
 
+    stopping = False
+
     def _stop(*_a):
-        for p in procs:
+        nonlocal stopping
+        stopping = True
+        for p in [web, *workers]:
             if p.poll() is None:
                 p.terminate()
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
+
+    # Supervise. The web tier is the service: if it dies, stop everything and exit non-zero so
+    # systemd (Restart=on-failure) restarts the lot, rather than looping on with the site down
+    # while the unit reports active. A dead pipeline worker is replaced in place, unless they
+    # keep dying (a broken install, Redis gone), which also fails the service.
+    rc = 0
+    recent_restarts: list[float] = []
     try:
-        while any(p.poll() is None for p in procs):
+        while not stopping:
+            if web.poll() is not None:
+                print(f"  web tier exited (code {web.returncode}); stopping", file=sys.stderr)
+                rc = web.returncode or 1
+                break
+            for i, p in enumerate(workers):
+                if p.poll() is None:
+                    continue
+                now = time.time()
+                recent_restarts[:] = [t for t in recent_restarts if now - t < 60] + [now]
+                if len(recent_restarts) > _MAX_WORKER_RESTARTS_PER_MINUTE:
+                    print("  pipeline workers keep exiting; stopping", file=sys.stderr)
+                    rc = 1
+                    break
+                print(f"  pipeline worker exited (code {p.returncode}); starting a new one",
+                      file=sys.stderr)
+                workers[i] = _spawn_worker()
+            if rc:
+                break
             time.sleep(1)
     finally:
         _stop()
-    return 0
+    return rc
 
 
 def cmd_dev(args) -> int:
@@ -204,13 +260,17 @@ def _add_resource_flags(p: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="plasvalidate", description="PlasValidate portal.")
+    parser.add_argument("--version", action="version", version=f"plasvalidate {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("initdb", help="create database tables").set_defaults(func=cmd_initdb)
 
-    cu = sub.add_parser("createuser", help="create a user (add --superuser for admin access)")
+    cu = sub.add_parser("createuser", help="create a user (add --superuser for admin access); "
+                                           "prompts for the password")
     cu.add_argument("--email", required=True)
-    cu.add_argument("--password", required=True)
+    cu.add_argument("--password-stdin", action="store_true",
+                    help="read the password from standard input instead of prompting")
+    cu.add_argument("--password", dest="password_argv", help=argparse.SUPPRESS)
     cu.add_argument("--superuser", action="store_true",
                     help="grant admin access (see/manage every user's runs) - the old 'operator'")
     cu.set_defaults(func=cmd_createuser)

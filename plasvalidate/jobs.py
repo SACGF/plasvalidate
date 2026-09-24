@@ -79,7 +79,13 @@ def ensure_redis(timeout: float = 6.0) -> bool:
         return False
 
     port = urlparse(settings.redis_url).port or 6379
-    log.info("Redis not running - starting redis-server on port %d", port)
+    # Loud, because it matters on a server: this broker keeps nothing on disk, and under
+    # systemd it lives in the service's cgroup, so every restart empties the queue. The
+    # watchdog re-queues lost QUEUED jobs, but a RUNNING one is lost with its worker.
+    log.warning("Redis not running - starting a private redis-server on port %d WITHOUT "
+                "persistence: every job in the queue is lost whenever it stops, a service "
+                "restart included. For a public server run a system redis-server with "
+                "persistence (and set REDIS_URL) instead.", port)
     try:
         subprocess.Popen(
             [exe, "--port", str(port), "--save", "", "--appendonly", "no"],
