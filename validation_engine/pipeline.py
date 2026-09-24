@@ -73,6 +73,42 @@ _DIRS = {
     "structural": "15_structural",
 }
 
+# Directories a stage writes besides its own: the support stage also produces the
+# mixed-clone and structural verdicts.
+_EXTRA_DIRS = {"support": ("heterogeneity", "structural")}
+# subsample -> reconcile run as one adaptive unit, which redraws and reassembles all four
+# whichever of them the run starts at.
+_ADAPTIVE_UNIT = ("subsample", "assemble", "deconcat", "reconcile")
+
+
+def _stale_stage_dirs(subtree: Path, start: str) -> list[Path]:
+    """The stage directories a run starting at *start* is about to (re)write."""
+    stages = STAGES[STAGES.index(start):]
+    if start in _ADAPTIVE_UNIT:
+        stages = list(_ADAPTIVE_UNIT) + stages
+    names: list[str] = []
+    for stage in stages:
+        for s in (stage,) + _EXTRA_DIRS.get(stage, ()):
+            if _DIRS[s] not in names:
+                names.append(_DIRS[s])
+    return [subtree / n for n in names]
+
+
+def _clear_stale_stages(subtree: Path, start: str) -> None:
+    """Remove what an earlier run left in the stages this run is about to write.
+
+    The final-sequence pick takes the most-processed stage that has a FASTA, so a 10b_polish
+    left by an earlier run that rotated out-ranked this run's own sequence; a 12_variants
+    from a run with --references was still reported after one without; a 02_filter from a
+    run with a host reference fed trim; and Medaka reused an index left beside a changed
+    draft. Stages before *start* are kept: that is what resuming with --start means.
+    """
+    for path in _stale_stage_dirs(subtree, start):
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+
 
 def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
     """Persist the QC verdict thresholds into the subtree so BOTH the worker's stored
@@ -161,6 +197,7 @@ def run_barcode(
     """
     subtree = Path(subtree)
     subtree.mkdir(parents=True, exist_ok=True)
+    _clear_stale_stages(subtree, start)       # an earlier run's output must not feed this one
     _write_qc_config(subtree, config)          # thresholds QC reads (worker + report agree)
     start_i = STAGES.index(start)
 
@@ -194,8 +231,10 @@ def run_barcode(
                         compress=config.compress, progress=None,
                     )
 
-            # reads for trim = host-filtered if present, else concat output.
-            trim_input = d("filter") if _has_fastq(d("filter")) else d("concat")
+            # reads for trim = host-filtered when a host reference was given, else concat
+            # output (a resume without -r must not pick up an earlier run's filtered reads).
+            trim_input = (d("filter") if host_reference is not None and _has_fastq(d("filter"))
+                          else d("concat"))
 
             # -- trim (length/quality + read-length histogram) --------------------
             if active("trim"):
@@ -526,9 +565,13 @@ def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool, s
 
 
 def _merge_tsv(sources: list[Path], dest: Path) -> None:
-    """Concatenate TSVs sharing a header into one (header written once)."""
+    """Concatenate TSVs sharing a header into one (header written once). When no source
+    exists any more the old merged file is removed: a 12_variants summary from an earlier
+    run with --references was otherwise still read by QC after a run without."""
     existing = [p for p in sources if p.exists()]
     if not existing:
+        if dest.is_file():
+            dest.unlink()
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
     header_written = False
@@ -565,7 +608,19 @@ def publish(out_dir: Path) -> None:
         sources = [st / stage_dir / name for st in subtrees]
         _merge_tsv(sources, out_dir / stage_dir / name)
 
-    # 2. copy per-barcode final artifacts (skip summary TSVs; files only).
+    # 2. copy per-barcode final artifacts (skip summary TSVs; files only). A barcode's
+    # previously published files go first: its stages may no longer produce them (a 10b_polish
+    # from an earlier run that rotated would otherwise stay the "final" sequence QC reads).
+    for stage_dir in _ARTIFACT_DIRS:
+        dest_dir = out_dir / stage_dir
+        if not dest_dir.is_dir():
+            continue
+        for st in subtrees:
+            bc = st.name
+            for f in dest_dir.iterdir():
+                if f.is_file() and f.name not in _KNOWN_SUMMARIES and (
+                        f.name == bc or f.name.startswith((bc + ".", bc + "_"))):
+                    f.unlink()
     for stage_dir in _ARTIFACT_DIRS:
         dest_dir = out_dir / stage_dir
         for st in subtrees:
