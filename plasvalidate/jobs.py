@@ -535,6 +535,15 @@ def _active_rq_ids() -> "set | None":
         return None
 
 
+def scratch_compress_setting():
+    """How a portal job compresses its scratch intermediates. An engine with the tri-state
+    ``compress`` setting (auto | on | off) gets "auto": plain while the scratch filesystem has
+    room, gzip once it is filling, so a big barcode can't exhaust RAM-backed scratch. An
+    engine with the old on/off flag keeps plain, as before."""
+    from validation_engine.config import PipelineConfig
+    return "auto" if isinstance(PipelineConfig().compress, str) else False
+
+
 def _on_low_lane(job: "models.Job") -> bool:
     """No-login runs (owned by the internal anonymous account) run on the low-priority lane."""
     from .config import ANON_OWNER_EMAIL
@@ -946,10 +955,11 @@ def run_sample_job(sample_id: int) -> str:
         config = configs.merge_pipeline_config(
             cfg_row, threads=settings.resources.pipeline_threads
         )
-        # Plain (uncompressed) tmpfs intermediates: the scratch subtree is RAM and
-        # thrown away, so gzipping it only delays report readiness. The persistent raw
-        # reads are compressed AFTER the report is ready (see below).
-        config.compress = False
+        # Scratch intermediates live in tmpfs (RAM) and are thrown away: plain while it has
+        # room (gzipping only delays the report), gzip once it is under pressure (see
+        # scratch_compress_setting). The persistent raw reads are compressed AFTER the report
+        # is ready (see below).
+        config.compress = scratch_compress_setting()
         # Scratch is tmpfs (RAM): free each stage's read copy as soon as the next stage has
         # consumed it, instead of holding ~250 MB per running barcode until the job ends.
         config.free_consumed_reads = True
