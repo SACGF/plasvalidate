@@ -139,8 +139,11 @@ class GitHubOAuthTest(PortalTest):
         self.assertEqual(reloaded.email, "returning@example.com")  # identity match, email untouched
         self.assertTrue(self._session_established())
 
-    # -- link an existing LOCAL account by verified email --------------------
-    def test_links_existing_local_account_by_verified_email(self):
+    # -- GitHub never walks into an existing password account ---------------
+    # /register doesn't verify email, so the account holding an address may not belong to
+    # whoever controls it on GitHub. Linking by email let the real owner's GitHub sign-in
+    # land in an account a stranger registered (and still held the password to).
+    def test_github_never_enters_an_existing_password_account(self):
         hashed = auth.hash_password("Sup3r-Secret-Pw")
         local = models.User(email="linkme@example.com", password_hash=hashed)
         self.db.add(local)
@@ -152,14 +155,83 @@ class GitHubOAuthTest(PortalTest):
         )
         r = self.client.get("/auth/github/callback?code=abc&state=xyz")
         self.assertEqual(r.status_code, 302)
-        self.assertEqual(self._user_count(), before)               # linked, not duplicated
+        self.assertEqual(r.headers["location"], "/login?oauth_error=exists")
+        self.assertEqual(self._user_count(), before)               # nothing created
         self.db.expire_all()
         reloaded = self.db.get(models.User, local.id)
-        self.assertEqual(reloaded.oauth_provider, "github")
-        self.assertEqual(reloaded.oauth_sub, "555123")
-        # Their existing password is preserved - linking adds GitHub, it doesn't wipe local login.
+        self.assertIsNone(reloaded.oauth_provider)                 # not linked
+        self.assertIsNone(reloaded.oauth_sub)
         self.assertEqual(reloaded.password_hash, hashed)
+        self.assertFalse(self._session_established())              # not signed in
+
+    def test_login_page_explains_what_to_do_instead(self):
+        html = self.client.get("/login?oauth_error=exists").text
+        self.assertIn("already has an account", html)
+        self.assertIn("sign in with your password", html)
+
+    # -- a signed-in owner links GitHub themselves ---------------------------
+    def _password_sign_in(self, email="owner@example.com", password="Owner-Pw-123"):
+        u = models.User(email=email, password_hash=auth.hash_password(password))
+        self.db.add(u)
+        self.db.commit()
+        r = self.client.post("/login", data={"email": email, "password": password})
+        self.assertEqual(r.status_code, 302)
+        return u
+
+    def test_a_signed_in_owner_links_github_to_their_own_account(self):
+        u = self._password_sign_in()
+        self._patch_provider(
+            profile={"id": 868686, "login": "owner"},
+            emails=[{"email": "someone-else@example.com", "primary": True, "verified": True}],
+        )
+        r = self.client.get("/auth/github/link")
+        self.assertIn(r.status_code, (302, 307))
+        self.assertIn("github.com/login/oauth/authorize", r.headers["location"])
+        before = self._user_count()
+        r = self.client.get("/auth/github/callback?code=abc&state=xyz")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r.headers["location"], "/dashboard?github=linked")
+        self.assertEqual(self._user_count(), before)               # no new account
+        self.db.expire_all()
+        reloaded = self.db.get(models.User, u.id)
+        self.assertEqual((reloaded.oauth_provider, reloaded.oauth_sub), ("github", "868686"))
+        self.assertEqual(reloaded.email, "owner@example.com")      # their own email kept
+        self.assertTrue(self._session_established())               # still signed in as them
+        # ...and from now on GitHub signs them straight in
+        self.client.post("/logout")
+        r = self.client.get("/auth/github/callback?code=abc&state=xyz")
+        self.assertEqual(r.status_code, 302)
         self.assertTrue(self._session_established())
+
+    def test_a_github_account_already_linked_elsewhere_is_refused(self):
+        taken = models.User(email="first@example.com", password_hash=models.OAUTH_NO_PASSWORD_SENTINEL,
+                            oauth_provider="github", oauth_sub="121212")
+        self.db.add(taken)
+        self.db.commit()
+        u = self._password_sign_in()
+        self._patch_provider(
+            profile={"id": 121212, "login": "shared"},
+            emails=[{"email": "first@example.com", "primary": True, "verified": True}],
+        )
+        self.client.get("/auth/github/link")
+        r = self.client.get("/auth/github/callback?code=abc&state=xyz")
+        self.assertEqual(r.headers["location"], "/dashboard?github=taken")
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(models.User, u.id).oauth_sub)
+
+    def test_linking_needs_a_signed_in_user(self):
+        self._enable_github()
+        r = self.client.get("/auth/github/link", headers={"accept": "application/json"})
+        self.assertEqual(r.status_code, 401)
+
+    def test_dashboard_offers_linking_only_while_unlinked(self):
+        u = self._password_sign_in()
+        self._enable_github()
+        self.assertIn("/auth/github/link", self.client.get("/dashboard").text)
+        u = self.db.get(models.User, u.id)
+        u.oauth_provider, u.oauth_sub = "github", "5"
+        self.db.commit()
+        self.assertNotIn("/auth/github/link", self.client.get("/dashboard").text)
 
     # -- unverified email: no matching, no creation, no session --------------
     def test_unverified_email_does_nothing(self):

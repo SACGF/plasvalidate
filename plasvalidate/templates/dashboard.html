@@ -5,8 +5,10 @@
 <div class="head">
   <h1>Batch console</h1>
   <span class="sp"></span>
+  {% if github_link_offer %}<a class="btn ghost" href="/auth/github/link" title="Sign in with GitHub from now on">Link GitHub</a>{% endif %}
   <a class="btn" href="/runs/new">+ New run</a>
 </div>
+{% if github_notice %}<div class="card"><p class="hint" style="margin:0">{{ github_notice }}</p></div>{% endif %}
 <div class="sumbar" id="sum">Loading…</div>
 
 <datalist id="clients">

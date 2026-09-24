@@ -527,8 +527,17 @@ _OAUTH_LOGIN_ERRORS = {
     "email": ("GitHub didn't share a verified email address, so we couldn't sign you in. "
               "Verify an email on GitHub, or sign in with a password."),
     "banned": "This account has been suspended. Contact an administrator.",
+    "exists": ("That email address already has an account here. To use GitHub with it, "
+               "sign in with your password first, then choose Link GitHub on your console."),
 }
 _OAUTH_ERROR_FALLBACK = _OAUTH_LOGIN_ERRORS["failed"]
+
+# Messages for the ?github=<outcome> flag the link flow returns to the console with.
+_GITHUB_LINK_NOTICES = {
+    "linked": "GitHub is now linked to this account: you can sign in with it from now on.",
+    "taken": "That GitHub account is already linked to another PlasValidate account.",
+    "failed": "Linking GitHub didn't complete. Please try again.",
+}
 
 
 def _login_view(request: Request, *, error: str | None = None, next: str = "",
@@ -649,6 +658,7 @@ async def github_login(request: Request, next: str = ""):
     # Remember where to land after login (same-site only). Authlib stores its CSRF `state` in
     # the session alongside this and validates it on the callback.
     request.session["oauth_next"] = _safe_next(next, "/")
+    request.session.pop("oauth_link_uid", None)   # a sign-in, not a leftover link request
     return await client.authorize_redirect(request, _github_redirect_uri(request))
 
 
@@ -674,9 +684,11 @@ def _find_or_create_github_user(db: Session, gh_sub, email: str | None):
 
     1. Match on the STABLE ``(provider='github', oauth_sub)`` identity first - a returning
        GitHub user resolves here regardless of any email/handle change.
-    2. Else, if a local account already has the VERIFIED primary email, LINK GitHub onto it
-       (the caller only passes a GitHub-verified email, so this is password-reset-grade
-       assurance over that inbox).
+    2. Else, if a local account already has that email, REFUSE (``exists``). /register does
+       not verify email, so the account may belong to whoever registered the address, not to
+       the person who controls it on GitHub; linking by email handed the GitHub owner an
+       account a stranger still held the password to. The owner links GitHub themselves,
+       signed in, via /auth/github/link.
     3. Else create a new OAuth-only account (email = the verified primary email;
        ``password_hash`` = the unverifiable sentinel, so it can never password-login).
     A verified email is REQUIRED for 2 and 3; without one we refuse rather than guess."""
@@ -691,26 +703,45 @@ def _find_or_create_github_user(db: Session, gh_sub, email: str | None):
         return None, "email"
     existing = db.scalar(select(models.User).where(models.User.email == email))
     if existing is not None:
-        existing.oauth_provider = "github"
-        existing.oauth_sub = gh_sub
-        db.commit()
-        return existing, None
+        return None, "exists"
     user = models.User(email=email, password_hash=models.OAUTH_NO_PASSWORD_SENTINEL,
                        oauth_provider="github", oauth_sub=gh_sub, is_superuser=False)
     db.add(user)
     try:
         db.commit()
     except IntegrityError:
-        # Lost a race with a sibling worker on the unique email (or the same identity). Re-read
-        # the winning row and reuse it rather than erroring.
+        # Lost a race: a sibling worker created this same GitHub identity (reuse its row), or
+        # an account with this email appeared meanwhile, which is refused like any other.
         db.rollback()
         user = db.scalar(select(models.User).where(
             models.User.oauth_provider == "github", models.User.oauth_sub == gh_sub))
         if user is None:
-            user = db.scalar(select(models.User).where(models.User.email == email))
-        if user is None:
-            return None, "failed"
+            return None, "exists"
     return user, None
+
+
+def _link_github(db: Session, user: models.User, gh_sub) -> str:
+    """Attach GitHub identity *gh_sub* to *user*; returns the ?github= outcome code."""
+    gh_sub = str(gh_sub)
+    holder = db.scalar(select(models.User).where(
+        models.User.oauth_provider == "github", models.User.oauth_sub == gh_sub))
+    if holder is not None and holder.id != user.id:
+        return "taken"
+    user.oauth_provider = "github"
+    user.oauth_sub = gh_sub
+    db.commit()
+    return "linked"
+
+
+@app.get("/auth/github/link")
+async def github_link(request: Request, op=Depends(auth.current_user)):
+    """Link GitHub sign-in to the signed-in account. The only way GitHub is ever attached to
+    an existing account: the owner signs in (with their password) and asks for it."""
+    client = _github_client()
+    if client is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "GitHub sign-in is not enabled")
+    request.session["oauth_link_uid"] = op.id
+    return await client.authorize_redirect(request, _github_redirect_uri(request))
 
 
 @app.get("/auth/github/callback", name="github_callback")
@@ -730,6 +761,16 @@ async def github_callback(request: Request, db: Session = Depends(get_session)):
     except Exception:
         return RedirectResponse("/login?oauth_error=failed", status_code=302)
     gh_sub = profile.get("id") if isinstance(profile, dict) else None
+    link_uid = request.session.pop("oauth_link_uid", None)
+    if link_uid is not None:
+        # The signed-in owner asked to link GitHub (/auth/github/link): attach this identity
+        # to THEIR account, whatever email GitHub reports; they proved both sides themselves.
+        request.session.pop("oauth_next", None)
+        me = db.get(models.User, request.session.get("user_id") or -1)
+        if gh_sub is None or me is None or me.id != link_uid or me.banned:
+            return RedirectResponse("/dashboard?github=failed", status_code=302)
+        return RedirectResponse(f"/dashboard?github={_link_github(db, me, gh_sub)}",
+                                status_code=302)
     if gh_sub is None:
         return RedirectResponse("/login?oauth_error=failed", status_code=302)
     email = _github_primary_verified_email(emails)
@@ -1247,7 +1288,7 @@ RUNS_PER_PAGE = 10
 
 
 @app.get("/dashboard", response_class=HTMLResponse)
-def dashboard(request: Request, page: int = 1, op=Depends(auth.current_user),
+def dashboard(request: Request, page: int = 1, github: str = "", op=Depends(auth.current_user),
               db: Session = Depends(get_session)):
     # A normal user sees only their own runs; a superuser sees everyone's. Drafts (not yet
     # submitted from the configure screen) are hidden until submitted.
@@ -1272,7 +1313,9 @@ def dashboard(request: Request, page: int = 1, op=Depends(auth.current_user),
          "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs},
          "expiry": {r.id: _run_expiry_iso(r) for r in runs},
          "input_expiry": {r.id: _input_expiry_iso(r) for r in runs},
-         "resources": settings.resources},
+         "resources": settings.resources,
+         "github_link_offer": settings.github_oauth_enabled and not op.oauth_sub,
+         "github_notice": _GITHUB_LINK_NOTICES.get(github)},
     )
 
 
