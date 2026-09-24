@@ -37,6 +37,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..config import HET_MIN_SITES
 from ..fastq import find_barcode_files, iter_records
 
 log = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ class HetParams:
     minor_lo: float = 0.20       # candidate second-species SNP: alt fraction in [lo, hi]
     minor_hi: float = 0.50
     min_variable: int = 3        # need this many co-segregating positions to call mixed
-    min_covered: int = 3         # a read must cover this many variable positions to be phased
+    min_covered: int = HET_MIN_SITES   # a read must cover this many variable positions to be phased
     coseg: float = 0.80          # a minority-haplotype read carries alt at >= this fraction of them
     min_fraction: float = 0.10   # the minority haplotype must be at least this share of reads
     min_minority_reads: int = 2  # >=2 reads must co-segregate: a single noisy read is not a clone

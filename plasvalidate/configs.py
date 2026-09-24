@@ -17,6 +17,8 @@ from typing import Any, Callable
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from validation_engine.config import HET_MIN_SITES
+
 from . import models
 
 log = logging.getLogger("plasvalidate")
@@ -67,6 +69,7 @@ class Field:
     choices: tuple[str, ...] = ()
     cast: Callable[[str], Any] | None = None
     section: str = "Pipeline"    # "Pipeline" (data knobs) | "QC" (verdict thresholds)
+    minimum: float | None = None  # lowest value the engine can use (the form refuses less)
 
 
 # Config screen sections, in display order.
@@ -196,8 +199,11 @@ FIELDS: list[Field] = [
           "Flag a sample 'mixed' when the majority species' purity drops below this (default 0.90 "
           "= a second population above ~10%)."),
     Field("het_min_variable", "Mixed-clone min variable sites", "int",
-          "Minimum co-segregating variable positions required to call a sample mixed (default 3; "
-          "guards against a single SNP or noise)."),
+          f"Minimum co-segregating variable positions required to call a sample mixed (default "
+          f"and lowest {HET_MIN_SITES}). The check needs reads that cover at least "
+          f"{HET_MIN_SITES} such positions to tell two plasmids from basecalling error, so a "
+          "mixture of two versions differing at only 1 or 2 bases isn't caught here.",
+          minimum=HET_MIN_SITES),
     Field("structural_enabled", "Structural-variant verdict", "bool",
           "Flag large deletions/insertions carried by a subpopulation of reads (a recombinant "
           "the consensus averaged away), reported with an approximate breakpoint and fraction. "
@@ -284,6 +290,8 @@ def coerce(field: Field, raw: str):
         # for float, nan/inf would silently poison the run (e.g. inf coverage / nan window).
         if not math.isfinite(v):
             raise ValueError(f"{field.label}: expected a finite number")
+        if field.minimum is not None and v < field.minimum:
+            raise ValueError(f"{field.label}: must be at least {field.minimum:g}.")
         if field.key in PORTAL_LIMITS:
             lo, hi = PORTAL_LIMITS[field.key]
             if not lo <= v <= hi:

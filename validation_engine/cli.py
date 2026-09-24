@@ -22,7 +22,7 @@ import multiprocessing as mp
 
 from . import __version__
 from . import pipeline as pipeline_mod
-from .config import COMPRESS_CHOICES, PipelineConfig, _compress_from_args
+from .config import COMPRESS_CHOICES, HET_MIN_SITES, PipelineConfig, _compress_from_args
 from .fastq import find_barcode_files, is_fastq
 from .progress import BarcodeProgress
 from .tsv import read_tsv
@@ -70,6 +70,19 @@ def _format_duration(seconds: float) -> str:
 def _cli_compress(args: argparse.Namespace) -> bool:
     """--compress/--uncompressed for a standalone step, resolved against its -o folder."""
     return pipeline_mod.resolve_compress(_compress_from_args(args), args.output)[0]
+
+
+def _het_min_sites(text: str) -> int:
+    """--het-min-variable: a whole number no lower than the check can use."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number, got {text!r}")
+    if value < HET_MIN_SITES:
+        raise argparse.ArgumentTypeError(
+            f"must be at least {HET_MIN_SITES}: the mixed-clone check only phases reads that "
+            f"cover {HET_MIN_SITES} variable positions, so fewer can never call a mixture")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -466,9 +479,12 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: %(default)s = a >=10%% second population).",
     )
     het_opt.add_argument(
-        "--het-min-variable", type=int, default=PipelineConfig.het_min_variable, metavar="N",
+        "--het-min-variable", type=_het_min_sites, default=PipelineConfig.het_min_variable,
+        metavar="N",
         help="minimum co-segregating variable positions required to call a sample mixed "
-             "(default: %(default)s; guards against a single SNP or noise).",
+             f"(default and lowest: {HET_MIN_SITES}). The check needs reads that cover at least "
+             f"{HET_MIN_SITES} such positions to tell two plasmids from basecalling error, so a "
+             "mixture of two versions differing at only 1 or 2 bases isn't caught here.",
     )
 
     structural_opt = argparse.ArgumentParser(add_help=False)

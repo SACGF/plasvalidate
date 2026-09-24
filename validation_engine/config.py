@@ -13,6 +13,12 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 from typing import Any
 
+# The mixed-clone check phases only reads that cover at least this many variable positions,
+# since fewer can't tell two plasmids from basecalling error (on the benchmark 58 of 768 runs
+# of clean clones had 1 or 2 such positions, in the same places every run). A minimum below it
+# can never call anything, so the engine, the CLI and the portal all hold het_min_variable to it.
+HET_MIN_SITES = 3
+
 COMPRESS_CHOICES = ("auto", "on", "off")
 
 
@@ -227,7 +233,8 @@ class PipelineConfig:
     # fraction, instead of silently averaging two plasmids into one confident-but-wrong consensus.
     het_enabled: bool = True
     het_purity: float = 0.90        # flag "mixed" when majority-species purity drops below this
-    het_min_variable: int = 3       # min co-segregating variable positions required to call mixed
+    het_min_variable: int = HET_MIN_SITES   # co-segregating variable positions to call mixed;
+                                            # never below HET_MIN_SITES (see there)
     het_minor_lo: float = 0.20      # a variable position's alternate base holds lo..hi of the reads
     het_minor_hi: float = 0.50
     # The support pileup (base-support viewer / Sanger chromatogram) is DIAGNOSTIC, so it uses

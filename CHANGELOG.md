@@ -140,6 +140,10 @@ Other fixes:
 - **No annotated features is a WARN, not a FAIL.** pLannotate recognising none of a
   construct's features says its backbone is synthetic or unusual, not that the assembly is
   wrong. The sample now warns that a plasmid was assembled but no features were annotated.
+- **The mixed-clone minimum can't be set below 3 sites.** The check only phases reads that
+  cover 3 variable positions, so a minimum of 1 or 2 never did anything; the CLI and the portal
+  now refuse it, and say that a mixture of two versions differing at only 1 or 2 bases isn't
+  caught by this check.
 
 Two further recoveries:
 
