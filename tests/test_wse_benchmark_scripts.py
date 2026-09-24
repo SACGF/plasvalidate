@@ -45,8 +45,12 @@ class TestDriverCommands(unittest.TestCase):
         cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "fast_legacy", self.args)
         self.assertEqual(cmd[-4:], ["--subsamples", "3", "--max-subsamples", "3"])
 
-    def test_the_new_thorough_is_not_defined_yet(self):
-        self.assertNotIn("thorough", self.rb.PRESETS)
+    def test_thorough_is_fast_with_the_coverage_floor_at_24x(self):
+        # The A/B's choice: the engine's defaults, but assembling down to 0.4 of the 60x
+        # target (24x of plasmid-length reads) where fast stops at 0.8 (48x).
+        fast = self.rb.auto_command("py", Path("reads"), Path("out"), "fast", self.args)
+        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "thorough", self.args)
+        self.assertEqual(cmd, fast + ["--min-coverage-frac", "0.4"])
 
     def test_assembler_and_extra_arguments_pass_through(self):
         self.args.assembler, self.args.fallback_assembler = "miniasm", "flye"

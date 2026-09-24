@@ -23,7 +23,8 @@ Use `environment.lock.yml` (the exact toolchain the published numbers ran with),
 ## Running it
 
     python scripts/benchmark/run_benchmark.py --data <root> --out <out dir> \
-        [--assembler flye|miniasm|canu] [--preset fast] [--preset thorough_legacy] [--preset fast_legacy]
+        [--assembler flye|miniasm|canu] [--preset fast] [--preset thorough] \
+        [--preset thorough_legacy] [--preset fast_legacy]
 
 For each flow cell and preset it runs
 
@@ -31,9 +32,11 @@ For each flow cell and preset it runs
         --threads 1 --no-progress --flye-max-gb 16
 
 with the engine's defaults for `fast` and `thorough_legacy` (the settings published as
-thorough up to 1.0), and `--subsamples 3 --max-subsamples 3` added for `fast_legacy` (the old
-fast). The new `thorough` is being chosen by A/B testing. It then compares the run with
-EPI2ME (`python -m validation_engine benchmark`) and scores both against the designs.
+thorough up to 1.0), `--min-coverage-frac 0.4` added for `thorough`, and `--subsamples 3
+--max-subsamples 3` added for `fast_legacy` (the old fast). `thorough` also assembles barcodes
+with 24x to 48x of plasmid-length reads, which `fast` declines as too few; QC still holds
+every consensus to the 60x target, so those samples FAIL on depth. It then compares the run
+with EPI2ME (`python -m validation_engine benchmark`) and scores both against the designs.
 `-p 12 --threads 1` was used on a 16-thread (8-core) machine with nothing else running; the
 runtimes quoted are wall-clock for that setup. The engine's defaults are used for everything
 else, and `--assembler` records which primary assembler a set of numbers came from. Read

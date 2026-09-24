@@ -43,11 +43,14 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 FLOW_CELLS = ["FBC24981", "FBC27737", "FBC27807", "FBC27848"]
 # "fast" is the engine's defaults, which were called thorough up to 1.0 (up to 12 subsamples).
-# "thorough_legacy" keeps those settings under their old name, so a run can be set beside the
-# published thorough numbers; "fast_legacy" is the old 3-subsample fast. The new "thorough" is
-# being chosen by A/B testing and joins here once it is.
+# "thorough" is fast that also assembles barcodes with 24x to 48x of plasmid-length reads
+# (0.4 of the 60x target, where fast stops at 0.8); QC still holds each consensus to 60x. It
+# was the one setting in the A/B that recovered more than a coin-toss sample without breaking
+# a hard clone. "thorough_legacy" keeps the engine's defaults under their old name, so a run
+# can be set beside the published thorough numbers; "fast_legacy" is the old 3-subsample fast.
 PRESETS = {
     "fast": [],
+    "thorough": ["--min-coverage-frac", "0.4"],
     "thorough_legacy": [],
     "fast_legacy": ["--subsamples", "3", "--max-subsamples", "3"],
 }
