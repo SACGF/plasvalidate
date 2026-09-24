@@ -275,6 +275,18 @@ def _depth_capped_reads(barcode: str, reads_path: Path, draft_path: Path, out_di
     return sampled, kept
 
 
+def _piece_header(header: str, tag: str) -> str:
+    """*header* with *tag* appended to the read name, the rest (separator included) kept.
+
+    The name ends at the first whitespace of either kind: Dorado separates its tags with TABs,
+    and its ``DS:Z:`` tag contains a space, so splitting at the first space would put the tag
+    inside ``DS:Z:`` and leave both pieces of a read with the same name."""
+    for i, ch in enumerate(header):
+        if ch.isspace():
+            return f"{header[:i]}{tag}{header[i:]}"
+    return f"{header}{tag}"
+
+
 def _origin_cut(hit, qlen: int, L: int) -> int | None:
     """Index in the read, as sequenced, that *hit* (on the doubled draft) aligns to the
     draft's origin, or None when the alignment does not run across it."""
@@ -329,11 +341,10 @@ def _split_at_origin(barcode: str, reads_path: Path, draft_path: Path,
                     write_record(fh, rec)
                     continue
                 cut_reads += 1
-                name, _, rest = rec.header.partition(" ")
                 for tag, lo, hi in (("_o1", 0, cut), ("_o2", cut, len(rec.seq))):
                     if hi - lo >= _MIN_PIECE:
-                        header = f"{name}{tag} {rest}" if rest else f"{name}{tag}"
-                        write_record(fh, FastqRecord(header, rec.seq[lo:hi], rec.plus,
+                        write_record(fh, FastqRecord(_piece_header(rec.header, tag),
+                                                     rec.seq[lo:hi], rec.plus,
                                                      rec.qual[lo:hi]))
     except (OSError, ValueError, ImportError) as exc:
         log.warning("%s: could not cut reads at the origin (%s); polishing without it",
