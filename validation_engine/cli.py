@@ -1524,6 +1524,15 @@ def cmd_auto(args: argparse.Namespace) -> int:
               f"-> {out / 'qc_summary.tsv'}")
 
     print(f"\nDone. Outputs in {out}/  (total runtime {_format_duration(time.perf_counter() - start)})")
+    if errored:
+        # A script or a benchmark harness reads the exit status: a barcode that errored is a
+        # failed run, not a success with a footnote.
+        reasons = {r.barcode: r.error for r in results if r.status == "error"}
+        for bc in errored:
+            print(f"  {bc}: {reasons.get(bc)}", file=sys.stderr)
+        print(f"error: {len(errored)} of {n} barcode(s) failed: {', '.join(errored)}",
+              file=sys.stderr)
+        return 1
     return 0
 
 
