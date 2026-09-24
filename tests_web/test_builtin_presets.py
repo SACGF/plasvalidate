@@ -60,6 +60,7 @@ class BuiltinPresetsTest(PortalTest):
         page = self.client.get("/configurations").text
         self.assertIn("Default", page)
         self.assertNotIn(">Fast", page)
+        self.assertNotIn("(built-in)", page)                 # just "Default"
 
     def test_no_legacy_preset_is_seeded(self):
         self.assertEqual(self.client.get("/configurations").status_code, 200)
