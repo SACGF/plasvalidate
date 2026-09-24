@@ -2989,14 +2989,28 @@ def _deliverables_dir(sample: models.Sample) -> Path | None:
     ``deliverables/run<id>/<barcode>`` location. The DB column can be empty (a job that
     wasn't re-committed after a requeue, or an older row) while the FASTA/GBK are sitting
     on disk - without this fallback the export silently ships a report-only zip.
+
+    The recorded path is used only if it lies inside the run owner's deliverables tree (where
+    every deliverable is written, archived re-runs included): downloads, the NGINX redirect
+    and exports all read from here, and an export zips every file in the directory.
     """
+    root = settings.user_deliverables_dir(sample.run.owner_id)
     job = sample.job
     if job and job.deliverables_path:
         p = Path(job.deliverables_path)
-        if p.is_dir():
+        if p.is_dir() and _is_within(p, root):
             return p
-    p = settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}" / sample.barcode
+    p = root / f"run{sample.run_id}" / sample.barcode
     return p if p.is_dir() else None
+
+
+def _is_within(path: Path, root: Path) -> bool:
+    """True if *path* resolves to *root* or somewhere below it (symlinks followed)."""
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 def _sample_link_base(sample_id: int, public_id: str | None) -> str:
