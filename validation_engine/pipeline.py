@@ -25,9 +25,11 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.metadata
+import importlib.util
 import json
 import logging
 import platform
+import re
 import shutil
 import subprocess
 import time
@@ -153,14 +155,38 @@ def resolve_compress(setting, path: Path) -> tuple[bool, float | None]:
     raise ValueError(f"compress must be one of {', '.join(COMPRESS_CHOICES)}, not {setting!r}")
 
 
-# Tool versions for provenance.json, by the cheapest lookup each tool offers: package metadata
-# for the Python tools (medaka's own --version imports torch, ~2.4 s), a version flag for the
-# binaries. Looked up once per process.
+# Tool versions for provenance.json, by the cheapest lookup each tool offers: for the Python
+# tools the version their own __init__.py declares, read without importing it (medaka's
+# --version imports torch, ~2.4 s), else package metadata; a version flag for the binaries.
+# Looked up once per process.
 PROVENANCE_FILENAME = "provenance.json"
 _PY_TOOLS = ("medaka", "mappy", "pyabpoa", "pLannotate", "minipolish", "numpy")
 _BIN_TOOLS = (("minimap2", "--version"), ("miniasm", "-V"), ("racon", "--version"),
               ("flye", "--version"), ("samtools", "--version"))
 _TOOL_VERSIONS: dict[str, str] | None = None
+
+
+_DECLARED_VERSION = re.compile(r"""^__version__\s*=\s*['"]([^'"]+)['"]""", re.MULTILINE)
+
+
+def _declared_version(module: str) -> str | None:
+    """The version a Python package's own ``__init__.py`` declares, or None. Read from the
+    source, not by importing it. Package metadata can name a different install than the one
+    that runs: a pip install over a conda one leaves both dist-info folders, and metadata
+    returns whichever it finds first (medaka 2.2.2's leftover beside the 2.2.1 that runs)."""
+    try:
+        spec = importlib.util.find_spec(module)
+    except (ImportError, ValueError):
+        return None
+    origin = getattr(spec, "origin", None) if spec else None
+    if not origin or not origin.endswith(".py"):
+        return None
+    try:
+        match = _DECLARED_VERSION.search(Path(origin).read_text(encoding="utf-8",
+                                                                  errors="replace"))
+    except OSError:
+        return None
+    return match.group(1) if match else None
 
 
 def tool_versions() -> dict[str, str]:
@@ -169,6 +195,10 @@ def tool_versions() -> dict[str, str]:
     if _TOOL_VERSIONS is None:
         found: dict[str, str] = {}
         for pkg in _PY_TOOLS:
+            declared = _declared_version(pkg)
+            if declared:
+                found[pkg] = declared
+                continue
             try:
                 found[pkg] = importlib.metadata.version(pkg)
             except importlib.metadata.PackageNotFoundError:
