@@ -407,14 +407,16 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         warn.append("size conflict - the replicate assemblies did not agree with the size the "
                     "reads indicate; check the length before using this sequence")
 
-    # Zero annotated genes on an assembly that WAS produced is a genuine failure — the
-    # recovered sequence isn't a recognisable plasmid (bad assembly / not a plasmid).
-    # ``features is None`` = annotation didn't run (don't flag); ``0`` = ran, found nothing.
+    # No annotated features on an assembly that WAS produced: pLannotate recognised nothing it
+    # knows, which a synthetic or unusual backbone can do while the assembly is right, so it is
+    # worth a look but not a failure. ``features is None`` = annotation didn't run (don't
+    # flag); ``0`` = ran, found nothing.
     if record.annotation_failed:
         warn.append("annotation failed - pLannotate did not complete, so no features are "
                     "listed; the sequence itself is unaffected")
     elif record.features == 0:
-        fail.append("no annotated genes: the assembly is not a recognisable plasmid")
+        warn.append("a plasmid was assembled but no features were annotated: pLannotate "
+                    "recognised none of its sequence, so check it is the construct you expect")
 
     # Read support: FAIL only when the reads that DID align to the consensus don't reach our
     # coverage target. A low fraction-aligned is fine on its own (off-window, chimeric, or

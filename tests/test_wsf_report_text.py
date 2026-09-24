@@ -150,9 +150,9 @@ class AnnotationOffTest(unittest.TestCase):
         genes = _check(d, "Genes annotated")
         self.assertTrue(genes is None or genes[2] != "fail", genes)
 
-    def test_a_finished_empty_annotation_still_fails(self):
+    def test_a_finished_empty_annotation_warns(self):
         d = _extract(n_features=0)
-        self.assertEqual(_check(d, "Genes annotated")[2], "fail")
+        self.assertEqual(_check(d, "Genes annotated")[2], "warn")
 
     def test_read_qc_only_run_completes_without_assembly_stages(self):
         d = _extract(assembly=False, annotation=False, base_support=False, stages=False,

@@ -137,6 +137,9 @@ Other fixes:
   also carried a variant and a FAIL when it didn't. References are now found by barcode or
   alias in any case, gzipped or GenBank; a reference asked for but not found is a WARN that
   the sequence was not checked; and coverage is checked before variants.
+- **No annotated features is a WARN, not a FAIL.** pLannotate recognising none of a
+  construct's features says its backbone is synthetic or unusual, not that the assembly is
+  wrong. The sample now warns that a plasmid was assembled but no features were annotated.
 
 Two further recoveries:
 
