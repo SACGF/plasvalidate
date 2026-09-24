@@ -2745,7 +2745,8 @@ def _publicise_data_urls(data: dict, sample_id: int, public_id: str) -> None:
         t.pop("rerun_url", None)
 
 
-def _report_data_payload(sample: models.Sample, *, public_id: str | None = None) -> JSONResponse:
+def _report_data_payload(db: Session, sample: models.Sample, *,
+                         public_id: str | None = None) -> JSONResponse:
     """Live report DATA for the polling shell. Shared by the owner ``/api`` route and the
     ``/r/`` share route; ``public_id`` rewrites deliverable links onto the token routes."""
     job = sample.job
@@ -2827,7 +2828,7 @@ def export_run_bundle(run_id: int, op=Depends(auth.current_user),
 def report_data(sample_id: int, user=Depends(auth.current_user), db: Session = Depends(get_session)):
     sample = _sample_or_404(db, sample_id)
     auth.authorize_sample(sample, user)
-    return _report_data_payload(sample)
+    return _report_data_payload(db, sample)
 
 
 def _alias_stem(s: models.Sample) -> str:
@@ -2983,7 +2984,7 @@ def public_report_html(public_id: str, request: Request, db: Session = Depends(g
 @app.get("/r/{public_id}/report-data")
 def public_report_data(public_id: str, request: Request, db: Session = Depends(get_session)):
     sample = _public_sample_or_404(db, public_id, request)
-    return _report_data_payload(sample, public_id=public_id)
+    return _report_data_payload(db, sample, public_id=public_id)
 
 
 @app.get("/r/{public_id}/export")
