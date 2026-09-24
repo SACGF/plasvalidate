@@ -241,8 +241,12 @@ def load_settings() -> Settings:
 
     # "Sign in with GitHub" credentials - read from the environment, never hard-coded. Both
     # must be set for GitHub login to switch on (see Settings.github_oauth_enabled).
-    github_oauth_client_id = _env("PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID", "").strip()
-    github_oauth_client_secret = _env("PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET", "").strip()
+    # The PLASVALIDATE_GITHUB_CLIENT_* spellings are accepted too: the deployment guide gave
+    # those names, and a deployment that followed it had GitHub sign-in silently off.
+    github_oauth_client_id = (_env("PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID", "")
+                              or _env("PLASVALIDATE_GITHUB_CLIENT_ID", "")).strip()
+    github_oauth_client_secret = (_env("PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET", "")
+                                  or _env("PLASVALIDATE_GITHUB_CLIENT_SECRET", "")).strip()
     base_url = _env("PLASVALIDATE_BASE_URL", "").strip().rstrip("/")
 
     return Settings(
