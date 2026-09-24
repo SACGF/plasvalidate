@@ -250,6 +250,18 @@ class BarcodeResult:
 
 
 SALVAGE_FILENAME = "salvaged_chunks.tsv"
+# Written when a barcode errors, read by QC as the FAIL reason (errored barcodes otherwise
+# vanished from qc_summary.tsv); removed at the start of every run of that barcode.
+ERROR_FILENAME = "_error.json"
+
+
+def _write_error_marker(subtree: Path, error: str | None, stage: str | None) -> None:
+    """Best-effort: a marker that cannot be written must not mask the original error."""
+    try:
+        (subtree / ERROR_FILENAME).write_text(
+            json.dumps({"error": error, "stage": stage}), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _write_salvage_note(concat_dir: Path, salvaged: list[tuple[str, int, str]]) -> None:
@@ -309,6 +321,7 @@ def run_barcode(
     subtree = Path(subtree)
     subtree.mkdir(parents=True, exist_ok=True)
     _clear_stale_stages(subtree, start)       # an earlier run's output must not feed this one
+    (subtree / ERROR_FILENAME).unlink(missing_ok=True)   # nor an earlier run's failure
     # Resolve compress="auto" once, here, from this barcode's own filesystem; every stage
     # below (including the adaptive unit) then sees a plain bool.
     gzip_reads, disk_pct = resolve_compress(config.compress, subtree)
@@ -614,6 +627,10 @@ def run_barcode(
             error=f"{type(exc).__name__}: {exc}",
             seconds=time.perf_counter() - t0,
         )
+        # Every stage runs inside a timing span, so the last top-level span started is the
+        # one that failed.
+        stage = next((s["name"] for s in reversed(rec.spans) if s.get("depth") == 0), None)
+        _write_error_marker(subtree, result.error, stage)
     finally:
         timing.write(rec, subtree / timing.TIMINGS_FILENAME)   # best-effort
     return result
