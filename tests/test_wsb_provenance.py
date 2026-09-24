@@ -133,5 +133,43 @@ class TestToolVersions(unittest.TestCase):
             self.assertNotIn(name, versions)
 
 
+class TestDeclaredVersionWins(unittest.TestCase):
+    """Package metadata can name a different install than the one that runs: a pip install
+    over a conda one leaves both dist-info folders, and metadata returns whichever it finds
+    first. On the benchmark machine that recorded medaka 2.2.2 while 2.2.1 ran. The version a
+    package's own __init__.py declares is what runs."""
+
+    def _site(self, name: str, declared: str | None, metadata: str) -> Path:
+        import importlib, sys
+        site = Path(tempfile.mkdtemp())
+        pkg = site / name
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text(
+            f'"""Stand-in tool."""\n__version__ = "{declared}"\n' if declared else "x = 1\n")
+        dist = site / f"{name}-{metadata}.dist-info"
+        dist.mkdir()
+        (dist / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: {metadata}\n")
+        sys.path.insert(0, str(site))
+        self.addCleanup(sys.path.remove, str(site))
+        importlib.invalidate_caches()
+        return site
+
+    def _versions(self, *tools):
+        pipeline._TOOL_VERSIONS = None
+        self.addCleanup(setattr, pipeline, "_TOOL_VERSIONS", None)
+        with mock.patch.object(pipeline, "_PY_TOOLS", tools), \
+                mock.patch.object(pipeline, "_BIN_TOOLS", ()):
+            return pipeline.tool_versions()
+
+    def test_the_version_the_package_declares_beats_stale_metadata(self):
+        self._site("pvstandin_declared", declared="2.2.1", metadata="2.2.2")
+        self.assertEqual(self._versions("pvstandin_declared"), {"pvstandin_declared": "2.2.1"})
+
+    def test_metadata_is_used_when_the_package_declares_nothing(self):
+        self._site("pvstandin_plain", declared=None, metadata="3.4.5")
+        self.assertEqual(self._versions("pvstandin_plain"), {"pvstandin_plain": "3.4.5"})
+
+
 if __name__ == "__main__":
     unittest.main()
