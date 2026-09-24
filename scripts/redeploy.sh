@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 #
-# redeploy.sh — stop every running PlasValidate process, pull the latest code, and
+# redeploy.sh: stop every running PlasValidate process, pull the latest code, and
 # restart the service cleanly. Fixes the "a stale worker in the wrong environment is
 # still draining the queue" class of bug: it guarantees ONE stack, on fresh code.
 #
 #   ./scripts/redeploy.sh
+#
+# It does not wait for work in progress: stopping the service kills every barcode that is
+# running, and those samples end as errored. Drain the queue first (rq suspend, wait for the
+# busy workers, run this, rq resume), and update the environment when a release changes
+# pyproject.toml or environment.lock.yml, since this only updates the code. Both are set out
+# under "Redeploying" in docs/deploy.md.
 #
 # Env overrides (all optional):
 #   PLASVALIDATE_SERVICE   systemd unit name           (default: plasvalidate)
 #   PLASVALIDATE_REPO_DIR  repo checkout               (default: this script's repo)
 #   PLASVALIDATE_BRANCH    branch to deploy            (default: current branch)
 #
-# The whole body runs inside main() so bash parses the entire file up front — a
+# The whole body runs inside main() so bash parses the entire file up front: a
 # git-pull that updates this script mid-run can't corrupt the execution.
 
 set -euo pipefail
