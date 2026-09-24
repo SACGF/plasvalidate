@@ -1,5 +1,13 @@
 # Design: anonymous UUID-shareable runs + optional social login
 
+> **Superseded.** This is the design written before the build, kept for the reasoning behind
+> it. What was built differs in places: sharing is one link per report plus a read-only run
+> page, not one token per run; no-login runs belong to an internal account and are never
+> claimed; GitHub is the only social sign-in, and it never attaches itself to an existing
+> account by email; there are no Alembic migrations. For what is implemented, see
+> [plasvalidate/README.md](../../plasvalidate/README.md) (access model) and
+> [docs/deploy.md](../deploy.md) (running the server, every setting).
+
 Status: draft for review (Chung)
 Author: Ashton Pooley
 Scope: design only, no application code changes in this document
