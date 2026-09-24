@@ -23,18 +23,20 @@ from . import models
 
 log = logging.getLogger("plasvalidate")
 
-DEFAULT_NAME = "Default"
+# The built-in default: the engine's hardcoded PipelineConfig (up to 12 subsamples, published
+# as thorough up to 1.0), shown as a read-only non-row. "Default" stays reserved too, so
+# nothing else can be mistaken for it.
+DEFAULT_NAME = "Fast"
+RESERVED_NAMES = {DEFAULT_NAME.lower(), "default"}
 
 # Built-in starting points seeded for each user (editable and deletable like any other
-# configuration). "Default" is not here: it IS the engine's hardcoded PipelineConfig
-# (thorough, up to 12 subsamples) and stays a read-only non-row.
-BUILTIN_PRESETS: dict[str, tuple[dict, str]] = {
-    "Fast": ({"subsamples": 3, "max_subsamples": 3},
-             "Assembles 3 subsamples per barcode instead of up to 12. With miniasm, the default "
-             "assembler, the thorough setting usually stops after 4 anyway, so this saves little: "
-             "on the 384-clone benchmark it took as long as the default and reproduced 368 "
-             "designs against 372."),
-}
+# configuration). Empty while Thorough is chosen by A/B testing.
+BUILTIN_PRESETS: dict[str, tuple[dict, str]] = {}
+
+# Presets the portal used to seed and no longer offers: name -> the overrides it was seeded
+# with. "Fast" was 3 subsamples, now the benchmark's fast_legacy.
+LEGACY_PRESETS: dict[str, dict] = {"fast": {"subsamples": 3, "max_subsamples": 3}}
+LEGACY_SUFFIX = " (legacy)"
 
 
 # Safety caps every portal job runs with, under any configuration's own overrides. The
@@ -378,6 +380,7 @@ def ensure_builtin_configs(db: Session, owner_id: "int | None") -> None:
     if owner_id is None:
         return
     from sqlalchemy import func
+    _retire_legacy_presets(db, owner_id)
     have = {n.lower() for (n,) in db.query(models.Configuration.name)
             .filter(models.Configuration.owner_id == owner_id).all()}
     for name, (overrides, notes) in BUILTIN_PRESETS.items():
@@ -387,6 +390,26 @@ def ensure_builtin_configs(db: Session, owner_id: "int | None") -> None:
             create_config(db, owner_id, name, overrides, None, notes)
         except (ValueError, IntegrityError):        # raced with another worker
             db.rollback()
+
+
+def _retire_legacy_presets(db: Session, owner_id: int) -> None:
+    """Take a preset the portal no longer offers out of this user's list. A copy still exactly
+    as seeded and assigned to no sample is deleted; one the user edited or used is theirs, so
+    it is kept and renamed, since its old name now belongs to a built-in."""
+    rows = (db.query(models.Configuration)
+            .filter(models.Configuration.owner_id == owner_id).all())
+    changed = False
+    for cfg in rows:
+        stock = LEGACY_PRESETS.get((cfg.name or "").strip().lower())
+        if stock is None:
+            continue
+        if overrides_of(cfg) == stock and not cfg.samples:
+            db.delete(cfg)
+        else:
+            cfg.name = cfg.name.strip() + LEGACY_SUFFIX
+        changed = True
+    if changed:
+        db.commit()
 
 
 def list_configs(db: Session, owner_id: "int | None" = None,
@@ -403,7 +426,7 @@ def get_by_name(db: Session, name: str, owner_id: "int | None" = None) -> "model
     """Look up one of *owner_id*'s configurations by name (case-insensitive), for sample-sheet
     imports. 'default'/'' resolves to None → the built-in engine default."""
     name = (name or "").strip()
-    if not name or name.lower() == DEFAULT_NAME.lower():
+    if not name or name.lower() in RESERVED_NAMES:
         return None
     from sqlalchemy import func
     return (db.query(models.Configuration)
@@ -459,8 +482,8 @@ def create_config(db: Session, owner_id: int, name: str, overrides: dict,
     name = (name or "").strip()
     if not name:
         raise ValueError("Configuration needs a name.")
-    if name.lower() == DEFAULT_NAME.lower():
-        raise ValueError("'Default' is reserved for the built-in configuration.")
+    if name.lower() in RESERVED_NAMES:
+        raise ValueError(f"'{name}' is reserved for a built-in configuration.")
     dup = (db.query(models.Configuration)
            .filter(models.Configuration.owner_id == owner_id,
                    func.lower(models.Configuration.name) == name.lower()).first())
@@ -482,8 +505,8 @@ def update_config(db: Session, config_id: int, *, name: str | None, overrides: d
         raise ValueError("Configuration not found.")
     if name:
         nm = name.strip()
-        if nm.lower() == DEFAULT_NAME.lower():
-            raise ValueError("'Default' is reserved for the built-in configuration.")
+        if nm.lower() in RESERVED_NAMES:
+            raise ValueError(f"'{nm}' is reserved for a built-in configuration.")
         # Reject a name already taken by another of this owner's configs (case-insensitive),
         # mirroring create_config. models.Configuration.name has no unique constraint, so the
         # IntegrityError guard below never fires on a collision - this pre-check is what
