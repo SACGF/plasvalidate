@@ -9,6 +9,8 @@ A base-for-base insert match must be able to pass every insert check.
 
 from __future__ import annotations
 
+import tests_web  # noqa: F401  (first: forces the throwaway test environment before plasvalidate loads)
+
 import unittest
 
 from plasvalidate.refreport import build_ref_report

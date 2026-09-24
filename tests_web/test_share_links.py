@@ -19,6 +19,8 @@ Run (web env, repo root):  python -m unittest discover -s tests_web -v
 
 from __future__ import annotations
 
+import tests_web  # noqa: F401  (first: forces the throwaway test environment before plasvalidate loads)
+
 import os
 from unittest import mock
 
