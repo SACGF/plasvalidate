@@ -388,8 +388,9 @@ def build_parser() -> argparse.ArgumentParser:
     subsample_opt.add_argument(
         "--min-coverage-frac", type=float, default=PipelineConfig.min_coverage_frac, metavar="F",
         help="skip (flag insufficient) barcodes below this fraction of "
-             "--target-coverage, before assembly (default: %(default)s, like EPI2ME's "
-             "0.8 x assm_coverage)",
+             "--target-coverage, before assembly (default: %(default)s, i.e. 24x; EPI2ME "
+             "uses 0.8). QC still holds the consensus to --target-coverage, so a barcode "
+             "between the two FAILs on depth",
     )
     subsample_opt.add_argument(
         "--seed", type=int, default=PipelineConfig.seed, metavar="N",

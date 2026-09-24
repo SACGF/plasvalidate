@@ -120,6 +120,12 @@ Checks that used to pass a wrong answer:
   out with 27 extra bases in a repeat that 89-91% of the reads lack; it now FAILs, and the
   report names the bases in the consensus agreement row. No full-depth benchmark run has such
   a site.
+- **A thin sample is assembled from 24x of reads, not 48x.** A barcode's plasmid-length reads
+  had to reach 0.8 of the 60x target (48x), as in EPI2ME, before anything was assembled. On
+  copies of the benchmark thinned to 30x that assembled none of the 384 clones; from 0.4 (24x)
+  it gets 362 exactly right, and 364 instead of 350 at 50x. QC still holds every consensus to
+  the 60x target, so these samples FAIL on depth: the user gets a sequence to check instead of
+  none, and no wrong sequence got past a FAIL at any depth. Full-depth results are identical.
 - **The read-guided consensus runs only for a barcode the draw accepted.** It used to run on
   barcodes the draw refused on purpose, so an unused barcode with 15 crosstalk reads, or a
   900 bp circle under the 1 kb floor, came out as a plausible sequence with only a WARN. Both

@@ -60,7 +60,13 @@ class PipelineConfig:
     # -- subsample --------------------------------------------------------
     min_plasmid_size: int = 1000
     target_coverage: float = 60.0
-    min_coverage_frac: float = 0.8
+    # Assemble a barcode once its plasmid-length reads reach this share of target_coverage
+    # (0.4 x 60 = 24x). EPI2ME stops at 0.8, as this did up to 1.0; on the benchmark copies
+    # thinned to 30x that assembled none of the 384 clones, where 0.4 gets 362 exactly
+    # right. QC still holds every consensus to target_coverage, so those samples FAIL on
+    # depth: a thin sample gets a sequence to check instead of none. At full depth the two
+    # floors give identical results.
+    min_coverage_frac: float = 0.4
     subsamples: int = 4            # initial batch, and the increment per adaptive round
     max_subsamples: int = 12       # hard cap on assemblies (also caps the first batch)
     seed: int = 0
