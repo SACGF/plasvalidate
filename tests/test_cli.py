@@ -167,9 +167,9 @@ class TestInvalidChoices(unittest.TestCase):
         parser = cli.build_parser()
         args = parser.parse_args(["auto", "r", "-o", "o", "--assembler", "canu"])
         self.assertEqual(PipelineConfig.from_args(args).assembler, "canu")
-        # absent flag -> the dataclass default (flye)
+        # absent flag -> the dataclass default (miniasm)
         args2 = parser.parse_args(["auto", "r", "-o", "o"])
-        self.assertEqual(PipelineConfig.from_args(args2).assembler, "flye")
+        self.assertEqual(PipelineConfig.from_args(args2).assembler, "miniasm")
 
     def test_invalid_primary_assembler(self):
         parser = cli.build_parser()

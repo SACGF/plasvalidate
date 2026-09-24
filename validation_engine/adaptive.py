@@ -162,7 +162,7 @@ def run_adaptive(
         stopped = False
         for out_path in ranked:
             subname = _subname(out_path)
-            with timing.span("flye:" + subname):
+            with timing.span(f"{config.assembler}:" + subname):
                 ares = assemble_step.assemble_barcode(
                     subname, out_path, assemble_dir,
                     threads=config.threads, predicted=predicted,
@@ -369,7 +369,7 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
         return None
     out_path = sres.outputs[0]
     subname = _subname(out_path)
-    with timing.span("flye:retry:" + subname):
+    with timing.span(f"{config.assembler}:retry:" + subname):
         ares = assemble_step.assemble_barcode(
             subname, out_path, assemble_dir,
             threads=config.threads, predicted=predicted,
@@ -402,9 +402,14 @@ def _fallback_assembly(barcode, in_path, config, predicted, min_coverage,
         target_coverage=hi_cov, min_coverage=min_coverage,
         subsamples=1, seed=config.seed + 5003, index_offset=index_offset,
         window_low=config.read_window_low, window_high=config.read_window_high,
-        # Same strong length bias as the hard-retry: a size_conflict/no-contig is very
-        # likely a large-repeat collapse, so front-load the repeat-spanning long reads.
-        length_bias=max(config.length_bias, config.hard_retry_length_bias),
+        # An overlap-layout fallback gets the hard-retry's strong length bias (a size_conflict
+        # is very likely a repeat collapse, so front-load the repeat-spanning long reads). Flye
+        # does not: it picks its minimum overlap from the read N50, so long-read-weighted
+        # draws raised the overlap it demanded, sometimes past the plasmid itself (bench_v3:
+        # 40 of the 43 Flye runs asking for an overlap at least the plasmid size produced
+        # nothing). Flye as the fallback gets an ordinary draw.
+        length_bias=(config.length_bias if config.fallback_assembler == "flye"
+                     else max(config.length_bias, config.hard_retry_length_bias)),
         max_read_multiple=config.max_read_multiple,
         compress=config.compress, progress=None,
     )

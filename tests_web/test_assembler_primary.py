@@ -29,8 +29,9 @@ class AssemblerPrimaryPortalTest(unittest.TestCase):
         pc = configs.merge_pipeline_config(cfg, threads=1)
         self.assertEqual(pc.assembler, "canu")
 
-    def test_default_primary_is_flye(self):
-        self.assertEqual(configs.engine_defaults()["assembler"], "flye")
+    def test_default_primary_is_miniasm_with_a_flye_fallback(self):
+        self.assertEqual(configs.engine_defaults()["assembler"], "miniasm")
+        self.assertEqual(configs.engine_defaults()["fallback_assembler"], "flye")
 
 
 if __name__ == "__main__":
