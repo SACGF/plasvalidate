@@ -331,42 +331,40 @@ configured the sign-in page shows its button.
 
 ## Redeploying
 
-`scripts/redeploy.sh` stops the service, kills any stray portal processes, fast-forwards the
-checkout and starts the service again (the unit name comes from `PLASVALIDATE_SERVICE`, default
-`plasvalidate`). It does not wait for work in progress: stopping the service kills every barcode
-that is running, and those samples end as errored ("worker lost communication"). Drain the queue
-first:
+`scripts/redeploy.sh` redeploys without losing work in progress:
+
+1. It checks that the checkout can fast-forward, so a release that can't be pulled never
+   stops the site.
+2. It drains the queue (`plasvalidate drain`): the pipeline workers finish the barcode they
+   are on and take nothing new. A barcode takes a minute or two (45 s median and under 3 min
+   on the benchmark); the site stays up and new runs queue. If one is still running after 20
+   minutes (`PLASVALIDATE_DRAIN_TIMEOUT`), the workers are resumed and nothing is stopped.
+3. It stops the service, kills any stray portal processes, pulls the code and starts the
+   service again.
+4. Once `http://127.0.0.1:8000/demo` answers (`PLASVALIDATE_HEALTH_URL`), it resumes the
+   workers (`plasvalidate resume`) and the queued barcodes run on the new code. If the site
+   doesn't answer, the workers stay suspended, so a broken release holds the queue instead of
+   failing every barcode in it: fix it, then run `plasvalidate resume`.
 
 ```bash
-RQ=/opt/conda/envs/plasvalidate/bin/rq
-URL=redis://127.0.0.1:6379/0
-
-$RQ suspend -u $URL          # workers finish the barcode they are on, then take nothing new
-while $RQ info -u $URL -W | grep -q ': busy '; do sleep 60; done      # wait for them
-./scripts/redeploy.sh
-# run the checks above, then let the workers start again:
-$RQ resume -u $URL
+./scripts/redeploy.sh           # the usual way
+./scripts/redeploy.sh --now     # emergency: no drain; running barcodes end as errored
 ```
 
-- The site stays up while the workers are suspended: new runs are accepted and wait in the
-  queue. One barcode can run for up to two hours (`PLASVALIDATE_JOB_TIMEOUT`), so the wait can
-  be long; the **Workers** page shows what is running.
-- The suspension is kept in Redis, so the restarted workers wait for `rq resume`.
+Run it as a user who can `sudo`. It reads the service's `plasvalidate` command and Redis from
+the unit (`ExecStart`, `Environment=` and `EnvironmentFile=`), so the drain talks to the queue
+the workers use; `PLASVALIDATE_BIN` and `REDIS_URL` override them. If the drain finds no workers
+in that Redis it stops rather than assume the queue is empty. The suspension is kept in Redis,
+so the restarted workers wait until they are resumed.
+
 - `redeploy.sh` only updates the code. Before you start, see whether the release changes the
   dependencies:
   `git -C /opt/plasvalidate fetch && git -C /opt/plasvalidate diff --stat HEAD @{u} -- pyproject.toml environment.lock.yml`.
-  If it does, update the environment after the script and before resuming: for a Python
-  dependency, `pip install -e ".[web]"` then `sudo systemctl restart plasvalidate`; for a tool
-  change, stop the service, rebuild the environment (steps 2 and 3), and start it again.
-
-**Untested alternative: letting systemd drain.** `KillMode=mixed` with a `TimeoutStopSec=` longer
-than the job timeout would have systemd signal only `plasvalidate serve` and wait, so each
-pipeline worker could finish its barcode (RQ's warm shutdown). This has not been tried on the
-real service, and with the code as it stands it would not help: `serve` signals its workers and
-exits without waiting for them, and systemd then kills everything left in the unit. A stand-in
-test showed both halves (a supervisor that exits lost the job; one that waits for its workers
-let it finish). It would also keep the site down for the whole wait. Treat it as a proposal that
-needs a change to `serve` first, not a setting to apply.
+  If it does, do the same steps by hand so the environment changes while nothing runs:
+  `plasvalidate drain`, `sudo systemctl stop plasvalidate`, `git pull --ff-only`, then for a
+  Python dependency `pip install -e ".[web]"`, or for a tool change rebuild the environment
+  (steps 2 and 3); then `sudo systemctl start plasvalidate`, the checks above, and
+  `plasvalidate resume`.
 
 ## Backups
 

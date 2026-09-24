@@ -249,6 +249,39 @@ def cmd_worker(args) -> int:
     return 0
 
 
+def cmd_drain(args) -> int:
+    """Before a redeploy: suspend the pipeline workers and wait until none is running a
+    barcode. Exit 0 when drained (the workers stay suspended for the restart), 1 when one is
+    still running after --timeout, 3 when no worker is registered in this Redis (both resume
+    the workers), 2 when Redis can't be reached, 130 when interrupted."""
+    from . import queue_drain
+    conn = queue_drain.connect()
+    try:
+        conn.ping()
+    except Exception as exc:
+        print(f"drain: can't reach Redis ({exc}); set REDIS_URL to the one the service uses",
+              file=sys.stderr)
+        return 2
+    try:
+        result = queue_drain.drain(conn, timeout=args.timeout, poll=args.poll)
+    except KeyboardInterrupt:
+        return 130
+    return {"drained": 0, "timeout": 1, "no-workers": 3}[result]
+
+
+def cmd_resume(args) -> int:
+    """Let the pipeline workers take queued barcodes again, after ``drain`` and a redeploy."""
+    from . import queue_drain
+    try:
+        queue_drain.resume(queue_drain.connect())
+    except Exception as exc:
+        print(f"resume: can't reach Redis ({exc}); set REDIS_URL to the one the service uses",
+              file=sys.stderr)
+        return 2
+    print("resumed: the pipeline workers take queued barcodes again.")
+    return 0
+
+
 def _add_resource_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cores", type=int, default=None, help="total cores to use (default: all detected)")
     p.add_argument("--web-workers", type=int, default=None, help="web server workers (default: 4)")
@@ -285,6 +318,16 @@ def build_parser() -> argparse.ArgumentParser:
     dev.set_defaults(func=cmd_dev)
 
     sub.add_parser("worker", help="run one RQ pipeline worker").set_defaults(func=cmd_worker)
+
+    dr = sub.add_parser("drain", help="before a redeploy: stop the pipeline workers taking new "
+                                      "barcodes and wait for the running ones to finish")
+    dr.add_argument("--timeout", type=float, default=1200, metavar="SECONDS",
+                    help="give up, and resume the workers, if a barcode is still running after "
+                         "this long (default: 1200)")
+    dr.add_argument("--poll", type=float, default=15, help=argparse.SUPPRESS)
+    dr.set_defaults(func=cmd_drain)
+    sub.add_parser("resume", help="let the pipeline workers take queued barcodes again, after "
+                                  "'drain' and a redeploy").set_defaults(func=cmd_resume)
 
     ub = sub.add_parser("unblock-login",
                         help="clear login lockouts (failed-attempt throttle) - unlock yourself")

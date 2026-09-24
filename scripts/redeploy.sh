@@ -1,21 +1,31 @@
 #!/usr/bin/env bash
 #
-# redeploy.sh: stop every running PlasValidate process, pull the latest code, and
-# restart the service cleanly. Fixes the "a stale worker in the wrong environment is
-# still draining the queue" class of bug: it guarantees ONE stack, on fresh code.
+# redeploy.sh: let the running barcodes finish, stop every PlasValidate process, pull the
+# latest code, restart the service cleanly and let the queue start again. Fixes the "a stale
+# worker in the wrong environment is still draining the queue" class of bug: it guarantees
+# ONE stack, on fresh code.
 #
-#   ./scripts/redeploy.sh
+#   ./scripts/redeploy.sh          # drain first: running barcodes finish, queued ones wait
+#   ./scripts/redeploy.sh --now    # no drain: running barcodes are killed and end as errored
 #
-# It does not wait for work in progress: stopping the service kills every barcode that is
-# running, and those samples end as errored. Drain the queue first (rq suspend, wait for the
-# busy workers, run this, rq resume), and update the environment when a release changes
-# pyproject.toml or environment.lock.yml, since this only updates the code. Both are set out
-# under "Redeploying" in docs/deploy.md.
+# Draining: `plasvalidate drain` suspends the pipeline workers, so each finishes the barcode it
+# is on (under a minute or two on the benchmark) and takes nothing new; the site stays up and
+# new runs queue. If one is still running after PLASVALIDATE_DRAIN_TIMEOUT seconds, the
+# workers are resumed and nothing is stopped. After the restart, once the site answers, the
+# workers resume; if it doesn't answer they stay suspended and the script says how to resume.
+#
+# This only updates the code. When a release changes pyproject.toml or environment.lock.yml,
+# update the environment too; see "Redeploying" in docs/deploy.md.
 #
 # Env overrides (all optional):
-#   PLASVALIDATE_SERVICE   systemd unit name           (default: plasvalidate)
-#   PLASVALIDATE_REPO_DIR  repo checkout               (default: this script's repo)
-#   PLASVALIDATE_BRANCH    branch to deploy            (default: current branch)
+#   PLASVALIDATE_SERVICE        systemd unit name            (default: plasvalidate)
+#   PLASVALIDATE_REPO_DIR       repo checkout                (default: this script's repo)
+#   PLASVALIDATE_BRANCH         branch to deploy             (default: current branch)
+#   PLASVALIDATE_BIN            plasvalidate command         (default: the unit's ExecStart)
+#   REDIS_URL                   the queue's Redis            (default: the unit's REDIS_URL)
+#   PLASVALIDATE_DRAIN_TIMEOUT  seconds to wait for running barcodes      (default: 1200)
+#   PLASVALIDATE_HEALTH_URL     page that must answer before resuming
+#                               (default: http://127.0.0.1:8000/demo)
 #
 # The whole body runs inside main() so bash parses the entire file up front: a
 # git-pull that updates this script mid-run can't corrupt the execution.
@@ -25,13 +35,92 @@ set -euo pipefail
 SERVICE="${PLASVALIDATE_SERVICE:-plasvalidate}"
 REPO_DIR="${PLASVALIDATE_REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 BRANCH="${PLASVALIDATE_BRANCH:-}"
+DRAIN_TIMEOUT="${PLASVALIDATE_DRAIN_TIMEOUT:-1200}"
+HEALTH_URL="${PLASVALIDATE_HEALTH_URL:-http://127.0.0.1:8000/demo}"
+NOW=0
+DRAINED=0
+PV=""
 
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m    %s\033[0m\n' "$*"; }
 
+usage() { sed -n '3,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+service_known() { systemctl list-unit-files 2>/dev/null | grep -q "^${SERVICE}.service"; }
+
+# The service's own plasvalidate command: an operator's shell usually has no conda env on PATH.
+service_plasvalidate() {
+  local exe
+  exe="$(systemctl show -p ExecStart --value "$SERVICE" 2>/dev/null \
+           | sed -n 's/.*path=\([^ ;]*\).*/\1/p' | head -1)"
+  if [ -n "$exe" ] && [ -x "$exe" ]; then printf '%s' "$exe"; return; fi
+  command -v plasvalidate || true
+}
+
+# A variable as the service sees it: its Environment= lines, then its EnvironmentFile=s, which
+# systemd lets override them (read with sudo, since the file holds secrets).
+service_env() {
+  local name="$1" value="" file line
+  value="$(systemctl show -p Environment --value "$SERVICE" 2>/dev/null | tr ' ' '\n' \
+             | sed -n "s/^${name}=//p" | tail -1)"
+  while read -r file; do
+    [ -n "$file" ] || continue
+    line="$(sudo sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}${name}=//p" "$file" \
+              2>/dev/null | tail -1)"
+    [ -n "$line" ] && value="$(printf '%s' "$line" | sed "s/^[\"']//; s/[\"']\$//")"
+  done < <(systemctl show -p EnvironmentFiles --value "$SERVICE" 2>/dev/null \
+             | grep -oE '[^ ]+ \(ignore_errors=[a-z]+\)' | awk '{print $1}')
+  printf '%s' "$value"
+}
+
+# Before anything is drained or stopped: the checkout must fast-forward, or the old code
+# would be left stopped while someone sorts it out.
+preflight() {
+  say "Checking the checkout in $REPO_DIR can be updated"
+  cd "$REPO_DIR"
+  git fetch --all --prune
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    warn "the checkout has local changes (git status); resolve them and re-run. Nothing was stopped."
+    exit 1
+  fi
+  if [ -z "$BRANCH" ] && ! git merge-base --is-ancestor HEAD '@{u}' 2>/dev/null; then
+    warn "HEAD has commits its upstream doesn't, so the pull can't fast-forward; resolve them"
+    warn "and re-run. Nothing was stopped."
+    exit 1
+  fi
+}
+
+drain_queue() {
+  if [ "$NOW" = 1 ]; then
+    say "Not draining (--now): running barcodes will be killed and end as errored"
+    return
+  fi
+  if ! service_known || ! systemctl is-active --quiet "$SERVICE"; then
+    say "Service $SERVICE is not running, so there is nothing to drain"
+    return
+  fi
+  if [ -z "$PV" ]; then
+    warn "can't find the plasvalidate command (set PLASVALIDATE_BIN), so the queue can't be"
+    warn "drained. Re-run with --now to redeploy without draining. Nothing was stopped."
+    exit 1
+  fi
+  say "Draining: running barcodes finish, nothing new starts (up to ${DRAIN_TIMEOUT} s)"
+  local rc=0
+  REDIS_URL="$REDIS_URL" "$PV" drain --timeout "$DRAIN_TIMEOUT" || rc=$?
+  case "$rc" in
+    0) DRAINED=1 ;;
+    1) warn "a barcode was still running, so nothing was stopped; re-run later, or use --now."
+       exit 1 ;;
+    3) warn "no workers found in that Redis; set REDIS_URL, or use --now. Nothing was stopped."
+       exit 1 ;;
+    *) warn "the drain failed (exit $rc); nothing was stopped."
+       exit 1 ;;
+  esac
+}
+
 stop_service() {
   say "Stopping systemd service ($SERVICE)"
-  if systemctl list-unit-files 2>/dev/null | grep -q "^${SERVICE}.service"; then
+  if service_known; then
     sudo systemctl stop "$SERVICE" || warn "service was not running"
   else
     warn "no systemd unit '$SERVICE'; skipping (manual processes handled below)"
@@ -59,7 +148,6 @@ kill_strays() {
 update_code() {
   say "Updating code in $REPO_DIR"
   cd "$REPO_DIR"
-  git fetch --all --prune
   [ -n "$BRANCH" ] && git checkout "$BRANCH"
   if ! git pull --ff-only; then
     warn "git pull --ff-only failed: you have local commits/changes on this checkout."
@@ -79,11 +167,56 @@ start_service() {
   journalctl -u "$SERVICE" -n 25 --no-pager || true
 }
 
+# Resume only once the new code answers: a broken release then holds the queue instead of
+# failing every barcode in it.
+resume_queue() {
+  say "Waiting for $HEALTH_URL to answer"
+  local ok=0 i
+  for i in $(seq 1 30); do
+    if curl -fsS -o /dev/null --max-time 5 "$HEALTH_URL" 2>/dev/null; then ok=1; break; fi
+    sleep 2
+  done
+  if [ "$ok" != 1 ]; then
+    warn "the site is not answering, so the pipeline workers stay suspended and queued"
+    warn "barcodes wait. Fix it, then run: REDIS_URL=$REDIS_URL $PV resume"
+    exit 1
+  fi
+  if [ -n "$PV" ]; then
+    REDIS_URL="$REDIS_URL" "$PV" resume
+  else
+    warn "can't find the plasvalidate command to resume the queue; run 'plasvalidate resume'."
+  fi
+  DRAINED=0
+}
+
+on_exit() {
+  if [ "$DRAINED" = 1 ]; then
+    warn "stopped after draining: the pipeline workers are still suspended. Once the site is"
+    warn "up, run: REDIS_URL=$REDIS_URL $PV resume"
+  fi
+}
+
 main() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --now) NOW=1 ;;
+      -h|--help) usage; exit 0 ;;
+      *) warn "unknown option: $1"; usage; exit 2 ;;
+    esac
+    shift
+  done
+  PV="${PLASVALIDATE_BIN:-$(service_plasvalidate)}"
+  REDIS_URL="${REDIS_URL:-$(service_env REDIS_URL)}"
+  REDIS_URL="${REDIS_URL:-redis://127.0.0.1:6379/0}"
+  trap on_exit EXIT
+
+  preflight
+  drain_queue
   stop_service
   kill_strays
   update_code
   start_service
+  resume_queue
   say "Done."
 }
 
