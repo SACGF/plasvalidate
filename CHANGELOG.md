@@ -259,6 +259,8 @@ with miniasm the thorough setting usually stops after 4 subsamples.
   ownership, password or ban check is removed. A no-login client is known only by its IP (or
   IPv6 /64), which a whole campus shares behind NAT, so a refused second upload, or a click on
   "Run sample data", no longer hands over the link to the run already going from that network.
+  FastAPI's /docs, /redoc and /openapi.json, a map of every route that nothing in the portal
+  uses, are no longer served.
 - **Reliability:** `plasvalidate serve` exits non-zero when its web tier dies, so systemd
   restarts it; jobs the queue lost in a Redis restart are queued again; the watchdog no longer
   stops a healthy multi-size job after 15 minutes; the live report shows progress again; and
