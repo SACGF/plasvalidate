@@ -815,13 +815,14 @@ _DEMO_REPORT = _HERE / "example_data" / "demo_report.html"
 
 
 @app.get("/demo", response_class=HTMLResponse)
-def demo_page(request: Request, user=Depends(auth.optional_user)):
+def demo_page(request: Request, busy: int = 0, user=Depends(auth.optional_user)):
     # Rendered conditionally so a missing bundle degrades to an honest message rather
     # than advertising a link that 404s.
     return templates.TemplateResponse(
         request, "demo.html",
         {"user": user, "report_available": _DEMO_REPORT.is_file(),
          "sample_available": _SAMPLE_READS.is_file(),
+         "anon_busy": _ANON_BUSY_MESSAGE if busy else None,
          "anon_paused": _anon_paused_message() if _anon_uploads_paused() else None},
     )
 
@@ -935,14 +936,19 @@ def _anon_run_active(db: Session, stored: str) -> bool:
     return any(s.job is None or s.job.status in live for s in samples)
 
 
-def _anon_busy_response(existing: str | None) -> JSONResponse:
-    """409 for a second no-login upload while this IP's previous run is still going."""
-    where = f" You can follow it at /r/{existing}." if existing else ""
-    return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={
-        "detail": "You already have a no-login run in progress; it needs to finish before "
-                  "you start another." + where +
-                  " Create a free account to run more than one at a time.",
-        "run_url": f"/r/{existing}" if existing else None})
+_ANON_BUSY_MESSAGE = (
+    "A no-login run from this network is still in progress, and only one can run at a time "
+    "without an account. If it is yours, its page is the link you were given when you "
+    "started it. Create a free account to run more than one at a time.")
+
+
+def _anon_busy_response() -> JSONResponse:
+    """409 for a second no-login upload while this client's previous run is still going. It
+    never names that run: the client key is an IP (or an IPv6 /64), which everyone behind one
+    NAT shares, so the run's link would hand a colleague's results to whoever uploads next.
+    Whoever started the run was given its page when they did."""
+    return JSONResponse(status_code=status.HTTP_409_CONFLICT,
+                        content={"detail": _ANON_BUSY_MESSAGE})
 
 
 def _anon_client_key(ip: str) -> str:
@@ -1078,8 +1084,12 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
     key = _anon_client_key(_client_ip(request))
     acquired, existing = _claim_anon_slot(db, key)
     if not acquired:
-        # A no-login run is already in flight for this client: send them to it.
-        return RedirectResponse(f"/r/{existing}" if existing else "/demo", status_code=303)
+        # A no-login run is already in flight for this client. The bundled sample's run page
+        # holds nobody's data, so a repeat click goes back to it; an upload's page belongs to
+        # whoever started it (the client key is shared behind a NAT), so say why instead.
+        if existing and not existing.startswith("run/"):
+            return RedirectResponse(f"/r/{existing}", status_code=303)
+        return RedirectResponse("/demo?busy=1", status_code=303)
 
     su = _sample_user(db)
     settings.ensure_user_dirs(su.id)
@@ -1123,7 +1133,7 @@ def demo_upload_start(request: Request, db: Session = Depends(get_session)):
     # the slot itself is only claimed at finalize.
     held = _anon_run_in_progress(db, key)
     if held:
-        return _anon_busy_response(held)
+        return _anon_busy_response()
     su = _sample_user(db)
     settings.ensure_user_dirs(su.id)
     with _anon_client_lock(su.id, key):
@@ -1205,7 +1215,7 @@ def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get
     if not acquired:
         # One anonymous run in flight per client. Say so rather than silently sending them to
         # the old run, which would look as though this upload had been accepted.
-        return _anon_busy_response(existing)
+        return _anon_busy_response()
     if not (base / _ANON_KEY_FILE).exists():
         (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
     try:

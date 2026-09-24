@@ -36,6 +36,9 @@
       </form>
       <a class="btn ghost" href="/demo/reads" download>⬇ Download the example reads (FASTQ)</a>
     </div>
+    {% if anon_busy %}
+    <p class="hint" id="anon-busy" role="status" style="margin:14px 0 0"><strong>{{ anon_busy }}</strong></p>
+    {% endif %}
     <p class="hint" style="margin:14px 0 0">The FASTQ above is exactly the input this run
       assembles, so you can inspect the raw data yourself. To validate your <em>own</em> reads,
       use the upload below.</p>
