@@ -1,22 +1,22 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "plasvalidate"
 version = "1.0.0"
-description = "PlasValidate — pure-Python ONT plasmid validation pipeline with per-sample reporting"
+description = "PlasValidate: pure-Python ONT plasmid validation pipeline with per-sample reporting"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [
     { name = "Ashton Pooley" },
 ]
-# Table form, not a bare SPDX string: the string form requires setuptools>=77
-# while build-system.requires pins setuptools>=64. CC BY-NC is not OSI-approved,
-# so the classifier is "Other/Proprietary".
-license = { file = "LICENSE" }
+# An SPDX expression (PEP 639, setuptools>=77). The older table form and licence classifiers
+# are deprecated, and setuptools stops building projects that use them after 2027-02-18.
+license = "CC-BY-NC-4.0"
+# Ship the third-party notices with the licence: LICENSE points readers to them.
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
 classifiers = [
-    "License :: Other/Proprietary License",
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
     "Intended Audience :: Science/Research",
@@ -39,7 +39,7 @@ Issues = "https://github.com/SACGF/plasvalidate/issues"
 validation-engine = "validation_engine.cli:main"   # the engine CLI (pipeline)
 plasvalidate = "plasvalidate.cli:main"              # the portal CLI (web server)
 
-# Web portal dependencies — install with:  pip install -e ".[web]"
+# Web portal dependencies, installed with:  pip install -e ".[web]"
 [project.optional-dependencies]
 genbank = [
     "biopython>=1.79",            # GenBank references (--references *.gb); FASTA needs nothing
@@ -62,10 +62,6 @@ web = [
     "authlib>=1.3",               # GitHub OAuth redirect-flow client (state/CSRF)
     "httpx>=0.27",                # async HTTP client Authlib uses for token + API calls
 ]
-
-[tool.setuptools]
-# Ship the third-party notices with the licence: LICENSE points readers to them.
-license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
 
 [tool.setuptools.packages.find]
 include = ["validation_engine*", "plasvalidate*"]
