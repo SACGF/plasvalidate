@@ -588,6 +588,11 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 
     records: list[QCRecord] = []
     for bc in barcodes:
+        # A batch run keeps each barcode's QC settings in that barcode's folder (publish()
+        # lifts only the summaries and final files), so judge each barcode by its own; QC run
+        # on one barcode's folder finds them at the root.
+        own = subtrees / bc / "qc_config.json"
+        t = QCThresholds.from_file(own) if own.is_file() else thresholds
         rec = QCRecord(barcode=bc, alias=alias_of.get(bc, ""))
         pred = predict.get(bc, {})
         # Expected size = the OPERATOR's approx_size ONLY. None when they chose "predict" —
@@ -657,7 +662,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.reads_in_window = _to_int(ref.get("reads_in_window"))
         rec.reads_aligned = _to_int(ref.get("reads_used"))
         rec.consensus_depth = _to_float(ref.get("mean_depth"))
-        rec.target_coverage = thresholds.target_coverage
+        rec.target_coverage = t.target_coverage
 
         var = variants.get(bc)
         if var:
@@ -687,7 +692,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
             rec.structural_label = (f"{_k or 'indel'} ~{_len} bp near {_pos} bp"
                                     + (f" (~{_frac * 100:.0f}% of reads)" if _frac else ""))
 
-        records.append(evaluate(rec, thresholds))
+        records.append(evaluate(rec, t))
     return records
 
 
