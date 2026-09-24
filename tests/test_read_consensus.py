@@ -110,6 +110,13 @@ class TestPureLogic(unittest.TestCase):
         self.assertFalse(reads_wrap([0, 20, 990, 400, 7], 1000, P))      # 1 of 5
         self.assertFalse(reads_wrap([], 1000, P))
 
+    def test_a_linear_molecule_is_not_called_circular(self):
+        # rapid-kit reads of a LINEAR molecule run from a random cut to either end, so about
+        # half of them need a rotation (0.42-0.58 in the adversarial review's simulation);
+        # a circle's reads are 0.85-0.97 rotated
+        self.assertFalse(reads_wrap([0, 5, 510, 3, 490, 700, 2, 8, 300, 260], 1000, P))   # 6 of 10
+        self.assertTrue(reads_wrap([0, 510, 480, 700, 900, 300, 260, 150, 620, 810], 1000, P))
+
     def test_circularize_trims_terminal_overlap(self):
         body = rand_seq(1000)
         seamed = body + body[:25]                     # start duplicated at the end
@@ -203,3 +210,28 @@ class TestOrchestration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+try:
+    import mappy  # noqa: F401
+    HAVE_MAPPY = True
+except ImportError:
+    HAVE_MAPPY = False
+
+
+@unittest.skipUnless(HAVE_MAPPY, "needs mappy")
+class TestOrientReadsWithMappy(unittest.TestCase):
+    def test_offsets_are_on_the_consensus_scale(self):
+        from validation_engine.steps.read_consensus import orient_reads
+        seed = rand_seq(3000)
+        reads = []
+        for k in (600, 1500, 2400):
+            rot = seed[k:] + seed[:k]
+            reads.append((f"r{k}", rot + rot[:300]))          # 3,300 bp: a little over one turn
+        offsets: list = []
+        oriented = orient_reads(reads, seed, P, offsets_out=offsets)
+        self.assertEqual(len(oriented), 4)                    # the seed plus the three reads
+        for got, k in zip(offsets, (600, 1500, 2400)):
+            # each read's cut is (3000 - k) bases in, expressed on the 3,000 bp consensus
+            self.assertLess(abs(got - (3000 - k) % 3000), 40, (got, k))
+

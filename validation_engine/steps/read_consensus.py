@@ -49,7 +49,8 @@ class ReadConsensusParams:
     min_align_fraction: float = 0.5   # a read must align over >= this fraction to be oriented
     overlap_cap: int = 300        # bp; circular seam trim cap (matches reconcile)
     wrap_margin: float = 0.05     # a read is rotated if it starts >= this x length from the seed origin
-    min_wrap_fraction: float = 0.5    # ...and at least this share of oriented reads must be
+    min_wrap_fraction: float = 0.75   # ...and at least this share of oriented reads must be
+                                      # (a linear molecule's reads: ~0.5; a circle's: 0.85-0.97)
 
 
 @dataclass
@@ -181,8 +182,13 @@ def orient_reads(reads, seed_seq: str, p: ReadConsensusParams,
         else:
             q_st, r_st = best.q_st, best.r_st
         # read index q_st aligns to seed index r_st -> seed origin sits at read index
-        # (q_st - r_st); rotate the read to start there.
-        k = (q_st - (r_st % seed_len)) % len(s)
+        # (q_st - r_st), and again every seed length along the read; rotate the read to start
+        # there. (Modulo the SEED length: modulo the read's own length put the origin 300 bp
+        # out on a read 10% longer than the seed.) A read too short to contain the origin
+        # cannot be put in frame by any rotation, so it stays out of the POA.
+        k = (q_st - (r_st % seed_len)) % seed_len
+        if k >= len(s):
+            continue
         oriented.append(s[k:] + s[:k])
         if offsets_out is not None:
             offsets_out.append(k)
