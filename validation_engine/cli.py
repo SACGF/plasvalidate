@@ -22,7 +22,7 @@ import multiprocessing as mp
 
 from . import __version__
 from . import pipeline as pipeline_mod
-from .config import PipelineConfig
+from .config import COMPRESS_CHOICES, PipelineConfig, _compress_from_args
 from .progress import BarcodeProgress
 from .steps import annotate as annotate_step
 from .steps import assemble as assemble_step
@@ -60,6 +60,11 @@ def _format_duration(seconds: float) -> str:
     return f"{s}s"
 
 
+def _cli_compress(args: argparse.Namespace) -> bool:
+    """--compress/--uncompressed for a standalone step, resolved against its -o folder."""
+    return pipeline_mod.resolve_compress(_compress_from_args(args), args.output)[0]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="validation-engine",
@@ -83,8 +88,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     comp_opt = argparse.ArgumentParser(add_help=False)
     comp_opt.add_argument(
+        "--compress", choices=COMPRESS_CHOICES, default=None,
+        help="intermediate read files: 'auto' (default) writes plain .fastq while the output "
+             "filesystem is under half full and .fastq.gz from half full up (plain costs 2-3x "
+             "the disk, gzip about 12%% more CPU), 'on' always gzips, 'off' never does",
+    )
+    comp_opt.add_argument(
         "--uncompressed", action="store_true",
-        help="write plain .fastq instead of .fastq.gz",
+        help="same as --compress off (kept for existing scripts)",
     )
 
     filt_opt = argparse.ArgumentParser(add_help=False)
@@ -861,7 +872,7 @@ def cmd_concat(args: argparse.Namespace) -> int:
         args.input, args.output,
         processes=args.processes,
         include_unclassified=args.include_unclassified,
-        compress=not args.uncompressed,
+        compress=_cli_compress(args),
         progress=progress,
     )
 
@@ -909,7 +920,7 @@ def cmd_trim(args: argparse.Namespace) -> int:
         max_length=args.max_length,
         min_quality=args.min_quality,
         hist_bin=args.hist_bin,
-        compress=not args.uncompressed,
+        compress=_cli_compress(args),
         progress=progress,
     )
     _print_stats_summary(results, args.output)
@@ -986,7 +997,7 @@ def cmd_subsample(args: argparse.Namespace) -> int:
         window_high=args.read_window_high,
         length_bias=args.length_bias,
         auto_length_bias=args.auto_length_bias,
-        compress=not args.uncompressed,
+        compress=_cli_compress(args),
         progress=progress,
     )
     _print_subsample_summary(results, args.output)
@@ -1350,7 +1361,7 @@ def cmd_filter(args: argparse.Namespace) -> int:
         args.input, args.output, args.host_reference,
         processes=args.processes,
         min_coverage=args.host_min_coverage,
-        compress=not args.uncompressed,
+        compress=_cli_compress(args),
         progress=progress,
     )
     _print_hostfilter_summary(results, args.output)

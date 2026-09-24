@@ -13,13 +13,31 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 from typing import Any
 
+COMPRESS_CHOICES = ("auto", "on", "off")
+
+
+def _compress_from_args(args: Any) -> str:
+    """The ``compress`` setting from ``--compress`` and the older ``--uncompressed`` (kept as
+    an alias for ``off`` so existing scripts work)."""
+    chosen = getattr(args, "compress", None)
+    if getattr(args, "uncompressed", False):
+        if chosen not in (None, "off"):
+            raise ValueError(f"--uncompressed contradicts --compress {chosen}")
+        return "off"
+    return chosen or "auto"
+
 
 @dataclass
 class PipelineConfig:
     """Every knob a single-barcode pipeline run needs, and nothing else."""
 
     # -- output encoding --------------------------------------------------
-    compress: bool = True
+    # Intermediate read files (concat, trim, subsample draws): "auto" gzips them only when
+    # the filesystem holding the barcode's subtree is at least half full (plain files cost
+    # 2-3x the disk; gzip costs ~12% of a run's CPU), "on" always, "off" never. True/False
+    # are accepted as on/off. pipeline.run_barcode resolves it to a bool once per barcode,
+    # so every stage below it only ever sees True or False.
+    compress: bool | str = "auto"
 
     # -- trim (length/quality filtering) ----------------------------------
     min_length: int = 0
@@ -292,7 +310,7 @@ class PipelineConfig:
     # field default); ``deconcat_reads`` mirrors the original's REQUIRED bare read of
     # ``args.no_deconcat_reads`` (a namespace missing it raises, as before).
     _SPECIAL_ARGS = {
-        "compress": lambda a: not getattr(a, "uncompressed", False),
+        "compress": lambda a: _compress_from_args(a),
         "deconcat_reads": lambda a: not a.no_deconcat_reads,
         "hard_retry": lambda a: not getattr(a, "no_hard_retry", False),
         "read_consensus_enabled": lambda a: not getattr(a, "no_read_consensus", False),
