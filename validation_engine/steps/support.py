@@ -20,12 +20,13 @@ say so. ``max_depth=0`` counts every read. The per-base counting is vectorised w
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
 from ..fastq import even_sample, find_barcode_files, iter_records, read_totals
+from ..split_sites import SplitSite, decode_sites, encode_sites, split_sites  # noqa: F401
 from ._align import best_alignment
 
 log = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ class SupportResult:
     max_depth: float = 0.0              # the depth cap applied (0 = every read)
     status: str = "ok"                  # ok | no_seq | no_reads
     output: Path | None = None
+    # positions where a share of the reads carries another base (see split_sites.py)
+    split_sites: list[SplitSite] = field(default_factory=list)
 
 
 def _load_single_fasta(path: Path) -> str:
@@ -255,9 +258,10 @@ def pileup_barcode(
     out_path = out_dir / f"{barcode}.{TRACK_SUFFIX}"
     depth_sum = 0.0
     covered = 0
+    rows = counts.tolist()
     with open(out_path, "w", encoding="utf-8") as fh:
         fh.write("pos\tbase\tdepth\tA\tC\tG\tT\tmd\n")
-        for pos, (a, c, g, t) in enumerate(counts.tolist()):
+        for pos, (a, c, g, t) in enumerate(rows):
             depth = a + c + g + t + int(dels[pos])  # reads present at this column
             if depth:
                 covered += 1
@@ -269,16 +273,18 @@ def pileup_barcode(
         round(depth_sum / covered, 1) if covered else 0.0,
         status="ok" if reads_used else "no_reads", output=out_path,
         reads_sampled=reads_sampled, max_depth=max_depth or 0.0,
+        split_sites=split_sites(seq, rows, dels.tolist()) if reads_used else [],
     )
 
 
 def write_summary(path: Path, results: list[SupportResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tlength\treads_total\treads_used\tmean_depth\tstatus\t"
-                 "reads_sampled\tmax_depth\n")
+                 "reads_sampled\tmax_depth\tsplit_sites\n")
         for r in results:
             fh.write(f"{r.barcode}\t{r.length}\t{r.reads_total}\t{r.reads_used}\t"
-                     f"{r.mean_depth}\t{r.status}\t{r.reads_sampled}\t{r.max_depth:g}\n")
+                     f"{r.mean_depth}\t{r.status}\t{r.reads_sampled}\t{r.max_depth:g}\t"
+                     f"{encode_sites(r.split_sites)}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,

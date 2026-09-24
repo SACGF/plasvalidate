@@ -1,0 +1,118 @@
+"""Positions where a share of the reads carries another base: a possible second version.
+
+The mixed-clone check needs at least 3 co-segregating positions, so two versions of a plasmid
+that differ at one base, or by one small deletion, went unreported. The support pileup reports
+every position where at least ``SPLIT_MIN_FRACTION`` of the reads carry another base or a
+deletion, except where nanopore reads go wrong on their own: in or beside a homopolymer of
+``HOMOPOLYMER_MIN`` or more, or inside a Dam (GATC) or Dcm (CCWGG) methylation site. A run of
+adjacent deleted positions is one site.
+
+On the benchmark (768 runs) that leaves barcode51 (a single-base variant, 29-32% of reads),
+barcode69 (a 10 bp deletion, 29-31%) and barcode30 (a 3 bp deletion, 27-28%) on every run,
+each the same on both strands, and no clean clone (all 13% or less). barcode68 carries
+barcode69's deletion at 16-20%, so it sits on the line.
+
+Pure Python, so QC can read the sites without the pileup's dependencies.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+SPLIT_MIN_FRACTION = 0.20       # the mixed-clone check's lower bound too (het_minor_lo)
+SPLIT_MIN_DEPTH = 20            # fewer reads can't give a share worth reporting
+HOMOPOLYMER_MIN = 4
+_METHYLATION_MOTIFS = ("GATC", "CCAGG", "CCTGG")    # Dam; Dcm (CCWGG). All palindromic.
+
+
+@dataclass
+class SplitSite:
+    start: int            # 0-based, on the delivered sequence
+    end: int              # inclusive
+    ref: str              # the delivered base(s)
+    alt: str              # the other base, or "-" for a deletion
+    fraction: float       # share of the reads carrying it (a deleted block: its lowest)
+
+    def label(self) -> str:
+        pct = f"{self.fraction * 100:.0f}%"
+        if self.alt == "-":
+            where = (f"base {self.start + 1:,}" if self.start == self.end
+                     else f"bases {self.start + 1:,}-{self.end + 1:,}")
+            return f"{where} missing in {pct} of reads"
+        return f"base {self.start + 1:,}: {self.alt} in {pct} of reads, {self.ref} in the sequence"
+
+
+def _run_length(seq: str, i: int) -> int:
+    """Length of the run of identical bases through position *i*, round the circle."""
+    n, base, length = 1, seq[i], len(seq)
+    j = i - 1
+    while n < length and seq[j % length] == base:
+        n += 1
+        j -= 1
+    j = i + 1
+    while n < length and seq[j % length] == base:
+        n += 1
+        j += 1
+    return n
+
+
+def error_prone(seq: str, i: int) -> bool:
+    """True where nanopore reads miscall on their own: in or beside a homopolymer of
+    ``HOMOPOLYMER_MIN`` or more, or inside a Dam or Dcm methylation site."""
+    length = len(seq)
+    if any(_run_length(seq, (i + d) % length) >= HOMOPOLYMER_MIN for d in (-1, 0, 1)):
+        return True
+    for motif in _METHYLATION_MOTIFS:
+        m = len(motif)
+        for s in range(i - m + 1, i + 1):
+            if all(seq[(s + k) % length] == motif[k] for k in range(m)):
+                return True
+    return False
+
+
+def split_sites(seq: str, counts, dels, *, min_fraction: float = SPLIT_MIN_FRACTION,
+                min_depth: int = SPLIT_MIN_DEPTH) -> list[SplitSite]:
+    """Positions of *seq* where at least *min_fraction* of the reads carry another base or a
+    deletion, outside error-prone contexts. *counts* holds each position's [A, C, G, T] read
+    counts and *dels* its deletions."""
+    sites: list[SplitSite] = []
+    for i, (a, c, g, t) in enumerate(counts):
+        ref = seq[i]
+        if ref not in "ACGT":
+            continue
+        d = int(dels[i])
+        depth = a + c + g + t + d
+        if depth < min_depth:
+            continue
+        calls = (("A", a), ("C", c), ("G", g), ("T", t), ("-", d))
+        alt, n = max((call for call in calls if call[0] != ref), key=lambda call: call[1])
+        fraction = n / depth
+        if fraction < min_fraction or error_prone(seq, i):
+            continue
+        last = sites[-1] if sites else None
+        if alt == "-" and last is not None and last.alt == "-" and last.end == i - 1:
+            last.end = i
+            last.ref += ref
+            last.fraction = min(last.fraction, round(fraction, 3))
+        else:
+            sites.append(SplitSite(i, i, ref, alt, round(fraction, 3)))
+    return sites
+
+
+def encode_sites(sites: list[SplitSite]) -> str:
+    """One summary-table cell: ``start-end:ref>alt:fraction`` (1-based), joined by ';'."""
+    return ";".join(f"{s.start + 1}-{s.end + 1}:{s.ref}>{s.alt}:{s.fraction:.3f}" for s in sites)
+
+
+def decode_sites(text: str) -> list[SplitSite]:
+    """The inverse of :func:`encode_sites`; an unreadable item is skipped."""
+    out: list[SplitSite] = []
+    for item in (text or "").split(";"):
+        try:
+            span, change, fraction = item.strip().split(":")
+            first, last = span.split("-")
+            ref, alt = change.split(">")
+            out.append(SplitSite(int(first) - 1, int(last) - 1, ref, alt, float(fraction)))
+        except ValueError:
+            continue
+    return out

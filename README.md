@@ -265,16 +265,21 @@ Every sample got a sequence: the read-guided consensus was needed for one clone 
 plasmid built from two identical 2,325 bp copies) and the Flye fallback for one run of it.
 
 The 12 clones it did not reproduce are barcodes 02, 19 and 51 on each flow cell. On all 12 its
-sequence is byte-identical to EPI2ME's and differs from the published design by a single base:
-the clone itself differs from its design, and the scoring counts that against both tools. So
-PlasValidate reproduced every clone whose design is right. Without the design it rightly
-reports these as clean plasmids; supplied with it (`--references`), it warns about the
-difference.
+sequence is byte-identical to EPI2ME's and differs from the published design by a single base.
+For barcodes 02 and 19 every read agrees, so the clone itself differs from its design, and the
+scoring counts that against both tools. barcode51 is a mixture: about 70% of its reads carry
+the variant and 30% the design's base, and PlasValidate warns about it (below). So
+PlasValidate reproduced every clone whose design is right. Supplied with the design
+(`--references`), it also warns about each difference.
 
 The 372 include barcodes 11 and 17, which are mixtures on every flow cell: a third to a half
 of their plasmid-length reads come from a different plasmid. PlasValidate delivers the
-majority plasmid, which is the design, and fails both samples as "not a single plasmid". Every
-other sample passes.
+majority plasmid, which is the design, and fails both samples as "not a single plasmid". It
+warns about three samples holding a second version of the same plasmid in 27-32% of their
+reads, the same on both strands and on every flow cell: barcode51 (a single-base variant),
+barcode69 (a 10 bp deletion) and barcode30 (a 3 bp deletion); for 69 and 30 the delivered
+majority is the design. Every other sample passes, except barcode68, which carries barcode69's
+deletion at 16-20% and warns on the one flow cell where it reaches 20%.
 
 Times are wall-clock on one 8-core (16-thread) Xeon w3-2435 running 12 barcodes at a time.
 EPI2ME's is its Canu workflow run on the same machine with the same 12 workers, on FBC24981

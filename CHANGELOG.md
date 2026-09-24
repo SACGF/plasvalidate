@@ -101,6 +101,14 @@ Checks that used to pass a wrong answer:
   as barcode37's exact design with a PASS, and barcode26's miniasm runs picked its low-level
   ~8 kb second plasmid (depth 6-9) over the 7,221 bp plasmid (depth ~47) in three
   subsamples. The primary contig is now the deepest.
+- **A second version at one or two positions now WARNs.** The mixed-clone check needs 3
+  co-segregating positions, so barcode51 (70% a single-base variant, 30% its design), barcode69
+  (a 10 bp deletion in 30% of reads) and barcode30 (a 3 bp deletion in 28%) PASSed, although
+  each is the same on both strands and on all four flow cells. The base-support pileup now
+  reports any position where 20% or more of the reads carry another base or a deletion,
+  outside homopolymers and Dam or Dcm sites, where nanopore reads go wrong on their own. Over
+  the 768 benchmark runs that is those three samples on every run and no clean clone, and QC
+  and the report name each position and its share of reads.
 - **The read-guided consensus runs only for a barcode the draw accepted.** It used to run on
   barcodes the draw refused on purpose, so an unused barcode with 15 crosstalk reads, or a
   900 bp circle under the 1 kb floor, came out as a plausible sequence with only a WARN. Both
@@ -334,8 +342,11 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 
 - **The design is not always right.** On 12 of 384 clones (barcodes 02, 19 and 51, on all four
   flow cells) our sequence is byte-identical to EPI2ME's and differs from the published design
-  by a single base: the clone itself differs. Scoring "vs design" counts these against both
-  tools.
+  by a single base. For 02 and 19 every read agrees, so the clone itself differs; barcode51 is
+  a mixture, about 70% of its reads carrying the variant and 30% the design's base, which 1.0
+  warns about. Scoring "vs design" counts all 12 against both tools.
+- **A second version near 20% of the reads can warn on one run and not the next.** barcode68
+  carries barcode69's 10 bp deletion at 16-20% and warns on one flow cell of four.
 - **Mixtures are failed, not separated.** A sample holding a second plasmid FAILs with the
   majority plasmid as its sequence. The second plasmid is not assembled, and which molecule is
   delivered can change between runs (the fast setting shipped a different one for barcode11 on

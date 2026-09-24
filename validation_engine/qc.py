@@ -20,6 +20,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .split_sites import decode_sites
 from .tsv import read_tsv
 
 # EPI2ME wf-clone-validation acceptance threshold (params.json). The coverage side is
@@ -83,6 +84,8 @@ class QCRecord:
     polish_failed: bool = False            # Medaka polish failed; un-polished draft delivered
     polish_note: str = ""                  # the Medaka failure reason (for the WARN message)
     heterogeneous: bool = False            # two plasmid populations detected (mixed clone)
+    # positions where a share of the reads carries another base (split_sites.py), as labels
+    split_sites: list[str] = field(default_factory=list)
     mixed_fraction: float = 0.0            # estimated minority-species fraction (0..0.5)
     het_label: str = ""                    # e.g. "mixed (~70% : 30%)"
     second_species_share: float | None = None  # plasmid reads from another molecule (0..1)
@@ -466,6 +469,16 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     if record.heterogeneous:
         warn.append(f"mixed clone - two plasmid populations detected "
                     f"({record.het_label or 'mixed'}); the consensus averages them")
+    # Two versions that differ at only 1 or 2 bases, which the mixed-clone check (3 sites or
+    # more) can't see: a position where a share of the reads carries another base, outside the
+    # contexts where nanopore reads go wrong on their own. Not repeated for a sample already
+    # called mixed.
+    elif record.split_sites:
+        shown = "; ".join(record.split_sites[:3])
+        more = f" and {len(record.split_sites) - 3} more" if len(record.split_sites) > 3 else ""
+        warn.append(f"possible second version of the plasmid ({shown}{more}), outside any "
+                    f"homopolymer or methylation site: the sample may hold two versions that "
+                    f"differ there, such as a mutagenesis clone and its parent")
 
     # Structural variant: a subpopulation of reads carries a large deletion/insertion the
     # consensus averaged away (a recombinant). Loud WARN with the breakpoint + fraction.
@@ -538,6 +551,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     annotate = _read_tsv(run_dir / "11_annotate" / "annotation_summary.tsv")
     variants = _read_tsv(run_dir / "12_variants" / "variant_summary.tsv")
     heterogeneity = _read_tsv(run_dir / "14_heterogeneity" / "heterogeneity_summary.tsv")
+    support_sum = _read_tsv(run_dir / "13_support" / "support_summary.tsv")
     structural = _read_tsv(run_dir / "15_structural" / "structural_summary.tsv")
     thresholds = QCThresholds.from_file(run_dir / "qc_config.json")
 
@@ -650,6 +664,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 
         het = heterogeneity.get(bc, {})
         rec.heterogeneous = het.get("verdict") == "mixed"
+        rec.split_sites = [site.label() for site in
+                           decode_sites(support_sum.get(bc, {}).get("split_sites", ""))]
         rec.second_species_share = _to_float(het.get("second_species_share"))
         rec.reads_informative = _to_int(het.get("reads_informative"))
         if rec.heterogeneous:
