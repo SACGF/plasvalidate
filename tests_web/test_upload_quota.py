@@ -66,7 +66,10 @@ if __name__ == "__main__":
 
 class QuotaEnforcedPerWriteTest(PortalTest):
     """The 50 GB quota was only checked when an upload session was created, so a user at
-    49 GB could still upload a further 20 GB (the per-run cap) on top."""
+    49 GB could still upload a further 20 GB (the per-run cap) on top.
+
+    These are about the quota, so the disk ceiling is lifted to 100%: at the default 90% they
+    failed whenever the machine running the tests was more than 90% full."""
 
     def test_reserve_is_capped_by_the_remaining_quota(self):
         from pathlib import Path
@@ -74,12 +77,13 @@ class QuotaEnforcedPerWriteTest(PortalTest):
         session = Path(tempfile.mkdtemp())
         # plenty of run budget and disk, but only 5 MB of quota left
         granted = webapp._reserve_session_bytes(session, 100 * 1024**2,
-                                                max_run_bytes=20 * 1024**3,
+                                                max_run_bytes=20 * 1024**3, disk_pct=100,
                                                 quota_remaining=5 * 1024**2)
         self.assertEqual(granted, 5 * 1024**2)
         # and the next write gets nothing
         self.assertEqual(webapp._reserve_session_bytes(session, 1024**2,
                                                        max_run_bytes=20 * 1024**3,
+                                                       disk_pct=100,
                                                        quota_remaining=5 * 1024**2), 0)
 
     def test_no_quota_argument_keeps_the_old_behaviour(self):
@@ -87,7 +91,7 @@ class QuotaEnforcedPerWriteTest(PortalTest):
         import tempfile
         session = Path(tempfile.mkdtemp())
         granted = webapp._reserve_session_bytes(session, 10 * 1024**2,
-                                                max_run_bytes=20 * 1024**3)
+                                                max_run_bytes=20 * 1024**3, disk_pct=100)
         self.assertEqual(granted, 10 * 1024**2)
 
 
