@@ -95,7 +95,7 @@ class TestWriteFasta(unittest.TestCase):
 # --------------------------------------------------------------------------
 class TestMiniasmWrapper(unittest.TestCase):
     def test_missing_tool_is_noop(self):
-        def boom(cmd, stdout):
+        def boom(cmd, stdout, **kw):
             raise RuntimeError(f"'{cmd[0]}' not found on PATH")
         orig = asm.run_tool
         asm.run_tool = boom
@@ -109,7 +109,7 @@ class TestMiniasmWrapper(unittest.TestCase):
 
     def test_minipolish_missing_uses_raw_graph(self):
         # minimap2 + miniasm succeed (miniasm writes a circular GFA); minipolish is absent.
-        def fake(cmd, stdout):
+        def fake(cmd, stdout, **kw):
             tool = cmd[0]
             if tool == "minimap2":
                 return                                    # empty PAF is fine

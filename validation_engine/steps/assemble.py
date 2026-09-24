@@ -173,9 +173,10 @@ def assemble_barcode(
     progress: "BarcodeProgress | None" = None,
     assembler: str = "flye",
 ) -> AssembleResult:
-    """Assemble one barcode. Flye (``--nano-hq``) by default; ``assembler="canu"`` routes the
-    primary assembly through Canu instead, returning the same :class:`AssembleResult` shape.
-    ``timeout`` and ``flye_max_gb`` (an address-space cap) apply to the Flye path only."""
+    """Assemble one barcode. Flye (``--nano-hq``) by default; ``assembler="miniasm"`` or
+    ``"canu"`` routes the primary assembly through that tool instead, returning the same
+    :class:`AssembleResult` shape. ``timeout`` and ``flye_max_gb`` (an address-space cap) hold
+    whichever assembler runs to the same per-assembly caps."""
     if assembler != "flye":
         # Non-Flye primary: reuse the generic (canu/miniasm) path, which already produces the
         # same AssembleResult shape and handles a missing tool as a non-fatal empty result.
@@ -184,7 +185,7 @@ def assemble_barcode(
         res = assemble_barcode_fallback(
             barcode, reads_path, out_dir, assembler,
             threads=threads, predicted=predicted, deconcat_reads=deconcat_reads,
-            deconcat_copy_tol=deconcat_copy_tol,
+            deconcat_copy_tol=deconcat_copy_tol, timeout=timeout, flye_max_gb=flye_max_gb,
         )
         if progress is not None:
             progress.finish()
@@ -295,7 +296,8 @@ def assemble_barcode_fallback(
     ``flye`` here is the inverted arrangement: a cheap overlap assembler runs first and
     Flye's repeat graph is paid for only on the barcodes where the cheap one disagreed
     with the read-length size prior, which is exactly where an overlap assembler collapses
-    a repeat. ``timeout`` and ``flye_max_gb`` apply to that path only.
+    a repeat. ``timeout`` and ``flye_max_gb`` hold miniasm and Flye to the same per-assembly
+    caps (0 = miniasm's own fallback timeout and no memory cap).
     """
     if assembler == "flye":
         res = assemble_barcode(
@@ -340,7 +342,8 @@ def assemble_barcode_fallback(
         )
     else:
         contigs, seqs = miniasm_minipolish_assemble(
-            asm_reads, bc_dir, barcode, threads=threads,
+            asm_reads, bc_dir, barcode, threads=threads, predicted=predicted,
+            timeout=timeout or None, max_gb=flye_max_gb,
         )
 
     fasta = bc_dir / "assembly.fasta"
