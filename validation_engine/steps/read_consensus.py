@@ -48,6 +48,8 @@ class ReadConsensusParams:
     max_reads: int = 60           # cap the POA input (abPOA is O(n*L); more adds little)
     min_align_fraction: float = 0.5   # a read must align over >= this fraction to be oriented
     overlap_cap: int = 300        # bp; circular seam trim cap (matches reconcile)
+    wrap_margin: float = 0.05     # a read is rotated if it starts >= this x length from the seed origin
+    min_wrap_fraction: float = 0.5    # ...and at least this share of oriented reads must be
 
 
 @dataclass
@@ -114,6 +116,20 @@ def pick_seed(full_length):
     return ordered[len(ordered) // 2]
 
 
+def reads_wrap(offsets, length: int, p: ReadConsensusParams) -> bool:
+    """Do the full-length reads start all round the circle? *offsets* are where each oriented
+    read had to be cut to start at the seed's origin. Reads of a circular plasmid are rotations
+    that start anywhere (rapid-kit transposase cuts at random); reads of a linear molecule all
+    start at its one end, so they need almost no rotation. This is the circularity evidence
+    for a POA consensus, whose ends overlap by only a few bases (barcode75: 1-3 bp against the
+    20 bp a seam trim needs) because the reads were already rotated to one frame."""
+    if not offsets or length <= 0:
+        return False
+    margin = p.wrap_margin * length
+    rotated = sum(1 for k in offsets if min(k % length, length - k % length) >= margin)
+    return rotated / len(offsets) >= p.min_wrap_fraction
+
+
 def circularize(seq: str, cap: int) -> tuple[str, bool]:
     """Trim a clean terminal overlap (start repeated at the end) and report circular."""
     k = _exact_terminal_overlap(seq, cap)
@@ -125,13 +141,16 @@ def circularize(seq: str, cap: int) -> tuple[str, bool]:
 # --------------------------------------------------------------------------- #
 # Heavy path (mappy + pyabpoa; runs in WSL). Isolated + injectable for tests.
 # --------------------------------------------------------------------------- #
-def orient_reads(reads, seed_seq: str, p: ReadConsensusParams) -> list[str]:
+def orient_reads(reads, seed_seq: str, p: ReadConsensusParams,
+                 offsets_out: list | None = None) -> list[str]:
     """Rotate/strand-normalise every read to the *seed* frame (mappy vs the doubled seed).
 
     A circular plasmid read starts at a random locus, so we align it to ``seed+seed``,
     reverse-complement it if it mapped to the minus strand, and rotate it so the base that
     aligns to the seed's origin comes first. Approximate (indels shift it a little), but
     that is exactly what the POA and the downstream read-anchored refine are for.
+    Each oriented read's rotation is appended to *offsets_out* when given (see
+    :func:`reads_wrap`).
     """
     import mappy
 
@@ -165,6 +184,8 @@ def orient_reads(reads, seed_seq: str, p: ReadConsensusParams) -> list[str]:
         # (q_st - r_st); rotate the read to start there.
         k = (q_st - (r_st % seed_len)) % len(s)
         oriented.append(s[k:] + s[:k])
+        if offsets_out is not None:
+            offsets_out.append(k)
     return oriented
 
 
@@ -215,7 +236,8 @@ def build_read_consensus(
     if seed is None:
         return ReadConsensusResult(barcode, None, None, False, n_full_length, 0, "no_seed")
 
-    oriented = orient(full_length, seed[1], p)
+    offsets: list[int] = []
+    oriented = orient(full_length, seed[1], p, offsets_out=offsets)
     if not oriented:
         return ReadConsensusResult(barcode, None, None, False, n_full_length, 0,
                                    "orient_failed")
@@ -226,5 +248,6 @@ def build_read_consensus(
                                    len(oriented), "poa_failed")
 
     seq, circular = circularize(cons, p.overlap_cap)
+    circular = circular or reads_wrap(offsets, len(seq), p)
     return ReadConsensusResult(barcode, seq, len(seq), circular,
                                n_full_length, len(oriented), "ok")
