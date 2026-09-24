@@ -46,6 +46,16 @@ PORTAL_DEFAULTS: dict[str, Any] = {
     "flye_max_gb": 16.0,
 }
 
+# The ranges a portal job always runs within, whatever a configuration asks: (lowest,
+# highest). A non-positive value (the engine's "off" / "every read") runs at the highest, so
+# a configuration can tighten these but never lift or switch them off on a public server.
+PORTAL_LIMITS: dict[str, tuple] = {
+    "flye_max_gb": (1.0, 16.0),
+    "flye_timeout": (60, 1800),
+    "medaka_timeout": (60, 600),
+    "medaka_max_depth": (50.0, 1000.0),
+}
+
 
 @dataclass(frozen=True)
 class Field:
@@ -91,22 +101,21 @@ FIELDS: list[Field] = [
           "what is shown. Default 2000; 0 = unlimited (every read). Display only: never changes "
           "the sequence or the verdict.", section="Report"),
     Field("assembler", "Assembler", "choice",
-          "Primary assembly backend for each subsample. Flye (the default) is what the "
-          "adaptive size logic is tuned around; Canu is an alternative (needs the canu binary "
-          "on PATH, not supported on ARM). The fallback assembler below still applies on failure.",
-          choices=("flye", "canu")),
+          "Primary assembly backend for each subsample: Flye, or miniasm (miniasm+minipolish, "
+          "much faster). Canu is offered only where the canu binary is installed. The fallback "
+          "assembler below still applies when this one fails.",
+          choices=("flye", "miniasm", "canu")),
     Field("fallback_assembler", "Fallback assembler", "choice",
-          "Assembler retried ONLY when Flye can't produce an on-size (or any) assembly: "
-          "'miniasm' (miniasm+minipolish) or 'canu' (Canu), both of which circularise where "
-          "Flye collapses; 'none' disables the fallback. Fires only on failure, so the "
-          "common Flye path is unchanged. Canu needs the canu binary on PATH.",
-          choices=("miniasm", "canu", "none")),
-    Field("read_consensus_enabled", "Read-guided consensus (last resort)", "bool",
-          "On a persistent size_conflict where Flye collapsed but the reads are full-length, "
-          "orient the full-length reads and take an abPOA consensus as the draft (then "
-          "refine+Medaka finish it and the size anchor re-checks it). Fires only after the "
-          "assembler fallbacks; an off-size result stays size_conflict, so it never ships the "
-          "collapsed length. On by default."),
+          "Assembler tried when the primary produces no assembly at all, or none matching the "
+          "size the reads show: Flye, miniasm or (where installed) Canu; 'none' disables the "
+          "fallback. It fires only on failure, so the common path is unchanged.",
+          choices=("flye", "miniasm", "canu", "none")),
+    Field("read_consensus_enabled", "Read-guided consensus", "bool",
+          "Build the draft from the full-length reads themselves (an abPOA consensus of the "
+          "oriented reads; refine and Medaka then finish it and the size check re-tests it). "
+          "Used when the assemblers can't produce an on-size contig, and when the replicate "
+          "assemblies show a long repeat collapsed to one copy. An off-size result stays a "
+          "size conflict, so it never ships a collapsed length. On by default."),
     Field("read_consensus_min_reads", "Read-consensus min full-length reads", "int",
           "Minimum full-length reads required before the read-guided consensus is attempted "
           "(default 10)."),
@@ -147,16 +156,16 @@ FIELDS: list[Field] = [
           "Hand Medaka an even sample of about this fold-depth of the draft (default 400) "
           "instead of every read. A plasmid run is thousands of × deep and the polished "
           "consensus stops changing well below that, so the surplus is alignment time for "
-          "nothing. 0 = every read."),
+          "nothing. Between 50 and 1000 on this server."),
     Field("flye_timeout", "Flye timeout (s)", "int",
           "Per-Flye-assembly wall-clock cap in seconds (default 600). A pathological read set "
           "can wedge Flye for hours; on timeout it is killed and treated as no-assembly. "
-          "0 disables the cap."),
+          "Between 60 and 1800 on this server."),
     Field("flye_max_gb", "Flye memory cap (GB)", "float",
           "Per-Flye-assembly memory cap in GB (address space). A pathological read set can make "
           "Flye's minimap2 balloon to tens of GB and OOM-kill the whole batch; with a cap the "
-          "runaway is treated as no-assembly, like the timeout. Default 16; 0 disables the cap. "
-          "Unix only."),
+          "runaway is treated as no-assembly, like the timeout. Default 16; between 1 and 16 "
+          "on this server."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
           "Skip barcodes whose predicted size is below this."),
     Field("refine_min_agreement", "Read-consensus agreement floor", "float",
@@ -236,20 +245,49 @@ def _pipeline_field_names() -> set[str]:
     return {f.name for f in dc_fields(PipelineConfig)}
 
 
+# Choices that need an optional tool on the server, and the executable that must be on PATH.
+# (Clair3 isn't listed: the engine falls back to its own diff when Clair3 is missing, whereas
+# a primary assembler that isn't installed would fail every assembly.)
+_CHOICE_NEEDS = {"canu": "canu"}
+
+
+def available_choices(field: Field) -> tuple[str, ...]:
+    """The choices this server can actually run: an option whose tool isn't installed (Canu,
+    Clair3) is neither offered nor accepted."""
+    import shutil
+    return tuple(c for c in field.choices
+                 if c not in _CHOICE_NEEDS or shutil.which(_CHOICE_NEEDS[c]))
+
+
 def coerce(field: Field, raw: str):
-    """Parse a form string into the field's type, or None to unset."""
+    """Parse a form string into the field's type, or None to unset. Raises ValueError, with
+    the field named, for anything the server wouldn't run: a non-number, a number outside the
+    portal's limits (PORTAL_LIMITS), or a choice that isn't offered."""
     raw = (raw or "").strip()
     if field.kind == "bool":
         return raw.lower() in ("1", "true", "on", "yes")
     if raw == "":
         return None
     if field.kind in ("int", "float"):
-        v = float(raw)                       # ValueError on non-numeric -> caller renders a 400
+        try:
+            v = float(raw)
+        except ValueError:
+            raise ValueError(f"{field.label}: expected a number, got '{raw}'.")
         # Reject nan/inf: for int, int(float('inf')) raises OverflowError (an uncaught 500);
         # for float, nan/inf would silently poison the run (e.g. inf coverage / nan window).
         if not math.isfinite(v):
             raise ValueError(f"{field.label}: expected a finite number")
+        if field.key in PORTAL_LIMITS:
+            lo, hi = PORTAL_LIMITS[field.key]
+            if not lo <= v <= hi:
+                raise ValueError(f"{field.label}: must be between {lo:g} and {hi:g} "
+                                 "on this server.")
         return int(v) if field.kind == "int" else v
+    if field.kind == "choice":
+        offered = available_choices(field)
+        if raw not in offered:
+            raise ValueError(f"{field.label}: '{raw}' isn't available on this server "
+                             f"(choose from {', '.join(offered)}).")
     return raw          # str / choice
 
 
@@ -275,6 +313,13 @@ def merge_pipeline_config(config: "models.Configuration | None", *, threads: int
         for k, v in overrides_of(config).items():
             if k in valid and v is not None:
                 kw[k] = v
+    # The safety caps hold whatever a configuration stored, including values saved before
+    # the form checked them: a configuration can lower a cap, never lift or disable it.
+    for key, (lo, hi) in PORTAL_LIMITS.items():
+        v = kw.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            v = hi if v <= 0 else min(max(v, lo), hi)
+            kw[key] = type(hi)(v)
     return PipelineConfig(**kw)
 
 
