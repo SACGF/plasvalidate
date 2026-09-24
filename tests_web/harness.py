@@ -9,25 +9,46 @@ queue -- no Redis and no Flye. This is the regression net that the three audit r
 only approximate by hand.
 
 Run (from the repo root, in the web env):
-    python -m unittest discover -s tests_web -v
+    python -m unittest discover -s tests_web -t . -v
 """
 
 from __future__ import annotations
 
-import os
-import tempfile
 import unittest
+from pathlib import Path
 
-# The engine + settings are built at import time from the environment, so force a throwaway
-# SQLite DB and temp dirs BEFORE importing any plasvalidate module.
-_TMP = tempfile.mkdtemp(prefix="pv-web-test-")
-os.environ["DATABASE_URL"] = f"sqlite:///{_TMP}/test.db"
-os.environ["PLASVALIDATE_DATA_DIR"] = f"{_TMP}/data"
-os.environ["PLASVALIDATE_SCRATCH_DIR"] = f"{_TMP}/scratch"
-os.environ["PLASVALIDATE_SECRET_KEY"] = "test-secret-key"
-os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/0")   # never actually connected
+# The throwaway DB and dirs are set by the tests_web package (tests_web/__init__.py), which
+# Python imports before this module; plasvalidate builds its engine and settings from them.
+from tests_web import TMP as _TMP
 
 from plasvalidate import db, jobs, models, services  # noqa: E402
+from plasvalidate.config import settings  # noqa: E402
+
+
+def _inside_tmp(path) -> bool:
+    tmp = Path(_TMP).resolve()
+    p = Path(path).resolve()
+    return p == tmp or tmp in p.parents
+
+
+def assert_throwaway_db() -> None:
+    """Refuse to go on unless plasvalidate is pointed at this harness's temp directory.
+
+    ``PortalTest.setUp`` drops every table. If ``plasvalidate`` was imported before the
+    tests_web package set its environment (a module imported outside the package, e.g. by
+    ``discover -s tests_web`` without ``-t .``), the engine would be bound to whatever
+    DATABASE_URL was in the shell, or to ``<cwd>/data``, and that database would be wiped.
+    """
+    url = db.engine.url
+    target = url.database if url.get_backend_name() == "sqlite" else None
+    if not target or not _inside_tmp(target) or not _inside_tmp(settings.data_dir):
+        raise RuntimeError(
+            f"refusing to drop the tables of {url.render_as_string(hide_password=True)} "
+            f"(data dir {settings.data_dir}): it is not the throwaway database the portal "
+            "test harness created. plasvalidate was imported before the tests_web package "
+            "set its test environment. Run the suite as "
+            "'python -m unittest discover -s tests_web -t .' or a single module as "
+            "'python -m unittest tests_web.<module>'.")
 
 
 class PortalTest(unittest.TestCase):
@@ -37,6 +58,7 @@ class PortalTest(unittest.TestCase):
     ownership guard is covered via ``jobs._still_ours``."""
 
     def setUp(self):
+        assert_throwaway_db()
         models.Base.metadata.drop_all(db.engine)
         db.init_db()
         self.db = db.SessionLocal()
