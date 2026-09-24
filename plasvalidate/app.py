@@ -204,6 +204,34 @@ class _RequestSizeLimit:
 app.add_middleware(_RequestSizeLimit)
 
 
+class _HeadAsGet:
+    """Answer HEAD as the matching GET, without the body. FastAPI registers each route for
+    exactly the methods its decorator names and every page is ``@app.get``, so HEAD got a 405
+    everywhere, while HTTP requires HEAD wherever GET works; uptime monitors and ``curl -I``
+    send it. The status and headers (Content-Length included) are GET's. Added last, so it is
+    the outermost layer and every route, mount and middleware sees a GET."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "HEAD":
+            await self.app(scope, receive, send)
+            return
+
+        async def headers_only(message):
+            if message["type"] == "http.response.body":
+                if message.get("more_body", False):
+                    return
+                message = {"type": "http.response.body", "body": b"", "more_body": False}
+            await send(message)
+
+        await self.app(dict(scope, method="GET"), receive, headers_only)
+
+
+app.add_middleware(_HeadAsGet)
+
+
 @app.on_event("startup")
 def _startup() -> None:
     settings.ensure_dirs()
