@@ -63,7 +63,8 @@
 {% block script %}
 <script>
 (function () {
-  var FASTQ = /\.(fastq|fq)(\.gz)?$/i, BARCODE = /(barcode\d+|unclassified)/i;
+  var FASTQ = /\.(fastq|fq)(\.gz)?$/i, BARCODE = /(barcode\d+|unclassified)/i,
+      FAIL = /(^|\/)fastq_fail(\/|$)/i;     // the server skips reads that failed basecalling QC
   var folder = document.getElementById('fastq-folder');
   var sheetInput = document.getElementById('sheet-file');
   var summary = document.getElementById('up-summary');
@@ -85,7 +86,9 @@
   function clearErr() { errEl.style.display = 'none'; }
 
   folder.addEventListener('change', function () {
-    picked = Array.prototype.slice.call(folder.files).filter(function (f) { return FASTQ.test(f.name); });
+    picked = Array.prototype.slice.call(folder.files).filter(function (f) {
+      return FASTQ.test(f.name) && !FAIL.test(f.webkitRelativePath || '');
+    });
     var bcs = {}, bytes = 0;
     picked.forEach(function (f) {
       bytes += f.size;
