@@ -62,7 +62,17 @@ class TestProvenanceFile(unittest.TestCase):
             "tools": {"minimap2": "2.31-r1302"},
             "intermediates": "plain",
             "disk_used_pct": 30.0,
+            "config": {"assembler": pipeline.PipelineConfig.assembler,
+                       "fallback_assembler": pipeline.PipelineConfig.fallback_assembler},
         })
+
+    def test_the_assemblers_actually_configured_are_recorded(self):
+        # the report labels an assembly "(fallback)" from these, so they must be the run's own
+        with mock.patch.object(pipeline, "tool_versions", return_value={}):
+            run_barcode(FakeStages(), self.root / "sub", pipeline.PipelineConfig(
+                assembler="miniasm", fallback_assembler="flye"))
+        prov = json.loads((self.root / "sub" / "provenance.json").read_text())
+        self.assertEqual(prov["config"], {"assembler": "miniasm", "fallback_assembler": "flye"})
 
     def test_gzip_is_recorded(self):
         self.assertEqual(self._run(80.0)["intermediates"], "gzip")

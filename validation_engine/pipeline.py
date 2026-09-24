@@ -188,14 +188,18 @@ def tool_versions() -> dict[str, str]:
     return dict(_TOOL_VERSIONS)
 
 
-def _write_provenance(subtree: Path, gzip_reads: bool, disk_pct: float | None) -> None:
-    """Record what produced this subtree. Best-effort: never fails the run."""
+def _write_provenance(subtree: Path, gzip_reads: bool, disk_pct: float | None,
+                      config: PipelineConfig) -> None:
+    """Record what produced this subtree. Best-effort: never fails the run. The report reads
+    ``config`` to tell the primary assembler from the fallback."""
     payload = {
         "plasvalidate": __version__,        # the running code, not (possibly stale) metadata
         "python": platform.python_version(),
         "tools": tool_versions(),
         "intermediates": "gzip" if gzip_reads else "plain",
         "disk_used_pct": disk_pct,
+        "config": {"assembler": config.assembler,
+                   "fallback_assembler": config.fallback_assembler},
     }
     try:
         (subtree / PROVENANCE_FILENAME).write_text(json.dumps(payload, indent=1),
@@ -299,7 +303,7 @@ def run_barcode(
              "gzip" if gzip_reads else "plain", config.compress,
              "?" if disk_pct is None else disk_pct)
     config = dataclasses.replace(config, compress=gzip_reads)
-    _write_provenance(subtree, gzip_reads, disk_pct)
+    _write_provenance(subtree, gzip_reads, disk_pct, config)
     _write_qc_config(subtree, config)          # thresholds QC reads (worker + report agree)
     start_i = STAGES.index(start)
 
