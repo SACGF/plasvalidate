@@ -120,11 +120,11 @@ Stages worth knowing about:
   but that overlap one another are a second plasmid, and above 10% of those reads the sample
   fails. A second version at only one or two positions, which this test can't see, is flagged
   from the base-support pileup (`split_sites.py`).
-- **Configurations.** The built-in default is the thorough setting (up to 12 subsamples per
-  barcode). A **Fast** configuration (3 subsamples) is offered alongside it in the portal, and
-  on the command line as `--max-subsamples 3`. With miniasm it saves
-  little: the thorough setting usually stops after 4 subsamples, and on the benchmark Fast took
-  as long and reproduced four fewer designs.
+- **Configurations.** The built-in default, called Fast in the portal, assembles up to 12
+  subsamples per barcode; a Thorough setting is being chosen by A/B testing. The old 3-subsample
+  setting is no longer offered in the portal (`--max-subsamples 3` on the command line): with
+  miniasm the default usually stops after 4 subsamples anyway, and on the benchmark the
+  3-subsample setting took as long and reproduced four fewer designs.
 - **Fallbacks** fire only when miniasm's replicates fail or conflict with the size the reads
   show: Flye assembles a fresh draw, and if that fails too, a read-guided abPOA consensus is
   built from full-length reads (`steps/read_consensus.py`). The read-guided consensus also

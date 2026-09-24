@@ -62,11 +62,10 @@ class ConfigFormTest(PortalTest):
         self.assertFalse(_checked(html, "read_consensus_enabled"))
         self.assertTrue(_checked(html, "two_pass_sketch"))
 
-    def test_saving_the_fast_preset_as_rendered_keeps_the_default_checks_on(self):
-        configs.ensure_builtin_configs(self.db, self.user.id)
-        fast = self.db.query(models.Configuration).filter_by(name="Fast").one()
+    def test_saving_a_configuration_as_rendered_keeps_the_default_checks_on(self):
+        fast = self._config({"subsamples": 3, "max_subsamples": 3})
         html = self.client.get(f"/configurations/{fast.id}").text
-        form = {"name": "Fast", "subsamples": "3", "max_subsamples": "3"}
+        form = {"name": fast.name, "subsamples": "3", "max_subsamples": "3"}
         for f in configs.FIELDS:                     # the browser submits the checked boxes
             if f.kind == "bool" and re.search(rf'<input type="checkbox" name="{f.key}"[^>]*checked', html):
                 form[f.key] = "on"

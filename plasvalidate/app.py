@@ -2245,7 +2245,8 @@ def _clients_for(db: Session, op) -> list:
 
 
 def _configs_for(db: Session, op) -> list:
-    """This user's configurations, seeding the built-in presets (e.g. Fast) on first sight."""
+    """This user's configurations, seeding any built-in presets on first sight and retiring the
+    ones the portal no longer offers."""
     configs_mod.ensure_builtin_configs(db, op.id)
     return configs_mod.list_configs(db, op.id, all_users=op.is_superuser)
 
