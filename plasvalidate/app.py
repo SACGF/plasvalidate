@@ -54,7 +54,10 @@ from .db import get_session, init_db
 log = logging.getLogger("plasvalidate")
 _HERE = Path(__file__).resolve().parent
 
-app = FastAPI(title="PlasValidate", version=__version__)
+# No /docs, /redoc or /openapi.json: nothing in the portal uses them, and on a public server
+# they publish every route and its parameters (and /docs loads Swagger UI from a CDN).
+app = FastAPI(title="PlasValidate", version=__version__,
+              docs_url=None, redoc_url=None, openapi_url=None)
 # 30-day session cookie; combined with a persisted secret_key (see config.py) a login
 # survives both browser restarts and server restarts.
 app.add_middleware(
