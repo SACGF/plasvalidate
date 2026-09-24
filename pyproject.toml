@@ -60,6 +60,10 @@ web = [
     "httpx>=0.27",                # async HTTP client Authlib uses for token + API calls
 ]
 
+[tool.setuptools]
+# Ship the third-party notices with the licence: LICENSE points readers to them.
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
+
 [tool.setuptools.packages.find]
 include = ["validation_engine*", "plasvalidate*"]
 namespaces = false
