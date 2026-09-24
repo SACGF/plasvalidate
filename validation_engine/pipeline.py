@@ -23,6 +23,8 @@ Design contract (built for Celery, CLI for now):
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 import shutil
 import time
 from dataclasses import dataclass
@@ -30,7 +32,7 @@ from pathlib import Path
 
 from . import adaptive
 from . import timing
-from .config import PipelineConfig
+from .config import COMPRESS_CHOICES, PipelineConfig
 from .fastq import is_fastq
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
@@ -45,6 +47,8 @@ from .steps import support as support_step
 from .steps import stats as stats_step
 from .steps import structural as structural_step
 from .steps import variants as variants_step
+
+log = logging.getLogger(__name__)
 
 # Ordered stages (mirrors cli.AUTO_STAGES; kept here so pipeline has no CLI import).
 STAGES = [
@@ -108,6 +112,40 @@ def _clear_stale_stages(subtree: Path, start: str) -> None:
             path.unlink()
         elif path.is_dir():
             shutil.rmtree(path)
+
+
+# compress="auto" gzips intermediate read files once the filesystem is this full.
+AUTO_GZIP_AT_PCT = 50.0
+
+
+def disk_used_pct(path: Path) -> float | None:
+    """Used share (%) of the filesystem holding *path*, measured at its nearest existing
+    ancestor (the subtree may not exist yet). None if it can't be measured."""
+    p = Path(path).resolve()
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        usage = shutil.disk_usage(p)
+    except OSError:
+        return None
+    return round(100.0 * usage.used / usage.total, 1) if usage.total else None
+
+
+def resolve_compress(setting, path: Path) -> tuple[bool, float | None]:
+    """Resolve the ``compress`` setting for output written under *path*.
+
+    Returns ``(gzip_intermediates, disk_used_pct)``. "on"/True and "off"/False are fixed;
+    "auto" writes plain files while the filesystem is under half full (fast: no gzip on
+    write and none on every later re-read) and gzip at half full or more (2-3x less disk).
+    An unmeasurable filesystem is treated as full: gzip is the safe side."""
+    pct = disk_used_pct(path)
+    if setting is True or setting == "on":
+        return True, pct
+    if setting is False or setting == "off":
+        return False, pct
+    if setting == "auto":
+        return (pct is None or pct >= AUTO_GZIP_AT_PCT), pct
+    raise ValueError(f"compress must be one of {', '.join(COMPRESS_CHOICES)}, not {setting!r}")
 
 
 def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
@@ -198,6 +236,13 @@ def run_barcode(
     subtree = Path(subtree)
     subtree.mkdir(parents=True, exist_ok=True)
     _clear_stale_stages(subtree, start)       # an earlier run's output must not feed this one
+    # Resolve compress="auto" once, here, from this barcode's own filesystem; every stage
+    # below (including the adaptive unit) then sees a plain bool.
+    gzip_reads, disk_pct = resolve_compress(config.compress, subtree)
+    log.info("%s: %s intermediates (compress=%s, disk %s%% used)", barcode,
+             "gzip" if gzip_reads else "plain", config.compress,
+             "?" if disk_pct is None else disk_pct)
+    config = dataclasses.replace(config, compress=gzip_reads)
     _write_qc_config(subtree, config)          # thresholds QC reads (worker + report agree)
     start_i = STAGES.index(start)
 

@@ -43,7 +43,7 @@ class TestDefaults(unittest.TestCase):
 
     def test_boolean_defaults(self):
         cfg = PipelineConfig()
-        self.assertIs(cfg.compress, True)
+        self.assertEqual(cfg.compress, "auto")      # resolved per barcode by run_barcode
         self.assertIs(cfg.medaka_bacteria, True)
         self.assertIs(cfg.canonical_rotation, True)
         self.assertIs(cfg.hard_retry, True)
@@ -106,7 +106,7 @@ class TestFromArgsInversions(unittest.TestCase):
     def test_uncompressed_inverts_compress(self):
         ns = _min_ns()
         ns.uncompressed = True
-        self.assertIs(PipelineConfig.from_args(ns).compress, False)
+        self.assertEqual(PipelineConfig.from_args(ns).compress, "off")
 
     def test_no_deconcat_reads_inverts_deconcat_reads(self):
         ns = _min_ns()

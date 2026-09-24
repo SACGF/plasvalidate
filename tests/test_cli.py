@@ -103,7 +103,7 @@ class TestAutoConfigRoundTrip(unittest.TestCase):
 
         # The real logic under test — negation-flag translation:
         config = PipelineConfig.from_args(args)
-        self.assertFalse(config.compress)            # not uncompressed
+        self.assertEqual(config.compress, "off")     # --uncompressed == --compress off
         self.assertFalse(config.het_enabled)         # not no_heterogeneity
         self.assertFalse(config.canonical_rotation)  # not no_canonical_rotation
         self.assertEqual(config.threads, 4)
@@ -116,7 +116,7 @@ class TestAutoConfigRoundTrip(unittest.TestCase):
         parser = cli.build_parser()
         args = parser.parse_args(["auto", "runf", "-o", "out"])
         config = PipelineConfig.from_args(args)
-        self.assertTrue(config.compress)
+        self.assertEqual(config.compress, "auto")
         self.assertTrue(config.het_enabled)
         self.assertTrue(config.canonical_rotation)
         self.assertEqual(config.threads, 1)
