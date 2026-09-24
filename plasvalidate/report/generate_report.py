@@ -349,8 +349,8 @@ def _replicates(recon: dict | None) -> dict:
     """Every draft reconcile weighed, including assemblies that produced no contig (their
     length is "-") and the read-guided consensus, which is not an assembly attempt."""
     if not recon:
-        return {"lengths": [], "names": [], "attempted": 0, "failed": 0, "read_consensus": False,
-                "agreed": None, "text": ""}
+        return {"lengths": [], "names": [], "failed_flags": [], "is_rc": [], "attempted": 0,
+                "failed": 0, "read_consensus": False, "agreed": None, "text": ""}
     lengths = [x.strip() for x in (recon.get("subsample_lengths") or "").split(",") if x.strip()]
     names = [x.strip() for x in (recon.get("subsample_names") or "").split(",")]
     names += [""] * (len(lengths) - len(names))
