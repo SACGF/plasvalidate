@@ -38,6 +38,10 @@ class StructuralParams:
     cluster_pos_tol: int = 50       # breakpoints within this many bp cluster together
     cluster_len_tol: float = 0.20   # lengths within this relative tolerance cluster together
     max_coverage: float = 200.0     # cap the alignment pass (0 = no cap)
+    # Circularity of the delivered sequence: reads crossing its origin vs the mean depth.
+    seam_min_reads: int = 5         # need this many origin-crossing reads to say "circular"
+    seam_min_ratio: float = 0.5     # ... and at least this share of the mean depth
+    seam_judge_depth: float = 10.0  # below this mean depth, don't say "not circular"
     # read-alignment gate (shared spirit with refine/support/heterogeneity)
     min_mapq: int = 0
     min_identity: float = 0.80      # looser than the consensus gate: an SV read maps worse
@@ -64,6 +68,9 @@ class StructuralResult:
     n_events: int = 0
     events: list[StructuralEvent] = field(default_factory=list)
     status: str = "ok"               # ok | low_depth | no_seq | no_reads
+    seam_reads: int = 0              # reads aligned across the delivered sequence's origin
+    mean_depth: float = 0.0          # aligned reads' coverage of the circle (their spans / L)
+    circular: str = ""               # "yes" | "no" | "" (not enough reads to judge)
 
     @property
     def top(self) -> StructuralEvent | None:
@@ -178,6 +185,12 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     signatures: list = []
     n_reads = 0
     covered_bp = 0
+    # A read aligned across position L of the doubled sequence runs from its end straight into
+    # its start: the delivered sequence's ends join. For a circle about as many reads do that
+    # as cover any other point, which is the mean depth (the aligned spans, each capped at one
+    # turn, over L); for a sequence whose ends don't join, almost none do.
+    seam_reads = 0
+    span_bp = 0
     cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
     for rec in iter_records(reads_path):
         q0 = rec.seq.upper()
@@ -191,6 +204,9 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))   # M/D/N consume reference
         span_cap = min(ref_span, L)
         signatures.extend(_read_signatures(best.cigar, best.r_st, L, p.min_sv_len, span_cap))
+        span_bp += span_cap
+        if best.r_st < L < best.r_st + ref_span:
+            seam_reads += 1
         covered_bp += best.q_en - best.q_st
         if cap_bp is not None and covered_bp >= cap_bp:
             break
@@ -199,17 +215,25 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     res.barcode = barcode
     if n_reads == 0:
         res.status = "no_reads"
+    res.seam_reads = seam_reads
+    res.mean_depth = round(span_bp / L, 1)
+    if seam_reads >= p.seam_min_reads and seam_reads >= p.seam_min_ratio * res.mean_depth:
+        res.circular = "yes"
+    elif res.mean_depth >= p.seam_judge_depth:
+        res.circular = "no"
     return res
 
 
 def write_summary(path: Path, results: list[StructuralResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\n")
+        fh.write("barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
+                 "seam_reads\tmean_depth\tcircular\n")
         for r in results:
             t = r.top
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.n_events}\t"
                      f"{t.kind if t else ''}\t{t.pos if t else ''}\t{t.length if t else ''}\t"
-                     f"{t.fraction if t else ''}\t{r.status}\n")
+                     f"{t.fraction if t else ''}\t{r.status}\t{r.seam_reads}\t{r.mean_depth}\t"
+                     f"{r.circular}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,

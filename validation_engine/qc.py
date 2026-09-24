@@ -528,7 +528,12 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
                 elif kind == "duplicate":
                     rec.duplicate_copies, rec.duplicate_unit = copies, unit
 
-        rec.circular = reconcile.get(bc, {}).get("circular", "").lower() == "yes"
+        # Circular = the delivered sequence's ends join: reads run across its origin (the
+        # structural pass measures it on the final sequence). The reconcile flag describes the
+        # draft BEFORE refine repaired its seam, so it is only the fallback.
+        seam = structural.get(bc, {}).get("circular", "")
+        rec.circular = (seam == "yes" if seam in ("yes", "no")
+                        else reconcile.get(bc, {}).get("circular", "").lower() == "yes")
         rec.size_conflict = reconcile.get(bc, {}).get("status", "") == "size_conflict"
         rec.repeat_collapse_unrescued = (
             reconcile.get(bc, {}).get("repeat_collapse", "") == "unrescued")
