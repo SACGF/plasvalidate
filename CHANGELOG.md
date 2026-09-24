@@ -249,6 +249,13 @@ with miniasm the thorough setting usually stops after 4 subsamples.
   recognised in any case, a truncated gzip keeps its complete reads (named in
   `salvaged_chunks.tsv`) instead of failing the barcode, and a folder of BAM or FASTA says so.
 - **The help describes the whole pipeline**: all 15 stages, and what `--start` reuses.
+- **A batch run's QC uses each barcode's own settings.** The QC settings (the coverage a
+  consensus must reach, the size window and so on) are saved in each barcode's folder, but QC
+  for an `auto` run read them from the top of the run, found none and used the built-in
+  defaults. So a consensus backed by less than the target coverage never failed, and the
+  low-depth warning started at 30x instead of the 60x target. The portal was not affected. No
+  full-depth benchmark verdict changes; on a 50x copy of the benchmark all 360 WARNs become
+  FAILs, as the portal gives them.
 
 ### The web server
 
