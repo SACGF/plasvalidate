@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = {"validation_engine", "plasvalidate", "tests", "tests_web"}
 # import name -> distribution name, where they differ
-DIST = {"zipstream": "zipstream-ng", "multipart": "python-multipart",
+DIST = {"zipstream": "zipstream-ng", "multipart": "python-multipart", "Bio": "biopython",
         "yaml": "pyyaml", "psycopg2": "psycopg2-binary"}
 
 
@@ -32,12 +32,37 @@ def _stdlib() -> set[str]:
     return names | {"__future__"}
 
 
-def third_party_imports(package: str) -> dict[str, list[str]]:
-    """{import name: ["file:line", ...]} for every non-stdlib, non-local import."""
+def _guarded(tree) -> set:
+    """Import nodes inside a ``try`` whose handlers catch ImportError: an optional dependency
+    the code copes without (e.g. Biopython for GenBank references)."""
+    ids = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try):
+            continue
+        caught = set()
+        for h in node.handlers:
+            for t in (h.type.elts if isinstance(h.type, ast.Tuple) else [h.type]):
+                if isinstance(t, ast.Name):
+                    caught.add(t.id)
+        if caught & {"ImportError", "ModuleNotFoundError"}:
+            for stmt in node.body:
+                for sub in ast.walk(stmt):
+                    if isinstance(sub, (ast.Import, ast.ImportFrom)):
+                        ids.add(id(sub))
+    return ids
+
+
+def third_party_imports(package: str, *, optional: bool = False) -> dict[str, list[str]]:
+    """{import name: ["file:line", ...]} for every non-stdlib, non-local import: the required
+    ones, or with *optional* only those guarded by ``except ImportError``."""
     std = _stdlib()
     found: dict[str, list[str]] = {}
     for f in sorted((ROOT / package).rglob("*.py")):
-        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        guarded = _guarded(tree)
+        for node in ast.walk(tree):
+            if (id(node) in guarded) != optional:
+                continue
             if isinstance(node, ast.Import):
                 names = [a.name.split(".")[0] for a in node.names]
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
@@ -56,6 +81,17 @@ def _requirement_names(block: str) -> set[str]:
         m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", item)
         if m:
             names.add(m.group(1).lower().replace("_", "-"))
+    return names
+
+
+def declared_extras() -> set[str]:
+    """Distribution names in every optional-dependencies extra."""
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    section = re.search(r"^\[project\.optional-dependencies\](.*?)(?=^\[)", text, re.S | re.M)
+    names: set[str] = set()
+    if section:
+        for block in re.findall(r"^[A-Za-z0-9_-]+\s*=\s*\[(.*?)^\]", section.group(1), re.S | re.M):
+            names |= _requirement_names(block)
     return names
 
 
@@ -81,6 +117,17 @@ class TestDeclaredDependencies(unittest.TestCase):
         missing = {n: where for n, where in third_party_imports("validation_engine").items()
                    if _dist(n) not in core}
         self.assertEqual(missing, {}, "declare these in [project] dependencies")
+
+    def test_optional_imports_are_declared_somewhere(self):
+        # an import guarded by `except ImportError` may be an extra rather than a core
+        # dependency, but it must still be declared, so an install can ask for it
+        core, _ = declared()
+        extras = declared_extras()
+        for package in ("validation_engine", "plasvalidate"):
+            missing = {n: where for n, where in
+                       third_party_imports(package, optional=True).items()
+                       if _dist(n) not in core | extras}
+            self.assertEqual(missing, {}, f"declare these in an optional extra ({package})")
 
     def test_portal_imports_are_declared(self):
         core, web = declared()
