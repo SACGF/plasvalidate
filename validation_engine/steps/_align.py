@@ -28,7 +28,13 @@ def best_alignment(aligner, q0, qlen, *, min_mapq, min_identity, min_read_frac, 
     per-orientation gate: mapping quality >= *min_mapq*, identity (mlen/blen) >= *min_identity*,
     and >= *min_read_frac* of the read aligned. The best hit is the longest aligned span.
     """
-    hits = aligner.map(q0, buf=buf)
+    return pick_best(aligner.map(q0, buf=buf), q0, qlen, min_mapq=min_mapq,
+                     min_identity=min_identity, min_read_frac=min_read_frac)
+
+
+def pick_best(hits, q0, qlen, *, min_mapq, min_identity, min_read_frac):
+    """:func:`best_alignment` over hits already mapped, for a caller that also needs the raw
+    hits (the mixed-sample check places every read, accepted or not, from one map call)."""
     best = None
     for h in hits:
         if h.mapq < min_mapq:

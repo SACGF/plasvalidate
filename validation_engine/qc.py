@@ -36,6 +36,12 @@ PREDICT_WARN = 0.15          # warn if read peak is >15% off expected
 PREDICT_FAIL = 0.30          # fail if read peak is >30% off expected
 MIN_CREDIBLE_PEAK = 1000     # a read peak below this is fragment noise, not a molecule
                              # (large plasmids legitimately collapse here → don't flag)
+# A sample is not a single plasmid when more than this share of its plasmid reads come from a
+# molecule the delivered sequence does not explain (heterogeneity.second_species_share). On
+# the benchmark the two-plasmid mixtures sit at 0.30-0.55 on every flow cell and every clean
+# clone at or below 0.085 (barcode26 carries a ~5-8% second plasmid of its own).
+SECOND_SPECIES_FAIL = 0.10
+MIN_INFORMATIVE_READS = 50   # below this, too few plasmid-length reads to judge a mixture
 
 
 @dataclass
@@ -73,6 +79,8 @@ class QCRecord:
     heterogeneous: bool = False            # two plasmid populations detected (mixed clone)
     mixed_fraction: float = 0.0            # estimated minority-species fraction (0..0.5)
     het_label: str = ""                    # e.g. "mixed (~70% : 30%)"
+    second_species_share: float | None = None  # plasmid reads from another molecule (0..1)
+    reads_informative: int | None = None   # plasmid-length reads that share was measured on
     structural: bool = False               # a subpopulation structural variant was detected
     structural_label: str = ""             # e.g. "del ~1200 bp near 3400 bp (~22% of reads)"
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
@@ -409,6 +417,18 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
 
     # Mixed clone / heterogeneous prep: two plasmid populations co-segregate in the reads, so the
     # single consensus averages them (a confident-but-wrong result). Loud WARN with the fraction.
+    # Not a single plasmid: a second molecule the delivered sequence does not explain holds more
+    # than 10% of the plasmid-length reads (barcode11 and barcode17 in the benchmark, where one
+    # flow cell shipped the OTHER plasmid with a PASS). The mixed-clone check below cannot see
+    # it, because it only phases reads that already align to this sequence.
+    if (record.second_species_share is not None
+            and record.second_species_share > SECOND_SPECIES_FAIL
+            and (record.reads_informative or 0) >= MIN_INFORMATIVE_READS):
+        share = record.second_species_share
+        fail.append(f"not a single plasmid: about {share * 100:.0f}% of the plasmid-length reads "
+                    f"come from a different molecule that this sequence does not explain, so "
+                    f"the sample is a mixture")
+
     if record.heterogeneous:
         warn.append(f"mixed clone - two plasmid populations detected "
                     f"({record.het_label or 'mixed'}); the consensus averages them")
@@ -559,6 +579,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 
         het = heterogeneity.get(bc, {})
         rec.heterogeneous = het.get("verdict") == "mixed"
+        rec.second_species_share = _to_float(het.get("second_species_share"))
+        rec.reads_informative = _to_int(het.get("reads_informative"))
         if rec.heterogeneous:
             rec.mixed_fraction = _to_float(het.get("minority_fraction")) or 0.0
             maj = 1.0 - rec.mixed_fraction
