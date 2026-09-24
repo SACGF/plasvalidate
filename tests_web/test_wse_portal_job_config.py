@@ -1,7 +1,8 @@
 """What the portal worker actually hands the pipeline.
 
-Portal jobs run in tmpfs scratch, so they must write plain (not gzipped) intermediates and
-free each stage's read copy once the next stage has consumed it; the CLI keeps both off. This
+Portal jobs run in tmpfs scratch, so they write plain intermediates while it has room (gzip
+only once it fills, with an engine that has automatic compression) and free each stage's read
+copy once the next stage has consumed it; the CLI keeps both off. This
 drives the real ``jobs.run_sample_job`` for a queued sample and records the PipelineConfig it
 passes to ``pipeline.run_barcode``, instead of grepping jobs.py for the assignment (which
 passed with the line commented out, and only from the repo root).
@@ -59,7 +60,11 @@ class PortalJobConfigTest(PortalTest):
 
     def test_portal_jobs_write_plain_intermediates_and_free_consumed_reads(self):
         config, job = self._run_job()
-        self.assertFalse(config.compress)
+        # the portal's rule: "auto" with a tri-state engine (plain until scratch fills),
+        # plain with an on/off one
+        self.assertEqual(config.compress, jobs.scratch_compress_setting())
+        if not isinstance(PipelineConfig().compress, str):
+            self.assertIs(config.compress, False)
         self.assertTrue(config.free_consumed_reads)
         self.assertEqual(job.status, models.JOB_ERROR)        # the fake stopped it, as intended
 
