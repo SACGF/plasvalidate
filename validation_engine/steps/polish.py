@@ -19,6 +19,7 @@ import shlex
 import shutil
 import subprocess
 import time
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -52,6 +53,9 @@ _SAMPLE_SUFFIX = ".medaka_reads.fastq.gz"
 # are cut at the origin first, placed on the doubled draft the way refine places them.
 _SPLIT_SUFFIX = ".medaka_split.fastq.gz"
 _MIN_PIECE = 100            # bp; a shorter piece cannot be placed, so it is dropped
+# What reading a reads file can raise: a malformed record (ValueError), a truncated gzip
+# (EOFError, which is not an OSError), corrupt compressed data (zlib.error), or I/O (OSError).
+_READ_ERRORS = (OSError, ValueError, EOFError, zlib.error)
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -253,19 +257,20 @@ def _depth_capped_reads(barcode: str, reads_path: Path, draft_path: Path, out_di
     """
     if not max_depth or max_depth <= 0:
         return reads_path, 0
+    sampled = out_dir / f"{barcode}{_SAMPLE_SUFFIX}"
     try:
         draft_len = sum(len(seq) for _, seq in _read_fasta(draft_path))
         keep, _ = even_sample(reads_path, draft_len, max_depth)
         if keep(1):                       # k == 1: every read is already within the cap
             return reads_path, 0
-        sampled = out_dir / f"{barcode}{_SAMPLE_SUFFIX}"
         kept = 0
         with open_text(sampled, "wt") as fh:
             for i, rec in enumerate(iter_records(reads_path)):
                 if keep(i):
                     write_record(fh, rec)
                     kept += 1
-    except (OSError, ValueError) as exc:
+    except _READ_ERRORS as exc:
+        sampled.unlink(missing_ok=True)   # never leave a partial sample behind
         log.warning("%s: could not sample reads for polishing (%s); using all of them",
                     barcode, exc)
         return reads_path, 0
@@ -329,6 +334,7 @@ def _split_at_origin(barcode: str, reads_path: Path, draft_path: Path,
     back with 0, so this can cost a better call at the origin but never a polish. Pieces keep
     the read's strand, qualities and header metadata; names get ``_o1`` / ``_o2``.
     """
+    out = out_dir / f"{barcode}{_SPLIT_SUFFIX}"
     try:
         import mappy
 
@@ -338,7 +344,6 @@ def _split_at_origin(barcode: str, reads_path: Path, draft_path: Path,
         if not aligner:
             return reads_path, 0
         buf = mappy.ThreadBuffer()
-        out = out_dir / f"{barcode}{_SPLIT_SUFFIX}"
         cut_reads = 0
         with open_text(out, "wt") as fh:
             for rec in iter_records(reads_path):
@@ -353,7 +358,8 @@ def _split_at_origin(barcode: str, reads_path: Path, draft_path: Path,
                         write_record(fh, FastqRecord(_piece_header(rec.header, tag),
                                                      rec.seq[lo:hi], rec.plus,
                                                      rec.qual[lo:hi]))
-    except (OSError, ValueError, ImportError) as exc:
+    except (ImportError, *_READ_ERRORS) as exc:
+        out.unlink(missing_ok=True)       # never leave a partial file behind
         log.warning("%s: could not cut reads at the origin (%s); polishing without it",
                     barcode, exc)
         return reads_path, 0
@@ -475,10 +481,39 @@ def polish_barcode(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)     # don't depend on the caller having made it
     work_dir = out_dir / barcode
+    try:
+        (output, polished_length, status, trimmed_overlap, note, polisher,
+         reads_sampled) = _polish(barcode, Path(draft_path), Path(reads_path), out_dir, work_dir,
+                                  model=model, threads=threads, medaka_cmd=medaka_cmd,
+                                  max_overlap=max_overlap, bacteria=bacteria,
+                                  timeout=timeout, max_depth=max_depth)
+    finally:
+        # The reads handed to Medaka are transient (the full reads are still where they were).
+        # Their names are fixed, so this clears them on every exit path, including an error
+        # part-way through writing one and Medaka not being installed.
+        for suffix in (_SAMPLE_SUFFIX, _SPLIT_SUFFIX):
+            transient = out_dir / f"{barcode}{suffix}"
+            if transient != Path(reads_path):
+                transient.unlink(missing_ok=True)
+        freed = _prune_work_dir(work_dir)
+        if freed:
+            log.debug("%s: freed %.0f MB of Medaka working files", barcode, freed / 1024**2)
+
+    elapsed = time.perf_counter() - start
+    if progress is not None:
+        progress.finish()
+    return PolishResult(barcode, output, polished_length, status, elapsed,
+                        trimmed_overlap, note, model=polisher, reads_sampled=reads_sampled)
+
+
+def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, work_dir: Path, *,
+            model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth):
+    """Run Medaka on the prepared reads and deliver the polished (or, on failure, the draft)
+    sequence. Returns ``(output, polished_length, status, trimmed_overlap, note, polisher,
+    reads_sampled)``; the caller removes the transient read files whatever happens here."""
     medaka_reads, reads_sampled = _depth_capped_reads(
         barcode, reads_path, draft_path, out_dir, max_depth)
-    sampled_reads = medaka_reads
-    medaka_reads, reads_cut = _split_at_origin(barcode, medaka_reads, draft_path, out_dir)
+    medaka_reads, _ = _split_at_origin(barcode, medaka_reads, draft_path, out_dir)
     cmd = shlex.split(medaka_cmd) + [
         "-i", str(medaka_reads), "-d", str(draft_path),
         "-o", str(work_dir), "-t", str(threads),
@@ -614,22 +649,7 @@ def polish_barcode(
             status = "failed"
             log.warning("%s: Medaka polish failed (%s) and no draft to deliver", barcode, note)
 
-    # transient: the full reads are still where they were
-    for transient, made in ((sampled_reads, reads_sampled), (medaka_reads, reads_cut)):
-        if made:
-            try:
-                transient.unlink()
-            except OSError:
-                pass
-    freed = _prune_work_dir(work_dir)
-    if freed:
-        log.debug("%s: freed %.0f MB of Medaka working files", barcode, freed / 1024**2)
-
-    elapsed = time.perf_counter() - start
-    if progress is not None:
-        progress.finish()
-    return PolishResult(barcode, output, polished_length, status, elapsed,
-                        trimmed_overlap, note, model=polisher, reads_sampled=reads_sampled)
+    return output, polished_length, status, trimmed_overlap, note, polisher, reads_sampled
 
 
 def _polish_worker(task) -> PolishResult:
