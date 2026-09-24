@@ -52,9 +52,11 @@ class ReorientResult:
     length: int | None
     coverage: float
     # reference-based: "ok" | "no_reference" | "low_coverage" | "no_alignment" | "empty"
-    # reference-free (dnaapler): "canonical" | "no_gene" | "dnaapler_failed" | "dnaapler_missing"
+    # reference-free: "origin" (rotated to an origin of replication, named in ``anchor``) |
+    # "sequence_canonical" (no origin recognised: a fixed sequence-based frame) | "empty"
     status: str
     seconds: float = 0.0
+    anchor: str = ""
 
 
 def revcomp(seq: str) -> str:
@@ -335,10 +337,10 @@ def _reorient_worker(task) -> ReorientResult:
 
 def write_summary(path: Path, results: list[ReorientResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tlength\tref_coverage\tstatus\n")
+        fh.write("barcode\tlength\tref_coverage\tstatus\tanchor\n")
         for r in results:
             length = "" if r.length is None else str(r.length)
-            fh.write(f"{r.barcode}\t{length}\t{r.coverage:.2f}\t{r.status}\n")
+            fh.write(f"{r.barcode}\t{length}\t{r.coverage:.2f}\t{r.status}\t{r.anchor}\n")
 
 
 def run(
@@ -395,175 +397,162 @@ def run(
 
 
 # --------------------------------------------------------------------------- #
-# Reference-free canonical rotation (dnaapler) — Feature 05
+# Reference-free canonical orientation: start every plasmid at its origin of replication.
 #
-# With no reference, the reference-based path above passes the assembly through at
-# Flye's arbitrary linearisation point/strand, so the same input can emit a
-# differently-rotated sequence run to run. dnaapler `all` auto-detects the replicon
-# type and rotates to a canonical start gene (priority dnaA > repA > terL, plasmids
-# to repA on the forward strand), giving a deterministic, comparable orientation with
-# no operator input. It is a pure rotation + optional reverse-complement: no base is
-# added or removed, so the length is unchanged (benchmark unaffected).
-#
-# dnaapler is a subprocess: ``conda install -c bioconda dnaapler``. When it is absent,
-# fails, or finds no start gene, we keep the assembly's existing orientation rather
-# than fabricate or drop it — a canonical start is a nicety, not a validation gate.
+# Without a reference the draft starts wherever the assembler linearised it, so the same
+# plasmid came out at a different start and strand on every run and flow cell (0 of 94
+# exact clones written identically across four). The sequence is now rotated so its
+# highest-ranked bacterial origin of replication (pUC/pMB1 ori first, then p15A, pSC101 ...)
+# starts at base 1 on the forward strand: pLannotate's rotate_to_origin, run in its own
+# process as the annotation step already runs pLannotate. When no origin is recognised, or
+# pLannotate is unavailable, the sequence goes into a fixed sequence-based frame instead (the
+# least rotation over both strands), so a plasmid without a known origin is still written
+# the same way every time. A pure rotation (and possibly reverse complement): no base is
+# added or removed. dnaapler, which this replaces, looked for dnaA/repA/terL and rotated
+# nothing on any cloning vector in the benchmark (768 of 768 runs).
 # --------------------------------------------------------------------------- #
-def _last_line(output: str) -> str:
-    lines = [ln.strip() for ln in (output or "").splitlines() if ln.strip()]
-    errors = [ln for ln in lines if "error" in ln.lower() or "traceback" in ln.lower()]
-    if errors:
-        return " | ".join(errors[-2:])
-    return lines[-1] if lines else "(no output)"
-
-
-# Wall-clock cap for a single dnaapler run (seconds). ``dnaapler all`` gene-finds
-# (pyrodigal) then searches (mmseqs2/blast) a single small plasmid, so a healthy run
-# finishes in seconds; this only ever kills a runaway that would otherwise wedge the
-# whole batch, mirroring the per-Flye ``flye_timeout``. On timeout we treat it as a
-# dnaapler failure and keep the assembly's existing orientation (a canonical start is
-# a nicety, not a validation gate).
-_DNAAPLER_TIMEOUT = 600
-
-
-def _run_dnaapler(fasta_path: Path, out_dir: Path, prefix: str, threads: int):
-    """Invoke ``dnaapler all``; return the CompletedProcess, or None if not installed."""
-    cmd = [
-        "dnaapler", "all",
-        "-i", str(fasta_path),
-        "-o", str(out_dir),
-        "-p", prefix,
-        "-t", str(max(1, threads)),
-        "-f",                       # overwrite the output dir (idempotent re-runs)
-    ]
+_ROTATE_TIMEOUT = 300
+_ORIGIN_SCRIPT = """
+import json, sys
+try:
+    from plannotate import rotate_to_origin
+except Exception as exc:
+    print(json.dumps({"error": f"{type(exc).__name__}: {exc}"}))
+    sys.exit(0)
+out = []
+for seq in json.load(sys.stdin):
     try:
-        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, timeout=_DNAAPLER_TIMEOUT)
-    except FileNotFoundError:
+        r = rotate_to_origin(seq, cores=1)
+        out.append({"seq": r.rotated_seq, "ori": r.ori_name, "found": not r.fallback_used})
+    except Exception as exc:
+        out.append({"error": f"{type(exc).__name__}: {exc}"})
+print(json.dumps({"results": out}))
+"""
+
+
+def _plannotate_origins(seqs: list[str]) -> list[dict] | None:
+    """pLannotate's origin rotation for each sequence, run in its own process: a list of
+    ``{"seq", "ori", "found"}`` (or ``{"error"}``) per sequence, or None when pLannotate is
+    not installed or the call fails."""
+    import json
+    import sys
+
+    try:
+        proc = subprocess.run([sys.executable, "-c", _ORIGIN_SCRIPT], input=json.dumps(seqs),
+                              capture_output=True, text=True, timeout=_ROTATE_TIMEOUT)
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as exc:
+        log.warning("origin rotation unavailable (%s); using the sequence-based frame", exc)
         return None
-    except subprocess.TimeoutExpired as exc:
-        # Runaway dnaapler: killed at the cap. Report a failed run so the caller keeps
-        # the current orientation (same passthrough as any other dnaapler failure).
-        return subprocess.CompletedProcess(
-            cmd, -1,
-            stdout=(exc.output or "") + f"\ndnaapler timed out after {_DNAAPLER_TIMEOUT}s",
-        )
+    if "error" in payload:
+        log.warning("origin rotation unavailable (%s); using the sequence-based frame",
+                    payload["error"])
+        return None
+    return payload.get("results")
 
 
-def _pick_reoriented(work_dir: Path, prefix: str) -> Path | None:
-    """dnaapler writes ``<prefix>_reoriented.fasta``; glob defensively across versions."""
-    for pattern in (
-        f"{prefix}_reoriented.fasta",
-        f"{prefix}*reoriented*.fa*",
-        "*_reoriented.fasta",
-        "*reoriented*.fa*",
-    ):
-        hits = sorted(work_dir.glob(pattern))
-        if hits:
-            return hits[0]
-    return None
+def _least_rotation(s: str) -> int:
+    """Start of the lexicographically least rotation of *s* (Booth's algorithm, O(n))."""
+    ss = s + s
+    fail = [-1] * len(ss)
+    k = 0
+    for j in range(1, len(ss)):
+        c = ss[j]
+        i = fail[j - k - 1]
+        while i != -1 and c != ss[k + i + 1]:
+            if c < ss[k + i + 1]:
+                k = j - i - 1
+            i = fail[i]
+        if c != ss[k + i + 1]:            # here i == -1
+            if c < ss[k]:
+                k = j
+            fail[j - k] = -1
+        else:
+            fail[j - k] = i + 1
+    return k % len(s) if s else 0
 
 
-def _dnaapler_found_gene(work_dir: Path, prefix: str) -> bool:
-    """True if dnaapler actually matched a start gene (repA/dnaA/terL).
+def sequence_canonical(seq: str) -> tuple[str, bool]:
+    """The fixed frame for a circle with no recognised origin: the least rotation of the
+    sequence or of its reverse complement, whichever is smaller (forward on a tie). Any
+    rotation or strand of the same circle gives the same string. Returns
+    ``(rotated, flipped)``."""
+    if not seq:
+        return seq, False
+    fwd_k = _least_rotation(seq)
+    fwd = seq[fwd_k:] + seq[:fwd_k]
+    rc = revcomp(seq)
+    rev_k = _least_rotation(rc)
+    rev = rc[rev_k:] + rc[:rev_k]
+    return (rev, True) if rev < fwd else (fwd, False)
 
-    dnaapler >=1.x writes a *passthrough* ``<prefix>_reoriented.fasta`` (byte-identical to
-    the input) even when it finds NO start gene -- e.g. engineered cloning vectors with a
-    ColE1-type origin and no dnaA/repA. So the mere presence of the reoriented FASTA does
-    NOT mean the sequence was canonically rotated; without this check every no-hit sample
-    is mislabelled ``canonical``. dnaapler records the gene in the ``Gene_Reoriented``
-    column of its ``*_reorientation_summary.tsv``, which reads ``No_MMseqs2_hits`` /
-    ``No_BLAST_hits`` when nothing matched. An absent or unparseable summary -> assume a
-    gene was found (the older, pre-summary behaviour), so this only ever *downgrades* a
-    genuine no-hit to ``no_gene``; it never invents a rotation that did not happen.
-    """
-    for pattern in (f"{prefix}*reorientation_summary*.tsv", "*reorientation_summary*.tsv"):
-        hits = sorted(work_dir.glob(pattern))
-        if not hits:
-            continue
-        try:
-            lines = hits[0].read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return True
-        if len(lines) < 2:
-            return True
-        header = lines[0].split("\t")
-        try:
-            gi = header.index("Gene_Reoriented")
-        except ValueError:
-            return True
-        for row in lines[1:]:
-            cols = row.split("\t")
-            if gi < len(cols) and not cols[gi].strip().lower().startswith("no_"):
-                return True   # a real gene name in at least one contig row
-        return False          # every row is a "No_..._hits" sentinel -> no start gene
-    return True
+
+_ORIGIN_TIE_K = 40
+
+
+def _break_origin_ties(seq: str, k: int = _ORIGIN_TIE_K) -> str:
+    """*seq* starts at the origin pLannotate chose. When that origin's start occurs again, on
+    either strand (barcode75: two identical copies of a unit holding the origin), every
+    occurrence is an equally good anchor, and pLannotate's tie-break (earliest position)
+    depends on where the input started. Choose the smallest of those rotations instead: the
+    set of candidates is the same however the input was rotated, so the answer is too. A
+    plasmid with one origin keeps pLannotate's frame."""
+    n = len(seq)
+    if n < 2 * k:
+        return seq
+    anchor = seq[:k]
+    candidates = []
+    for strand in (seq, revcomp(seq)):
+        dbl = strand + strand[:k - 1]
+        i = dbl.find(anchor)
+        while i != -1 and i < n:
+            candidates.append(strand[i:] + strand[:i])
+            i = dbl.find(anchor, i + 1)
+    return min(candidates) if candidates else seq
+
+
+def _is_rotation(candidate: str, seq: str) -> bool:
+    """*candidate* is a rotation of *seq* or of its reverse complement."""
+    return len(candidate) == len(seq) and (candidate in seq + seq or
+                                           candidate in revcomp(seq) * 2)
 
 
 def canonical_rotate_barcode(
     barcode: str,
     draft_path: Path,
     out_path: Path,
-    work_dir: Path,
     *,
-    threads: int = 1,
-    runner=_run_dnaapler,
+    runner=_plannotate_origins,
     progress: "BarcodeProgress | None" = None,
 ) -> ReorientResult:
-    """Rotate one barcode's assembly to a canonical start with dnaapler (no reference).
-
-    Always writes *out_path* (rotated on success, unchanged on any failure) so the
-    downstream stages read the same sequence they would have without this step.
-    """
+    """Rotate one barcode's sequence to its origin of replication, else to the fixed
+    sequence-based frame. Always writes *out_path* when there is a sequence."""
     if progress is not None:
         progress.start(barcode, 0)
     start = time.perf_counter()
 
-    assembly = _longest_seq(draft_path)
+    assembly = (_longest_seq(draft_path) or "").upper()
     if not assembly:
-        elapsed = time.perf_counter() - start
         if progress is not None:
             progress.finish()
-        return ReorientResult(barcode, None, None, 0.0, "empty", elapsed)
+        return ReorientResult(barcode, None, None, 0.0, "empty", time.perf_counter() - start)
 
-    work_dir.mkdir(parents=True, exist_ok=True)
-    proc = runner(draft_path, work_dir, barcode, threads)
-
-    if proc is None:
-        log.warning(
-            "%s: 'dnaapler' not found on PATH; leaving orientation unchanged "
-            "(conda install -c bioconda dnaapler)", barcode,
-        )
-        seq, status = assembly, "dnaapler_missing"
+    found = (runner([assembly]) or [None])[0] or {}
+    rotated = (found.get("seq") or "").upper()
+    if found.get("found") and _is_rotation(rotated, assembly):
+        seq, status, anchor = _break_origin_ties(rotated), "origin", found.get("ori") or ""
     else:
-        reoriented = _pick_reoriented(work_dir, barcode)
-        if reoriented is not None and _dnaapler_found_gene(work_dir, barcode):
-            seq = _longest_seq(reoriented) or assembly
-            status = "canonical"
-            if proc.returncode != 0:
-                log.info("%s: dnaapler exited %d but produced a reoriented FASTA",
-                         barcode, proc.returncode)
-        elif proc.returncode == 0:
-            # Ran cleanly but no start gene matched (dnaapler >=1.x still writes a
-            # passthrough *_reoriented.fasta on 0 hits) -> keep the current orientation.
-            log.info("%s: dnaapler found no start gene; leaving orientation unchanged", barcode)
-            seq, status = assembly, "no_gene"
-        else:
-            log.warning("%s: dnaapler failed (exit %d): %s",
-                        barcode, proc.returncode, _last_line(proc.stdout))
-            seq, status = assembly, "dnaapler_failed"
+        if found.get("found"):
+            log.warning("%s: origin rotation returned something other than a rotation; "
+                        "using the sequence-based frame", barcode)
+        seq, _ = sequence_canonical(assembly)
+        status, anchor = "sequence_canonical", ""
 
     _write_fasta(out_path, barcode, seq)
-
-    # Tidy dnaapler's scratch (logs + intermediates) on success; keep it on failure
-    # so a broken run can be inspected.
-    if status == "canonical":
-        shutil.rmtree(work_dir, ignore_errors=True)
-
-    elapsed = time.perf_counter() - start
     if progress is not None:
         progress.finish()
-    return ReorientResult(barcode, out_path, len(seq), 0.0, status, elapsed)
+    return ReorientResult(barcode, out_path, len(seq), 0.0, status,
+                          time.perf_counter() - start, anchor)
 
 
 def run_canonical(
@@ -571,10 +560,10 @@ def run_canonical(
     output_dir: Path,
     *,
     threads: int = 1,
-    runner=_run_dnaapler,
+    runner=_plannotate_origins,
     progress: "BarcodeProgress | None" = None,
 ) -> list[ReorientResult]:
-    """Canonically rotate every FASTA in *input_dir* with dnaapler (no reference)."""
+    """Rotate every FASTA in *input_dir* to its origin of replication (no reference)."""
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -586,17 +575,8 @@ def run_canonical(
         write_summary(output_dir / SUMMARY_FILENAME, [])
         return []
 
-    work_root = output_dir / "_dnaapler"
-    results: list[ReorientResult] = []
-    for fasta in fastas:
-        bc = fasta.stem
-        results.append(
-            canonical_rotate_barcode(
-                bc, fasta, output_dir / f"{bc}.fasta", work_root / bc,
-                threads=threads, runner=runner, progress=progress,
-            )
-        )
-    shutil.rmtree(work_root, ignore_errors=True)
-
+    results = [canonical_rotate_barcode(f.stem, f, output_dir / f"{f.stem}.fasta",
+                                        runner=runner, progress=progress)
+               for f in fastas]
     write_summary(output_dir / SUMMARY_FILENAME, results)
     return results

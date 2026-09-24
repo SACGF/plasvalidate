@@ -157,7 +157,7 @@ def resolve_compress(setting, path: Path) -> tuple[bool, float | None]:
 # for the Python tools (medaka's own --version imports torch, ~2.4 s), a version flag for the
 # binaries. Looked up once per process.
 PROVENANCE_FILENAME = "provenance.json"
-_PY_TOOLS = ("medaka", "mappy", "pyabpoa", "pLannotate", "dnaapler", "minipolish", "numpy")
+_PY_TOOLS = ("medaka", "mappy", "pyabpoa", "pLannotate", "minipolish", "numpy")
 _BIN_TOOLS = (("minimap2", "--version"), ("miniasm", "-V"), ("racon", "--version"),
               ("flye", "--version"), ("samtools", "--version"))
 _TOOL_VERSIONS: dict[str, str] | None = None
@@ -281,8 +281,8 @@ def _has_fastq(directory: Path) -> bool:
 def _reorient_changed_sequence(polish_dir: Path, reorient_dir: Path, barcode: str) -> bool:
     """True if reorient emitted a sequence that DIFFERS from the polished draft.
 
-    Reorient always writes a FASTA — it passes the draft through unchanged when there is
-    no reference, no start gene, or dnaapler is missing/failed — so the file's mere
+    Reorient always writes a FASTA (with a reference it may pass the draft through
+    unchanged, e.g. when the reference doesn't cover it), so the file's mere
     presence is not proof anything was rotated. Compare the emitted sequences: when they
     are identical, rotation (or revcomp / overlap-trim) was a no-op, the circular seam
     never moved internal, and the 2nd Medaka pass (repolish) has no new breakpoint to
@@ -497,9 +497,10 @@ def run_barcode(
                     )
 
             # -- reorient (rotate/strand-normalise) -------------------------------
-            # With a reference: rotate to it (EPI2ME-style). Without one: reference-free
-            # canonical rotation via dnaapler (Feature 05) so the emitted start/strand is
-            # deterministic run-to-run. Both are pure rotations (no length change).
+            # With a reference: rotate to it (EPI2ME-style). Without one: rotate to the
+            # plasmid's origin of replication (pLannotate's rotate_to_origin), or to a fixed
+            # sequence-based frame when no origin is recognised, so the same plasmid is
+            # written with the same start and strand on every run. Both are pure rotations.
             if active("reorient") and config.assembly_needed:
                 if references is not None:
                     with timing.span("reorient"):
@@ -515,11 +516,13 @@ def run_barcode(
                             progress=None,
                         )
 
-            # -- repolish (2nd Medaka pass after rotation, Feature 08) -------------
-            # Rotation moves the circular seam — where indel error concentrates — internal.
-            # One more Medaka pass over the ROTATED sequence repairs that old breakpoint
-            # mid-contig (Hybracter pattern). Only fires when reorient actually CHANGED the
-            # sequence: a no-op rotation (no reference / no start gene / dnaapler missing)
+            # -- repolish (2nd Medaka pass after rotation, Feature 08; opt-in) -----
+            # Rotation moves the circular seam internal; one more Medaka pass over the ROTATED
+            # sequence repairs that old breakpoint (Hybracter pattern). Off by default: polish
+            # cuts reads at the draft's origin, so the first pass already handles the seam, and
+            # on the profile barcodes a second pass changed no base. Only fires when reorient
+            # actually CHANGED the
+            # sequence: a no-op rotation (already in its canonical frame)
             # leaves the seam where the first Medaka pass already handled it, so a 2nd pass
             # is pure wasted work. The draft handed in is the reoriented sequence, so
             # polish's fail-loud fallback (Feature 02) delivers that rotated draft if the

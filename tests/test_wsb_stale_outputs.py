@@ -40,7 +40,8 @@ class _Tmp(unittest.TestCase):
 
 class TestRerunIntoTheSameSubtree(_Tmp):
     def test_a_stale_repolish_does_not_win_the_final_pick(self):
-        run_barcode(FakeStages(rotate=True), self.sub)             # leaves 10b_polish
+        run_barcode(FakeStages(rotate=True), self.sub,
+                    PipelineConfig(repolish=True))                  # leaves 10b_polish
         self.assertTrue(self.d("repolish").is_dir())
         f = FakeStages(rotate=False)                              # this run doesn't rotate
         res = run_barcode(f, self.sub)
@@ -90,7 +91,7 @@ class TestRerunIntoTheSameSubtree(_Tmp):
 
 class TestResumeKeepsEarlierStages(_Tmp):
     def test_start_at_polish_keeps_refine_and_clears_everything_after(self):
-        run_barcode(FakeStages(rotate=True), self.sub)
+        run_barcode(FakeStages(rotate=True), self.sub, PipelineConfig(repolish=True))
         keep = self.d("refine") / "keep.me"
         keep.write_text("x")
         stale = {s: self.d(s) / "stale.txt" for s in

@@ -176,7 +176,7 @@ class TestHandOffs(_Tmp):
         run_barcode(f, self.sub)
         self.assertEqual(f.names(), [
             "concat", "trim", "predict", "assemble", "refine", "polish", "reorient",
-            "polish", "annotate", "support", "heterogeneity", "structural"])
+            "annotate", "support", "heterogeneity", "structural"])
 
     def test_refine_polishes_the_reconcile_draft_and_medaka_polishes_refine(self):
         f = FakeStages()
@@ -204,7 +204,7 @@ class TestHandOffs(_Tmp):
 class TestFinalSequencePick(_Tmp):
     def test_a_real_rotation_is_repolished_and_the_repolish_is_final(self):
         f = FakeStages(rotate=True)
-        res = run_barcode(f, self.sub)
+        res = run_barcode(f, self.sub, PipelineConfig(repolish=True))     # repolish is opt-in
         repolish = f.call("polish", 1)
         self.assertEqual(repolish["drafts_dir"], self.d("reorient"))
         self.assertEqual(repolish["output_dir"], self.d("repolish"))
@@ -234,9 +234,17 @@ class TestFinalSequencePick(_Tmp):
         f = FakeStages(rotate=True)
         refs = self.root / "refs"
         refs.mkdir()
-        run_barcode(f, self.sub, references=refs)
+        run_barcode(f, self.sub, PipelineConfig(repolish=True), references=refs)
         self.assertEqual(f.call("reorient")["mode"], "reference")
         self.assertEqual(f.call("variants")["final_dir"], self.d("repolish"))
+
+    def test_by_default_the_rotated_sequence_is_final_without_a_second_pass(self):
+        f = FakeStages(rotate=True)
+        res = run_barcode(f, self.sub)
+        self.assertEqual([n for n in f.names() if n == "polish"], ["polish"])
+        for stage in ("annotate", "support", "heterogeneity", "structural"):
+            self.assertEqual(f.call(stage)["final_dir"], self.d("reorient"), stage)
+        self.assertEqual(res.length, len(_seq(self.d("reorient"))))
 
 
 class TestOptionsOff(_Tmp):

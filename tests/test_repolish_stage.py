@@ -123,8 +123,10 @@ class TestRepolishSkip(unittest.TestCase):
 
 
 class TestConfigToggle(unittest.TestCase):
-    def test_repolish_defaults_on(self):
-        self.assertTrue(PipelineConfig().repolish)
+    def test_repolish_defaults_off(self):
+        # The first Medaka pass cuts reads at the draft's origin, so it polishes the seam; on
+        # the 16 profile barcodes rotated to their origin, a second pass changed no base.
+        self.assertFalse(PipelineConfig().repolish)
 
     def test_no_repolish_flag_disables(self):
         import argparse
@@ -132,8 +134,15 @@ class TestConfigToggle(unittest.TestCase):
         ns.no_repolish = True
         self.assertFalse(PipelineConfig.from_args(ns).repolish)
 
-    def test_absent_flag_leaves_it_on(self):
-        self.assertTrue(PipelineConfig.from_args(_min_ns()).repolish)
+    def test_absent_flag_leaves_it_off(self):
+        self.assertFalse(PipelineConfig.from_args(_min_ns()).repolish)
+
+    def test_repolish_flag_turns_it_on(self):
+        ns = _min_ns()
+        ns.repolish = True
+        self.assertTrue(PipelineConfig.from_args(ns).repolish)
+        ns.no_repolish = True                       # the old off switch still wins
+        self.assertFalse(PipelineConfig.from_args(ns).repolish)
 
 
 def _min_ns():
