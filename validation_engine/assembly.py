@@ -46,25 +46,29 @@ def _fallback_timeout() -> float | None:
     return secs if secs > 0 else None
 
 
-def run_tool(cmd: list[str], stdout) -> None:
+def run_tool(cmd: list[str], stdout, *, timeout: float | None = None,
+             max_gb: float = 0.0) -> None:
     """Run a subprocess, raising a clear error if the binary is missing.
 
     stderr is captured and surfaced in the raised error (never discarded) so a non-zero exit is
-    diagnosable; the fallback timeout kills a runaway tool AND its children (subprocess's own
-    timeout kills only the direct child, leaving e.g. minimap2 running). A missing binary, a
-    timeout and a non-zero exit are all raised as RuntimeError, which every caller already
-    treats as a failed (empty) fallback.
+    diagnosable; the timeout kills a runaway tool AND its children (subprocess's own timeout
+    kills only the direct child, leaving e.g. minimap2 running). *timeout* (seconds) is the
+    caller's per-assembly cap, e.g. a primary miniasm run held to the same cap as Flye; without
+    one the fallback timeout applies. *max_gb* caps the tool's address space, as Flye's is. A
+    missing binary, a timeout and a non-zero exit are all raised as RuntimeError, which every
+    caller already treats as a failed (empty) assembly.
     """
-    from .steps.assemble import _kill_proc_tree
+    from .steps.assemble import _flye_mem_preexec, _kill_proc_tree
 
     try:
-        proc = subprocess.Popen(cmd, stdout=stdout, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(cmd, stdout=stdout, stderr=subprocess.PIPE,
+                                preexec_fn=_flye_mem_preexec(max_gb))
     except FileNotFoundError as exc:
         raise RuntimeError(
             f"'{cmd[0]}' not found on PATH (conda install -c bioconda {cmd[0]})"
         ) from exc
 
-    timeout = _fallback_timeout()
+    timeout = timeout if timeout else _fallback_timeout()
     try:
         _out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -127,8 +131,16 @@ def write_fasta(path: Path, seqs: dict[str, str]) -> None:
                 fh.write(seq[i : i + 80] + "\n")
 
 
+# miniasm's defaults for the minimum overlap (-o) and minimum span (-s). A plasmid shorter
+# than about twice this cannot give many overlaps that long: on the benchmark's 2.2 kb clones
+# 12 of 36 subsamples produced no contig and none came out circular at the design length,
+# against 36 of 36 exact with both scaled to half the predicted size.
+_MINIASM_DEFAULT_OVERLAP = 2000
+
+
 def miniasm_minipolish_assemble(
-    reads_path: Path, workdir: Path, name: str, *, threads: int = 1
+    reads_path: Path, workdir: Path, name: str, *, threads: int = 1,
+    predicted: int | None = None, timeout: float | None = None, max_gb: float = 0.0,
 ) -> tuple[list[Contig], dict[str, str]]:
     """Overlap-layout assembly (minimap2 -> miniasm) base-polished by minipolish/racon.
 
@@ -146,19 +158,23 @@ def miniasm_minipolish_assemble(
 
     contigs: list[Contig] = []
     seqs: dict[str, str] = {}
+    caps = {"timeout": timeout, "max_gb": max_gb}
+    span = []
+    if predicted and predicted // 2 < _MINIASM_DEFAULT_OVERLAP:
+        span = ["-s", str(predicted // 2), "-o", str(predicted // 2)]
     try:
         with open(paf, "wb") as pafout:
             run_tool(["minimap2", "-x", "ava-ont", "-t", str(threads),
-                      str(reads_path), str(reads_path)], pafout)
+                      str(reads_path), str(reads_path)], pafout, **caps)
         with open(gfa, "w") as gfaout:
-            run_tool(["miniasm", "-f", str(reads_path), str(paf)], gfaout)
+            run_tool(["miniasm", *span, "-f", str(reads_path), str(paf)], gfaout, **caps)
         if gfa.stat().st_size == 0:
             return [], {}          # no overlaps -> empty graph; nothing to polish
         src = gfa
         try:
             with open(polished, "w") as polout:
                 run_tool(["minipolish", "-t", str(threads),
-                          str(reads_path), str(gfa)], polout)
+                          str(reads_path), str(gfa)], polout, **caps)
             if polished.stat().st_size > 0:
                 src = polished
         except (RuntimeError, subprocess.CalledProcessError) as exc:
