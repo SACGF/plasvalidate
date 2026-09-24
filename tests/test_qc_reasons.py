@@ -1,0 +1,124 @@
+"""QC says why a barcode has no sequence, and warns about what it could not check.
+
+Errored barcodes vanished from qc_summary.tsv; a barcode the draw refused only said "no
+assembly produced"; a reference supplied but not found for a barcode, or unusable, was
+silently not checked; a damaged read file that was partly salvaged went unmentioned; and a
+sample sheet written 'Barcode01' did not match the barcode01 folder in QC.
+
+Run:  python -m unittest tests.test_qc_reasons -v
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from validation_engine import qc
+
+
+def _published_run() -> Path:
+    """A published run layout with no stage summaries yet."""
+    d = Path(tempfile.mkdtemp())
+    for sub in ("04_predict", "05_subsample", "08_reconcile", "09_polish", "12_variants"):
+        (d / sub).mkdir()
+    return d
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+class TestUnprocessedBarcodes(unittest.TestCase):
+    def test_an_errored_barcode_is_listed_with_its_error(self):
+        d = _published_run()
+        _write(d / "barcodes" / "barcode07" / "_error.json",
+               json.dumps({"error": "NoReadsError: only .bam files", "stage": "concat"}))
+        rec = {r.barcode: r for r in qc.run(d)}["barcode07"]
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertTrue(any("concat" in r and "NoReadsError" in r for r in rec.reasons),
+                        rec.reasons)
+
+    def test_a_low_coverage_barcode_says_so(self):
+        d = _published_run()
+        _write(d / "05_subsample" / "subsample_summary.tsv",
+               "barcode\tpredicted_size\treads_in\tavailable_coverage\tstatus\n"
+               "barcode09\t6361\t15\t12.4\tlow_coverage\n")
+        rec = qc.run(d)[0]
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertTrue(any("too few reads" in r for r in rec.reasons), rec.reasons)
+
+    def test_a_too_small_barcode_says_so(self):
+        d = _published_run()
+        _write(d / "05_subsample" / "subsample_summary.tsv",
+               "barcode\tpredicted_size\treads_in\tavailable_coverage\tstatus\n"
+               "barcode91\t900\t4000\t500\ttoo_small\n")
+        rec = qc.run(d)[0]
+        self.assertTrue(any("below the minimum plasmid size" in r for r in rec.reasons),
+                        rec.reasons)
+
+
+def _assembled_run(extra_variant_status: str | None = None) -> Path:
+    d = _published_run()
+    _write(d / "04_predict" / "predicted_sizes.tsv",
+           "barcode\tpredicted_size\tread_estimate\tsource\nbarcode01\t6361\t6361\treads\n")
+    _write(d / "05_subsample" / "subsample_summary.tsv",
+           "barcode\tachieved_coverage\tunique_coverage\tstatus\nbarcode01\t60\t150\tok\n")
+    _write(d / "08_reconcile" / "reconcile_summary.tsv",
+           "barcode\tconsensus_length\tcircular\tstatus\nbarcode01\t6361\tyes\tok\n")
+    _write(d / "09_polish" / "polish_summary.tsv",
+           "barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\nbarcode01\t6361\t0\tok\t\n")
+    _write(d / "09_polish" / "barcode01.fasta", ">barcode01\n" + "ACGTTGCAAG" * 636 + "A\n")
+    if extra_variant_status:
+        _write(d / "12_variants" / "variant_summary.tsv",
+               "barcode\tstatus\tidentity\tn_snp\tn_ins\tn_del\n"
+               f"barcode01\t{extra_variant_status}\t0\t0\t0\t0\n")
+    return d
+
+
+class TestWarnings(unittest.TestCase):
+    def test_a_reference_not_found_is_a_warning(self):
+        rec = qc.run(_assembled_run("reference_not_found"))[0]
+        self.assertTrue(any("not checked against it" in r for r in rec.reasons), rec.reasons)
+        self.assertNotEqual(rec.verdict, "PASS")
+
+    def test_an_unusable_reference_is_a_warning(self):
+        rec = qc.run(_assembled_run("reference_unusable"))[0]
+        self.assertTrue(any("could not be used" in r for r in rec.reasons), rec.reasons)
+
+    def test_salvaged_chunks_are_named(self):
+        d = _assembled_run()
+        _write(d / "barcodes" / "barcode01" / "01_concat" / "salvaged_chunks.tsv",
+               "chunk\treads_kept\terror\nchunk_3.fastq.gz\t2136\tEOFError: truncated\n")
+        rec = qc.run(d)[0]
+        self.assertTrue(any("chunk_3.fastq.gz" in r and "2136" in r for r in rec.reasons),
+                        rec.reasons)
+
+
+class TestSampleSheetMatching(unittest.TestCase):
+    def test_sheet_barcodes_match_folders_ignoring_case_and_padding(self):
+        d = _assembled_run()
+        sheet = d / "sheet.csv"
+        sheet.write_text("barcode,alias,approx_size\nBarcode1,pUC-test,6361\n")
+        rec = qc.run(d, sheet)[0]
+        self.assertEqual((rec.barcode, rec.alias, rec.expected_size), ("barcode01", "pUC-test", 6361))
+
+
+class TestNoEmDashes(unittest.TestCase):
+    def test_reasons_use_plain_punctuation(self):
+        recs = [
+            qc.QCRecord("b", assembled=True, length=5000, read_estimate=2000, expected_size=5000,
+                        tandem_copies=2, tandem_unit=2500, features=0, coverage=10,
+                        unique_coverage=11, target_coverage=60, consensus_depth=5,
+                        agree_columns=100, low_agree_columns=50, polish_failed=True),
+        ]
+        for r in recs:
+            qc.evaluate(r)
+            for reason in r.reasons:
+                self.assertNotIn("—", reason, reason)
+
+
+if __name__ == "__main__":
+    unittest.main()
