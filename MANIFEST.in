@@ -1,0 +1,5 @@
+# Source distribution extras (the wheel's contents come from pyproject.toml).
+include LICENSE
+include THIRD-PARTY-NOTICES.md
+include CHANGELOG.md
+include environment.yml
