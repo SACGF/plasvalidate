@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# PlasValidate pre-commit hook - run the tool-free unit test suite before every commit.
+# PlasValidate pre-commit hook - run the unit test suites before every commit.
 #
 # Enable once per clone:   git config core.hooksPath .githooks
 # Bypass for one commit:   git commit --no-verify
 # Override the interpreter: PLASVALIDATE_PYTHON=/path/to/python git commit ...
+# Always run the portal suite too: PLASVALIDATE_HOOK_PORTAL=1 git commit ...
 #
-# The suite is tool-free (no bioinformatics stack, no network) and runs in well
-# under a second, so running all of it on every commit is cheap. Git invokes this
-# hook with the working-tree root as the cwd, which is where `unittest discover`
-# needs to run from (the package is importable via the repo root on sys.path).
+# The engine suite needs no bioinformatics tools or network and takes a few seconds, so it
+# runs on every commit. It includes tests/test_wse_declared_deps.py, which fails when the
+# code imports a third-party module pyproject.toml doesn't declare (how numpy went missing
+# and broke CI). The portal suite runs when the commit touches the portal, its tests, the
+# shared test helpers or the dependencies. Git invokes this hook with the working-tree root
+# as the cwd, which is where `unittest discover` needs to run from.
 set -euo pipefail
 
 PY="${PLASVALIDATE_PYTHON:-}"
@@ -35,16 +38,33 @@ if ! sync_out="$("$PY" -m plasvalidate.report.build_template --check 2>&1)"; the
   exit 1
 fi
 
-echo "pre-commit: running tool-free unit tests ($PY -m unittest discover -s tests)..."
-# Capture output so a clean run stays quiet (the fallback-path tests log to stderr
-# by design); dump the full log only when something actually fails.
-if out="$("$PY" -m unittest discover -s tests 2>&1)"; then
-  echo "$out" | tail -n 1 | sed 's/^/pre-commit: /'
-  echo "pre-commit: all tests passed."
-else
-  echo "$out" >&2
-  echo >&2
-  echo "pre-commit: tests FAILED - commit aborted." >&2
-  echo "            Fix them, or bypass this once with 'git commit --no-verify'." >&2
-  exit 1
+run_suite() {   # run_suite <label> <unittest args...>
+  local label="$1"; shift
+  echo "pre-commit: running the $label suite ($PY -m unittest $*)..."
+  # Capture output so a clean run stays quiet (the fallback-path tests log to stderr
+  # by design); dump the full log only when something actually fails.
+  local out
+  if out="$("$PY" -m unittest "$@" 2>&1)"; then
+    echo "$out" | grep -E '^Ran ' | sed 's/^/pre-commit: /' || true
+  else
+    echo "$out" >&2
+    echo >&2
+    echo "pre-commit: $label tests FAILED - commit aborted." >&2
+    echo "            Fix them, or bypass this once with 'git commit --no-verify'." >&2
+    exit 1
+  fi
+}
+
+run_suite engine discover -s tests
+
+# The portal suite needs the web extra. Run it when the commit touches what it tests (or when
+# asked), with -t . so every module imports through the tests_web package's throwaway DB.
+if [ "${PLASVALIDATE_HOOK_PORTAL:-}" = "1" ] || \
+   git diff --cached --name-only | grep -qE '^(plasvalidate/|tests_web/|tests/_support\.py|pyproject\.toml)'; then
+  if "$PY" -c "import fastapi, sqlalchemy" >/dev/null 2>&1; then
+    run_suite portal discover -s tests_web -t .
+  else
+    echo "pre-commit: web extra not installed in $PY; skipping the portal suite" >&2
+  fi
 fi
+echo "pre-commit: all tests passed."
