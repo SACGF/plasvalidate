@@ -38,7 +38,7 @@ from . import __version__
 from . import adaptive
 from . import timing
 from .config import COMPRESS_CHOICES, PipelineConfig
-from .fastq import is_fastq
+from .fastq import barcode_name, is_fastq
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
 from .steps import concat as concat_step
@@ -351,6 +351,11 @@ def run_barcode(
                 # A damaged chunk (a truncated gzip from an interrupted copy, a record cut
                 # short): the byte-level concat can't see where, so re-read every chunk
                 # record by record, keep every complete read and name the damaged chunks.
+                # The fast path's copy goes first: it may be a plain link under another
+                # name, and trim would otherwise read both.
+                for old in d("concat").iterdir():
+                    if is_fastq(old) and barcode_name(old) == barcode:
+                        old.unlink()
                 res = concat_step.concat_barcode(raw_dir, concat_out, compress=config.compress,
                                                  salvage=True, progress=None)
                 _write_salvage_note(d("concat"), res.salvaged)

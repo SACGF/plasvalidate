@@ -303,7 +303,17 @@ class TestRun(unittest.TestCase):
             self.assertEqual(res_plain[0].barcode, "barcode01")
             self.assertEqual(res_plain[0].n_chunks, 1)
 
-            # compress=True -> .fastq.gz output that decompresses back to the chunk.
+            # compress=True with that single plain chunk -> linked as plain .fastq: a link
+            # takes no disk, so gzipping it would only cost CPU.
+            out_link = tmp / "link"
+            res_link = run(input_dir, out_link, compress=True, progress=None)
+            self.assertEqual(res_link[0].output, out_link / "barcode01.fastq")
+            self.assertFalse((out_link / "barcode01.fastq.gz").exists())
+            self.assertEqual((out_link / "barcode01.fastq").read_bytes(), payload)
+
+            # compress=True with several chunks -> .fastq.gz that decompresses to them all.
+            payload2 = _fastq_bytes(random.Random(32), 2, "run2")
+            _write_plain(bdir / "reads2.fastq", payload2)
             out_gz = tmp / "gz"
             res_gz = run(input_dir, out_gz, compress=True, progress=None)
             self.assertEqual(len(res_gz), 1)
@@ -311,7 +321,7 @@ class TestRun(unittest.TestCase):
             self.assertTrue(gz_out.exists())
             self.assertFalse((out_gz / "barcode01.fastq").exists())
             with gzip.open(gz_out, "rb") as fh:
-                self.assertEqual(fh.read(), payload)
+                self.assertEqual(fh.read(), payload + payload2)
 
     def test_parallel_restores_barcode_order_and_reports_completion(self):
         # Drives the processes>1 branch: mp.Pool/imap_unordered dispatch through

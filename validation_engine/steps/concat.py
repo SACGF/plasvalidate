@@ -224,12 +224,19 @@ def concat_barcode(
     # the link costs nothing instead of copying hundreds of MB. Unlinking the copy later (the
     # portal frees it once trim has run) leaves the uploaded file untouched, as it is a
     # separate name for the same inode. Falls back to copying across filesystems.
+    # A single PLAIN chunk is linked as plain .fastq even when gzip is wanted: gzip exists to
+    # save disk, and a link takes none, while gzipping it cost CPU for nothing (41 s over 16
+    # profiled barcodes) and every later reader would have had to decompress it again.
     linked = False
-    if total == 1 and is_gz(chunks[0]) == bool(compress):
+    if total == 1 and (is_gz(chunks[0]) == bool(compress) or not is_gz(chunks[0])):
+        target = out_path
+        if not is_gz(chunks[0]) and is_gz(out_path):
+            target = out_path.with_name(out_path.name[:-3])     # barcode.fastq.gz -> .fastq
         try:
-            out_path.unlink(missing_ok=True)
-            os.link(chunks[0], out_path)
+            target.unlink(missing_ok=True)
+            os.link(chunks[0], target)
             linked = True
+            out_path = target
             if progress is not None:
                 progress.update(1)
         except OSError:

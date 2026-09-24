@@ -23,7 +23,7 @@ import multiprocessing as mp
 from . import __version__
 from . import pipeline as pipeline_mod
 from .config import COMPRESS_CHOICES, PipelineConfig, _compress_from_args
-from .fastq import find_barcode_files
+from .fastq import find_barcode_files, is_fastq
 from .progress import BarcodeProgress
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
@@ -1554,6 +1554,16 @@ def _sheet_for_run(sheet: Path | None, barcode_names: list[str], out: Path, *,
     return used
 
 
+def _input_bytes(directory: Path) -> int:
+    """Total size of the FASTQ files in *directory* (0 if it is missing): the scheduling
+    estimate of how long a barcode will take."""
+    try:
+        return sum(p.stat().st_size for p in Path(directory).iterdir()
+                   if p.is_file() and is_fastq(p))
+    except OSError:
+        return 0
+
+
 def _sheet_aliases(sheet: Path | None) -> dict[str, str]:
     """{barcode: alias} from a (checked) sample sheet: how an alias-named reference is found."""
     if sheet is None:
@@ -1611,6 +1621,10 @@ def cmd_auto(args: argparse.Namespace) -> int:
         )
         for bc, raw in barcodes
     ]
+    # Largest input first (longest-processing-time first): the pool hands tasks out in order,
+    # so a big barcode submitted last finished last while the other workers sat idle.
+    tasks.sort(key=lambda t: _input_bytes(t[1] if args.start == "concat" else t[2] / "03_trim"),
+               reverse=True)
 
     results: list = []
 
