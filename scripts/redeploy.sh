@@ -34,7 +34,7 @@ stop_service() {
   if systemctl list-unit-files 2>/dev/null | grep -q "^${SERVICE}.service"; then
     sudo systemctl stop "$SERVICE" || warn "service was not running"
   else
-    warn "no systemd unit '$SERVICE' — skipping (manual processes handled below)"
+    warn "no systemd unit '$SERVICE'; skipping (manual processes handled below)"
   fi
 }
 
@@ -52,7 +52,7 @@ kill_strays() {
     warn "these plasvalidate processes are still alive (kill them by hand if unexpected):"
     printf '    %s\n' "$left"
   else
-    echo "    clean — no plasvalidate processes running."
+    echo "    clean: no plasvalidate processes running."
   fi
 }
 
@@ -62,7 +62,7 @@ update_code() {
   git fetch --all --prune
   [ -n "$BRANCH" ] && git checkout "$BRANCH"
   if ! git pull --ff-only; then
-    warn "git pull --ff-only failed — you have local commits/changes on this checkout."
+    warn "git pull --ff-only failed: you have local commits/changes on this checkout."
     warn "Resolve them (git status) and re-run. NOT starting the service on stale code."
     exit 1
   fi

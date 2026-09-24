@@ -422,8 +422,8 @@
         cc.pct.monomer.toFixed(0)+'% monomer · '+cc.pct.dimer.toFixed(0)+'% dimer · '+
         cc.pct.trimer.toFixed(0)+'% trimer'+
         (cc.pct.higher>=1?(' · '+cc.pct.higher.toFixed(0)+'% ≥4×'):'')+
-        (cc.multimer_flag?' — a multimer peak was detected in the read lengths':'')+
-        ' (estimated from read lengths; concatemers/self-ligation read as dimer+).</div>';
+        ' (estimated from read lengths; concatemers/self-ligation read as dimer+).'+
+        (cc.multimer_flag?' A multimer peak was detected in the read lengths.':'')+'</div>';
     }
     // host contamination (Feature 12) - only present when a host reference was supplied.
     var con=D.contamination;
@@ -553,7 +553,7 @@
     if(SEC.assembly) secs.push(['Assembly &amp; consensus',a.method||'replicate assemblies · reconciled to a consensus', a.ready?
       ('<div class="grid2"><div class="rows">'+
         row('Assembler',esc(D.assembler||'-'))+row('Length agreement',esc(a.agreement_text||a.agreement||'-'))+
-        row('Consensus polishing',(D.polish&&D.polish.failed)?('<span style="color:var(--warn);font-weight:600">failed — un-polished draft</span>'+(D.polish.note?' ('+esc(D.polish.note)+')':'')):('Medaka · '+esc((D.polish&&D.polish.model)||'r1041 sup v5')+((D.polish&&D.polish.reads_sampled)?' · '+(+D.polish.reads_sampled).toLocaleString()+'-read sample':'')))+
+        row('Consensus polishing',(D.polish&&D.polish.failed)?('<span style="color:var(--warn);font-weight:600">failed: un-polished draft delivered</span>'+(D.polish.note?' ('+esc(D.polish.note)+')':'')):('Medaka · '+esc((D.polish&&D.polish.model)||'r1041 sup v5')+((D.polish&&D.polish.reads_sampled)?' · '+(+D.polish.reads_sampled).toLocaleString()+'-read sample':'')))+
         row('Terminal overlap trimmed',(a.trimmed||0)+' bp')+
         row('Final topology',a.circular?'<span class="pill g">circular</span>':'<span class="pill">linear</span>')+
       '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+
