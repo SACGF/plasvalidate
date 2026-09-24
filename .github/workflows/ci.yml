@@ -6,43 +6,48 @@ on:
   pull_request:
 
 jobs:
+  # Both suites, on every supported Python, against a real install of the package and its
+  # declared dependencies (the engine's mappy, numpy and pyabpoa, plus the web extra). The
+  # suites need no bioinformatics tools, network or Redis: they fake the external tools and
+  # run the portal against a temp SQLite database with a stubbed queue. Installing the real
+  # dependencies (rather than --no-deps) is what catches an import that pyproject.toml
+  # doesn't declare: numpy went missing that way.
   tests:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
-      # --no-deps is deliberate: mappy is a mandatory runtime dependency but would
-      # compile from sdist here for no benefit — every `import mappy` in
-      # validation_engine is lazy, and the suites are tool-free by design.
-      - name: Install package (no dependencies)
-        run: pip install --no-deps -e .
+      # mappy and pyabpoa publish no binary wheels, so pip compiles both; they need the
+      # zlib headers.
+      - name: Install zlib headers for the native dependencies
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+
+      - name: Install the package with its dependencies and the web extra
+        run: pip install -e ".[web]"
+
+      - name: Both command lines start
+        run: |
+          python -m validation_engine --help > /dev/null
+          python -m plasvalidate --help > /dev/null
 
       # The report template is a build artifact generated from plasvalidate/report/src/
-      # (see report/README.md). Assert it is in sync with its sources — std-lib only, so
-      # it runs in this dependency-light job.
+      # (see report/README.md). Assert it is in sync with its sources.
       - name: Check report template is in sync with its sources
         run: python -m plasvalidate.report.build_template --check
 
-      # Plain unittest, not pytest. Run from the repository root so the package imports
-      # resolve (the report generator now lives at plasvalidate/report/generate_report.py).
-      - name: Run test suites
+      # Plain unittest, not pytest, from the repository root.
+      - name: Engine test suite
         run: python -m unittest discover -s tests -v
 
-  # Portal job-lifecycle tests: need the web stack (fastapi/sqlalchemy/rq) but no Redis or
-  # Flye -- they run against a temp SQLite DB with a stubbed queue. Kept separate so the
-  # tool-free suite above stays dependency-light.
-  portal-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Install package with the web extra
-        run: pip install -e ".[web]"
-      - name: Run portal test suite
-        run: python -m unittest discover -s tests_web -v
+      # -t . imports every module through the tests_web package, which points the portal at
+      # a throwaway database before anything else is imported.
+      - name: Portal test suite
+        run: python -m unittest discover -s tests_web -t . -v
