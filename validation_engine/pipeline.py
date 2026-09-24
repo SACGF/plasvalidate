@@ -24,12 +24,17 @@ Design contract (built for Celery, CLI for now):
 from __future__ import annotations
 
 import dataclasses
+import importlib.metadata
+import json
 import logging
+import platform
 import shutil
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import __version__
 from . import adaptive
 from . import timing
 from .config import COMPRESS_CHOICES, PipelineConfig
@@ -148,6 +153,57 @@ def resolve_compress(setting, path: Path) -> tuple[bool, float | None]:
     raise ValueError(f"compress must be one of {', '.join(COMPRESS_CHOICES)}, not {setting!r}")
 
 
+# Tool versions for provenance.json, by the cheapest lookup each tool offers: package metadata
+# for the Python tools (medaka's own --version imports torch, ~2.4 s), a version flag for the
+# binaries. Looked up once per process.
+PROVENANCE_FILENAME = "provenance.json"
+_PY_TOOLS = ("medaka", "mappy", "pyabpoa", "pLannotate", "dnaapler", "minipolish", "numpy")
+_BIN_TOOLS = (("minimap2", "--version"), ("miniasm", "-V"), ("racon", "--version"),
+              ("flye", "--version"), ("samtools", "--version"))
+_TOOL_VERSIONS: dict[str, str] | None = None
+
+
+def tool_versions() -> dict[str, str]:
+    """{tool: version} for the tools this machine has; missing ones are left out."""
+    global _TOOL_VERSIONS
+    if _TOOL_VERSIONS is None:
+        found: dict[str, str] = {}
+        for pkg in _PY_TOOLS:
+            try:
+                found[pkg] = importlib.metadata.version(pkg)
+            except importlib.metadata.PackageNotFoundError:
+                pass
+        for name, flag in _BIN_TOOLS:
+            exe = shutil.which(name)
+            if exe is None:
+                continue
+            try:
+                out = subprocess.run([exe, flag], capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            lines = (out.stdout or out.stderr).strip().splitlines()
+            if lines:
+                found[name] = lines[0].split()[-1]         # "samtools 1.23.1" -> "1.23.1"
+        _TOOL_VERSIONS = found
+    return dict(_TOOL_VERSIONS)
+
+
+def _write_provenance(subtree: Path, gzip_reads: bool, disk_pct: float | None) -> None:
+    """Record what produced this subtree. Best-effort: never fails the run."""
+    payload = {
+        "plasvalidate": __version__,        # the running code, not (possibly stale) metadata
+        "python": platform.python_version(),
+        "tools": tool_versions(),
+        "intermediates": "gzip" if gzip_reads else "plain",
+        "disk_used_pct": disk_pct,
+    }
+    try:
+        (subtree / PROVENANCE_FILENAME).write_text(json.dumps(payload, indent=1),
+                                                    encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
     """Persist the QC verdict thresholds into the subtree so BOTH the worker's stored
     verdict and the report's checklist evaluate against the same (config-driven) values."""
@@ -243,6 +299,7 @@ def run_barcode(
              "gzip" if gzip_reads else "plain", config.compress,
              "?" if disk_pct is None else disk_pct)
     config = dataclasses.replace(config, compress=gzip_reads)
+    _write_provenance(subtree, gzip_reads, disk_pct)
     _write_qc_config(subtree, config)          # thresholds QC reads (worker + report agree)
     start_i = STAGES.index(start)
 
