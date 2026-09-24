@@ -144,8 +144,8 @@ class TestEvaluateReadPrediction(unittest.TestCase):
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(
             rec.failures,
-            ["reads indicate ~1300 bp but expected 5000 bp (74% off) "
-             "— the read lengths don't support the expected size"])
+            ["reads indicate ~1300 bp but expected 5000 bp (74% off); "
+             "the read lengths don't support the expected size"])
 
     def test_read_peak_below_credible_floor_is_skipped(self):
         # A 500 bp peak (< MIN_CREDIBLE_PEAK 1000) is fragment noise -> no read reason.
@@ -201,7 +201,7 @@ class TestEvaluateTandem(unittest.TestCase):
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(
             rec.failures,
-            ["recovered 5000 bp is a 2× tandem repeat of a ~2500 bp unit — the same "
+            ["recovered 5000 bp is a 2× tandem repeat of a ~2500 bp unit: the same "
              "plasmid duplicated (concatemer / self-ligation), not a unique 5000 bp "
              "plasmid; true size ~2500 bp"])
 
@@ -214,7 +214,7 @@ class TestEvaluateTandem(unittest.TestCase):
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(
             rec.failures,
-            ["recovered 5000 bp is a 2× tandem repeat of a ~2500 bp unit — the same "
+            ["recovered 5000 bp is a 2× tandem repeat of a ~2500 bp unit: the same "
              "plasmid duplicated (concatemer / self-ligation), not a unique 5000 bp "
              "plasmid; true size ~2500 bp"])
 
@@ -235,7 +235,7 @@ class TestEvaluateFeatures(unittest.TestCase):
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(
             rec.failures,
-            ["no annotated genes — the assembly is not a recognisable plasmid"])
+            ["no annotated genes: the assembly is not a recognisable plasmid"])
 
     def test_none_features_adds_no_reason(self):
         rec = _rec(features=None)
@@ -352,7 +352,7 @@ class TestEvaluateSoftWarnings(unittest.TestCase):
         self.assertEqual(
             rec.warnings,
             ["low read diversity: only 100x distinct coverage across all subsamples "
-             "vs 60x per subsample — reads were heavily reused (subsamples not independent)"])
+             "vs 60x per subsample; reads were heavily reused (subsamples not independent)"])
         self.assertEqual(rec.failures, [])
 
     def test_diversity_at_exactly_twice_coverage_adds_no_warning(self):
@@ -376,8 +376,8 @@ class TestEvaluateConsensusSupport(unittest.TestCase):
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(
             rec.failures,
-            ["read-anchored consensus depth 4x is below the 30x target coverage "
-             "— too few reads aligned to support the consensus"])
+            ["read-anchored consensus depth 4x is below the 30x target coverage; "
+             "too few reads aligned to support the consensus"])
 
     def test_low_column_agreement_fails(self):
         # 40 of 100 covered columns below the agreement floor -> agree_frac 0.6 < 0.9 -> FAIL.
@@ -386,8 +386,8 @@ class TestEvaluateConsensusSupport(unittest.TestCase):
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(
             rec.failures,
-            ["only 60% of consensus columns have ≥70% read agreement (need ≥90%) "
-             "— reads don't support the consensus"])
+            ["only 60% of consensus columns have ≥70% read agreement (need ≥90%); "
+             "reads don\'t support the consensus"])
 
 
 class TestQCThresholds(unittest.TestCase):

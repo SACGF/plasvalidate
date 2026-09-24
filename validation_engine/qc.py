@@ -16,6 +16,7 @@ re-computation:
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -66,6 +67,11 @@ class QCRecord:
     target_coverage: float | None = None   # the depth floor this run's consensus was held to
     size_conflict: bool = False            # reconcile's replicates matched no size anchor
     repeat_collapse_unrescued: bool = False  # replicates collapsed a long repeat, not replaced
+    pipeline_error: str = ""                 # the error a barcode stopped on (_error.json)
+    pipeline_error_stage: str = ""
+    draw_status: str = ""                    # the pool draw: ok | low_coverage | too_small | no_size
+    draw_coverage: float | None = None       # fold-coverage the reads offered the draw
+    salvaged: list = field(default_factory=list)   # [(chunk, reads kept)] from damaged read files
     annotation_failed: bool = False        # pLannotate did not complete (features unknown)
     tandem_copies: int = 1                 # k>1 = a concatemer: k copies of one unit (the true size)
     tandem_unit: int | None = None         # length of the repeated unit (the likely true size)
@@ -242,6 +248,12 @@ def _read_tsv(path: Path) -> dict[str, dict[str, str]]:
     return rows
 
 
+def _read_rows(path: Path) -> list[dict[str, str]]:
+    """Every row of a TSV as a dict (unlike _read_tsv, not keyed by the first column)."""
+    header, records = read_tsv(path)
+    return [dict(zip(header, parts)) for parts in records if parts]
+
+
 def _to_int(v: str | None) -> int | None:
     try:
         return int(v) if v not in (None, "") else None
@@ -305,13 +317,33 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     if re_ is not None and re_ >= MIN_CREDIBLE_PEAK and exp and exp > 0:
         off = abs(re_ - exp) / exp
         if off > PREDICT_FAIL:
-            fail.append(f"reads indicate ~{re_} bp but expected {exp} bp ({off * 100:.0f}% off) "
-                        f"— the read lengths don't support the expected size")
+            fail.append(f"reads indicate ~{re_} bp but expected {exp} bp ({off * 100:.0f}% off); "
+                        f"the read lengths don't support the expected size")
         elif off > PREDICT_WARN:
             warn.append(f"read-length ~{re_} bp is {off * 100:.0f}% off expected {exp} bp")
 
+    # Damaged read files that were partly read: the reads they held after the damage are lost.
+    if record.salvaged:
+        kept = ", ".join(f"{name} ({n} complete reads kept)" for name, n in record.salvaged)
+        warn.append(f"{len(record.salvaged)} damaged read file(s) were only partly read: {kept}")
+
     if not record.assembled:
-        fail.append("no assembly produced")
+        if record.pipeline_error:
+            where = f"the {record.pipeline_error_stage} step" if record.pipeline_error_stage \
+                else "the pipeline"
+            fail.append(f"not processed: {where} failed ({record.pipeline_error})")
+        elif record.draw_status == "low_coverage":
+            cov = (f" (~{record.draw_coverage:.0f}x available)"
+                   if record.draw_coverage is not None else "")
+            size = f" for a ~{record.predicted_size} bp plasmid" if record.predicted_size else ""
+            fail.append(f"not assembled: too few reads{size}{cov}")
+        elif record.draw_status == "too_small":
+            size = f"~{record.predicted_size} bp" if record.predicted_size else "a size"
+            fail.append(f"not assembled: the reads indicate {size}, below the minimum plasmid size")
+        elif record.draw_status == "no_size":
+            fail.append("not assembled: no plasmid size could be read from the read lengths")
+        else:
+            fail.append("no assembly produced")
         record.reasons = fail + warn
         record.verdict = "FAIL"
         return record
@@ -323,7 +355,7 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         unit = record.tandem_unit or (record.length // record.tandem_copies if record.length else None)
         fail.append(
             f"recovered {record.length} bp is a {record.tandem_copies}× tandem repeat"
-            f"{f' of a ~{unit} bp unit' if unit else ''} — the same plasmid duplicated "
+            f"{f' of a ~{unit} bp unit' if unit else ''}: the same plasmid duplicated "
             f"(concatemer / self-ligation), not a unique {record.length} bp plasmid"
             f"{f'; true size ~{unit} bp' if unit else ''}")
     # The same kind of duplication, but the reads show whole molecules of the doubled length,
@@ -360,7 +392,7 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
 
     # The replicate assemblies settled on a length that matches no size anchor (the read-length
     # prediction or the operator's size), even after the retry and fallback assemblers. A WARN,
-    # not a FAIL: in the benchmark 8 of 10 such clones were wrong, but read-anchored refine can
+    # not a FAIL: most such clones in the benchmarks were wrong, but read-anchored refine can
     # still correct the length afterwards, so the sequence is not automatically wrong.
     # Most replicates came back at 1/2-1/4 of the size the reads show (a long repeat collapsed)
     # and the read-guided consensus did not replace them (switched off, failed, or off size).
@@ -382,7 +414,7 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         warn.append("annotation failed - pLannotate did not complete, so no features are "
                     "listed; the sequence itself is unaffected")
     elif record.features == 0:
-        fail.append("no annotated genes — the assembly is not a recognisable plasmid")
+        fail.append("no annotated genes: the assembly is not a recognisable plasmid")
 
     # Read support: FAIL only when the reads that DID align to the consensus don't reach our
     # coverage target. A low fraction-aligned is fine on its own (off-window, chimeric, or
@@ -394,7 +426,7 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         if record.consensus_depth < t.target_coverage:
             fail.append(
                 f"read-anchored consensus depth {record.consensus_depth:.0f}x is below the "
-                f"{t.target_coverage:.0f}x target coverage — too few reads aligned to support "
+                f"{t.target_coverage:.0f}x target coverage; too few reads aligned to support "
                 f"the consensus")
 
     # Read-anchored consensus agreement: FAIL when fewer than the required fraction of
@@ -406,13 +438,13 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             fail.append(
                 f"only {agree_frac * 100:.0f}% of consensus columns have "
                 f"≥{t.min_agreement * 100:.0f}% read agreement "
-                f"(need ≥{t.min_agree_columns * 100:.0f}%) — reads don't support the consensus")
+                f"(need ≥{t.min_agree_columns * 100:.0f}%); reads don't support the consensus")
 
     # Polish failed but the un-polished draft was delivered: a loud WARN — the sequence is
     # the pre-Medaka read-anchored consensus, not final-polished quality (Feature 02).
     if record.polish_failed:
         detail = f" ({record.polish_note})" if record.polish_note else ""
-        warn.append(f"Medaka polish failed{detail}; delivering the un-polished draft — "
+        warn.append(f"Medaka polish failed{detail}; delivering the un-polished draft, so "
                     f"the sequence is not final-polished quality")
 
     # Mixed clone / heterogeneous prep: two plasmid populations co-segregate in the reads, so the
@@ -456,8 +488,15 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             and record.unique_coverage < SUBSAMPLE_DIVERSITY_MIN * record.coverage):
         warn.append(
             f"low read diversity: only {record.unique_coverage:.0f}x distinct coverage "
-            f"across all subsamples vs {record.coverage:.0f}x per subsample — reads were "
+            f"across all subsamples vs {record.coverage:.0f}x per subsample; reads were "
             f"heavily reused (subsamples not independent)")
+
+    if record.ref_status == "reference_not_found":
+        warn.append("a reference was supplied, but none matched this barcode's name or alias, "
+                    "so the sequence was not checked against it")
+    elif record.ref_status == "reference_unusable":
+        warn.append("the supplied reference could not be used (see the log), so the sequence "
+                    "was not checked against it")
 
     if record.ref_status == "no_alignment":
         # A reference was supplied but the assembly did not align to it at all -- the
@@ -500,13 +539,28 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     structural = _read_tsv(run_dir / "15_structural" / "structural_summary.tsv")
     thresholds = QCThresholds.from_file(run_dir / "qc_config.json")
 
-    entries = load_sample_sheet(sample_sheet) if sample_sheet else []
+    # Every barcode this run touched: reached subsampling or polish, or stopped on an error
+    # (its subtree holds _error.json). A barcode that errored used to vanish from the table.
+    errors: dict[str, dict] = {}
+    subtrees = run_dir / "barcodes"
+    if subtrees.is_dir():
+        for marker in subtrees.glob("*/_error.json"):
+            try:
+                errors[marker.parent.name] = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                errors[marker.parent.name] = {"error": "unknown error", "stage": ""}
+    processed = set(subsample) | set(polish) | set(errors)
+
+    # Sheet barcodes are matched to the run's folder names ignoring case and zero padding,
+    # so 'Barcode1' in a sheet finds the barcode01 folder.
+    folders = processed | ({p.name for p in subtrees.iterdir() if p.is_dir()}
+                           if subtrees.is_dir() else set())
+    entries = load_sample_sheet(sample_sheet, sorted(folders)) if sample_sheet else []
     alias_of = {e.barcode: e.alias for e in entries}
     approx_of = {e.barcode: e.approx_size for e in entries}
 
-    # Report the barcodes this run actually processed (reached subsampling); if a
-    # sample sheet is given, restrict to its listed samples (drops junk barcodes).
-    processed = set(subsample) | set(polish)
+    # Report the barcodes this run actually processed; if a sample sheet is given, restrict
+    # to its listed samples (drops junk barcodes).
     if entries:
         barcodes = [e.barcode for e in entries if e.barcode in processed]
     else:
@@ -526,6 +580,21 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.read_estimate = _to_int(pred.get("read_estimate"))
         rec.predict_source = pred.get("source", "")
         rec.predicted_size = _to_int(pred.get("predicted_size"))
+        draw = subsample.get(bc, {})
+        rec.draw_status = draw.get("status", "")
+        rec.draw_coverage = _to_float(draw.get("available_coverage"))
+        if rec.predicted_size is None:
+            rec.predicted_size = _to_int(draw.get("predicted_size"))
+        if bc in errors:
+            rec.pipeline_error = str(errors[bc].get("error") or "unknown error")
+            rec.pipeline_error_stage = str(errors[bc].get("stage") or "")
+        for salvage in (subtrees / bc / "01_concat" / "salvaged_chunks.tsv",
+                        run_dir / "01_concat" / "salvaged_chunks.tsv"):
+            if salvage.exists():
+                rows = _read_rows(salvage)
+                rec.salvaged = [(r.get("chunk", ""), _to_int(r.get("reads_kept")) or 0)
+                                for r in rows]
+                break
 
         pol = polish.get(bc, {})
         pol_status = pol.get("status")
