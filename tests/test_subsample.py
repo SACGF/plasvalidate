@@ -102,6 +102,24 @@ class TestGates(_Tmp):
         # no output files were created
         self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["bc02.fastq"])
 
+    def test_the_default_floor_assembles_a_30x_barcode(self):
+        # The default floor is 0.4 of the 60x target (24x). With the 0.8 floor (48x) the 30x
+        # benchmark copy assembled none of its 384 clones; at 24x it got 362 exactly right,
+        # and QC still FAILs each one on depth, so a thin sample gets a sequence to check
+        # instead of none. Full-depth results were identical under both floors.
+        from validation_engine.config import PipelineConfig
+        cfg = PipelineConfig()
+        floor = cfg.min_coverage_frac * cfg.target_coverage
+        self.assertEqual(floor, 24.0)
+        in_path = self.tmp / "bc30.fastq"
+        write_fastq(in_path, [make_record(2000, i) for i in range(30)])    # 30x of 2000 bp
+        res = subsample_barcode("bc30", in_path, self.tmp, predicted_size=2000,
+                                min_plasmid_size=1000, min_coverage=floor, subsamples=3,
+                                compress=False)
+        self.assertEqual(res.status, "ok")
+        self.assertTrue(res.sufficient)
+        self.assertEqual(res.n_subsamples, 3)
+
 
 class TestHappyPath(_Tmp):
     def test_target_budget_stops_each_subsample_at_target_bases(self):

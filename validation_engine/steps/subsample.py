@@ -143,7 +143,7 @@ def subsample_barcode(
     *,
     min_plasmid_size: int = 1000,
     target_coverage: float = 60.0,
-    min_coverage: float = 48.0,
+    min_coverage: float = 24.0,
     subsamples: int = 3,
     seed: int = 0,
     index_offset: int = 0,
@@ -377,7 +377,7 @@ def run(
     processes: int = 1,
     min_plasmid_size: int = 1000,
     target_coverage: float = 60.0,
-    min_coverage_frac: float = 0.8,
+    min_coverage_frac: float = 0.4,
     subsamples: int = 3,
     seed: int = 0,
     window_low: float = 0.0,
@@ -390,8 +390,8 @@ def run(
 ) -> list[SubsampleResult]:
     """Run the subsample step over every per-barcode FASTQ in *reads_dir*.
 
-    The enough-reads gate is ``min_coverage_frac * target_coverage`` (EPI2ME uses
-    0.8 x assm_coverage).
+    The enough-reads gate is ``min_coverage_frac * target_coverage`` (24x by default;
+    EPI2ME uses 0.8 x assm_coverage).
     """
     reads_dir = Path(reads_dir)
     output_dir = Path(output_dir)
