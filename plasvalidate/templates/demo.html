@@ -19,8 +19,8 @@
         <a href="/demo/report?download=1">download it</a> and it opens offline in any browser.</p>
     {% else %}
       <p class="hint" style="margin:0">The example report is not bundled in this
-        deployment. Sign in and use <strong>Generate example run</strong> to produce one,
-        or run the pipeline locally - see the <a href="/guide">user guide</a>.</p>
+        deployment.{% if sample_available %} <strong>Run sample data</strong> below produces a
+        live one, with no account needed.{% endif %}</p>
     {% endif %}
   </div>
 
@@ -114,17 +114,17 @@
       assembled de novo from the reads alone, with no reference sequence and no expected
       size supplied. The verdict, the size, and the feature annotation are all derived
       from the read evidence.</p>
-    <p class="hint" style="margin:0">This is a pre-computed report rather than a live run,
-      so it loads instantly and costs no compute. To run the pipeline on your own reads,
-      <a href="/register">create a free account</a> and use the bundled example run, or
-      install the engine and run it locally - see the
-      <a href="/guide">user guide</a>.</p>
+    <p class="hint" style="margin:0">This report was computed in advance, so it opens
+      straight away. To run the pipeline yourself, use <strong>Run sample data</strong> or
+      upload your own reads above; no account is needed for either.</p>
   </div>
 
   <div class="card">
-    <p class="hint" style="margin:0">PlasValidate can also be run entirely from the command
-      line with no portal and no account, via the <span class="mono">validation-engine</span>
-      CLI. See the <a href="/guide">user guide</a> for installation and usage.</p>
+    <p class="hint" style="margin:0">PlasValidate also runs entirely from the command line,
+      with no portal and no account, via the <span class="mono">validation-engine</span>
+      command. Installation and usage are in the
+      <a href="https://github.com/SACGF/plasvalidate#command-line" rel="noopener" target="_blank">Command
+      line section of the README</a>.</p>
   </div>
 </div>
 {% endblock %}

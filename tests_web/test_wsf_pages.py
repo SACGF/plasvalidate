@@ -1,0 +1,96 @@
+"""The public pages must say what the service actually does.
+
+  * /demo told visitors they needed an account (or had to install the engine) to run their
+    own reads, while the same page offers a no-login upload;
+  * the guide said "Everything runs in your browser" (processing is on the server), did not
+    explain the verdict flags a report can show, and did not state the no-login limits;
+  * there was no privacy statement.
+
+Run (web env, repo root):  python -m unittest tests_web.test_wsf_pages -v
+"""
+
+from __future__ import annotations
+
+import re
+import unittest
+
+from tests_web.harness import PortalTest   # sets the temp-DB env BEFORE plasvalidate imports
+
+from plasvalidate import app as webapp
+
+CANONICAL = "https://github.com/SACGF/plasvalidate"
+
+
+class PublicPagesTest(PortalTest):
+    def setUp(self):
+        super().setUp()
+        from fastapi.testclient import TestClient
+        self.client = TestClient(webapp.app)
+
+    def _get(self, path: str) -> str:
+        r = self.client.get(path)
+        self.assertEqual(r.status_code, 200, path)
+        return r.text
+
+    # -- /demo ------------------------------------------------------------------------
+    def test_demo_does_not_say_an_account_is_needed_for_your_own_reads(self):
+        text = self._get("/demo")
+        self.assertNotIn("and use the bundled example run", text)
+        self.assertNotIn("install the engine and run it locally", text)
+        self.assertIn("computed in advance", text)
+        self.assertIn("no account", text)
+
+    def test_demo_points_the_command_line_at_the_readme_section(self):
+        self.assertIn(f"{CANONICAL}#command-line", self._get("/demo"))
+
+    # -- /guide -----------------------------------------------------------------------
+    def test_guide_does_not_claim_processing_happens_in_the_browser(self):
+        text = self._get("/guide")
+        self.assertNotIn("Everything runs in", text)
+        self.assertNotIn("runs in your browser", text)
+        self.assertIn("on the server", text)
+
+    def test_guide_explains_every_verdict_flag(self):
+        text = self._get("/guide")
+        for flag in ("Mixed clone", "Structural variant", "Size conflict", "Not circularised",
+                     "Reads reach target depth", "Consensus depth", "Consensus agreement",
+                     "Tandem repeat", "near-identical copies", "Not a single plasmid",
+                     "Un-polished draft"):
+            self.assertIn(flag, text, flag)
+
+    def test_guide_states_the_no_login_limits(self):
+        text = self._get("/guide")
+        self.assertIn("96 barcodes", text)
+        self.assertIn("5 GB", text)
+        self.assertIn("one run at a time", text)
+        self.assertIn("11 to 13 GB", text)
+
+    def test_guide_does_not_assume_flye_is_the_assembler(self):
+        self.assertNotIn("when Flye cannot", self._get("/guide"))
+
+    # -- /privacy ---------------------------------------------------------------------
+    def test_privacy_page_states_the_configured_retention(self):
+        text = self._get("/privacy")
+        policy = webapp.templates.env.globals["retention_policy"]
+        for key in ("input", "results", "anon_input", "anon_results"):
+            self.assertIn(policy[key], text, key)
+        self.assertIn("share link", text)
+        self.assertIn("administrators", text)
+
+    def test_privacy_page_names_the_one_third_party_request(self):
+        # the interactive plasmid map loads its plotting library from Bokeh's CDN
+        self.assertIn("cdn.bokeh.org", self._get("/privacy"))
+
+    def test_every_public_page_links_the_privacy_statement(self):
+        for path in ("/demo", "/guide", "/contact", "/privacy"):   # pages on base.html
+            self.assertIn('href="/privacy"', self._get(path), path)
+
+    # -- source links -----------------------------------------------------------------
+    def test_source_links_point_at_the_canonical_repository(self):
+        for path in ("/demo", "/guide", "/contact", "/privacy"):
+            for url in re.findall(r"https?://github\.com/[^\"'\s<)]*", self._get(path)):
+                self.assertTrue(url.startswith(CANONICAL), f"{path}: {url}")
+
+
+if __name__ == "__main__":
+    unittest.main()
