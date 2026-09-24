@@ -62,3 +62,16 @@ class ReferenceUploadCapTest(PortalTest):
         self.assertEqual(len(rs.references), 1)
         from pathlib import Path
         self.assertTrue(Path(rs.references[0].full_path).exists())
+
+
+class RequestCeilingFollowsTheSettingTest(PortalTest):
+    """PLASVALIDATE_MAX_REF_SET_MB is the one reference-set limit. The upload route had its
+    own hard-coded 32 MB request ceiling, so a larger setting changed nothing."""
+
+    def test_the_request_ceiling_is_the_set_limit(self):
+        from plasvalidate import app as webapp
+        orig = references.MAX_REF_SET_BYTES
+        self.addCleanup(lambda: setattr(references, "MAX_REF_SET_BYTES", orig))
+        references.MAX_REF_SET_BYTES = 40 * 1024**2
+        self.assertEqual(webapp._body_limit("/references"),
+                         40 * 1024**2 + webapp._BODY_SLACK)

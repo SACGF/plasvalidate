@@ -49,11 +49,12 @@ class ReferenceUploadCapTest(PortalTest):
         self.assertEqual(len(sets[0].references), 1)
 
     def test_oversized_upload_rejected_413_and_creates_nothing(self):
-        # Shrink the per-set cap so the test stays tiny; the route reads the module global
-        # each call, so patching it here takes effect.
-        orig = webapp._MAX_REFSET_BYTES
-        webapp._MAX_REFSET_BYTES = 64
-        self.addCleanup(lambda: setattr(webapp, "_MAX_REFSET_BYTES", orig))
+        # Shrink the per-set cap so the test stays tiny; the route reads it at request time,
+        # so patching it here takes effect.
+        from plasvalidate import references
+        orig = references.MAX_REF_SET_BYTES
+        references.MAX_REF_SET_BYTES = 64
+        self.addCleanup(lambda: setattr(references, "MAX_REF_SET_BYTES", orig))
 
         payload = b">refA\n" + b"ACGT" * 500 + b"\n"            # ~2 KB, well over the 64 B cap
         r = self.client.post(

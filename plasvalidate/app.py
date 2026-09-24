@@ -158,7 +158,7 @@ def _body_limit(path: str) -> int:
     if _SHEET_PATH.match(path):
         return _MAX_SHEET_BYTES + _BODY_SLACK
     if path == "/references":
-        return _MAX_REFSET_BYTES + _BODY_SLACK
+        return references_mod.MAX_REF_SET_BYTES + _BODY_SLACK
     return _MAX_FORM_BYTES
 
 
@@ -1391,10 +1391,10 @@ MAX_ANON_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_ANON_RUN_GB", "5")) * 
 MAX_ANON_BARCODES = int(os.environ.get("PLASVALIDATE_MAX_ANON_BARCODES", "96"))
 # Sample sheets are tiny CSVs; cap them hard so a giant ".csv" can't fill the disk.
 _MAX_SHEET_BYTES = 5 * 1024**2
-# Reference sets are small FASTA/TSV text (a handful of constructs); cap the whole upload so
-# it can't be buffered unbounded in the web process (the /references path holds the text in
-# RAM to parse it, unlike the streamed-to-disk FASTQ/sheet paths).
-_MAX_REFSET_BYTES = 32 * 1024**2
+# Reference sets are small FASTA/TSV text (a handful of constructs). The whole upload is capped
+# at references.MAX_REF_SET_BYTES (PLASVALIDATE_MAX_REF_SET_MB), read at request time, so it
+# can't be buffered unbounded in the web process (the /references path holds the text in RAM
+# to parse it, unlike the streamed-to-disk FASTQ/sheet paths).
 # Upload compression is ADAPTIVE: store raw as-is (fast, no CPU) while there's room, and
 # start gzipping on arrival once the volume passes this fraction full - trading speed for
 # space only when space starts to matter (uploads still stop entirely at _MAX_DISK_PCT).
@@ -2702,7 +2702,8 @@ def references_page(request: Request, op=Depends(auth.current_user), db: Session
 async def upload_reference_set(request: Request, op=Depends(auth.current_user),
                                db: Session = Depends(get_session)):
     form = await request.form()
-    budget = _MAX_REFSET_BYTES               # bytes left across the whole set (shared by _concat)
+    cap = references_mod.MAX_REF_SET_BYTES
+    budget = cap                             # bytes left across the whole set (shared by _concat)
 
     async def _concat(field):
         """Read every file uploaded under *field* and concatenate their text - so a set
@@ -2723,7 +2724,7 @@ async def upload_reference_set(request: Request, op=Depends(auth.current_user),
                 if budget < 0:
                     raise _UploadRejected(
                         status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        f"reference upload exceeds the {_MAX_REFSET_BYTES // 1024**2} MB limit")
+                        f"reference upload exceeds the {cap // 1024**2} MB limit")
                 chunks.append(chunk)
             if chunks:
                 parts.append(b"".join(chunks).decode("utf-8", "replace"))
