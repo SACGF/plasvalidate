@@ -72,6 +72,15 @@ class TestBarcodeNames(_Tmp):
             self.load("barcode,alias,approx_size\nbarcode1,a,6361\nBarcode01,b,3000\n")
 
 
+class TestBenchmarkWrapper(_Tmp):
+    def test_benchmark_rows_can_be_matched_to_the_folders(self):
+        from validation_engine import benchmark
+        p = self.sheet("barcode;alias;approx_size\nBarcode01;s1;6361\n")
+        self.assertEqual(benchmark.load_sample_sheet(p), [("Barcode01", "s1", 6361)])
+        self.assertEqual(benchmark.load_sample_sheet(p, ["barcode01"]),
+                         [("barcode01", "s1", 6361)])
+
+
 class TestFileFormats(_Tmp):
     def test_semicolon_delimited(self):
         self.assertEqual(self.load("barcode;alias;approx_size\nbarcode01;s1;6361\n"),

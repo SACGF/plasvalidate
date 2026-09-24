@@ -83,9 +83,11 @@ class SampleRow:
         )
 
 
-def load_sample_sheet(path: Path) -> list[tuple[str, str, int | None]]:
+def load_sample_sheet(path: Path, barcodes=None) -> list[tuple[str, str, int | None]]:
+    """(barcode, alias, approx_size) rows. With *barcodes* (the run's folder names) sheet
+    barcodes are matched to them ignoring case and zero-padding (see samplesheet)."""
     from .samplesheet import load_sample_sheet as _load
-    return [(e.barcode, e.alias, e.approx_size) for e in _load(path)]
+    return [(e.barcode, e.alias, e.approx_size) for e in _load(path, barcodes)]
 
 
 def _align_best(query: str, ref_doubled: str):
