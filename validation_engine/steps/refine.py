@@ -268,6 +268,12 @@ def refine_barcode(
 
     refined: list[str] = []
     track: list[tuple[int, int, float | None]] = []
+    # Per-base read support keyed by the position in the sequence refine WRITES (the draft
+    # Medaka polishes and polish's substitution guard indexes), not by draft position: an
+    # inserted or deleted base shifts everything after it. Inserted bases have no per-base
+    # counts, so they get no row (the guard then leaves Medaka's call there alone).
+    calls: list[tuple[int, int, float | None]] = []
+    out_len = 0
     agree_sum = depth_sum = 0.0
     covered = subs = inserted_bp = deleted_bp = low = 0
     min_ag = 1.0
@@ -281,11 +287,13 @@ def refine_barcode(
         if pos in long_site:
             refined.append(long_site[pos])
             inserted_bp += len(long_site[pos])
+            out_len += len(long_site[pos])
         elif depth >= min_depth and inserts[pos]:
             seg, cnt = inserts[pos].most_common(1)[0]
             if cnt / depth >= indel_frac:
                 refined.append(seg)
                 inserted_bp += len(seg)
+                out_len += len(seg)
         ag: float | None = None
         if depth >= min_depth:
             if dels_list[pos] and dels_list[pos] / depth >= indel_frac:
@@ -299,6 +307,8 @@ def refine_barcode(
                     subs += 1
                 refined.append(base)
                 ag = (m[_BIDX[base]] / m_depth) if m_depth else 0.0
+                calls.append((out_len, depth, ag))
+                out_len += 1
             agree_sum += ag
             depth_sum += depth
             covered += 1
@@ -308,6 +318,8 @@ def refine_barcode(
                 min_ag = ag
         else:
             refined.append(draft[pos])
+            calls.append((out_len, depth, None))
+            out_len += 1
         track.append((pos, depth, ag))
 
     out_path = out_dir / f"{barcode}.fasta"
@@ -324,7 +336,7 @@ def refine_barcode(
     _write_track(out_dir / f"{barcode}.{TRACK_SUFFIX}", track, L, track_bins)
     with open(out_dir / f"{barcode}.{CALLS_SUFFIX}", "w", encoding="utf-8") as fh:
         fh.write("pos\tdepth\tagreement\n")
-        for pos, depth, ag in track:
+        for pos, depth, ag in calls:
             fh.write(f"{pos}\t{depth}\t{'' if ag is None else round(ag, 4)}\n")
 
     return RefineResult(
