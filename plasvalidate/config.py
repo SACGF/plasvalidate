@@ -171,8 +171,8 @@ class Settings:
             d.mkdir(parents=True, exist_ok=True)
 
     def user_usage_bytes(self, uid: int) -> int:
-        """Total persistent bytes a user occupies (their whole per-user tree) - the number
-        the 5 GB quota is measured against."""
+        """Total persistent bytes a user occupies (their whole per-user tree): the number the
+        per-user quota (``USER_QUOTA_BYTES``, 50 GB by default) is measured against."""
         # os.scandir, not rglob: DirEntry carries the type and the size from one syscall,
         # where rglob pays a stat for is_file() and another for st_size (~5x slower on a
         # large tree, and this runs on the upload path).
