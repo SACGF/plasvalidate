@@ -27,6 +27,7 @@ class Contig:
     name: str
     length: int
     circular: bool
+    depth: float | None = None      # read depth the assembler reports (None = unknown)
 
 
 def _fallback_timeout() -> float | None:
@@ -95,6 +96,7 @@ def parse_gfa(gfa_path: Path) -> tuple[list[Contig], dict[str, str]]:
     """
     lengths: dict[str, int] = {}
     seqs: dict[str, str] = {}
+    depths: dict[str, float] = {}
     self_links: set[str] = set()
 
     with open(gfa_path, encoding="utf-8") as fh:
@@ -102,6 +104,12 @@ def parse_gfa(gfa_path: Path) -> tuple[list[Contig], dict[str, str]]:
             if line.startswith("S\t"):
                 parts = line.rstrip("\n").split("\t")
                 name, seq = parts[1], parts[2]
+                for tag in parts[3:]:
+                    if tag.startswith("dp:f:"):          # minipolish's read depth
+                        try:
+                            depths[name] = float(tag[5:])
+                        except ValueError:
+                            pass
                 if seq and seq != "*":
                     lengths[name] = len(seq)
                     seqs[name] = seq
@@ -117,7 +125,7 @@ def parse_gfa(gfa_path: Path) -> tuple[list[Contig], dict[str, str]]:
                 if len(parts) >= 4 and parts[1] == parts[3]:
                     self_links.add(parts[1])
 
-    contigs = [Contig(n, length, n in self_links) for n, length in lengths.items()]
+    contigs = [Contig(n, length, n in self_links, depths.get(n)) for n, length in lengths.items()]
     return contigs, seqs
 
 

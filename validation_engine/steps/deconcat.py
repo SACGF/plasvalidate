@@ -153,6 +153,15 @@ def _longest_seq(path: Path) -> str:
     return max(records, key=lambda r: len(r[1]))[1]
 
 
+def _chosen_seq(path: Path, contig: str | None) -> str:
+    """The named contig's sequence (the assembler's primary), else the longest record."""
+    if contig:
+        for name, seq in read_fasta_records(path):
+            if name.split()[0] == contig:
+                return seq
+    return _longest_seq(path)
+
+
 def deconcat_subassembly(
     subname: str,
     fasta_path: Path,
@@ -162,12 +171,15 @@ def deconcat_subassembly(
     *,
     size_tol: float = 0.2,
     progress: "BarcodeProgress | None" = None,
+    contig: str | None = None,
 ) -> DeconcatResult:
+    """De-concatenate one subassembly. *contig* names the assembler's primary contig (see
+    AssembleResult.primary); without it the longest record is used."""
     if progress is not None:
         progress.start(subname, 0)
     start = time.perf_counter()
 
-    seq = _longest_seq(fasta_path) if fasta_path.exists() else ""
+    seq = _chosen_seq(fasta_path, contig) if fasta_path.exists() else ""
     length_before = len(seq) if seq else None
 
     output = None
