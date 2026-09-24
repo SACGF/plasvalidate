@@ -19,6 +19,15 @@ Random error can't produce reads that carry ~all the alternates, so clean clones
 homogeneous. ``classify`` is pure (no mappy) and unit-tested; ``analyze_barcode`` does the one
 alignment pass. Read-length multimodality (predict.find_candidate_peaks) is an independent
 corroborating signal, recorded but not required.
+
+Phasing only sees reads that align to the consensus, so a second plasmid that differs from it
+by more than a few SNPs (a different insert on the same backbone: barcode11 and barcode17 in
+the benchmark) is invisible to it. The same pass therefore also places EVERY informative read
+(>= ``informative_frac`` of the plasmid length) on the delivered sequence: reads it explains
+end to end count for it, reads it mostly does not explain are foreign, and foreign reads that
+overlap each other are a second molecule at plasmid depth. Host DNA from a genome thousands of
+times larger almost never overlaps itself, so it drops out. ``second_species_share`` =
+coherent foreign / (explained + coherent foreign); QC fails a sample above 10%.
 """
 
 from __future__ import annotations
@@ -29,7 +38,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..fastq import find_barcode_files, iter_records
-from ._align import best_alignment
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +56,15 @@ class HetParams:
     min_fraction: float = 0.10   # the minority haplotype must be at least this share of reads
     min_minority_reads: int = 2  # >=2 reads must co-segregate: a single noisy read is not a clone
     max_coverage: float = 300.0  # cap the alignment pass (0 = no cap); detection needs few reads
+    # second-species share (see the module docstring)
+    informative_frac: float = 0.3    # a read >= this x the plasmid length is informative
+    explained_span: float = 0.9      # explained: >= this x min(read, plasmid) aligns ...
+    explained_identity: float = 0.8  # ... at >= this identity
+    foreign_max_span: float = 0.5    # foreign: < this x the read aligns to the plasmid at all
+    coherent_partners: int = 3       # a foreign read overlapped by >= this many other foreign
+    coherent_overlap: int = 1000     # reads, by >= this many bp, is part of a second molecule
+    foreign_sample: int = 200        # foreign reads kept for the overlap test (bounds its cost)
+    max_informative: int = 5000      # stop after this many informative reads
     # read-alignment gate (shared spirit with refine/support)
     min_mapq: int = 0
     min_identity: float = 0.90
@@ -64,6 +81,10 @@ class HetResult:
     reads_phased: int = 0
     n_peaks: int = 1                 # read-length histogram peaks (independent corroboration)
     status: str = "ok"               # ok | no_seq | no_reads
+    second_species_share: float = 0.0    # plasmid reads from a molecule this one doesn't explain
+    reads_informative: int = 0           # reads >= informative_frac x the plasmid length
+    reads_explained: int = 0             # of those, explained end to end by the sequence
+    foreign_coherent: int = 0            # foreign reads (in the sample) overlapping other foreign reads
 
     @property
     def label(self) -> str:
@@ -92,15 +113,17 @@ def find_variable_positions(counts, consensus: str, p: HetParams):
     return out
 
 
-def _phase(variable, reads, p: HetParams):
+def _phase(variable, reads, p: HetParams, L: int | None = None):
     """Fraction of phased reads that belong to the MINORITY haplotype (carry the alternate at
     >= ``coseg`` of the variable positions they cover). Returns ``(minority_fraction,
-    reads_phased)``. Only reads covering >= ``min_covered`` variable positions are phased."""
+    reads_phased)``. Only reads covering >= ``min_covered`` variable positions are phased.
+    With *L* (the circle's length) a read's span may run past L, across the origin."""
     vmap = {pos: alt for pos, alt in variable}
     vpos = list(vmap)
     minority = phased = 0
     for r_st, r_en, mm in reads:
-        covered = [pos for pos in vpos if r_st <= pos < r_en]
+        covered = [pos for pos in vpos
+                   if r_st <= pos < r_en or (L is not None and r_st <= pos + L < r_en)]
         if len(covered) < p.min_covered:
             continue
         phased += 1
@@ -128,7 +151,7 @@ def classify(barcode: str, consensus: str, counts, reads, p: HetParams,
     res = HetResult(barcode, n_variable=len(variable), n_peaks=n_peaks)
     if len(variable) < p.min_variable:
         return res                                   # too few coordinated positions -> clean
-    frac, phased = _phase(variable, reads, p)
+    frac, phased = _phase(variable, reads, p, L=len(consensus))
     res.reads_phased = phased
     res.minority_fraction = round(frac, 3)
     res.purity = round(1.0 - frac, 3)
@@ -150,11 +173,139 @@ def _load_single_fasta(path: Path) -> str:
     return "".join(seq).upper()
 
 
+_KMER = 15
+_KMER_SAMPLE = 8              # keep ~1 in 8 k-mers, chosen by content so reads agree on them
+_COMP = str.maketrans("ACGT", "TGCA")
+
+
+def _sampled_kmers(seq: str) -> set:
+    """A deterministic, content-based sample of *seq*'s canonical 15-mers (both strands
+    counted as one), so two reads from the same stretch of a molecule keep the same k-mers.
+    crc32 rather than hash(): Python randomises str hashing per process."""
+    import zlib
+
+    rc = seq.translate(_COMP)[::-1]
+    n = len(seq)
+    out = set()
+    for i in range(n - _KMER + 1):
+        fwd = seq[i:i + _KMER]
+        rev = rc[n - i - _KMER:n - i]
+        kmer = fwd if fwd <= rev else rev
+        b = kmer.encode()
+        if zlib.crc32(b) % _KMER_SAMPLE == 0:
+            out.add(b)
+    return out
+
+
+def _coherent_count(foreign: list[str], p: HetParams) -> int:
+    """How many of the *foreign* reads are overlapped by >= ``coherent_partners`` other foreign
+    reads, each sharing enough sampled k-mers for ~``coherent_overlap`` bp of overlap: reads of
+    one molecule sequenced many times over. A k-mer count rather than an alignment: only
+    whether reads overlap matters, and aligning every pair of a real second plasmid's reads
+    took 40 s on barcode17."""
+    if len(foreign) <= p.coherent_partners:
+        return 0
+    from collections import defaultdict
+
+    # ~1 kb of overlap between two reads with ~1-2% error each shares ~60-90 sampled
+    # 15-mers; unrelated sequences share essentially none.
+    need = max(10, p.coherent_overlap // 32)
+    kmers = [_sampled_kmers(s) for s in foreign]
+    index: dict = defaultdict(list)
+    for i, ks in enumerate(kmers):
+        for k in ks:
+            index[k].append(i)
+    n = 0
+    for i, ks in enumerate(kmers):
+        shared = Counter()
+        for k in ks:
+            for j in index[k]:
+                if j != i:
+                    shared[j] += 1
+        n += sum(1 for c in shared.values() if c >= need) >= p.coherent_partners
+    return n
+
+
+def _pileup(consensus: str, reads_path: Path, p: HetParams):
+    """One alignment pass over the reads against the DOUBLED consensus, so reads running across
+    the origin keep their depth there. Returns ``(counts, reads, explained, informative,
+    foreign_sample, foreign_seen)``: per-position base counts and per-read mismatch sets for
+    phasing (each read capped at one pass of the circle), and the counts behind the
+    second-species share."""
+    import mappy  # lazy - worker env only
+
+    from ._align import pick_best
+
+    L = len(consensus)
+    aligner = mappy.Aligner(seq=consensus + consensus, preset="map-ont")
+    if not aligner:
+        return [], [], 0, 0, [], 0
+    buf = mappy.ThreadBuffer()
+    counts = [Counter() for _ in range(L)]
+    reads: list = []
+    explained = informative = foreign_seen = 0
+    foreign: list[str] = []
+    covered_bp = 0
+    cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
+    for rec in iter_records(reads_path):
+        q0 = rec.seq.upper()
+        qlen = len(q0) or 1
+        hits = list(aligner.map(q0, buf=buf))
+
+        if qlen >= p.informative_frac * L:
+            informative += 1
+            longest = max(hits, key=lambda h: h.q_en - h.q_st, default=None)
+            span = (longest.q_en - longest.q_st) if longest is not None else 0
+            if (longest is not None and span >= p.explained_span * min(qlen, L)
+                    and longest.mlen / max(1, longest.blen) >= p.explained_identity):
+                explained += 1
+            elif span < p.foreign_max_span * qlen:
+                foreign_seen += 1
+                if len(foreign) < p.foreign_sample:
+                    foreign.append(q0)
+
+        # one map() call (both strands); a reverse hit returns the reverse-complemented query
+        # so its bases are walked in the aligned orientation.
+        picked = pick_best(hits, q0, qlen, min_mapq=p.min_mapq,
+                           min_identity=p.min_identity, min_read_frac=p.min_read_frac)
+        if picked is not None:
+            best, q, r, qi = picked
+            mm: dict = {}
+            r_start = r
+            span_cap = min(sum(ln for ln, op in best.cigar if op in (0, 2, 3)), L)
+            for length, op in best.cigar:
+                if (r - r_start) >= span_cap:
+                    break                        # one pass over the circle: drop a dimer's repeat
+                if op == 0:                              # M
+                    for i in range(min(length, span_cap - (r - r_start))):
+                        pos = (r + i) % L
+                        b = q[qi + i]
+                        if b in _BASES:
+                            counts[pos][b] += 1
+                            if b != consensus[pos]:
+                                mm[pos] = b
+                    r += length
+                    qi += length
+                elif op == 1:                            # I
+                    qi += length
+                elif op in (2, 3):                       # D/N
+                    r += length
+            st = r_start % L
+            reads.append((st, st + min(r - r_start, L), mm))
+            covered_bp += best.q_en - best.q_st
+        if cap_bp is not None and covered_bp >= cap_bp:
+            break
+        if informative >= p.max_informative:
+            break
+    return counts, reads, explained, informative, foreign, foreign_seen
+
+
 def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: Path,
                     p: HetParams | None = None, n_peaks: int = 1) -> HetResult:
-    """One alignment pass over the reads vs the FINAL consensus: build per-position base
-    counts + per-read mismatch sets, then classify. Aligns to the SINGLE consensus (SNP
-    phasing doesn't need the circular double); reads are taken until the coverage cap."""
+    """One alignment pass over the reads vs the FINAL consensus (doubled, so reads across the
+    origin count there): build per-position base counts + per-read mismatch sets and classify,
+    then measure the share of plasmid reads that come from a molecule this sequence does not
+    explain (see the module docstring)."""
     p = p or HetParams()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -163,57 +314,30 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     if L == 0:
         return HetResult(barcode, status="no_seq")
 
-    import mappy  # lazy - worker env only
-    aligner = mappy.Aligner(seq=consensus, preset="map-ont")
-    if not aligner:
-        return HetResult(barcode, verdict="undetermined", status="no_reads")
-
-    counts = [Counter() for _ in range(L)]
-    reads: list = []
-    covered_bp = 0
-    cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
-    for rec in iter_records(reads_path):
-        q0 = rec.seq.upper()
-        qlen = len(q0) or 1
-        # one map() call (both strands); a reverse hit returns the reverse-complemented query
-        # so its bases are walked in the aligned orientation.
-        picked = best_alignment(aligner, q0, qlen, min_mapq=p.min_mapq,
-                                min_identity=p.min_identity, min_read_frac=p.min_read_frac)
-        if picked is None:
-            continue
-        best, q, r, qi = picked
-        mm: dict = {}
-        for length, op in best.cigar:
-            if op == 0:                              # M
-                for i in range(length):
-                    pos = r + i
-                    if 0 <= pos < L:
-                        b = q[qi + i]
-                        if b in _BASES:
-                            counts[pos][b] += 1
-                            if b != consensus[pos]:
-                                mm[pos] = b
-                r += length
-                qi += length
-            elif op == 1:                            # I
-                qi += length
-            elif op in (2, 3):                       # D/N
-                r += length
-        reads.append((best.r_st, best.r_en, mm))
-        covered_bp += best.q_en - best.q_st
-        if cap_bp is not None and covered_bp >= cap_bp:
-            break
-
-    return classify(barcode, consensus, counts, reads, p, n_peaks=n_peaks)
+    counts, reads, explained, informative, foreign, foreign_seen = _pileup(
+        consensus, Path(reads_path), p)
+    res = classify(barcode, consensus, counts, reads, p, n_peaks=n_peaks)
+    coherent = _coherent_count(foreign, p)
+    # the overlap test ran on a bounded sample of the foreign reads: scale it to all of them
+    coherent_est = coherent / len(foreign) * foreign_seen if foreign else 0.0
+    res.reads_informative = informative
+    res.reads_explained = explained
+    res.foreign_coherent = coherent
+    res.second_species_share = (round(coherent_est / (explained + coherent_est), 4)
+                                if (explained + coherent_est) else 0.0)
+    return res
 
 
 def write_summary(path: Path, results: list[HetResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tverdict\tminority_fraction\tpurity\tn_variable\treads_phased\t"
-                 "n_peaks\tstatus\n")
+                 "n_peaks\tstatus\tsecond_species_share\treads_informative\treads_explained\t"
+                 "foreign_coherent\n")
         for r in results:
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.minority_fraction}\t{r.purity}\t"
-                     f"{r.n_variable}\t{r.reads_phased}\t{r.n_peaks}\t{r.status}\n")
+                     f"{r.n_variable}\t{r.reads_phased}\t{r.n_peaks}\t{r.status}\t"
+                     f"{r.second_species_share}\t{r.reads_informative}\t{r.reads_explained}\t"
+                     f"{r.foreign_coherent}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *, params: HetParams | None = None,
