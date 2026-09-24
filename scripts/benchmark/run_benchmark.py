@@ -1,0 +1,178 @@
+#!/usr/bin/env python
+"""Run the PlasValidate benchmark on the ONT plasmid_2025.04 dataset and score it.
+
+For each flow cell and preset this runs `validation_engine auto` on the flow cell's reads,
+compares the result with EPI2ME's published outputs (`validation_engine benchmark`), scores
+both against the design references (score_design.py, the strict circular exact-match scorer)
+and writes everything under OUT:
+
+  out_<FC>_<preset>/          the auto run
+  log_<FC>_<preset>.log       its full log
+  benchmark_<FC>_<preset>.tsv PlasValidate vs EPI2ME, per sample
+  design_<FC>_<preset>.txt    PlasValidate and EPI2ME vs design, per sample
+  run.log                     one line per step, with wall time
+  summary.tsv                 correct-vs-design totals per preset
+
+The run uses the code in this checkout (the repo root is put first on PYTHONPATH), so an
+environment with some other PlasValidate installed can't quietly score a different version.
+See scripts/benchmark/README.md for the exact settings behind the published numbers.
+
+usage:
+  python scripts/benchmark/run_benchmark.py --data ONT_DATA --out OUT
+         [--flow-cell FBC24981 ...] [--preset thorough] [--preset fast]
+         [--assembler NAME] [--fallback-assembler NAME] [--workers 12] [--threads 1]
+         [--flye-max-gb 16] [--basecalls sup] [--keep-intermediates] [--dry-run]
+         [-- EXTRA AUTO ARGS]
+
+ONT_DATA is the dataset root: basecalls/<model>/<flow cell>/ holds the reads,
+analysis/inputs/{sample_sheet.csv,references/full_reference/} the sheet and designs, and
+analysis/outputs/outputs/<model>/<flow cell>/ EPI2ME's outputs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import resource
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+FLOW_CELLS = ["FBC24981", "FBC27737", "FBC27807", "FBC27848"]
+PRESETS = {"thorough": [], "fast": ["--subsamples", "3", "--max-subsamples", "3"]}
+# Bulky intermediates removed after scoring (reads copies, Medaka's BAM and probabilities);
+# the results, summaries and timings stay.
+PRUNE_GLOBS = ["barcodes/*/01_concat/*.fastq*", "barcodes/*/03_trim/*.fastq*",
+               "barcodes/*/*/calls_to_draft.bam*", "barcodes/*/*/*/calls_to_draft.bam*",
+               "barcodes/*/*/consensus_probs.hdf", "barcodes/*/*/*/consensus_probs.hdf"]
+
+
+def paths(data: Path, model: str, fc: str) -> dict[str, Path]:
+    inputs = data / "analysis" / "inputs"
+    return {
+        "reads": data / "basecalls" / model / fc,
+        "epi2me": data / "analysis" / "outputs" / "outputs" / model / fc,
+        "sheet": inputs / "sample_sheet.csv",
+        "refs": inputs / "references" / "full_reference",
+    }
+
+
+def auto_command(py: str, reads: Path, out: Path, preset: str, a) -> list[str]:
+    cmd = [py, "-m", "validation_engine", "-p", str(a.workers), "auto", str(reads),
+           "-o", str(out), "--threads", str(a.threads), "--no-progress",
+           "--flye-max-gb", str(a.flye_max_gb), *PRESETS[preset]]
+    if a.assembler:
+        cmd += ["--assembler", a.assembler]
+    if a.fallback_assembler:
+        cmd += ["--fallback-assembler", a.fallback_assembler]
+    return cmd + list(a.extra)
+
+
+def benchmark_command(py: str, run: Path, p: dict, tsv: Path) -> list[str]:
+    return [py, "-m", "validation_engine", "benchmark", "--run", str(run),
+            "--epi2me", str(p["epi2me"]), "--sample-sheet", str(p["sheet"]),
+            "-o", str(tsv), "--no-progress"]
+
+
+def _children_cpu() -> float:
+    r = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return r.ru_utime + r.ru_stime
+
+
+def _commit() -> str:
+    if not (REPO / ".git").exists():
+        return "unknown"
+    r = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() or "unknown"
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--data", type=Path, required=True, help="plasmid_2025.04 dataset root")
+    ap.add_argument("--out", type=Path, required=True, help="where runs and scores go")
+    ap.add_argument("--flow-cell", action="append", dest="flow_cells",
+                    help=f"repeatable (default: all four: {' '.join(FLOW_CELLS)})")
+    ap.add_argument("--preset", action="append", choices=list(PRESETS), dest="presets",
+                    help="repeatable (default: thorough and fast)")
+    ap.add_argument("--assembler", help="passed to auto (default: the engine's default)")
+    ap.add_argument("--fallback-assembler", help="passed to auto")
+    ap.add_argument("--workers", type=int, default=12, help="auto -p (default: %(default)s)")
+    ap.add_argument("--threads", type=int, default=1, help="auto --threads (default: %(default)s)")
+    ap.add_argument("--flye-max-gb", type=float, default=16, help="default: %(default)s")
+    ap.add_argument("--basecalls", default="sup", help="basecalling model dir (default: sup)")
+    ap.add_argument("--keep-intermediates", action="store_true",
+                    help="don't prune read copies and Medaka BAMs after scoring")
+    ap.add_argument("--dry-run", action="store_true", help="print the commands, run nothing")
+    ap.add_argument("extra", nargs="*", help="after --: extra arguments for auto")
+    a = ap.parse_args(argv)
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import score_design                                  # the scorer beside this script
+
+    py = sys.executable
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+        filter(None, [str(REPO), os.environ.get("PYTHONPATH")])))
+    fcs = a.flow_cells or FLOW_CELLS
+    presets = a.presets or ["thorough", "fast"]
+    if not a.dry_run:
+        a.out.mkdir(parents=True, exist_ok=True)
+    log = a.out / "run.log"
+
+    def note(msg: str) -> None:
+        line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+        print(line, flush=True)
+        if not a.dry_run:
+            with open(log, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+
+    note(f"START benchmark on {_commit()} (assembler={a.assembler or 'default'}, "
+         f"workers={a.workers}, threads={a.threads})")
+    totals: dict[str, list[int]] = {}
+    for fc in fcs:
+        p = paths(a.data, a.basecalls, fc)
+        for preset in presets:
+            run = a.out / f"out_{fc}_{preset}"
+            auto = auto_command(py, p["reads"], run, preset, a)
+            bench = benchmark_command(py, run, p, a.out / f"benchmark_{fc}_{preset}.tsv")
+            if a.dry_run:
+                print(" ".join(auto))
+                print(" ".join(bench))
+                continue
+            shutil.rmtree(run, ignore_errors=True)
+            with open(a.out / f"log_{fc}_{preset}.log", "a", encoding="utf-8") as lf:
+                note(f"{fc}/{preset} START")
+                t0, c0 = time.time(), _children_cpu()
+                rc = subprocess.run(auto, env=env, stdout=lf, stderr=subprocess.STDOUT).returncode
+                wall, cpu = time.time() - t0, _children_cpu() - c0
+                note(f"{fc}/{preset} done rc={rc} in {wall:.0f} s wall, {cpu:.0f} s CPU")
+                subprocess.run(bench, env=env, stdout=lf, stderr=subprocess.STDOUT)
+            text = score_design.score(run, p["epi2me"], p["sheet"], p["refs"], label=a.basecalls)
+            (a.out / f"design_{fc}_{preset}.txt").write_text(text, encoding="utf-8")
+            ours = next(ln for ln in text.splitlines() if ln.startswith("PlasValidate CORRECT"))
+            epi = next(ln for ln in text.splitlines() if ln.startswith("EPI2ME CORRECT"))
+            num = lambda ln: [int(x) for x in ln.split(":")[1].strip().split("/")]   # noqa: E731
+            t = totals.setdefault(preset, [0, 0, 0])
+            t[0] += num(ours)[0]
+            t[1] += num(epi)[0]
+            t[2] += num(ours)[1]
+            note(f"{fc}/{preset} SCORED -> {ours} | {epi}")
+            if not a.keep_intermediates:
+                for pattern in PRUNE_GLOBS:
+                    for f in run.glob(pattern):
+                        f.unlink(missing_ok=True)
+    if not a.dry_run and totals:
+        with open(a.out / "summary.tsv", "w", encoding="utf-8") as fh:
+            fh.write("preset\tplasvalidate_correct\tepi2me_correct\tsamples\n")
+            for preset, (ours, epi, n) in totals.items():
+                fh.write(f"{preset}\t{ours}\t{epi}\t{n}\n")
+                note(f"TOTAL {preset}: PlasValidate {ours}/{n}, EPI2ME {epi}/{n}")
+    note("ALL DONE")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
