@@ -906,14 +906,19 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                               _sev("annotation failed")])
             else:
                 items.append(["Genes annotated", "none found", "warn"])
-        # Single clone (not mixed) - WARN (amber) when two plasmid populations co-segregate.
+        # Single clone (not mixed) - WARN (amber) when two plasmid populations co-segregate, or
+        # when a position splits the reads outside the contexts nanopore gets wrong on its own:
+        # two versions differing at 1 or 2 bases, which the co-segregation test can't see.
         if het:
-            items.append([
-                "Single clone (not mixed)",
-                (data["heterogeneity"]["label"] or "two populations detected")
-                if _het_mixed else "one population",
-                "warn" if _het_mixed else "pass",
-            ])
+            split = getattr(rec, "split_sites", None) or []
+            if _het_mixed:
+                detail = data["heterogeneity"]["label"] or "two populations detected"
+            elif split:
+                detail = "possible second version: " + "; ".join(split[:2])
+            else:
+                detail = "one population"
+            items.append(["Single clone (not mixed)", detail,
+                          "warn" if (_het_mixed or split) else "pass"])
         # No structural variants - WARN (amber) when a read subpopulation carries a large indel.
         if sv:
             items.append([

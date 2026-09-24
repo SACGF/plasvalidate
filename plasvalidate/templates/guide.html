@@ -78,6 +78,10 @@
         The report gives the share of reads that match. Re-streak and pick a single colony.</li>
       <li><b>Mixed clone (WARN).</b> The reads split into two populations that differ at several of the same
         positions, so the consensus averages two closely related plasmids and is a faithful copy of neither.</li>
+      <li><b>Possible second version (WARN).</b> Shown in the single-clone row. At a position where nanopore reads
+        don't usually go wrong (not in a homopolymer or a methylation site), 20% or more of the reads carry a
+        different base or miss a few bases. The sample may hold two versions of the plasmid that differ there,
+        such as a mutagenesis clone and its parent. The report names each position and the share of reads.</li>
       <li><b>Structural variant (WARN).</b> A subpopulation of the reads carries a large deletion or insertion
         that the consensus does not include, a sign that a recombined or rearranged plasmid is present.</li>
       <li><b>Tandem repeat (FAIL).</b> The sequence is two or more copies of one shorter unit and the reads show

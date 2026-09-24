@@ -51,7 +51,7 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
            lengths="6361,6361,6361,6361", agreement="4/4",
            names=f"{BC}.sub10,{BC}.sub11,{BC}.sub1,{BC}.sub4", assembler="miniasm",
            available_coverage="8877.0", achieved="60.5", reorient_status="no_gene",
-           provenance=None, stages=True, seq=None) -> Path:
+           provenance=None, stages=True, seq=None, het=False, split_sites="") -> Path:
     run = tmp / BC
     run.mkdir(parents=True)
     (run / "qc_config.json").write_text(json.dumps({
@@ -108,12 +108,18 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
         sup.mkdir()
         (sup / "support_summary.tsv").write_text(
             "barcode\tlength\treads_total\treads_used\tmean_depth\tstatus\treads_sampled\t"
-            "max_depth\n" f"{BC}\t6361\t13211\t2333\t1741.4\tok\t2643\t2000\n")
+            "max_depth\tsplit_sites\n"
+            f"{BC}\t6361\t13211\t2333\t1741.4\tok\t2643\t2000\t{split_sites}\n")
         (sup / f"{BC}.base_support.tsv").write_text(
             "pos\tbase\tdepth\tA\tC\tG\tT\tmd\n" + "".join(
                 f"{i}\t{b}\t10\t{10 if b == 'A' else 0}\t{10 if b == 'C' else 0}\t"
                 f"{10 if b == 'G' else 0}\t{10 if b == 'T' else 0}\t0\n"
                 for i, b in enumerate(seq)))
+    if het:
+        (run / "14_heterogeneity").mkdir()
+        (run / "14_heterogeneity" / "heterogeneity_summary.tsv").write_text(
+            "barcode\tverdict\tminority_fraction\tpurity\tn_variable\treads_phased\tn_peaks\t"
+            "status\n" f"{BC}\thomogeneous\t0.0\t1.0\t0\t0\t1\tok\n")
     return run
 
 
@@ -160,6 +166,21 @@ class AnnotationOffTest(unittest.TestCase):
         self.assertTrue(d["_done"])
         self.assertEqual([s["label"] for s in d["progress"]],
                          ["Concatenate", "Read QC", "Size"])
+
+
+class SplitSiteRowTest(unittest.TestCase):
+    """A position where a share of the reads carries another base turns the single-clone row
+    amber, naming where; otherwise the row is unchanged."""
+
+    def test_a_split_site_makes_the_single_clone_row_warn(self):
+        d = _extract(het=True, split_sites="1681-1681:A>G:0.310")
+        row = _check(d, "Single clone (not mixed)")
+        self.assertEqual(row[2], "warn", row)
+        self.assertIn("1,681", row[1])
+
+    def test_without_one_the_row_is_one_population(self):
+        d = _extract(het=True)
+        self.assertEqual(_check(d, "Single clone (not mixed)")[1:], ["one population", "pass"])
 
 
 class AgreementTest(unittest.TestCase):
