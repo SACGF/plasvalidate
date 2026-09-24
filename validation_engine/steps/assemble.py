@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import multiprocessing as mp
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -25,7 +26,7 @@ except ImportError:   # pragma: no cover - non-Unix (e.g. Windows): the cap degr
     resource = None
 
 from ..assembly import Contig, canu_assemble, miniasm_minipolish_assemble, write_fasta
-from ..fastq import find_barcode_files
+from ..fastq import find_barcode_files, iter_records
 from .readdeconcat import count_tandem_reads, deconcatenate_fastq
 from .reconcile import base_barcode
 
@@ -153,6 +154,60 @@ def _flye_mem_preexec(max_gb: float = 0.0):
     return _apply
 
 
+# Flye picks its own minimum read overlap: the reads' N90 rounded to the nearest 1,000 bp,
+# within 1,000-10,000 (flye/config/configurator.py). Whole-plasmid reads push that to about
+# the plasmid's own length, and past it when the length ends in 500 to 999 bp: then no two
+# reads of the circle overlap enough, and Flye assembles nothing or a doubled circle. Where
+# Flye's own overlap would be at least FLYE_OVERLAP_RISK of the predicted size,
+# FLYE_OVERLAP_CAP of the predicted size is used instead, falling back to Flye's own if that
+# gives no plasmid. On the 390 such runs in the Flye-first benchmark this got the plasmid in
+# 214, where Flye's own overlap got it in 99.
+FLYE_OVERLAP_RANGE = (1000, 10000)
+FLYE_OVERLAP_RISK = 0.9
+FLYE_OVERLAP_CAP = 0.8
+_PLASMID_SIZE_TOL = 0.05     # a circle within 5% of the predicted size counts as the plasmid
+
+
+def flye_auto_overlap(lengths) -> int:
+    """The minimum overlap Flye picks for reads of these *lengths*: their N90 (the length at
+    which the longest reads first pass 90% of the bases), rounded to the nearest 1,000."""
+    ordered = sorted(lengths, reverse=True)
+    total = sum(ordered)
+    n90 = running = 0
+    for n in ordered:
+        running += n
+        if running > 0.9 * total:
+            n90 = n
+            break
+    lo, hi = FLYE_OVERLAP_RANGE
+    return max(lo, min(hi, int(round(n90 / 1000)) * 1000))
+
+
+def flye_min_overlap(reads_path: Path, predicted: int | None) -> int | None:
+    """The minimum overlap to give Flye for these reads, or None to leave it to Flye: 80% of
+    the predicted size (never under Flye's floor of 1,000), but only where Flye's own choice
+    would be 90% of the plasmid or more."""
+    if not predicted:
+        return None
+    lengths = [len(rec.seq) for rec in iter_records(reads_path)]
+    if not lengths or flye_auto_overlap(lengths) < FLYE_OVERLAP_RISK * predicted:
+        return None
+    return max(FLYE_OVERLAP_RANGE[0], int(FLYE_OVERLAP_CAP * predicted))
+
+
+def _flye_outputs(flye_dir: Path) -> tuple[list[Contig], Path | None]:
+    info = flye_dir / "assembly_info.txt"
+    fasta = flye_dir / "assembly.fasta"
+    return (parse_flye_info(info) if info.exists() else [],
+            fasta if fasta.exists() else None)
+
+
+def _has_plasmid(contigs: list[Contig], predicted: int | None) -> bool:
+    return bool(predicted) and any(
+        c.circular and abs(c.length - predicted) <= _PLASMID_SIZE_TOL * predicted
+        for c in contigs)
+
+
 def parse_flye_info(info_path: Path) -> list[Contig]:
     """Parse Flye's assembly_info.txt (#seq_name length cov. circ. ...)."""
     contigs: list[Contig] = []
@@ -232,9 +287,38 @@ def assemble_barcode(
                      barcode, reads_deconcatenated, bp_removed)
             flye_reads = dc_path
 
-    contigs: list[Contig] = []
+    min_overlap = flye_min_overlap(flye_reads, predicted)
     cmd = ["flye", "--nano-hq", str(flye_reads), "--out-dir", str(bc_dir),
            "--threads", str(threads)]
+    _run_flye(barcode, cmd + (["--min-overlap", str(min_overlap)] if min_overlap else []),
+              timeout, flye_max_gb)
+    contigs, output = _flye_outputs(bc_dir)
+    if min_overlap and not _has_plasmid(contigs, predicted):
+        # the predicted size may be off: try Flye's own overlap, and keep the run that has
+        # the plasmid (or, failing that, the only one with anything at all)
+        log.info("%s: Flye at --min-overlap %d gave no ~%d bp circle; retrying with Flye's "
+                 "own overlap", barcode, min_overlap, predicted)
+        own_dir = out_dir / f"{barcode}.flye_own"
+        shutil.rmtree(own_dir, ignore_errors=True)
+        own_cmd = cmd.copy()
+        own_cmd[own_cmd.index("--out-dir") + 1] = str(own_dir)
+        _run_flye(barcode, own_cmd, timeout, flye_max_gb)
+        own_contigs, _own_output = _flye_outputs(own_dir)
+        if _has_plasmid(own_contigs, predicted) or (own_contigs and not contigs):
+            shutil.rmtree(bc_dir, ignore_errors=True)
+            own_dir.rename(bc_dir)
+            contigs, output = _flye_outputs(bc_dir)
+        else:
+            shutil.rmtree(own_dir, ignore_errors=True)
+
+    elapsed = time.perf_counter() - start
+    if progress is not None:
+        progress.finish()
+    return AssembleResult(barcode, output, contigs, elapsed, reads_deconcatenated)
+
+
+def _run_flye(barcode: str, cmd: list[str], timeout: int, flye_max_gb: float) -> None:
+    """Run one Flye assembly, logging a failure; its outputs stay in its --out-dir."""
     # Flye stays in the caller's process group (no start_new_session) so the portal's
     # external kill -- force-kill / watchdog reap, which SIGKILLs the RQ work-horse's
     # whole process group -- also reaps Flye; a detached session would let Flye survive
@@ -271,17 +355,6 @@ def assemble_barcode(
             "%s: Flye failed (exit %d): %s", barcode, returncode,
             _flye_error(stdout),
         )
-
-    info = bc_dir / "assembly_info.txt"
-    if info.exists():
-        contigs = parse_flye_info(info)
-    fasta = bc_dir / "assembly.fasta"
-    output = fasta if fasta.exists() else None
-
-    elapsed = time.perf_counter() - start
-    if progress is not None:
-        progress.finish()
-    return AssembleResult(barcode, output, contigs, elapsed, reads_deconcatenated)
 
 
 def assemble_barcode_fallback(
