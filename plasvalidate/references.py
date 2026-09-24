@@ -26,7 +26,7 @@ from .config import settings
 # FASTA and primers TSV), never sequencing data. Cap the total uploaded text per set so an
 # oversized "FASTA" can't fill the persistent references dir - the FASTQ upload path has a
 # per-run cap + disk ceiling (app.py), but this path had no storage guard at all.
-MAX_REF_SET_BYTES = int(os.environ.get("PLASVALIDATE_MAX_REF_SET_MB", "64")) * 1024**2
+MAX_REF_SET_BYTES = int(os.environ.get("PLASVALIDATE_MAX_REF_SET_MB", "32")) * 1024**2
 
 
 def _safe(name: str) -> str:

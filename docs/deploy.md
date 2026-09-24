@@ -444,7 +444,7 @@ server needs.
 | `PLASVALIDATE_ANON_MAX_DISK_PCT` | 75 | No-login uploads pause at this disk use (%). The one-click sample run stays on. |
 | `PLASVALIDATE_COMPRESS_ABOVE_PCT` | 50 | Plain FASTQ uploads are gzipped on arrival once the disk is this full (%). |
 | `PLASVALIDATE_COMPRESS_UPLOADS` | off | 1 gzips every plain FASTQ upload. |
-| `PLASVALIDATE_MAX_REF_SET_MB` | 64 | Text per reference set. The upload request itself is capped at 32 MB, so values above 32 change nothing. |
+| `PLASVALIDATE_MAX_REF_SET_MB` | 32 | Text per reference set, and the size of the upload request that carries it. |
 
 **Retention**, counted from when a run's last sample finishes. The privacy page and the guide
 quote these same settings.
