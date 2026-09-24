@@ -113,6 +113,13 @@ Checks that used to pass a wrong answer:
   or more positions were a WARN. A mixed colony shouldn't be used, so it FAILs, as a second,
   different plasmid does. A second version at only one or two positions stays a WARN: that
   evidence rests on single positions, and a minority near the 20% line can flip between runs.
+- **Most reads disagreeing with the sequence now FAILs.** Where more than half the reads carry
+  another base or lack bases the sequence has, outside homopolymers and Dam or Dcm sites, the
+  consensus has not followed the reads, so the sequence is likely wrong there. It was reported
+  as a possible second version, a WARN. Run from 100x of its reads, barcode34 on FBC27848 came
+  out with 27 extra bases in a repeat that 89-91% of the reads lack; it now FAILs, and the
+  report names the bases in the consensus agreement row. No full-depth benchmark run has such
+  a site.
 - **The read-guided consensus runs only for a barcode the draw accepted.** It used to run on
   barcodes the draw refused on purpose, so an unused barcode with 15 crosstalk reads, or a
   900 bp circle under the 1 kb floor, came out as a plausible sequence with only a WARN. Both

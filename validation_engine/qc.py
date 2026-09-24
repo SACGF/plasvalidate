@@ -20,7 +20,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .split_sites import decode_sites
+from .split_sites import MOST_READS, decode_sites
 from .tsv import read_tsv
 
 # EPI2ME wf-clone-validation acceptance threshold (params.json). The coverage side is
@@ -86,6 +86,8 @@ class QCRecord:
     heterogeneous: bool = False            # two plasmid populations detected (mixed clone)
     # positions where a share of the reads carries another base (split_sites.py), as labels
     split_sites: list[str] = field(default_factory=list)
+    # the same, where MOST reads carry the other base: the sequence is likely wrong there
+    disagree_sites: list[str] = field(default_factory=list)
     mixed_fraction: float = 0.0            # estimated minority-species fraction (0..0.5)
     het_label: str = ""                    # e.g. "mixed (~70% : 30%)"
     second_species_share: float | None = None  # plasmid reads from another molecule (0..1)
@@ -445,6 +447,17 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
                 f"≥{t.min_agreement * 100:.0f}% read agreement "
                 f"(need ≥{t.min_agree_columns * 100:.0f}%); reads don't support the consensus")
 
+    # Most reads disagree with the sequence at a site (more than half carry another base or
+    # lack the base), outside the contexts nanopore gets wrong on its own. The consensus is
+    # meant to follow the reads, so this is the sequence being wrong there, not a second
+    # version: barcode34 at 100x shipped 27 bases that 89-91% of its reads lack.
+    if record.disagree_sites:
+        shown = "; ".join(record.disagree_sites[:3])
+        more = (f" and {len(record.disagree_sites) - 3} more"
+                if len(record.disagree_sites) > 3 else "")
+        fail.append(f"most reads disagree with the sequence ({shown}{more}), outside any "
+                    f"homopolymer or methylation site, so the sequence is likely wrong there")
+
     # Polish failed but the un-polished draft was delivered: a loud WARN — the sequence is
     # the pre-Medaka read-anchored consensus, not final-polished quality (Feature 02).
     if record.polish_failed:
@@ -673,8 +686,9 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 
         het = heterogeneity.get(bc, {})
         rec.heterogeneous = het.get("verdict") == "mixed"
-        rec.split_sites = [site.label() for site in
-                           decode_sites(support_sum.get(bc, {}).get("split_sites", ""))]
+        sites = decode_sites(support_sum.get(bc, {}).get("split_sites", ""))
+        rec.split_sites = [s.label() for s in sites if s.fraction <= MOST_READS]
+        rec.disagree_sites = [s.label() for s in sites if s.fraction > MOST_READS]
         rec.second_species_share = _to_float(het.get("second_species_share"))
         rec.reads_informative = _to_int(het.get("reads_informative"))
         if rec.heterogeneous:

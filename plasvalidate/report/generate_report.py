@@ -966,8 +966,12 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             frac = (1 - low / cov) if (cov and low is not None) else None
             agree_txt = (f"{frac * 100:.0f}% of columns supported by reads"
                          if frac is not None else "-")
+            # where most reads disagree with the sequence (QC fails it), say where
+            disagree = getattr(rec, "disagree_sites", None) or []
+            if disagree and frac is not None:
+                agree_txt += "; most reads disagree: " + "; ".join(disagree[:2])
             items.append(["Consensus agreement", agree_txt,
-                          _sev_support(agree_txt, "read agreement")])
+                          _sev_support(agree_txt, "read agreement", "most reads disagree")])
         if data["verification"]["has_reference"]:
             ident = data["verification"]["identity"]
             nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)
