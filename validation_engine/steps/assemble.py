@@ -53,7 +53,15 @@ class AssembleResult:
 
     @property
     def primary(self) -> "Contig | None":
-        return max(self.contigs, key=lambda c: c.length) if self.contigs else None
+        """The contig carried forward: the one most reads support when the assembler reports
+        depth for every contig, else the longest. Longest alone shipped the minority of a
+        two-plasmid mixture whenever it was the longer circle, and on barcode26 picked its
+        ~8 kb low-level second plasmid (depth 6-9) over the 7,221 bp plasmid (depth ~47)."""
+        if not self.contigs:
+            return None
+        if all(c.depth is not None for c in self.contigs):
+            return max(self.contigs, key=lambda c: (c.depth, c.length))
+        return max(self.contigs, key=lambda c: c.length)
 
     @property
     def length(self) -> int | None:
@@ -154,8 +162,12 @@ def parse_flye_info(info_path: Path) -> list[Contig]:
             parts = line.rstrip("\n").split("\t")
             if len(parts) < 4:
                 continue
-            name, length, _cov, circ = parts[0], parts[1], parts[2], parts[3]
-            contigs.append(Contig(name, int(length), circ.strip().upper().startswith("Y")))
+            name, length, cov, circ = parts[0], parts[1], parts[2], parts[3]
+            try:
+                depth = float(cov)
+            except ValueError:
+                depth = None
+            contigs.append(Contig(name, int(length), circ.strip().upper().startswith("Y"), depth))
     return contigs
 
 

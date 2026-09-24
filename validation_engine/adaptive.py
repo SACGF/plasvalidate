@@ -179,6 +179,7 @@ def run_adaptive(
                 dres = deconcat_step.deconcat_subassembly(
                     subname, fasta, predicted, ares.circular, deconcat_dir,
                     size_tol=config.deconcat_tolerance, progress=None,
+                    contig=ares.primary.name if ares.primary else None,
                 )
             dec_results.append(dres)
             subassemblies.append(SubAssembly(
@@ -382,6 +383,7 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
         dres = deconcat_step.deconcat_subassembly(
             subname, fasta, predicted, ares.circular, deconcat_dir,
             size_tol=config.deconcat_tolerance, progress=None,
+            contig=ares.primary.name if ares.primary else None,
         )
     return ares, dres, SubAssembly(subname, dres.length_after, dres.circular,
                                    getattr(dres, "copies", 1), assembler=config.assembler)
@@ -424,6 +426,7 @@ def _fallback_assembly(barcode, in_path, config, predicted, min_coverage,
         dres = deconcat_step.deconcat_subassembly(
             subname, ares.output, predicted, ares.circular, deconcat_dir,
             size_tol=config.deconcat_tolerance, progress=None,
+            contig=ares.primary.name if ares.primary else None,
         )
     return ares, dres, SubAssembly(subname, dres.length_after, dres.circular,
                                    getattr(dres, "copies", 1),
