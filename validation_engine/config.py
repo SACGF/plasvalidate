@@ -257,17 +257,18 @@ class PipelineConfig:
     variants_backend: str = "python"       # "python" | "clair3"
     clair3_model: str | None = None        # --model_path for Clair3 (None = its default)
     clair3_cmd: str = "run_clair3.sh"
-    # Reference-free canonical rotation (Feature 05): when no --references is given, rotate
-    # each circular assembly to a canonical start with dnaapler (repA/dnaA/terL) so the output
-    # is deterministic run-to-run. Ignored when a reference is supplied (that path rotates to
-    # the reference instead). No-op passthrough if dnaapler isn't installed.
+    # Reference-free canonical rotation: when no --references is given, rotate each plasmid
+    # so its origin of replication starts at base 1 on the forward strand (pLannotate's
+    # rotate_to_origin), or into a fixed sequence-based frame when no origin is recognised,
+    # so the same plasmid is written the same way on every run. Ignored when a reference is
+    # supplied (that path rotates to the reference instead).
     canonical_rotation: bool = True
-    # Rotate-then-repolish (Feature 08): after rotation moves the circular seam internal,
-    # run ONE more Medaka pass so the indel-prone old breakpoint is repaired mid-contig
-    # (the Hybracter pattern). Pure repair: no length change. On by default; a no-op when
-    # nothing was rotated (no reference and canonical rotation off / no start gene) and a
-    # safe fail-loud fall back to the reoriented draft if the extra Medaka pass fails.
-    repolish: bool = True
+    # Rotate-then-repolish (Feature 08): after rotation moves the circular seam internal, run
+    # ONE more Medaka pass over the rotated sequence. OFF by default since the first pass cuts
+    # reads at the draft's origin (so it polishes the seam like any other stretch): on the 16
+    # profile barcodes, rotated to their origin of replication, the second pass changed not a
+    # single base, and it would cost a whole Medaka pass per barcode. Opt in with --repolish.
+    repolish: bool = False
 
     # -- QC verdict thresholds --------------------------------------------
     # WARN when the assembled length diverges from the READ-length prediction by more than
@@ -319,7 +320,8 @@ class PipelineConfig:
         "het_enabled": lambda a: not getattr(a, "no_heterogeneity", False),
         "structural_enabled": lambda a: not getattr(a, "no_structural", False),
         "canonical_rotation": lambda a: not getattr(a, "no_canonical_rotation", False),
-        "repolish": lambda a: not getattr(a, "no_repolish", False),
+        "repolish": lambda a: bool(getattr(a, "repolish", False))
+                              and not getattr(a, "no_repolish", False),
     }
 
     # Fields the original read as a REQUIRED bare attribute (``args.<field>``, no getattr

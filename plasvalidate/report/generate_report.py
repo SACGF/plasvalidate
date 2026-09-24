@@ -92,12 +92,14 @@ def _copy_number_bands(hist, predicted, tol: float = 0.15):
             "higher": bands["higher"], "total": total}
 
 
-def _orientation_label(reorient_status: str) -> str:
-    """Feature 15: the BASIS the emitted start/strand was fixed by (for the headline),
-    from the reorient stage status. Reference-free runs that found no start gene, or where
-    dnaapler was absent/failed, are honestly labelled 'as assembled'."""
+def _orientation_label(reorient_status: str, anchor: str = "") -> str:
+    """Feature 15: the BASIS the emitted start/strand was fixed by (for the headline), from
+    the reorient stage status. "canonical" is an older run's dnaapler start gene; anything
+    unrecognised is honestly labelled 'as assembled'."""
     return {
         "ok": "matched to reference",
+        "origin": f"origin of replication ({anchor})" if anchor else "origin of replication",
+        "sequence_canonical": "fixed sequence-based start",
         "canonical": "canonical start gene",
     }.get(reorient_status or "", "as assembled")
 
@@ -381,7 +383,7 @@ def _replicates(recon: dict | None) -> dict:
 
 def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assembly_ran: bool,
              polish: dict | None, reorient_status: str, repolished: bool, annotated: bool,
-             has_reference: bool, provenance: dict | None) -> dict:
+             has_reference: bool, provenance: dict | None, reorient_anchor: str = "") -> dict:
     """The methods paragraph and provenance rows, from what the run recorded. Built here, not
     in the page script, so the wording is tested against real summaries."""
     q = cfg.get("min_quality")
@@ -417,6 +419,14 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
                          + (f", using an even sample of {sampled:,} reads" if sampled else "")
                          + ".")
         start = {"ok": "The sequence was rotated to start where the supplied reference starts",
+                 "origin": ("The sequence was rotated so its origin of replication"
+                            + (f" ({reorient_anchor})" if reorient_anchor else "")
+                            + " starts at base 1 on the forward strand, so the same plasmid "
+                              "always starts in the same place"),
+                 "sequence_canonical": ("No origin of replication was recognised, so the "
+                                        "sequence was put in a fixed frame worked out from the "
+                                        "sequence itself, the same for the same plasmid every "
+                                        "time"),
                  "canonical": "The sequence was rotated to start at a canonical start gene "
                               "(dnaapler)"}.get(reorient_status,
                                                 "The sequence starts where the assembly placed "
@@ -749,7 +759,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         # assembled) rather than an arbitrary Flye linearisation.
         _copies = (getattr(rec, "tandem_copies", 1) or 1) if rec is not None else 1
         _reo = _tsv_row(run_dir / "10_reorient" / "reorient_summary.tsv", barcode)
-        _orient = _orientation_label(_reo.get("status") if _reo else "")
+        _orient = _orientation_label(_reo.get("status") if _reo else "",
+                                     (_reo.get("anchor") if _reo else "") or "")
         data["glance"] = {
             "ready": True, "length": length, "circular": circular, "depth": sample_depth,
             "expected": approx, "mean_q": data["reads"].get("mean_q"),
@@ -1035,6 +1046,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         cfg=_cfg, asm_key=asm_key, asm_label=asm_label, n_attempted=reps["attempted"],
         assembly_ran=bool(recon), polish=polish,
         reorient_status=(_reo.get("status") if _reo else "") or "",
+        reorient_anchor=(_reo.get("anchor") if _reo else "") or "",
         repolished=(run_dir / "10b_polish" / "polish_summary.tsv").exists(),
         annotated=annotated, has_reference=bool(has_ref), provenance=provenance)
     return data

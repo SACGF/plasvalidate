@@ -74,7 +74,7 @@ class ConfigFormTest(PortalTest):
         self.db.expire_all()
         pc = configs.merge_pipeline_config(self.db.get(models.Configuration, fast.id), threads=1)
         for key in ("read_consensus_enabled", "hard_retry", "het_enabled", "structural_enabled",
-                    "repolish", "medaka_bacteria"):
+                    "medaka_bacteria"):
             self.assertTrue(getattr(pc, key), key)
 
     def test_assembler_menus_offer_what_this_server_can_run(self):

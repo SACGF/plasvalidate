@@ -309,14 +309,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reorient_opt.add_argument(
         "--no-canonical-rotation", dest="no_canonical_rotation", action="store_true",
-        help="with no --references, don't reference-free canonically rotate the assembly "
-             "with dnaapler (repA/dnaA/terL); leave it at its arbitrary start/strand.",
+        help="with no --references, don't rotate the plasmid to its origin of replication "
+             "(or to a fixed sequence-based frame when none is recognised); leave it at the "
+             "assembler's arbitrary start/strand.",
+    )
+    reorient_opt.add_argument(
+        "--repolish", dest="repolish", action="store_true",
+        help="run a second Medaka pass after rotation. Off by default: the first pass already "
+             "polishes the circular seam (reads are cut at the draft's origin), and on the "
+             "profile barcodes a second pass changed no base.",
     )
     reorient_opt.add_argument(
         "--no-repolish", dest="no_repolish", action="store_true",
-        help="don't run the second Medaka pass after rotation (Feature 08). By default, "
-             "once rotation moves the circular seam internal, one more polish repairs the "
-             "indel-prone old breakpoint mid-contig; this disables that extra pass.",
+        help="don't run the second Medaka pass after rotation (the default; kept so existing "
+             "scripts still work).",
     )
     reorient_opt.add_argument(
         "--variants-backend", choices=("python", "clair3"), default=PipelineConfig.variants_backend,
@@ -1201,7 +1207,7 @@ def cmd_reorient(args: argparse.Namespace) -> int:
         verb_ing="Reorienting", verb_ed="Reoriented"
     )
     if args.references is None and not getattr(args, "no_canonical_rotation", False):
-        # No reference -> canonical rotation (dnaapler), the headline reference-free path.
+        # No reference -> rotate to the origin of replication (reference-free path).
         results = reorient_step.run_canonical(
             args.input, args.output, threads=args.processes, progress=progress,
         )

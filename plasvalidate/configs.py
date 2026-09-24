@@ -206,14 +206,14 @@ FIELDS: list[Field] = [
     Field("support_min_read_frac", "Support view min read fraction", "float",
           "Looser read-fraction for the base-support viewer (0–1)."),
     Field("canonical_rotation", "Canonical rotation (reference-free)", "bool",
-          "With no reference supplied, rotate each circular plasmid to a canonical start gene "
-          "(dnaapler: repA/dnaA/terL) so the emitted sequence has a deterministic start/strand "
-          "run-to-run. Ignored when a reference is given (it rotates to the reference instead). "
-          "On by default; a no-op if dnaapler isn't installed."),
+          "With no reference supplied, rotate each plasmid so its origin of replication starts "
+          "at base 1 on the forward strand (or into a fixed sequence-based frame when no origin "
+          "is recognised), so the same plasmid is written the same way on every run. Ignored "
+          "when a reference is given (it rotates to the reference instead). On by default."),
     Field("repolish", "Rotate-then-repolish", "bool",
-          "After rotation moves the circular seam internal, run one more Medaka pass so the "
-          "indel-prone old breakpoint is repaired mid-contig (Hybracter pattern). Pure repair, "
-          "no length change; on by default, a no-op when nothing was rotated."),
+          "After rotation, run one more Medaka pass over the rotated sequence. Off by default: "
+          "the first pass already polishes the circular seam, and in testing a second pass "
+          "changed no base while doubling the polishing time."),
     Field("variants_backend", "Variant caller", "choice",
           "With a reference: 'python' diffs the assembly vs the reference (default); 'clair3' "
           "calls read-level variants with Clair3 (per-call quality/depth). Clair3 is opt-in and "
