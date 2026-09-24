@@ -121,11 +121,13 @@ Stages worth knowing about:
   fails. A second version at only one or two positions, which this test can't see, is flagged
   from the base-support pileup (`split_sites.py`). Where more than half the reads disagree with
   the delivered sequence instead, the sequence is likely wrong there, and the sample fails.
-- **Configurations.** The built-in default, called Fast in the portal, assembles up to 12
-  subsamples per barcode; a Thorough setting is being chosen by A/B testing. The old 3-subsample
-  setting is no longer offered in the portal (`--max-subsamples 3` on the command line): with
-  miniasm the default usually stops after 4 subsamples anyway, and on the benchmark the
-  3-subsample setting took as long and reproduced four fewer designs.
+- **One configuration.** PlasValidate ships a single default, called Default in the portal: up
+  to 12 subsamples per barcode, assembled once a barcode has 24x of plasmid-length reads. An
+  A/B of every setting found nothing worth a second preset: at full depth nothing beat the
+  defaults, and more subsamples or more coverage bought no accuracy. The old 3-subsample Fast
+  setting is no longer offered (`--max-subsamples 3` on the command line): with miniasm the
+  default usually stops after 4 subsamples anyway, and on the benchmark the 3-subsample
+  setting took as long and reproduced four fewer designs.
 - **Fallbacks** fire only when miniasm's replicates fail or conflict with the size the reads
   show: Flye assembles a fresh draw, and if that fails too, a read-guided abPOA consensus is
   built from full-length reads (`steps/read_consensus.py`). The read-guided consensus also
@@ -260,8 +262,7 @@ matches the design on more plasmids than the size-guided EPI2ME:
 
 | 384 clones, 4 flow cells | Exact to the design | Time per flow cell (96 clones) |
 |---|---|---|
-| PlasValidate, thorough (reads only) | **372/384** | **6.9 min** |
-| PlasValidate, fast (reads only) | 368/384 | 7.2 min |
+| PlasValidate (reads only) | **372/384** | **6.9 min** |
 | EPI2ME (given the size) | 345/384 | 82 min |
 
 Per clone, PlasValidate is exact on every clone EPI2ME gets exactly right, and on 27 more.
@@ -291,18 +292,20 @@ EPI2ME's is its Canu workflow run on the same machine with the same 12 workers, 
 PlasValidate barcode is its own job, so a sample's report is ready when that sample is, not
 when the run is.
 
-The fast setting (at most 3 subsamples per barcode instead of 12) saves little with miniasm,
-because the thorough setting usually stops after 4: it took 7.2 minutes per flow cell and
-reproduced 368 designs. Results are reproducible: all 96 barcodes came out byte-identical
-across the four flow cells.
+An older 3-subsample setting saved little with miniasm, because the default usually stops
+after 4: it took 7.2 minutes per flow cell and reproduced 368 designs, so PlasValidate ships one
+configuration. Results are reproducible: all 96 barcodes came out byte-identical across the
+four flow cells.
 
 To reproduce, with the dataset laid out as Oxford Nanopore publishes it (see
 [scripts/benchmark/README.md](scripts/benchmark/README.md)):
 
 ```bash
-python scripts/benchmark/run_benchmark.py --data <plasmid_2025.04 root> --out <out dir> \
-    --preset thorough_legacy --preset fast_legacy
+python scripts/benchmark/run_benchmark.py --data <plasmid_2025.04 root> --out <out dir>
 ```
+
+`--preset thorough_legacy` and `--preset fast_legacy` reproduce the settings published before
+1.0.
 
 Sequencing data for this comparison is published by Oxford Nanopore at
 <https://epi2me.nanoporetech.com/plasmid_2025.04/>. Raw reads, EPI2ME outputs and benchmark

@@ -32,30 +32,33 @@ class TestDriverCommands(unittest.TestCase):
         self.args = types.SimpleNamespace(workers=12, threads=1, flye_max_gb=16.0,
                                           assembler=None, fallback_assembler=None, extra=[])
 
-    def test_fast_and_thorough_legacy_are_the_published_command(self):
-        # The engine's defaults, published as thorough up to 1.0 and now the fast preset.
-        for preset in ("fast", "thorough_legacy"):
-            with self.subTest(preset=preset):
-                cmd = self.rb.auto_command("py", Path("reads"), Path("out"), preset, self.args)
-                self.assertEqual(cmd, ["py", "-m", "validation_engine", "-p", "12", "auto",
-                                       "reads", "-o", "out", "--threads", "1", "--no-progress",
-                                       "--flye-max-gb", "16.0"])
+    BASE = ["py", "-m", "validation_engine", "-p", "12", "auto", "reads", "-o", "out",
+            "--threads", "1", "--no-progress", "--flye-max-gb", "16.0"]
 
-    def test_fast_legacy_adds_three_subsamples(self):
-        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "fast_legacy", self.args)
-        self.assertEqual(cmd[-4:], ["--subsamples", "3", "--max-subsamples", "3"])
+    def _cmd(self, preset):
+        return self.rb.auto_command("py", Path("reads"), Path("out"), preset, self.args)
 
-    def test_thorough_is_fast_with_the_coverage_floor_at_24x(self):
-        # The A/B's choice: the engine's defaults, but assembling down to 0.4 of the 60x
-        # target (24x of plasmid-length reads) where fast stops at 0.8 (48x).
-        fast = self.rb.auto_command("py", Path("reads"), Path("out"), "fast", self.args)
-        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "thorough", self.args)
-        self.assertEqual(cmd, fast + ["--min-coverage-frac", "0.4"])
+    def test_default_is_the_engine_defaults(self):
+        self.assertEqual(self._cmd("default"), self.BASE)
+
+    def test_thorough_legacy_is_the_published_1_0_setting(self):
+        # The engine's defaults as published up to 1.0, when the coverage floor was 0.8.
+        self.assertEqual(self._cmd("thorough_legacy"),
+                         self.BASE + ["--min-coverage-frac", "0.8"])
+
+    def test_fast_legacy_is_the_old_three_subsample_fast(self):
+        self.assertEqual(self._cmd("fast_legacy"),
+                         self.BASE + ["--subsamples", "3", "--max-subsamples", "3",
+                                      "--min-coverage-frac", "0.8"])
+
+    def test_there_is_one_current_preset(self):
+        # The A/B found no setting worth a second configuration.
+        self.assertEqual(sorted(self.rb.PRESETS), ["default", "fast_legacy", "thorough_legacy"])
 
     def test_assembler_and_extra_arguments_pass_through(self):
         self.args.assembler, self.args.fallback_assembler = "miniasm", "flye"
         self.args.extra = ["--max-subsamples", "8"]
-        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "fast", self.args)
+        cmd = self.rb.auto_command("py", Path("reads"), Path("out"), "default", self.args)
         self.assertEqual(cmd[-6:], ["--assembler", "miniasm", "--fallback-assembler", "flye",
                                     "--max-subsamples", "8"])
 
