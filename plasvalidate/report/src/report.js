@@ -512,10 +512,10 @@
       html+='<div class="glance">'+
         stat('Assembled length',n(g.length)+' <small>bp</small>',ratio!=null?(ratio>=0?'+':'')+ratio.toFixed(1)+'% vs expected':'',ratio!=null&&Math.abs(ratio)<=20)+
         stat('Topology',g.circular?'Circular':'Linear','',g.circular)+
-        stat('Sequencing depth',(g.depth?g.depth.toFixed(0):'-')+'<small>×</small>','')+
+        stat('Sequencing depth',(g.depth?n(Math.round(g.depth)):'-')+'<small>×</small>','all passing reads')+
         stat('Expected size',g.expected?n(g.expected)+' <small>bp</small>':'-','')+
         stat('Read quality','Q'+(g.mean_q?g.mean_q.toFixed(1):'-'),'mean')+
-        stat('Features',g.features_n!=null?n(g.features_n):'-','')+
+        (SEC.annotation?stat('Features',g.features_n!=null?n(g.features_n):'-',''):'')+
         stat('Copy number',(g.copies||1)+'<small>×</small>',(g.copies||1)>=2?'tandem':'single unit',(g.copies||1)<2)+
         stat('Orientation',esc(g.orientation||'as assembled'),'')+'</div>';
     } else html+='<div style="padding:22px 34px 4px">'+waiting('assembling - summary metrics pending','Assembly')+'</div>'; }
@@ -550,15 +550,17 @@
       '</div></div>'):waiting('waiting for subsampling','Subsampling')]);
     // assembly
     var a=D.assembly||{};
-    if(SEC.assembly) secs.push(['Assembly &amp; consensus','de novo Flye assemblies · reconciled to a consensus', a.ready?
+    if(SEC.assembly) secs.push(['Assembly &amp; consensus',a.method||'replicate assemblies · reconciled to a consensus', a.ready?
       ('<div class="grid2"><div class="rows">'+
-        row('Assembler',esc(D.assembler||'Flye (nano-hq)'))+row('Length agreement',esc(a.agreement||'-'))+
+        row('Assembler',esc(D.assembler||'-'))+row('Length agreement',esc(a.agreement_text||a.agreement||'-'))+
         row('Consensus polishing',(D.polish&&D.polish.failed)?('<span style="color:var(--warn);font-weight:600">failed — un-polished draft</span>'+(D.polish.note?' ('+esc(D.polish.note)+')':'')):('Medaka · '+esc((D.polish&&D.polish.model)||'r1041 sup v5')+((D.polish&&D.polish.reads_sampled)?' · '+(+D.polish.reads_sampled).toLocaleString()+'-read sample':'')))+
         row('Terminal overlap trimmed',(a.trimmed||0)+' bp')+
         row('Final topology',a.circular?'<span class="pill g">circular</span>':'<span class="pill">linear</span>')+
       '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+
-        (a.sub_lengths||[]).map(function(x,i){var win=parseInt(x,10)===a.length;var nm=(a.sub_names||[])[i]||('#'+(i+1));return '<span class="sub'+(win?' win':'')+'" title="'+esc(nm)+'">'+esc(nm)+' · '+esc(x)+' bp'+(win?' ✓':'')+'</span>';}).join('')+
-      '</div><div class="sublegend"><span class="ck">✓</span> length matches the reconciled consensus ('+n(a.length)+'&nbsp;bp) · each chip is one subsample (hover for its id)</div></div></div></div>'):waiting('waiting for assembly','Assembly')]);
+        (a.sub_lengths||[]).map(function(x,i){var nm=(a.sub_names||[])[i]||('#'+(i+1));
+          if(x==null)return '<span class="sub nocontig" title="'+esc(nm)+'">'+esc(nm)+' · no contig</span>';
+          var win=parseInt(x,10)===a.length;return '<span class="sub'+(win?' win':'')+'" title="'+esc(nm)+'">'+esc(nm)+' · '+esc(x)+' bp'+(win?' ✓':'')+'</span>';}).join('')+
+      '</div><div class="sublegend"><span class="ck">✓</span> length matches the reconciled consensus ('+n(a.length)+'&nbsp;bp) · each chip is one draft (hover for its id)</div></div></div></div>'):waiting('waiting for assembly','Assembly')]);
     // read-anchored consensus - every window read realigned to the consensus
     var rf=D.refinement||{};
     var grew=(rf.draft_length!=null&&rf.length!=null)?(rf.length-rf.draft_length):null;
@@ -618,29 +620,15 @@
     }
 
     secs.forEach(function(sc,i){ html+=sec(('0'+(i+1)).slice(-2), sc[0], sc[1], sc[2]); });
-    // footer
-    var polOk=!(D.polish&&D.polish.failed);
-    var asmLabel=esc(D.assembler||'Flye (nano-hq)');
-    var polModel=esc((D.polish&&D.polish.model)||'r1041 sup');
-    var P=D.params||{};
-    // Real values from the config that ran (not hardcoded); fall back to a generic phrase
-    // when a value isn't available (e.g. an older run without qc_config).
-    var qtxt=(P.min_quality!=null)?('min Q'+(+P.min_quality).toFixed(0)):'a read-quality floor';
-    var covtxt=(P.target_coverage)?('subsampled to '+(+P.target_coverage).toFixed(0)+'×'):'using all reads';
-    var nsub=P.n_subsamples||0;
-    var repl=nsub?(' in '+nsub+' independent replicate'+(nsub===1?'':'s')):' across independent subsamples';
-    var polClause=polOk?('polished with Medaka ('+polModel+'), and annotated with pLannotate')
-                       :('annotated with pLannotate, and delivered WITHOUT Medaka polishing (polishing failed - the read-anchored draft was shipped)');
-    var verClause=P.has_reference?' The assembly was compared against the supplied reference sequence.'
-                                 :' Base-level sequence verification is available on request when a design sequence is supplied.';
-    html+='<div class="foot-note"><b>Methods &amp; provenance.</b> Reads were concatenated, quality-filtered ('+qtxt+'), size-predicted from the read-length distribution, '+covtxt+', assembled with '+asmLabel+repl+', de-concatenated, reconciled by majority consensus, '+polClause+'.'+verClause+
-      '<div class="grid">'+
-      '<span><b>Pipeline</b> · <span class="prov">PlasValidate</span></span>'+
-      '<span><b>Assembler</b> · <span class="prov">'+asmLabel+'</span></span>'+
-      '<span><b>Polisher</b> · <span class="prov">'+(polOk?'Medaka · '+polModel:'none - un-polished draft')+'</span></span>'+
-      '<span><b>Annotation</b> · <span class="prov">pLannotate</span></span>'+
-      '<span><b>Verification</b> · <span class="prov">'+(P.has_reference?'reference supplied':'on request (reference required)')+'</span></span>'+
-      '</div></div>';
+    // footer - the methods paragraph and provenance rows are built from the run's own
+    // records by generate_report (so the wording is tested there), and only rendered here.
+    var M=D.methods||{};
+    if(M.text){
+      html+='<div class="foot-note"><b>Methods &amp; provenance.</b> '+esc(M.text)+
+        '<div class="grid">'+(M.rows||[]).map(function(r){
+          return '<span><b>'+esc(r[0])+'</b> · <span class="prov">'+esc(r[1])+'</span></span>';}).join('')+
+        '</div></div>';
+    }
 
     document.getElementById('sheet').innerHTML=html;
 
