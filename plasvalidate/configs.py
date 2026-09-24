@@ -36,10 +36,13 @@ BUILTIN_PRESETS: dict[str, tuple[dict, str]] = {
 
 # Safety caps every portal job runs with, under any configuration's own overrides. The
 # engine leaves both off so CLI and benchmark output is unchanged; a public server should
-# not. The longest Medaka pass seen on the 384-clone benchmark took 116 s, and one benchmark
-# barcode drove Flye to ~46 GB, enough to take the host down.
+# not. The longest Medaka pass seen on the 384-clone benchmark took 116 s, so 10 minutes is
+# ample; it also has to stay under the watchdog's stall limit (jobs.STALL_TIMEOUT, 15 min),
+# which would otherwise stop a pass Medaka's own timeout still allows, and leave room in the
+# 2 h job timeout for two passes per candidate size. One benchmark barcode drove Flye to
+# ~46 GB, enough to take the host down.
 PORTAL_DEFAULTS: dict[str, Any] = {
-    "medaka_timeout": 1800,
+    "medaka_timeout": 600,
     "flye_max_gb": 16.0,
 }
 

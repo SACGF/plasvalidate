@@ -478,22 +478,26 @@ def _stop_rq_job(rq_id: str | None) -> None:
 
 
 def _subtree_last_activity(subtree_path: str | None) -> float | None:
-    """Newest file mtime (epoch) anywhere in the scratch subtree - the pipeline writes
-    stage/tool files as it works, so a frozen mtime means no progress."""
+    """Newest file mtime (epoch) anywhere in the job's scratch - the pipeline writes
+    stage/tool files as it works, so a frozen mtime means no progress. That includes the
+    ``<barcode>__size<N>`` siblings the multi-size fan-out and the tandem re-run work in:
+    while those candidates assemble, the base subtree itself sees no writes at all."""
     if not subtree_path:
         return None
     root = Path(subtree_path)
-    if not root.exists():
-        return None
+    roots = [root] + sorted(root.parent.glob(f"{root.name}__size*"))
     newest = None
-    for dirpath, _dirs, files in os.walk(root):
-        for name in files:
-            try:
-                mt = os.stat(os.path.join(dirpath, name)).st_mtime
-            except OSError:
-                continue
-            if newest is None or mt > newest:
-                newest = mt
+    for r in roots:
+        if not r.exists():
+            continue
+        for dirpath, _dirs, files in os.walk(r):
+            for name in files:
+                try:
+                    mt = os.stat(os.path.join(dirpath, name)).st_mtime
+                except OSError:
+                    continue
+                if newest is None or mt > newest:
+                    newest = mt
     return newest
 
 
@@ -509,9 +513,11 @@ def _epoch(d: "models.dt.datetime | None") -> float | None:
     return d.timestamp()
 
 
-def _active_rq_ids() -> set:
+def _active_rq_ids() -> "set | None":
     """RQ job ids currently started or queued - used to spot a RUNNING db job whose RQ
-    job has vanished (its worker crashed). Empty set if the broker is unreachable."""
+    job has vanished (its worker crashed). None when the registries can't be read: an empty
+    set there would make every running job look lost and every queued one orphaned, even
+    while the broker still answers ping."""
     try:
         from rq.registry import StartedJobRegistry
         active: set = set()
@@ -520,7 +526,14 @@ def _active_rq_ids() -> set:
             active |= set(q.job_ids)
         return active
     except Exception:
-        return set()
+        return None
+
+
+def _on_low_lane(job: "models.Job") -> bool:
+    """No-login runs (owned by the internal anonymous account) run on the low-priority lane."""
+    from .config import ANON_OWNER_EMAIL
+    run = job.sample.run if job.sample is not None else None
+    return bool(run and run.owner and run.owner.email == ANON_OWNER_EMAIL)
 
 
 def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
@@ -541,6 +554,8 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
             return 0
         now = time.time()
         active = _active_rq_ids()
+        registry_ok = active is not None     # None: can't tell lost from alive, so don't guess
+        active = active or set()
         broker_up = queue_available()
         for job in running:
             started = _epoch(job.started_at)
@@ -549,7 +564,7 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
             if last is not None and now - last > stall_seconds:
                 mins = int((now - last) / 60)
                 reason = f"stalled - no pipeline activity for {mins} min (auto-reaped)"
-            elif (broker_up and job.rq_id and job.rq_id not in active
+            elif (broker_up and registry_ok and job.rq_id and job.rq_id not in active
                   and started is not None and now - started > LOST_GRACE):
                 reason = "worker lost communication - job vanished from the queue (auto-reaped)"
             if reason:
@@ -570,23 +585,48 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
                 if won:
                     _stop_rq_job(job.rq_id)
                     reaped += 1
-        # Reconcile QUEUED jobs orphaned from RQ: their RQ job vanished (worker crash) or was
-        # never registered (a crash/broker failure mid-launch left rq_id None). Without this
-        # they hang QUEUED forever, pinning the run's raw input. Only when the broker is
-        # actually up -- else an empty `active` during an outage would wrongly reset every
-        # queued job. A legitimately-waiting job's rq_id is in the queue registry, so it is
-        # left alone; an orphan is reset to PENDING for a re-launch to pick up.
-        if broker_up:
+        # Recover QUEUED jobs orphaned from RQ: their RQ job vanished (a restart of the
+        # non-persistent broker, a flush, the admin purge, a worker crash) or was never
+        # registered (a failure mid-launch left rq_id None). Without this they hang QUEUED
+        # forever, pinning the run's raw input. They are queued again, on their run's lane:
+        # parking them at PENDING for "a re-launch" left a no-login run, which has no owner to
+        # press Run, pending for good. Only when the broker is up and its registries readable,
+        # else an empty `active` during an outage would look like every job was lost.
+        if broker_up and registry_ok:
+            import uuid
+            from sqlalchemy import update as _update
             for job in queued:
                 # Grace window: a job _launch just committed as QUEUED (rq_id=None) is not yet
                 # enqueued for a sub-second, so without this the watchdog would race the launch
-                # and strand it. Only reconcile an orphan that has sat past LOST_GRACE.
+                # and strand it. Only recover an orphan that has sat past LOST_GRACE.
                 queued_epoch = _epoch(job.queued_at)
-                if (job.rq_id not in active                       # None (never enqueued) or gone from RQ
+                if not (job.rq_id not in active                   # None (never enqueued) or gone
                         and (queued_epoch is None or now - queued_epoch > LOST_GRACE)):
-                    job.status = models.JOB_PENDING
-                    job.rq_id = None
-                    reaped += 1
+                    continue
+                # Claim it with the NEW id in a conditional write, committed BEFORE the
+                # enqueue (so a worker never pops a job whose DB rq_id isn't yet set), and only
+                # if nothing re-launched it meanwhile (status and old id unchanged).
+                new_id = uuid.uuid4().hex
+                won = db.execute(
+                    _update(models.Job)
+                    .where(models.Job.id == job.id, models.Job.status == models.JOB_QUEUED,
+                           (models.Job.rq_id == job.rq_id) if job.rq_id else models.Job.rq_id.is_(None))
+                    .values(rq_id=new_id,
+                            queued_at=models.dt.datetime.now(models.dt.timezone.utc))
+                    .execution_options(synchronize_session=False)).rowcount
+                db.commit()
+                if not won:
+                    continue
+                try:
+                    enqueue_sample(job.sample_id, job_id=new_id,
+                                   low_priority=_on_low_lane(job))
+                except Exception:
+                    db.execute(
+                        _update(models.Job)
+                        .where(models.Job.id == job.id, models.Job.rq_id == new_id)
+                        .values(status=models.JOB_PENDING, rq_id=None)
+                        .execution_options(synchronize_session=False))
+                reaped += 1
         if reaped:
             db.commit()
             log.warning("watchdog reaped/reconciled %d stalled/lost/orphaned job(s)", reaped)
