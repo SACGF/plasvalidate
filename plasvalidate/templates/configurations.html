@@ -6,11 +6,16 @@
 {% macro field_input(f, ov) %}
   {% set val = ov.get(f.key) %}
   {% if f.kind == 'bool' %}
-    <label class="cfgf bool"><input type="checkbox" name="{{ f.key }}" {{ 'checked' if val else '' }}> {{ f.label }}{{ info(f.help) }}</label>
+    {# A bool this configuration doesn't store runs at its default, so it must SHOW its
+       default: rendered unchecked, saving the form would switch it off. #}
+    {% set on = ov.get(f.key, default_values.get(f.key)) %}
+    <label class="cfgf bool"><input type="checkbox" name="{{ f.key }}" {{ 'checked' if on else '' }}> {{ f.label }}{{ info(f.help) }}</label>
   {% elif f.kind == 'choice' %}
+    {% set offered = available_choices(f) %}
     <label class="cfgf"><span>{{ f.label }}{{ info(f.help) }}</span>
       <select name="{{ f.key }}"><option value="">default</option>
-      {% for c in f.choices %}<option value="{{ c }}" {{ 'selected' if val == c else '' }}>{{ c }}</option>{% endfor %}
+      {% for c in offered %}<option value="{{ c }}" {{ 'selected' if val == c else '' }}>{{ c }}</option>{% endfor %}
+      {% if val and val not in offered %}<option value="{{ val }}" selected>{{ val }} (not available on this server)</option>{% endif %}
       </select></label>
   {% else %}
     <label class="cfgf"><span>{{ f.label }}{{ info(f.help) }}</span>

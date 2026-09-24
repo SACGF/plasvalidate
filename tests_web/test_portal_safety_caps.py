@@ -23,11 +23,13 @@ class PortalSafetyCapsTest(unittest.TestCase):
         self.assertEqual(pc.medaka_timeout, 600)
         self.assertEqual(pc.flye_max_gb, 16.0)
 
-    def test_a_configs_own_memory_cap_wins(self):
-        cfg = models.Configuration(name="big", settings_json='{"flye_max_gb": 32.0}')
-        self.assertEqual(configs.merge_pipeline_config(cfg, threads=1).flye_max_gb, 32.0)
+    def test_a_config_can_lower_the_memory_cap_but_not_lift_or_disable_it(self):
+        low = models.Configuration(name="low", settings_json='{"flye_max_gb": 8.0}')
+        self.assertEqual(configs.merge_pipeline_config(low, threads=1).flye_max_gb, 8.0)
+        big = models.Configuration(name="big", settings_json='{"flye_max_gb": 32.0}')
+        self.assertEqual(configs.merge_pipeline_config(big, threads=1).flye_max_gb, 16.0)
         off = models.Configuration(name="off", settings_json='{"flye_max_gb": 0.0}')
-        self.assertEqual(configs.merge_pipeline_config(off, threads=1).flye_max_gb, 0.0)
+        self.assertEqual(configs.merge_pipeline_config(off, threads=1).flye_max_gb, 16.0)
 
     def test_config_screen_shows_the_value_the_portal_runs(self):
         self.assertEqual(configs.engine_defaults()["flye_max_gb"], 16.0)
