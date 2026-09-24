@@ -18,6 +18,7 @@ self-contained file once it's done.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import json
 import logging
@@ -854,13 +855,19 @@ def _sample_user(db: Session) -> models.User:
     hash is the OAuth 'no local password' sentinel) and never surfaced in any dashboard; it
     just gives sample runs a normal per-owner storage bucket, and their reports are served
     through the existing public ``/r/<public_id>`` route like any shared report."""
+    from sqlalchemy.exc import IntegrityError
     u = db.scalar(select(models.User).where(models.User.email == _SAMPLE_USER_EMAIL))
     if u is None:
         u = models.User(email=_SAMPLE_USER_EMAIL,
                         password_hash=models.OAUTH_NO_PASSWORD_SENTINEL,
                         is_superuser=False)
         db.add(u)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # Two first-ever no-login requests raced to create it; use the winner's row.
+            db.rollback()
+            u = db.scalar(select(models.User).where(models.User.email == _SAMPLE_USER_EMAIL))
     return u
 
 
@@ -897,30 +904,140 @@ def _anon_busy_response(existing: str | None) -> JSONResponse:
         "run_url": f"/r/{existing}" if existing else None})
 
 
-def _claim_anon_slot(db: Session, ip: str) -> tuple[bool, str | None]:
-    """One anonymous run in flight per IP. Returns ``(acquired, existing_path)``; a slot held
-    by a run that has since finished is released and re-claimed."""
-    acquired, existing = jobs.sample_run_guard(ip)
+def _anon_client_key(ip: str) -> str:
+    """Who a no-login limit applies to: the IPv4 address, or an IPv6 address's /64. An IPv6
+    client typically holds a whole /64 and rotates through it (privacy addresses), so a
+    per-address limit would not bind it at all."""
+    import ipaddress
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 6:
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
+# A no-login upload session records which client opened it (".ip"), and is marked
+# ".finalised" once it has become a run; the session dir is then that run's raw input dir, so
+# the marker lives exactly as long as the run's inputs, which outlast the run itself.
+_ANON_KEY_FILE = ".ip"
+_FINALISED_FILE = ".finalised"
+_MAX_ANON_OPEN_SESSIONS = 3             # unfinalised no-login uploads per client at once
+_STALE_EMPTY_SESSION_SECONDS = 600       # an empty session this old is an abandoned tab
+
+
+def _session_client_key(session_dir: Path) -> str | None:
+    try:
+        return (session_dir / _ANON_KEY_FILE).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def _session_bytes(session_dir: Path) -> int:
+    """Bytes stored or reserved in an upload session (its .uploaded_bytes counter), read under
+    the counter's lock so a concurrent reserve/release can't be caught half-written."""
+    import fcntl
+    try:
+        with open(session_dir / ".uploaded_bytes", "a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_SH)
+            fh.seek(0)
+            raw = fh.read().strip()
+        return int(raw) if raw else 0
+    except (OSError, ValueError):
+        return _dir_size(session_dir / "fastq_pass")
+
+
+def _open_anon_sessions(uid: int, key: str) -> list[Path]:
+    """This client's no-login upload sessions that have not yet become runs."""
+    root = settings.user_uploads_dir(uid)
+    if not root.is_dir():
+        return []
+    return [d for d in root.glob("session-*")
+            if d.is_dir() and not (d / _FINALISED_FILE).exists() and _session_client_key(d) == key]
+
+
+@contextlib.contextmanager
+def _anon_client_lock(uid: int, key: str):
+    """Serialise one client's no-login byte reservations, so parallel sessions can't each
+    claim the whole per-client budget."""
+    import fcntl
+    import hashlib
+    root = settings.user_uploads_dir(uid)
+    root.mkdir(parents=True, exist_ok=True)
+    name = ".client-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] + ".lock"
+    with open(root / name, "a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def _live_anon_run_of(db: Session, key: str) -> str | None:
+    """The /r/ path of a queued or running no-login run this client started, from the durable
+    record (the .ip marker in the run's inputs), or None. The Redis guard is only a fast path:
+    its key expires after the job timeout and is lost with Redis, while a no-login run on the
+    lowest-priority lane can wait far longer than that."""
+    su = db.scalar(select(models.User).where(models.User.email == _SAMPLE_USER_EMAIL))
+    if su is None:
+        return None
+    live = (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
+    runs = db.scalars(
+        select(models.Run)
+        .join(models.Sample, models.Sample.run_id == models.Run.id)
+        .join(models.Job, models.Job.sample_id == models.Sample.id)
+        .where(models.Run.owner_id == su.id, models.Job.status.in_(live))
+        .distinct()).all()
+    for run in runs:
+        if not run.raw_path:
+            continue
+        raw = Path(run.raw_path)             # <session>/fastq_pass; the markers are beside it
+        for d in (raw.parent, raw):
+            # .finalised is written only once the run was submitted, so a run whose submit
+            # failed (left registered, never queued) doesn't hold the client's slot.
+            if _session_client_key(d) == key and (d / _FINALISED_FILE).exists():
+                return f"run/{run.share_id}"
+    return None
+
+
+def _claim_anon_slot(db: Session, key: str) -> tuple[bool, str | None]:
+    """One anonymous run in flight per client. Returns ``(acquired, existing_path)``; a slot
+    held by a run that has since finished is released and re-claimed, and a slot Redis has
+    forgotten while the client's run is still going is not handed out again."""
+    acquired, existing = jobs.sample_run_guard(key)
     if not acquired and existing and not _anon_run_active(db, existing):
-        jobs.release_sample_run(ip)
-        acquired, existing = jobs.sample_run_guard(ip)
+        jobs.release_sample_run(key)
+        acquired, existing = jobs.sample_run_guard(key)
+    if acquired:
+        live = _live_anon_run_of(db, key)
+        if live:
+            jobs.store_sample_run(key, live)
+            return False, live
     return acquired, existing
+
+
+def _anon_run_in_progress(db: Session, key: str) -> str | None:
+    """This client's no-login run still going, by the Redis fast path or the durable record."""
+    held = jobs.peek_sample_run(key)
+    if held and _anon_run_active(db, held):
+        return held
+    return _live_anon_run_of(db, key)
 
 
 @app.post("/demo/run")
 def demo_run(request: Request, db: Session = Depends(get_session)):
     """Queue a live pipeline run on the bundled sample reads at LOWEST priority and hand back
-    the public report link. No account. One active run per client IP."""
+    the public report link. No account. One active no-login run per client."""
     import shutil
     if not _SAMPLE_READS.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "sample reads are not bundled")
     if not jobs.queue_available():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "the job queue is temporarily unavailable; please try again shortly")
-    ip = _client_ip(request)
-    acquired, existing = _claim_anon_slot(db, ip)
+    key = _anon_client_key(_client_ip(request))
+    acquired, existing = _claim_anon_slot(db, key)
     if not acquired:
-        # A sample run is already in flight for this IP: send them to it (or back to /demo).
+        # A no-login run is already in flight for this client: send them to it.
         return RedirectResponse(f"/r/{existing}" if existing else "/demo", status_code=303)
 
     su = _sample_user(db)
@@ -929,26 +1046,29 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
     bc_dir = base / "fastq_pass" / "barcode01"
     bc_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy(_SAMPLE_READS, bc_dir / _SAMPLE_READS.name)
+    (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
     try:
         run, _n = services.register_run(db, name="Sample plasmid run", raw_path=str(base),
                                         sample_sheet=None, owner=su)
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
-        jobs.release_sample_run(ip)
+        jobs.release_sample_run(key)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
     except Exception:
-        jobs.release_sample_run(ip)
+        jobs.release_sample_run(key)
         raise
+    (base / _FINALISED_FILE).touch()
     sample = run.samples[0]
-    jobs.store_sample_run(ip, sample.public_id)
-    log.info("anonymous sample run %s queued (low priority) for ip=%s", run.id, ip)
+    jobs.store_sample_run(key, sample.public_id)
+    log.info("anonymous sample run %s queued (low priority) for client=%s", run.id, key)
     return RedirectResponse(f"/r/{sample.public_id}", status_code=303)
 
 
 # --- No-login upload: assemble your OWN reads without an account -------------------------
 # Mirrors the authenticated /runs/upload flow but is owned by the anonymous sample user,
-# capped tighter (MAX_ANON_RUN_BYTES / MAX_ANON_BARCODES), and submitted straight to the
-# low-priority lane. One in-flight run per IP is enforced at finalize via sample_run_guard.
+# capped tighter (MAX_ANON_RUN_BYTES across all of a client's open sessions, and
+# MAX_ANON_BARCODES), and submitted straight to the low-priority lane. One in-flight run per
+# client is enforced at finalize, from the durable record as well as the Redis fast path.
 @app.post("/demo/upload")
 def demo_upload_start(request: Request, db: Session = Depends(get_session)):
     """Start a no-login upload session; returns the token the client streams FASTQs into."""
@@ -957,49 +1077,75 @@ def demo_upload_start(request: Request, db: Session = Depends(get_session)):
                             "the job queue is temporarily unavailable; please try again shortly")
     if _anon_uploads_paused():
         raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, _anon_paused_message())
-    # Refuse up front (before any bytes move) if this IP's previous run is still going; the
-    # slot itself is only claimed at finalize.
-    held = jobs.peek_sample_run(_client_ip(request))
-    if held and _anon_run_active(db, held):
+    key = _anon_client_key(_client_ip(request))
+    # Refuse up front (before any bytes move) if this client's previous run is still going;
+    # the slot itself is only claimed at finalize.
+    held = _anon_run_in_progress(db, key)
+    if held:
         return _anon_busy_response(held)
     su = _sample_user(db)
     settings.ensure_user_dirs(su.id)
-    token = uuid.uuid4().hex
-    (settings.user_uploads_dir(su.id) / f"session-{token}" / "fastq_pass").mkdir(
-        parents=True, exist_ok=True)
+    with _anon_client_lock(su.id, key):
+        open_sessions = _open_anon_sessions(su.id, key)
+        now = dt.datetime.now().timestamp()
+        for s in list(open_sessions):
+            # An empty session left by an abandoned tab shouldn't lock its owner out.
+            try:
+                stale = now - s.stat().st_mtime > _STALE_EMPTY_SESSION_SECONDS
+            except OSError:
+                continue
+            if stale and _session_bytes(s) == 0:
+                import shutil
+                shutil.rmtree(s, ignore_errors=True)
+                open_sessions.remove(s)
+        if len(open_sessions) >= _MAX_ANON_OPEN_SESSIONS:
+            return JSONResponse(status_code=status.HTTP_429_TOO_MANY_REQUESTS, content={
+                "detail": f"You already have {len(open_sessions)} no-login uploads in progress. "
+                          "Finish one of them, or wait for abandoned ones to expire (6 hours), "
+                          "then start again. Create a free account to upload more at once."})
+        token = uuid.uuid4().hex
+        base = settings.user_uploads_dir(su.id) / f"session-{token}"
+        (base / "fastq_pass").mkdir(parents=True, exist_ok=True)
+        (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
     return JSONResponse({"token": token})
 
 
 @app.post("/demo/upload/{token}/file")
 async def demo_upload_file(token: str, request: Request, db: Session = Depends(get_session)):
-    """Receive one FASTQ of a no-login upload, reserved against the tighter anonymous per-run
-    cap and disk ceiling. Same streaming, FASTQ validation and barcode routing as the signed-in
-    path; the body is read only once the session is known to exist and the bytes fit."""
+    """Receive one FASTQ of a no-login upload. Its bytes are reserved against the no-login cap
+    across ALL of this client's open sessions (not per session, which let one client multiply
+    the cap by opening more) and the no-login disk ceiling. Same streaming, FASTQ validation and
+    barcode routing as the signed-in path; the body is read only once the bytes fit."""
     su = _sample_user(db)
     base = _upload_session_dir(su.id, token)
-    if not (base / "fastq_pass").is_dir():
+    if not (base / "fastq_pass").is_dir() or (base / _FINALISED_FILE).exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     if _anon_uploads_paused():
         raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, _anon_paused_message())
-    granted = _reserve_for_request(request, base, MAX_ANON_RUN_BYTES, disk_pct=_ANON_MAX_DISK_PCT)
+    key = _session_client_key(base) or _anon_client_key(_client_ip(request))
+    with _anon_client_lock(su.id, key):
+        others = sum(_session_bytes(s) for s in _open_anon_sessions(su.id, key) if s != base)
+        granted = _reserve_for_request(request, base, max(0, MAX_ANON_RUN_BYTES - others),
+                                       disk_pct=_ANON_MAX_DISK_PCT)
     if granted < 0:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"upload paused - the server is at its {_ANON_MAX_DISK_PCT}% no-login storage "
-            f"limit, or this run hit the {MAX_ANON_RUN_BYTES // 1024**3} GB no-login cap.")
+            f"limit, or your no-login uploads reached their "
+            f"{MAX_ANON_RUN_BYTES // 1024**3} GB cap.")
     return await _receive_fastq(request, base, granted)
 
 
 @app.post("/demo/upload/{token}/finalize")
 def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get_session)):
     """Register the uploaded FASTQs as an anonymous, low-priority run and return the login-free
-    report link. One in-flight run per IP; a hard barcode ceiling bounds anonymous compute."""
+    report link. One in-flight run per client; a hard barcode ceiling bounds anonymous compute."""
     if not jobs.queue_available():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "the job queue is temporarily unavailable; please try again shortly")
     su = _sample_user(db)
     base = _upload_session_dir(su.id, token)
-    if not (base / "fastq_pass").is_dir():
+    if not (base / "fastq_pass").is_dir() or (base / _FINALISED_FILE).exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     bc_dirs = [d for d in (base / "fastq_pass").iterdir()
                if d.is_dir() and any(d.iterdir())]
@@ -1013,27 +1159,30 @@ def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get
     problem = _flat_sample_problem(base)
     if problem:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, problem)
-    ip = _client_ip(request)
-    acquired, existing = _claim_anon_slot(db, ip)
+    key = _session_client_key(base) or _anon_client_key(_client_ip(request))
+    acquired, existing = _claim_anon_slot(db, key)
     if not acquired:
-        # One anonymous run in flight per IP. Say so rather than silently sending them to the
-        # old run, which would look as though this upload had been accepted.
+        # One anonymous run in flight per client. Say so rather than silently sending them to
+        # the old run, which would look as though this upload had been accepted.
         return _anon_busy_response(existing)
+    if not (base / _ANON_KEY_FILE).exists():
+        (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
     try:
         run, _n = services.register_run(db, name="No-login upload", raw_path=str(base),
                                         sample_sheet=None, owner=su)
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
-        jobs.release_sample_run(ip)
+        jobs.release_sample_run(key)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
     except Exception:
-        jobs.release_sample_run(ip)
+        jobs.release_sample_run(key)
         raise
+    (base / _FINALISED_FILE).touch()
     # Every upload lands on its run page (all barcodes, live), even a single barcode. The
     # guard stores the path under /r/ so a repeat attempt is sent back to the same page.
-    jobs.store_sample_run(ip, f"run/{run.share_id}")
-    log.info("anonymous upload run %s queued (low priority, %d barcode(s)) for ip=%s",
-             run.id, len(bc_dirs), ip)
+    jobs.store_sample_run(key, f"run/{run.share_id}")
+    log.info("anonymous upload run %s queued (low priority, %d barcode(s)) for client=%s",
+             run.id, len(bc_dirs), key)
     return JSONResponse({"ok": True, "report_url": f"/r/run/{run.share_id}"})
 
 
@@ -1261,9 +1410,9 @@ def _reserve_session_bytes(session_dir: Path, want: int,
             fh.seek(0)
             raw = fh.read().strip()
             try:
-                cur = int(raw) if raw else _dir_size(session_dir)
+                cur = int(raw) if raw else _dir_size(session_dir / "fastq_pass")
             except ValueError:
-                cur = _dir_size(session_dir)
+                cur = _dir_size(session_dir / "fastq_pass")
             # The per-user quota is a ceiling on every write, not just on session create:
             # a user sitting at 49 of 50 GB passed that one check and could then upload a
             # further 20 GB (the per-run cap) on top.

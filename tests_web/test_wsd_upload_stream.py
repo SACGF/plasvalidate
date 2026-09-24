@@ -36,6 +36,9 @@ class _Counting(tempfile.SpooledTemporaryFile):
 class UploadStreamingTest(PortalTest):
     def setUp(self):
         super().setUp()
+        # a fresh data tree per test: earlier tests' open no-login sessions would count
+        # against this client's open-session cap (the DB is fresh too, ids restart)
+        shutil.rmtree(settings.data_dir / "user", ignore_errors=True)
         self._patch(fp, "SpooledTemporaryFile", _Counting)
         _Counting.written = 0
         # A near-empty volume, so the host's own disk use can't trip the upload ceilings.

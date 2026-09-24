@@ -25,6 +25,9 @@ _READS = b"".join(b"@r%d\nACGTTGCAACGT\n+\nIIIIIIIIIIII\n" % i for i in range(20
 class _UploadRoutingBase(PortalTest):
     def setUp(self):
         super().setUp()
+        # a fresh data tree per test: earlier tests' open no-login sessions would count
+        # against this client's open-session cap (the DB is fresh too, ids restart)
+        shutil.rmtree(settings.data_dir / "user", ignore_errors=True)
         du = namedtuple("usage", "total used free")(1000 * 1024**3, 10 * 1024**3, 990 * 1024**3)
         self._patch(shutil, "disk_usage", lambda _p: du)
         self._patch(jobs, "sample_run_guard", lambda ip: (True, None))
