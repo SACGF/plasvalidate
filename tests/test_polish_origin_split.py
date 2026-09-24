@@ -22,6 +22,13 @@ from tempfile import TemporaryDirectory
 from validation_engine.steps import polish as P
 from validation_engine.steps.reorient import revcomp
 
+try:                        # the split places reads with mappy; a bare CI runner may not have it
+    import mappy  # noqa: F401
+    _HAVE_MAPPY = True
+except ImportError:
+    _HAVE_MAPPY = False
+_NEEDS_MAPPY = "needs mappy (minimap2's Python binding), which places reads on the draft"
+
 RND = random.Random(2345)
 
 
@@ -42,6 +49,7 @@ def _records(path: Path) -> list[tuple[str, str, str]]:
     return [(lines[i], lines[i + 1], lines[i + 3]) for i in range(0, len(lines), 4)]
 
 
+@unittest.skipUnless(_HAVE_MAPPY, _NEEDS_MAPPY)
 class TestOriginSplit(unittest.TestCase):
     def setUp(self):
         self._tmp = TemporaryDirectory()
@@ -103,6 +111,7 @@ class TestOriginSplit(unittest.TestCase):
         self.assertEqual([s for _, s, _ in _records(path)], [d[:1500]])
 
 
+@unittest.skipUnless(_HAVE_MAPPY, _NEEDS_MAPPY)
 class TestPolishHandsMedakaTheSplitReads(unittest.TestCase):
     def setUp(self):
         self._tmp = TemporaryDirectory()
