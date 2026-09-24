@@ -29,8 +29,20 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "reorient_summary.tsv"
-_REFERENCE_SUFFIXES = (".fasta", ".fa", ".fna")
+# Reference file names, matched case-insensitively, each optionally gzipped.
+_REFERENCE_SUFFIXES = (".fasta", ".fa", ".fna", ".fas", ".fsa")
+_GENBANK_SUFFIXES = (".gb", ".gbk", ".genbank", ".gbff")
 _COMPLEMENT = str.maketrans("ACGTNacgtn", "TGCANtgcan")
+# A reference was asked for (--references) but none matched this barcode, or the file that
+# matched could not be used. Distinct from "no_reference" (none asked for), so neither
+# passes silently as if the sample had been checked.
+REFERENCE_NOT_FOUND = "reference_not_found"
+REFERENCE_UNUSABLE = "reference_unusable"
+_IUPAC_LETTERS = set("ACGTURYSWKMBDHVN")
+
+
+class ReferenceError(ValueError):
+    """A reference file that exists but cannot be used for this barcode."""
 
 
 @dataclass
@@ -147,19 +159,112 @@ def _write_fasta(path: Path, name: str, seq: str) -> None:
             fh.write(seq[i : i + 80] + "\n")
 
 
-def find_reference(references: Path | None, barcode: str) -> Path | None:
+def _reference_stem(path: Path) -> str | None:
+    """File name without its reference suffix (and .gz), or None if not a reference file."""
+    name = path.name
+    base = name[:-3] if name.lower().endswith(".gz") else name
+    for suffix in _REFERENCE_SUFFIXES + _GENBANK_SUFFIXES:
+        if base.lower().endswith(suffix):
+            return base[: -len(suffix)]
+    return None
+
+
+def find_reference(references: Path | None, barcode: str,
+                   alias: str | None = None) -> Path | None:
+    """The reference for *barcode*: a single file (used for every barcode), or the file in a
+    directory named after the barcode (any zero-padding) or, failing that, its alias (as
+    written or filename-safe: EPI2ME names references after the alias). Extensions match
+    case-insensitively and may be gzipped; hidden files (macOS ._ forks) are skipped."""
     if references is None:
         return None
     references = Path(references)
-    if references.is_dir():
-        for suffix in _REFERENCE_SUFFIXES:
-            candidate = references / f"{barcode}{suffix}"
-            if candidate.exists():
-                return candidate
-        return None
     if references.is_file():
         return references  # single reference used for all barcodes
-    return None
+    if not references.is_dir():
+        return None
+    from ..samplesheet import barcode_key, sanitize_alias
+
+    alias_names = {a.lower() for a in (alias, sanitize_alias(alias) if alias else None) if a}
+    by_alias = None
+    for p in sorted(references.iterdir()):
+        if p.name.startswith(".") or not p.is_file():
+            continue
+        stem = _reference_stem(p)
+        if stem is None:
+            continue
+        if barcode_key(stem) == barcode_key(barcode):
+            return p
+        if by_alias is None and stem.lower() in alias_names:
+            by_alias = p
+    return by_alias
+
+
+def _clean_sequence(raw: str, source: str) -> str:
+    """Upper-case sequence with whitespace and digits (a sequence pasted from a GenBank or
+    SnapGene view) removed; anything else that is not an IUPAC letter is an error."""
+    seq = "".join(ch for ch in raw if not ch.isspace() and not ch.isdigit()).upper()
+    bad = sorted(set(seq) - _IUPAC_LETTERS)
+    if bad:
+        raise ReferenceError(f"{source}: not a DNA sequence (contains {''.join(bad)[:12]!r})")
+    return seq
+
+
+def _reference_records(path: Path) -> list[tuple[str, str]]:
+    """(header, raw sequence) records from a FASTA or GenBank file, gzipped or not."""
+    import gzip
+
+    stem_name = path.name[:-3] if path.name.lower().endswith(".gz") else path.name
+    opener = gzip.open if path.name.lower().endswith(".gz") else open
+    if stem_name.lower().endswith(_GENBANK_SUFFIXES):
+        try:
+            from Bio import SeqIO
+        except ImportError as exc:
+            raise ReferenceError(f"{path.name}: reading GenBank needs Biopython") from exc
+        with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
+            return [(f"{r.name} {r.id} {r.description}", str(r.seq))
+                    for r in SeqIO.parse(fh, "genbank")]
+    records: list[tuple[str, str]] = []
+    header, chunks = None, []
+    with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.rstrip("\r\n")
+            if line.startswith(">"):
+                if header is not None:
+                    records.append((header, "".join(chunks)))
+                header, chunks = line[1:].strip(), []
+            elif header is not None:
+                chunks.append(line)
+    if header is not None:
+        records.append((header, "".join(chunks)))
+    return records
+
+
+def load_reference(path: Path, barcode: str, alias: str | None = None) -> str:
+    """The upper-cased reference sequence for *barcode* from *path*.
+
+    One record: that record. Several (one file holding the whole plate): the record whose
+    name is the barcode (any zero-padding) or its alias; otherwise ReferenceError, rather
+    than the longest record being used for every barcode as before.
+    """
+    from ..samplesheet import barcode_key, sanitize_alias
+
+    path = Path(path)
+    records = _reference_records(path)
+    if not records:
+        raise ReferenceError(f"{path.name}: no sequence records")
+    if len(records) == 1:
+        return _clean_sequence(records[0][1], path.name)
+    wanted = {barcode_key(barcode)} | {a.lower() for a in
+                                       (alias, sanitize_alias(alias) if alias else None) if a}
+    for header, seq in records:
+        tokens = {barcode_key(t) for t in header.replace(",", " ").split()}
+        if tokens & wanted:
+            return _clean_sequence(seq, f"{path.name} record {header.split()[0]}")
+    names = ", ".join(h.split()[0] if h else "?" for h, _ in records[:6])
+    raise ReferenceError(
+        f"{path.name} has {len(records)} records ({names}) and none is named {barcode}"
+        f"{' or ' + alias if alias else ''}: name each record after its barcode or alias, "
+        f"or give one file per sample")
 
 
 def reorient_barcode(
@@ -169,6 +274,8 @@ def reorient_barcode(
     out_path: Path,
     *,
     min_coverage: float = 0.5,
+    alias: str | None = None,
+    reference_requested: bool = False,
     progress: "BarcodeProgress | None" = None,
 ) -> ReorientResult:
     if progress is not None:
@@ -182,15 +289,27 @@ def reorient_barcode(
             progress.finish()
         return ReorientResult(barcode, None, None, 0.0, "empty", elapsed)
 
-    # No reference (or unresolved) -> pass through unchanged, like EPI2ME.
-    if reference_path is None:
+    def passthrough(status: str) -> ReorientResult:
         _write_fasta(out_path, barcode, assembly)
-        elapsed = time.perf_counter() - start
         if progress is not None:
             progress.finish()
-        return ReorientResult(barcode, out_path, len(assembly), 0.0, "no_reference", elapsed)
+        return ReorientResult(barcode, out_path, len(assembly), 0.0, status,
+                              time.perf_counter() - start)
 
-    ref_seq = _longest_seq(reference_path) or ""
+    # No reference -> pass through unchanged, like EPI2ME. When one was asked for but none
+    # matched this barcode, say so rather than looking like a run without references.
+    if reference_path is None:
+        if reference_requested:
+            log.warning("%s: no reference matched this barcode; orientation left as assembled",
+                        barcode)
+            return passthrough(REFERENCE_NOT_FOUND)
+        return passthrough("no_reference")
+    try:
+        ref_seq = load_reference(reference_path, barcode, alias)
+    except (ReferenceError, OSError) as exc:
+        log.warning("%s: reference not usable: %s", barcode, exc)
+        return passthrough(REFERENCE_UNUSABLE)
+
     seq, coverage, status = reorient_sequence(assembly, ref_seq, min_coverage)
     if seq is None:
         # Alignment failed / too low: keep original orientation (EPI2ME skips).
@@ -207,10 +326,10 @@ def reorient_barcode(
 
 
 def _reorient_worker(task) -> ReorientResult:
-    barcode, draft_path, reference_path, out_path, min_coverage = task
+    barcode, draft_path, reference_path, out_path, min_coverage, alias, requested = task
     return reorient_barcode(
         barcode, draft_path, reference_path, out_path,
-        min_coverage=min_coverage, progress=None,
+        min_coverage=min_coverage, alias=alias, reference_requested=requested, progress=None,
     )
 
 
@@ -229,9 +348,12 @@ def run(
     *,
     processes: int = 1,
     min_coverage: float = 0.5,
+    aliases: dict[str, str] | None = None,
     progress: "BarcodeProgress | None" = None,
 ) -> list[ReorientResult]:
-    """Reorient every FASTA in *drafts_dir* to a matching reference."""
+    """Reorient every FASTA in *drafts_dir* to a matching reference. *aliases* maps a
+    barcode to its sample-sheet alias, for alias-named references."""
+    aliases = aliases or {}
     drafts_dir = Path(drafts_dir)
     output_dir = Path(output_dir)
     processes = max(1, processes)
@@ -247,16 +369,18 @@ def run(
         return []
 
     tasks = [
-        (draft.stem, draft, find_reference(references, draft.stem),
-         output_dir / f"{draft.stem}.fasta", min_coverage)
+        (draft.stem, draft, find_reference(references, draft.stem, aliases.get(draft.stem)),
+         output_dir / f"{draft.stem}.fasta", min_coverage, aliases.get(draft.stem),
+         references is not None)
         for draft in drafts
     ]
 
     results: list[ReorientResult] = []
     if processes == 1:
-        for bc, draft, ref, out_path, min_cov in tasks:
+        for bc, draft, ref, out_path, min_cov, alias, requested in tasks:
             results.append(
-                reorient_barcode(bc, draft, ref, out_path, min_coverage=min_cov, progress=progress)
+                reorient_barcode(bc, draft, ref, out_path, min_coverage=min_cov, alias=alias,
+                                 reference_requested=requested, progress=progress)
             )
     else:
         with mp.Pool(processes=processes) as pool:

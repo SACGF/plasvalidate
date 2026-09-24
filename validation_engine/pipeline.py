@@ -284,6 +284,7 @@ def run_barcode(
     approx_size: int | None = None,
     force_size: int | None = None,
     start: str = "concat",
+    alias: str | None = None,
 ) -> BarcodeResult:
     """Run every active stage for a single barcode inside its own subtree.
 
@@ -291,7 +292,8 @@ def run_barcode(
     used only by the concat stage. Later stages read the subtree. Each stage is a
     batch of exactly one barcode, so the existing batch-shaped stages (predict,
     reconcile) work unchanged. ``approx_size`` is this barcode's operator-declared
-    size (from the sample sheet), used as predict's fallback.
+    size (from the sample sheet), used as predict's fallback; ``alias`` its sample-sheet
+    alias, which is how a reference named after the sample is found.
     """
     subtree = Path(subtree)
     subtree.mkdir(parents=True, exist_ok=True)
@@ -437,7 +439,7 @@ def run_barcode(
                         reorient_step.run(
                             d("polish"), d("reorient"), references,
                             processes=1, min_coverage=config.reorient_min_coverage,
-                            progress=None,
+                            aliases={barcode: alias} if alias else None, progress=None,
                         )
                 elif config.canonical_rotation:
                     with timing.span("reorient"):
@@ -492,7 +494,8 @@ def run_barcode(
                         processes=1, min_coverage=config.reorient_min_coverage,
                         backend=config.variants_backend, reads_dir=d("trim"),
                         clair3_model=config.clair3_model, clair3_cmd=config.clair3_cmd,
-                        threads=config.threads, progress=None,
+                        threads=config.threads,
+                        aliases={barcode: alias} if alias else None, progress=None,
                     )
 
             # -- base support (pileup vs the FINAL sequence for the report viewer) --
@@ -572,12 +575,15 @@ def run_barcode(
 # --------------------------------------------------------------------------
 
 def _run_barcode_task(task: tuple) -> BarcodeResult:
-    """Picklable process-pool entry point (spawn-safe on Windows)."""
-    barcode, raw_dir, subtree, config, host_reference, references, approx, start = task
+    """Picklable process-pool entry point (spawn-safe on Windows). The task is
+    ``(barcode, raw_dir, subtree, config, host_reference, references, approx, start)``
+    with an optional ninth element, the barcode's sample-sheet alias."""
+    barcode, raw_dir, subtree, config, host_reference, references, approx, start = task[:8]
+    alias = task[8] if len(task) > 8 else None
     return run_barcode(
         barcode, raw_dir, subtree, config,
         host_reference=host_reference, references=references,
-        approx_size=approx, start=start,
+        approx_size=approx, start=start, alias=alias,
     )
 
 
