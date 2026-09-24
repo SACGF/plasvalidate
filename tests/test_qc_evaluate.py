@@ -229,13 +229,15 @@ class TestEvaluateTandem(unittest.TestCase):
 class TestEvaluateFeatures(unittest.TestCase):
     """features == 0 (ran, found nothing) vs None (annotation didn't run)."""
 
-    def test_zero_features_fails(self):
+    def test_zero_features_warns(self):
+        # pLannotate knowing none of a construct's features says nothing about whether the
+        # assembly is right (a synthetic or unusual backbone), so it warns rather than fails.
         rec = _rec(features=0)
         evaluate(rec)
-        self.assertEqual(rec.verdict, "FAIL")
-        self.assertEqual(
-            rec.failures,
-            ["no annotated genes: the assembly is not a recognisable plasmid"])
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(rec.failures, [])
+        self.assertEqual(len(rec.warnings), 1)
+        self.assertIn("a plasmid was assembled but no features were annotated", rec.warnings[0])
 
     def test_none_features_adds_no_reason(self):
         rec = _rec(features=None)
@@ -306,10 +308,11 @@ class TestEvaluateSoftWarnings(unittest.TestCase):
         self.assertEqual(rec.verdict, "WARN")
         self.assertIn("annotation failed", rec.warnings[0])
         self.assertEqual(rec.failures, [])
-        # a completed annotation that found nothing is still the genuine FAIL
+        # a completed annotation that found nothing warns too, with its own reason
         rec = _rec(features=0)
         evaluate(rec)
-        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(rec.verdict, "WARN")
+        self.assertIn("a plasmid was assembled but no features were annotated", rec.warnings[0])
 
     def test_size_conflict_warns(self):
         rec = _rec(size_conflict=True)

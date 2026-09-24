@@ -103,8 +103,9 @@
         with the consensus base (both thresholds can be changed in a configuration).</li>
       <li><b>Read diversity (WARN).</b> The replicate assemblies reused largely the same reads, so they are less
         independent than they look.</li>
-      <li><b>Genes annotated (FAIL).</b> pLannotate found no features at all, so the sequence is unlikely to be a
-        real plasmid. Not shown when annotation is switched off.</li>
+      <li><b>Genes annotated (WARN).</b> A plasmid was assembled but pLannotate recognised none of its features.
+        A synthetic or unusual backbone can do that while the sequence is right, so check it is the construct
+        you expect. Not shown when annotation is switched off.</li>
       <li><b>Un-polished draft (WARN).</b> If the final Medaka polishing step fails, PlasValidate still delivers
         the read-anchored consensus, flagged with an amber <b>Un-polished draft</b> banner. That draft can
         carry residual basecalling errors, so treat it as provisional and re-run once the issue is resolved.</li>

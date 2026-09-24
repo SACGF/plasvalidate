@@ -905,7 +905,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 items.append(["Genes annotated", "annotation did not complete",
                               _sev("annotation failed")])
             else:
-                items.append(["Genes annotated", "none found", "fail"])
+                items.append(["Genes annotated", "none found", "warn"])
         # Single clone (not mixed) - WARN (amber) when two plasmid populations co-segregate.
         if het:
             items.append([
