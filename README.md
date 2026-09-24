@@ -19,7 +19,9 @@ is required, so a wrong plasmid or an unexpected size is detected rather than si
 accepted. It also flags mixed clones, preparations that contain two plasmid populations, by
 testing whether the minority disagreements co-segregate across the same reads instead of
 scattering as basecalling noise; a single consensus would otherwise average the two into one
-confident-but-wrong sequence, a silent failure that comparable tools do not report. And when
+confident-but-wrong sequence, a silent failure that comparable tools do not report. A sample
+that also holds a second, different plasmid fails too, from the plasmid-length reads the
+delivered sequence does not explain. And when
 the reads and the assemblies genuinely disagree on the size, the report says so
 (`size conflict`) rather than presenting a confident wrong sequence.
 
@@ -59,8 +61,9 @@ are all produced together, with no intermediate files to move between tools.
 |---|---|
 | **Reference-free de novo assembly** | Reconstructs the plasmid with no expected sequence, so unexpected outcomes (wrong plasmid, unintended size, junk) are detectable rather than silently accommodated. |
 | **Adaptive, size-aware recovery** | Predicts plasmid size from the read-length distribution, then subsamples and assembles until independent replicates agree, rebuilding the consensus from all usable reads. Where the reads support several sizes, each candidate is assembled and the best-supported one selected. |
-| **Tandem / concatemer handling** | Detects assemblies that are *k* copies of a single unit (self-ligation) and recovers the monomer. |
-| **Mixed-clone detection** | Flags preparations containing two plasmid populations by testing whether minority disagreements co-segregate across the same reads. A single averaged consensus of two clones is a silent failure mode that comparable tools do not report. |
+| **Tandem / concatemer handling** | Detects assemblies that are *k* copies of a single unit (self-ligation) and recovers the monomer, and tells them from a plasmid built from a long repeat by how the copies differ. |
+| **Mixed-clone detection** | Flags preparations containing two plasmid populations by testing whether minority disagreements co-segregate across the same reads, and fails a sample holding a second, different plasmid. A single averaged consensus of two clones is a silent failure mode that comparable tools do not report. |
+| **A fixed start** | Starts every plasmid at its origin of replication on the forward strand, so the same clone is written the same way on every run. |
 | **Explainable QC** | PASS / WARN / FAIL where every check reports its measured value against its threshold, and every threshold is operator-tunable. |
 | **Base-support viewer** | Sanger-style per-base view of read support for the consensus, with zoom and a linked marker on the plasmid map. |
 | **Per-sample reporting** | One self-contained report per sample (plasmid map, features, QC, base support), downloadable as FASTA, GenBank, or a full export. |
@@ -76,8 +79,8 @@ Two cooperating Python packages:
   uploads, a job queue, a live console, per-user results and report delivery.
 
 **Stack.** FastAPI, Jinja templates, SQLAlchemy and Redis with RQ for the job queue.
-Pipeline tools are installed from bioconda: Flye, Medaka, pLannotate, minimap2 (via
-`mappy`), dnaapler, samtools/bcftools.
+Pipeline tools are installed from bioconda: miniasm and minipolish, Flye, Medaka, pLannotate
+and minimap2 (via `mappy`).
 
 ## Pipeline
 
@@ -86,12 +89,13 @@ run layout:
 
 ```
 01_concat → 02_filter (host, optional) → 03_trim → 04_predict (size from read lengths)
-  → 05_subsample → 06_assemble (Flye) → 07_deconcat → 08_reconcile (size-anchored)
-  → 08b_refine (read-anchored consensus) → 09_polish (Medaka) → 10_reorient (dnaapler)
-  → 10b_polish (repolish, only if reorient rotated the sequence)
+  → 05_subsample → 06_assemble (miniasm, Flye fallback) → 07_deconcat
+  → 08_reconcile (size-anchored) → 08b_refine (read-anchored consensus) → 09_polish (Medaka)
+  → 10_reorient (to the origin of replication)
+  → 10b_polish (a second Medaka pass, only with --repolish)
   → 11_annotate (pLannotate) → 12_variants (optional, requires --references)
-  → 13_support (per-base pileup) → 14_heterogeneity (mixed-clone verdict)
-  → 15_structural (structural-variant verdict)
+  → 13_support (per-base pileup) → 14_heterogeneity (mixed-clone and second-plasmid verdict)
+  → 15_structural (structural-variant verdict, circularity)
 ```
 
 Stages worth knowing about:
@@ -110,17 +114,27 @@ Stages worth knowing about:
   the reads support before Medaka runs.
 - **Mixed-clone detection** (`steps/heterogeneity.py`) identifies variable positions, then
   tests whether the same reads carry the alternate base across many of them. Random
-  basecalling error scatters; a genuine second species co-segregates.
+  basecalling error scatters; a genuine second species co-segregates. It also places every
+  plasmid-length read on the delivered sequence: reads it does not explain but that overlap
+  one another are a second plasmid, and above 10% of those reads the sample fails.
 - **Configurations.** The built-in default is the thorough setting (up to 12 subsamples per
-  barcode). A **Fast** configuration (3 subsamples, about a third less assembly work) is
-  offered alongside it in the portal, and on the command line as `--max-subsamples 3`.
-- **Fallbacks** (`steps/read_consensus.py`) fire only on `size_conflict`: an alternative
-  assembler, then a read-guided abPOA consensus built from full-length reads. Both are
-  re-checked against the size anchor.
+  barcode). A **Fast** configuration (3 subsamples) is offered alongside it in the portal, and
+  on the command line as `--max-subsamples 3`. With miniasm it saves
+  little: the thorough setting usually stops after 4 subsamples, and on the benchmark Fast took
+  as long and reproduced four fewer designs.
+- **Fallbacks** fire only when miniasm's replicates fail or conflict with the size the reads
+  show: Flye assembles a fresh draw, and if that fails too, a read-guided abPOA consensus is
+  built from full-length reads (`steps/read_consensus.py`). The read-guided consensus also
+  runs when most replicates collapse a long repeat to one copy. Both are re-checked against
+  the size anchor.
+- **Origin rotation** (`steps/reorient.py`) starts each plasmid at its highest-ranked origin
+  of replication on the forward strand, found with pLannotate, or in a fixed sequence-based
+  frame when no origin is recognised. With `--references` it rotates to the reference instead.
 
-External tools driven as subprocesses: **Flye** (assembly), **Medaka** (polishing),
-**pLannotate** (annotation), **minimap2/mappy** (alignment), **dnaapler** (canonical
-rotation), **abPOA** (read-guided consensus).
+External tools driven as subprocesses: **miniasm** and **minipolish** (assembly), **Flye**
+(fallback assembly), **Medaka** (polishing) and **pLannotate** (annotation, and the origin
+each plasmid starts at). **minimap2** (through `mappy`) and **abPOA** (through `pyabpoa`) are
+used as libraries.
 
 ## Running it yourself
 
@@ -135,7 +149,7 @@ pip install -e ".[web]"
 plannotate setupdb                      # download pLannotate's databases (once)
 
 plasvalidate initdb                     # create the SQLite schema
-plasvalidate createuser --email you@lab.org --password '...' --superuser
+plasvalidate createuser --email you@lab.org --superuser    # prompts for the password
 plasvalidate serve                      # web tier plus pipeline workers
 ```
 
@@ -143,8 +157,13 @@ That serves the portal on `http://127.0.0.1:8000`. Sign in with the account you 
 created, then choose **+ New run → Generate example run** to exercise the whole workflow on
 bundled ONT data without uploading anything.
 
-Redis is required for the job queue (`apt install redis-server`). For a public server
-(NGINX in front, systemd, HTTPS, the settings that matter), see [docs/deploy.md](docs/deploy.md).
+`environment.lock.yml` pins the exact tool versions behind the published numbers; use it
+instead of `environment.yml` to reproduce them.
+
+Redis is required for the job queue. `plasvalidate serve` starts a private one if none is
+running, but that keeps nothing across a restart, so for anything beyond a trial run install a
+system Redis (`apt install redis-server`) and point `REDIS_URL` at it. For a public server (NGINX in
+front, systemd, HTTPS, the settings that matter), see [docs/deploy.md](docs/deploy.md).
 
 **Storage and retention.** Raw reads are kept after a run finishes so a sample can be
 requeued without re-uploading: 7 days with an account, 24 hours for a no-login run. Results
@@ -168,6 +187,14 @@ and must be given **before** the subcommand:
 python -m validation_engine -p 6 auto <fastq_pass_dir> -o <out_dir>
 ```
 
+The tests are plain `unittest`. Run the portal suite with the repo root as the top-level
+directory, so every module goes through its throwaway test database:
+
+```bash
+python -m unittest discover -s tests               # engine
+python -m unittest discover -s tests_web -t .      # portal (needs the web extra)
+```
+
 ## Configuration
 
 The portal is configured through environment variables. All are optional and have working
@@ -184,7 +211,10 @@ defaults.
 | `PLASVALIDATE_WEB_WORKERS` / `_PIPELINE_WORKERS` / `_PIPELINE_THREADS` | resource split | 4 / remainder / 1 |
 | `PLASVALIDATE_AUTH_BACKEND` | `local` \| `ldap` \| `oauth` | `local` |
 | `PLASVALIDATE_HTTPS_ONLY` | mark the session cookie `Secure` | off |
+| `PLASVALIDATE_BASE_URL` | scheme and host for the GitHub sign-in callback, behind a proxy that rewrites them | from the request |
 | `PLASVALIDATE_MAX_RUN_GB` | per-run upload cap | 20 |
+| `PLASVALIDATE_MAX_ANON_RUN_GB` | no-login upload cap, per client across its open uploads | 5 |
+| `PLASVALIDATE_MAX_ANON_BARCODES` | barcodes in one no-login run | 96 |
 | `PLASVALIDATE_USER_QUOTA_BYTES` | per-user storage quota | 50 GB |
 | `PLASVALIDATE_MAX_DISK_PCT` | pause signed-in uploads above this % full | 90 |
 | `PLASVALIDATE_ANON_MAX_DISK_PCT` | pause no-login uploads above this % full (the sample run stays on) | 75 |
@@ -195,19 +225,27 @@ defaults.
 | `PLASVALIDATE_LOGIN_MAX_ATTEMPTS` / `_LOGIN_WINDOW_SECONDS` | failed-login lockout | 3 / 24h |
 
 Additional tuning variables (`PLASVALIDATE_JOB_TIMEOUT`, `_STALL_TIMEOUT`, `_LOST_GRACE`,
-`_MONITOR_INTERVAL`, `_COMPRESS_UPLOADS`, `_COMPRESS_ABOVE_PCT`, `_XACCEL_PREFIX`) are read
-in `plasvalidate/config.py`, `app.py` and `jobs.py`. Only
+`_MONITOR_INTERVAL`, `_WEB_TIMEOUT`, `_COMPRESS_UPLOADS`, `_COMPRESS_ABOVE_PCT`,
+`_XACCEL_PREFIX`, `_MAX_REF_SET_MB`, `_SHARE_MAX_LOOKUPS`, `_SHARE_WINDOW_SECONDS`,
+`_LOGIN_IP_MAX_ATTEMPTS`, `_LOGIN_IP_WINDOW_SECONDS`) are read in `plasvalidate/`
+(`config.py`, `app.py`, `jobs.py`, `auth.py`, `references.py`, `cli.py`); the engine reads
+`PLASVALIDATE_FALLBACK_TIMEOUT`, `_ANNOTATE_TIMEOUT` and `_MEDAKA_WRAPPER`. Only
 `PLASVALIDATE_AUTH_BACKEND=local` is implemented; `ldap` and `oauth` are reserved and
 currently raise `NotImplementedError`. "Sign in with GitHub" is separate from that setting:
-it is additive, and goes live when `PLASVALIDATE_GITHUB_CLIENT_ID`/`_SECRET` are set.
+it is additive, and goes live when `PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID` and
+`PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET` are set (the `PLASVALIDATE_GITHUB_CLIENT_*`
+spellings work too).
 
 For a public deployment (NGINX, systemd, HTTPS), see [docs/deploy.md](docs/deploy.md).
 
 ## Accuracy
 
-Ease of use is worth nothing if the answer is wrong, so PlasValidate was scored over a
-96-plasmid run (flowcell FBC24981, `sup` basecalling) against both EPI2ME `wf-clone-validation`
-and the design references (the true sequences), using `validation_engine/benchmark.py`.
+Ease of use is worth nothing if the answer is wrong, so PlasValidate was scored on Oxford
+Nanopore's public `plasmid_2025.04` dataset: four `sup` flow cells of 96 clones each, 384 in
+all, against each clone's design sequence and against EPI2ME `wf-clone-validation`'s published
+outputs for the same reads. A clone counts as exact only if the delivered sequence **is** the
+design: same length, no substitution, no insertion or deletion, judged circularly so the start
+position and strand don't matter.
 
 **EPI2ME was given each plasmid's expected size** (the sample sheet's `approx_size`), because
 that is the input it expects. **PlasValidate was given none of it**, because that is the goal:
@@ -216,48 +254,45 @@ size, nothing to supply. The two are not run on equal footing, and that is the p
 what PlasValidate recovers with none of the design information EPI2ME is handed. Even so, it
 matches the design on more plasmids than the size-guided EPI2ME:
 
-| vs the design reference | PlasValidate (reads only) | EPI2ME (given the size) |
+| 384 clones, 4 flow cells | Exact to the design | Time per flow cell (96 clones) |
 |---|---|---|
-| Recovered an assembly | **96 / 96** | 96 / 96 |
-| Correct sequence | **89 / 96** | 86 / 96 |
+| PlasValidate, thorough (reads only) | **372/384** | **6.9 min** |
+| PlasValidate, fast (reads only) | 368/384 | 7.2 min |
+| EPI2ME (given the size) | 345/384 | 82 min |
 
-Per sample, PlasValidate **matches or improves on EPI2ME on 94 of 96**. Where it is better, it
-is byte-for-byte correct against the design where EPI2ME carries a stray indel, and on a
-concatemer it recovers the true single-copy plasmid where EPI2ME emits a lossy double.
+Per clone, PlasValidate is exact on every clone EPI2ME gets exactly right, and on 27 more.
+Every sample got a sequence: the read-guided consensus was needed for one clone (barcode75, a
+plasmid built from two identical 2,325 bp copies) and the Flye fallback for one run of it.
 
-The two where EPI2ME edges ahead (barcodes 11 and 17) are **inverted-repeat plasmids**: a large
-invertible segment can be assembled in either orientation, and from the reads alone there is
-genuinely no way to tell which one matches the design. This is no fault of PlasValidate's
-assembly, it is a property of the molecule. If a reference sequence is supplied (`--references`),
-the design information EPI2ME's run was given, they match. They are the only two samples where
-that withheld information changes the outcome.
+The 12 clones it did not reproduce are barcodes 02, 19 and 51 on each flow cell. On all 12 its
+sequence is byte-identical to EPI2ME's and differs from the published design by a single base:
+the clone itself differs from its design, and the scoring counts that against both tools. So
+PlasValidate reproduced every clone whose design is right. Without the design it rightly
+reports these as clean plasmids; supplied with it (`--references`), it warns about the
+difference.
 
-PlasValidate is also **faster**, on the same 16-core hardware:
+The 372 include barcodes 11 and 17, which are mixtures on every flow cell: a third to a half
+of their plasmid-length reads come from a different plasmid. PlasValidate delivers the
+majority plasmid, which is the design, and fails both samples as "not a single plasmid". Every
+other sample passes.
 
-| Runtime, 96 plasmids | PlasValidate (reads only) | EPI2ME (given the size) |
-|---|---|---|
-| Full run | **~65 min** | ~82 min |
-| Per plasmid | ~40 s (amortised) | N/A (run-wide) |
+Times are wall-clock on one 8-core (16-thread) Xeon w3-2435 running 12 barcodes at a time.
+EPI2ME's is its Canu workflow run on the same machine with the same 12 workers, on FBC24981
+(87/96 there; its published outputs, scored above, give 86/96 on that flow cell). Each
+PlasValidate barcode is its own job, so a sample's report is ready when that sample is, not
+when the run is.
 
-About 20% quicker than EPI2ME's assembly-ensemble-plus-Trycycler workflow, and per plasmid rather
-than run-wide because each barcode is processed as its own isolated job. These are also
-PlasValidate's **maximum-sensitivity** settings; the adaptive subsampling is tuneable, so a
-lighter run (for example `--max-subsamples 3`) roughly halves the runtime again when full
-sensitivity is not needed.
+The fast setting (at most 3 subsamples per barcode instead of 12) saves little with miniasm,
+because the thorough setting usually stops after 4: it took 7.2 minutes per flow cell and
+reproduced 368 designs. Results are reproducible: all 96 barcodes came out byte-identical
+across the four flow cells.
 
-No sample was dropped. Where Flye collapses or wedges on a structurally-hard plasmid, a Flye
-timeout plus the fallback assembler (miniasm+minipolish) and a read-guided consensus recover it
-rather than emitting nothing, so every plasmid EPI2ME produced was recovered.
-
-To reproduce (PlasValidate gets no size; EPI2ME's outputs already used it):
+To reproduce, with the dataset laid out as Oxford Nanopore publishes it (see
+[scripts/benchmark/README.md](scripts/benchmark/README.md)):
 
 ```bash
-python -m validation_engine auto <fastq_pass_dir> -o <run_dir>            # predicted-only, no size
-python -m validation_engine benchmark \
-  --run <run_dir> \
-  --epi2me <epi2me_output_dir>/sup/FBC24981 \
-  --sample-sheet <samplesheet.csv> \
-  -o <run_dir>/benchmark.tsv
+python scripts/benchmark/run_benchmark.py --data <plasmid_2025.04 root> --out <out dir> \
+    --preset thorough --preset fast
 ```
 
 Sequencing data for this comparison is published by Oxford Nanopore at
@@ -270,10 +305,10 @@ results are not distributed with this repository.
 |---|---|---|---|---|
 | Verdict without a reference | yes (intrinsic) | no (needs reference and thresholds) | no (delivers sequence) | n/a (assembler) |
 | Reconcile | size-anchored, no operator size needed | Trycycler (human-guided) | single path | compacted DBG |
-| Rotation | reference-free (dnaapler) | not applicable | to origin | overlap-trim |
-| Mixed-clone verdict | yes (read co-segregation) | no | flags only | no |
+| Rotation | to origin, reference-free | not applicable | to origin | overlap-trim |
+| Mixed-clone verdict | yes (read co-segregation, second plasmid) | no | flags only | no |
 | Report | HTML, per-base support | standard | standard | none |
-| Assembly | Flye × N subsamples, adaptive | Flye × 3 (or Canu) | miniasm sketch → Flye | multi-assembler consensus |
+| Assembly | miniasm × N subsamples, adaptive, Flye fallback | Flye × 3 (or Canu) | miniasm sketch → Flye | multi-assembler consensus |
 
 These are all good tools, and several are more accurate on raw assembly than PlasValidate
 is: the field's accuracy frontier is ensemble assembly plus move-table polishing, which it
