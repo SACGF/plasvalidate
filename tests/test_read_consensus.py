@@ -20,6 +20,7 @@ from validation_engine.steps.read_consensus import (
     build_read_consensus,
     circularize,
     pick_seed,
+    reads_wrap,
     select_full_length,
     should_attempt,
 )
@@ -104,6 +105,11 @@ class TestPureLogic(unittest.TestCase):
         self.assertEqual(pick_seed(reads)[0], "b")
         self.assertIsNone(pick_seed([]))
 
+    def test_reads_wrap_needs_most_reads_rotated(self):
+        self.assertTrue(reads_wrap([400, 30, 900, 610, 55], 1000, P))    # 4 of 5 beyond 50 bp
+        self.assertFalse(reads_wrap([0, 20, 990, 400, 7], 1000, P))      # 1 of 5
+        self.assertFalse(reads_wrap([], 1000, P))
+
     def test_circularize_trims_terminal_overlap(self):
         body = rand_seq(1000)
         seamed = body + body[:25]                     # start duplicated at the end
@@ -123,8 +129,34 @@ class TestOrchestration(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.reads = self.tmp / "bc.fastq"
 
-    def _fake_orient(self, ret):
-        return lambda full_length, seed, p: ret
+    def _fake_orient(self, ret, offsets=()):
+        def orient(full_length, seed, p, offsets_out=None):
+            if offsets_out is not None:
+                offsets_out.extend(offsets)
+            return ret
+        return orient
+
+    def test_reads_that_wrap_the_circle_make_it_circular(self):
+        # barcode75: POA consensus 4,693 bp with a 3 bp overhang, too short for a seam trim,
+        # but ~7,000 full-length reads start all round the circle. A linear molecule's reads
+        # would all start at its one end.
+        body = rand_seq(1000)
+        write_fastq(self.reads, [("f%d" % i, rand_seq(1000)) for i in range(12)])
+        spread = [37, 480, 910, 250, 700, 5, 620, 130, 820, 390, 560]
+        r = build_read_consensus("bc", self.reads, predicted=1000,
+                                 orient=self._fake_orient([body] * 12, spread),
+                                 poa=lambda oriented: body + "ACG")
+        self.assertEqual(r.status, "ok")
+        self.assertTrue(r.circular)
+        self.assertEqual(r.sequence, body + "ACG")      # no seam to trim; refine settles it
+
+    def test_reads_from_one_end_do_not(self):
+        body = rand_seq(1000)
+        write_fastq(self.reads, [("f%d" % i, rand_seq(1000)) for i in range(12)])
+        r = build_read_consensus("bc", self.reads, predicted=1000,
+                                 orient=self._fake_orient([body] * 12, [0, 3, 998, 1, 12] * 2),
+                                 poa=lambda oriented: body + "ACG")
+        self.assertFalse(r.circular)
 
     def test_happy_path_builds_circular_draft(self):
         body = rand_seq(1000)

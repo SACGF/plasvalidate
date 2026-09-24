@@ -58,6 +58,12 @@ With that fixed, three real defects surfaced and were fixed:
   size, and the portal then re-ran the sample at that size and ranked it first. barcode75's
   exact design is such a sequence, while its reads peak at the full 4,690 bp. The check now
   defers to the reads: a concatemer is one whose full-length read peak sits at the unit.
+- **A read-guided draft is called circular when its reads wrap the circle.** Its ends overlap
+  by only a few bases, because the reads were rotated to one frame first, so the 20 bp seam
+  test never fired and barcode75 WARNed "not circularised" with the exact sequence. Full-length
+  reads of a circular plasmid start anywhere round it, while a linear molecule's reads all
+  start at one end, so the draft is now circular when most of its reads needed rotating.
+  barcode75 now PASSes, exact, on all four flow cells.
 
 Two further recoveries:
 
