@@ -41,6 +41,9 @@ plasvalidate = "plasvalidate.cli:main"              # the portal CLI (web server
 
 # Web portal dependencies — install with:  pip install -e ".[web]"
 [project.optional-dependencies]
+genbank = [
+    "biopython>=1.79",            # GenBank references (--references *.gb); FASTA needs nothing
+]
 web = [
     "fastapi>=0.110",
     "starlette",                  # imported directly by app.py (fastapi pins the version)
