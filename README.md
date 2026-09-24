@@ -300,7 +300,7 @@ To reproduce, with the dataset laid out as Oxford Nanopore publishes it (see
 
 ```bash
 python scripts/benchmark/run_benchmark.py --data <plasmid_2025.04 root> --out <out dir> \
-    --preset thorough --preset fast
+    --preset thorough_legacy --preset fast_legacy
 ```
 
 Sequencing data for this comparison is published by Oxford Nanopore at
