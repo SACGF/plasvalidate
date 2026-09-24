@@ -67,7 +67,10 @@ class TestReap(PortalTest):
         _run, [s] = self.make_run(1, job_status=models.JOB_QUEUED)
         self._set_job(s, rq_id=None, queued_at=_ago(200))   # never enqueued, past LOST_GRACE (90s)
         self.assertEqual(jobs.reap_stalled_jobs(), 1)
-        self.assertEqual(self.reload(s.job).status, models.JOB_PENDING)
+        job = self.reload(s.job)
+        # queued again (not parked at PENDING, which nothing re-launches), under a fresh id
+        self.assertEqual(job.status, models.JOB_QUEUED)
+        self.assertEqual(self.enqueued, [(s.id, job.rq_id)])
 
     def test_queued_orphan_within_grace_is_left(self):
         # The round-3 fix: a job _launch just committed (QUEUED, rq_id=None) but has not yet

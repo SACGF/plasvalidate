@@ -14,13 +14,13 @@ from validation_engine.config import PipelineConfig
 class PortalSafetyCapsTest(unittest.TestCase):
     def test_default_run_gets_both_caps(self):
         pc = configs.merge_pipeline_config(None, threads=1)
-        self.assertEqual(pc.medaka_timeout, 1800)
+        self.assertEqual(pc.medaka_timeout, 600)
         self.assertEqual(pc.flye_max_gb, 16.0)
 
     def test_a_named_config_without_the_keys_still_gets_them(self):
         cfg = models.Configuration(name="fast", settings_json='{"subsamples": 3}')
         pc = configs.merge_pipeline_config(cfg, threads=1)
-        self.assertEqual(pc.medaka_timeout, 1800)
+        self.assertEqual(pc.medaka_timeout, 600)
         self.assertEqual(pc.flye_max_gb, 16.0)
 
     def test_a_configs_own_memory_cap_wins(self):
