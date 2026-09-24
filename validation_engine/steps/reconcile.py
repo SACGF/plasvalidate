@@ -32,7 +32,7 @@ class SubAssembly:
     length: int | None
     circular: bool
     copies: int = 1         # de-concat copy number: 1 = direct monomer, 2+ = collapsed dimer
-    assembler: str = "flye" # which assembler produced it: "flye" | "miniasm" (fallback)
+    assembler: str = "flye" # which assembler produced it: "miniasm", "flye" or "canu"
 
 
 @dataclass

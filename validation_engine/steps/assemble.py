@@ -297,13 +297,14 @@ def assemble_barcode_fallback(
     timeout: int = 0,
     flye_max_gb: float = 0.0,
 ) -> "AssembleResult | None":
-    """Assemble one subsample with a fallback assembler, after the primary conflicted.
+    """Assemble one subsample with a non-Flye assembler, or with Flye as the fallback.
 
-    ``miniasm`` (miniasm + minipolish), ``canu`` and ``flye`` are implemented. Returns an
-    :class:`AssembleResult` in the *same shape* as :func:`assemble_barcode` (so the
-    downstream de-concat -> reconcile path consumes it unchanged), or ``None`` if the
-    assembler is unknown/unavailable or produced no usable contig. Missing tools are
-    non-fatal: the caller keeps the original result.
+    Runs both as the primary assembler (miniasm, the default, or Canu) and as the fallback
+    after the primary conflicted. ``miniasm`` (miniasm + minipolish), ``canu`` and ``flye``
+    are implemented. Returns an :class:`AssembleResult` in the *same shape* as
+    :func:`assemble_barcode` (so the downstream de-concat -> reconcile path consumes it
+    unchanged), or ``None`` if the assembler is unknown/unavailable or produced no usable
+    contig. Missing tools are non-fatal: the caller keeps the original result.
 
     ``flye`` here is the inverted arrangement: a cheap overlap assembler runs first and
     Flye's repeat graph is paid for only on the barcodes where the cheap one disagreed
@@ -319,7 +320,7 @@ def assemble_barcode_fallback(
         )
         return res if res.output is not None else None
     if assembler not in ("miniasm", "canu"):
-        log.warning("%s: unknown fallback assembler %r; skipping", barcode, assembler)
+        log.warning("%s: unknown assembler %r; skipping", barcode, assembler)
         return None
 
     start = time.perf_counter()
@@ -338,13 +339,13 @@ def assemble_barcode_fallback(
             copy_tol=deconcat_copy_tol,
         )
         if reads_deconcatenated:
-            dc_path = out_dir / f"{barcode}.fallback.deconcat.fastq"
+            dc_path = out_dir / f"{barcode}.{assembler}.deconcat.fastq"
             deconcatenate_fastq(
                 reads_path, dc_path, predicted,
                 copy_tol=deconcat_copy_tol,
             )
-            log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp) [fallback]",
-                     barcode, reads_deconcatenated, bp_removed)
+            log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp) [%s]",
+                     barcode, reads_deconcatenated, bp_removed, assembler)
             asm_reads = dc_path
 
     if assembler == "canu":

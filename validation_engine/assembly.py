@@ -31,14 +31,15 @@ class Contig:
 
 
 def _fallback_timeout() -> float | None:
-    """Seconds after which a fallback tool is killed, or None for no cap.
+    """Seconds after which an overlap-layout tool is killed, or None for no cap.
 
-    The fallback analogue of Flye's per-assembly timeout: a pathological subsample can wedge an
-    overlap-layout tool (minimap2/miniasm/minipolish/canu) for hours and block the whole batch.
-    Defaults to 1800 s (3x Flye's 600 s cap, since the fallback chain runs several tools), which
-    only fires on a tool that has already wedged well past any real runtime; on a timeout the
-    tool's whole process tree is killed, the fallback is reported as failed (empty) and the
-    caller keeps Flye's result. PLASVALIDATE_FALLBACK_TIMEOUT overrides it; 0 disables the cap.
+    Applies to minimap2, miniasm, minipolish and Canu when no per-assembly timeout was passed
+    (the configured one, 600 s by default, otherwise holds them): a pathological subsample can
+    wedge one of them for hours and block the whole batch. Defaults to 1800 s, which only
+    fires on a tool that has already wedged well past any real runtime; on a timeout the tool's
+    whole process tree is killed and the assembly counts as failed (empty), so the adaptive
+    loop moves on to the next subsample or the fallback assembler.
+    PLASVALIDATE_FALLBACK_TIMEOUT overrides it; 0 disables the cap.
     """
     try:
         secs = float(os.environ.get("PLASVALIDATE_FALLBACK_TIMEOUT", "1800") or "0")
