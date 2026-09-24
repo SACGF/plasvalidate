@@ -267,9 +267,13 @@ def run_adaptive(
         and reconcile_step.on_size_minority(
             subassemblies, predicted=predicted, expected=expected,
             anchor_tol=config.size_anchor_tol))
+    # Only for a barcode the draw accepted: one it refused (too little coverage, or below the
+    # minimum plasmid size) is skipped on purpose, and a few crosstalk reads in an unused
+    # barcode must not come back as a plausible plasmid.
     if (config.read_consensus_enabled
             and (rec.status in ("size_conflict", "failed") or collapsed)
-            and (predicted or expected)):
+            and (predicted or expected)
+            and pool.status == "ok"):
         sub = _read_consensus_fallback(barcode, in_path, config,
                                        predicted or expected, deconcat_dir)
         if sub is not None:

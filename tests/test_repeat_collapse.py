@@ -291,3 +291,52 @@ class TestQcWarnsOnAnUnrescuedCollapse(unittest.TestCase):
         for flag in ("rescued", ""):
             rec = self._run_dir(flag)
             self.assertFalse(any("collapsed a long repeat" in r for r in rec.reasons), rec.reasons)
+
+
+class _RefusedDrawHarness(_Harness):
+    """The pool draw refuses the barcode (too little coverage, or below the minimum plasmid
+    size), so nothing is assembled."""
+
+    def __init__(self, status, **kw):
+        super().__init__([], **kw)
+        self.status = status
+
+    def _subsample(self, barcode, in_path, subsample_dir, predicted, *, subsamples,
+                   index_offset=0, **kw):
+        return SubsampleResult(barcode, predicted, 15, 2.0, status=self.status,
+                               outputs=[], reads_per_subsample=[])
+
+
+class TestReadConsensusRespectsTheDrawGates(unittest.TestCase):
+    """A barcode the draw refused must not get a plasmid from the read consensus instead: an
+    unused barcode with a few crosstalk reads, or a 900 bp circle below the minimum plasmid
+    size, came out as a sequence with only a WARN (input-robustness review I10)."""
+
+    def test_low_coverage_barcode_gets_no_read_consensus(self):
+        h = _RefusedDrawHarness("low_coverage")
+        rec, _ = _run_no_emit(h)
+        self.assertEqual(h.rc_calls, 0)
+        self.assertEqual(rec.status, "failed")
+
+    def test_too_small_barcode_gets_no_read_consensus(self):
+        h = _RefusedDrawHarness("too_small", predicted=900)
+        rec, _ = _run_no_emit(h)
+        self.assertEqual(h.rc_calls, 0)
+
+
+def _run_no_emit(harness, **cfg_over):
+    root = Path(tempfile.mkdtemp())
+    dirs = {k: root / k for k in ("subsample", "assemble", "deconcat", "reconcile", "predict")}
+    for d in dirs.values():
+        d.mkdir(parents=True, exist_ok=True)
+    (dirs["predict"] / "predicted_sizes.tsv").write_text("barcode\tpredicted_size\n")
+    kw = dict(subsamples=4, max_subsamples=4, assembler="miniasm", fallback_assembler="none")
+    kw.update(cfg_over)
+    with harness:
+        rec = adaptive.run_adaptive(
+            "barcode", root, PipelineConfig(**kw),
+            trim_dir=root, predict_dir=dirs["predict"],
+            subsample_dir=dirs["subsample"], assemble_dir=dirs["assemble"],
+            deconcat_dir=dirs["deconcat"], reconcile_dir=dirs["reconcile"],
+        )
+    return rec, None
