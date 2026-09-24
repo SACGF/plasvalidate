@@ -5,19 +5,25 @@ runs Medaka to correct residual assembly/basecalling errors (especially
 homopolymer indels) using the read pileup — the step that delivers final
 per-base accuracy.
 
-Uses the ``medaka_consensus`` wrapper (aligns reads with minimap2, runs the
-Medaka neural-network consensus). Medaka is a subprocess and must be on PATH:
+Runs the three steps of Medaka's ``medaka_consensus`` wrapper directly (align the reads with
+``mini_align``, ``medaka inference``, ``medaka sequence``), resolving the model once per process
+instead of the wrapper's six Python start-ups per polish; see ``_polish_direct``. A custom
+``--medaka-cmd`` still goes through that command. Medaka must be on PATH:
 ``conda install -c bioconda medaka``. Matching ``--medaka-model`` to the
 basecaller/chemistry gives the best result; omitted, Medaka uses its default.
 """
 
 from __future__ import annotations
 
+import itertools
+import json
 import logging
 import multiprocessing as mp
+import os
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 import zlib
 from dataclasses import dataclass
@@ -246,29 +252,67 @@ def _guard_medaka_substitutions(draft: str, polished: str, calls: dict) -> tuple
     return "".join(out), reverted
 
 
+class _PassTimeout(Exception):
+    """The polish pass ran out of its time budget (``--medaka-timeout``)."""
+
+
+def _check_deadline(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() >= deadline:
+        raise _PassTimeout()
+
+
+def _time_left(deadline: float | None) -> float | None:
+    """Seconds left before *deadline* (None: no budget); raises once it has passed."""
+    if deadline is None:
+        return None
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise _PassTimeout()
+    return left
+
+
+def _depth_keep(barcode: str, reads_path: Path, draft_path: Path, max_depth: float):
+    """The even-sample test for the depth cap (``keep(i)`` for the i-th read), or None when
+    every read goes to Medaka: the cap is off, the reads are already within it, or they could
+    not be sized (a failure here costs speed, never a result)."""
+    if not max_depth or max_depth <= 0:
+        return None
+    try:
+        draft_len = sum(len(seq) for _, seq in _read_fasta(draft_path))
+        keep, _ = even_sample(reads_path, draft_len, max_depth)
+    except _READ_ERRORS as exc:
+        log.warning("%s: could not sample reads for polishing (%s); using all of them",
+                    barcode, exc)
+        return None
+    return None if keep(1) else keep      # k == 1: every read is already within the cap
+
+
 def _depth_capped_reads(barcode: str, reads_path: Path, draft_path: Path, out_dir: Path,
-                        max_depth: float) -> "tuple[Path, int]":
+                        max_depth: float, *, deadline: float | None = None) -> "tuple[Path, int]":
     """Return the reads to hand Medaka, capped to ``max_depth`` x of the draft.
 
     Writes an every-k-th-read sample beside the output and returns ``(path, kept)``; when the
     reads are already at or under the cap (or the cap is off, or anything goes wrong reading
     them) it returns the original file and ``0``, so a failure here costs speed, never a
-    result. The sample is deleted once Medaka has run.
+    result. The sample is deleted once Medaka has run. Raises :class:`_PassTimeout` if the
+    pass's *deadline* goes by while sampling.
     """
-    if not max_depth or max_depth <= 0:
+    keep = _depth_keep(barcode, reads_path, draft_path, max_depth)
+    if keep is None:
         return reads_path, 0
     sampled = out_dir / f"{barcode}{_SAMPLE_SUFFIX}"
     try:
-        draft_len = sum(len(seq) for _, seq in _read_fasta(draft_path))
-        keep, _ = even_sample(reads_path, draft_len, max_depth)
-        if keep(1):                       # k == 1: every read is already within the cap
-            return reads_path, 0
         kept = 0
         with open_text(sampled, "wt") as fh:
             for i, rec in enumerate(iter_records(reads_path)):
+                if not i & 63:
+                    _check_deadline(deadline)
                 if keep(i):
                     write_record(fh, rec)
                     kept += 1
+    except _PassTimeout:
+        sampled.unlink(missing_ok=True)
+        raise
     except _READ_ERRORS as exc:
         sampled.unlink(missing_ok=True)   # never leave a partial sample behind
         log.warning("%s: could not sample reads for polishing (%s); using all of them",
@@ -325,39 +369,62 @@ def _origin_cut(hit, qlen: int, L: int) -> int | None:
     return q if hit.strand == 1 else qlen - q
 
 
+def _origin_splitter(draft_path: Path):
+    """A function giving, for one read, None (use it as it is) or its pieces cut at the
+    draft's origin; None when reads cannot be placed (the draft is empty). Raises ImportError
+    without mappy and a read error for an unreadable draft."""
+    import mappy
+
+    draft = "".join(seq for _, seq in _read_fasta(draft_path)).upper()
+    L = len(draft)
+    aligner = mappy.Aligner(seq=draft + draft, preset="map-ont") if L else None
+    if not aligner:
+        return None
+    buf = mappy.ThreadBuffer()
+
+    def split(rec: FastqRecord):
+        best = _longest_hit(aligner.map(rec.seq, buf=buf))
+        cut = _origin_cut(best, len(rec.seq), L) if best is not None else None
+        if cut is None:
+            return None
+        return [FastqRecord(_piece_header(rec.header, tag), rec.seq[lo:hi], rec.plus,
+                            rec.qual[lo:hi])
+                for tag, lo, hi in (("_o1", 0, cut), ("_o2", cut, len(rec.seq)))
+                if hi - lo >= _MIN_PIECE]
+
+    return split
+
+
 def _split_at_origin(barcode: str, reads_path: Path, draft_path: Path,
-                     out_dir: Path) -> "tuple[Path, int]":
+                     out_dir: Path, *, deadline: float | None = None) -> "tuple[Path, int]":
     """Cut every read whose placement runs across the draft's origin into its two pieces.
 
     Returns ``(path, reads_cut)``. Only when at least one read is cut is a new file written
     (removed once Medaka has run); otherwise, or if anything goes wrong, the input path comes
     back with 0, so this can cost a better call at the origin but never a polish. Pieces keep
-    the read's strand, qualities and header metadata; names get ``_o1`` / ``_o2``.
+    the read's strand, qualities and header metadata; names get ``_o1`` / ``_o2``. Raises
+    :class:`_PassTimeout` if the pass's *deadline* goes by while cutting.
     """
     out = out_dir / f"{barcode}{_SPLIT_SUFFIX}"
     try:
-        import mappy
-
-        draft = "".join(seq for _, seq in _read_fasta(draft_path)).upper()
-        L = len(draft)
-        aligner = mappy.Aligner(seq=draft + draft, preset="map-ont") if L else None
-        if not aligner:
+        split = _origin_splitter(draft_path)
+        if split is None:
             return reads_path, 0
-        buf = mappy.ThreadBuffer()
         cut_reads = 0
         with open_text(out, "wt") as fh:
-            for rec in iter_records(reads_path):
-                best = _longest_hit(aligner.map(rec.seq, buf=buf))
-                cut = _origin_cut(best, len(rec.seq), L) if best is not None else None
-                if cut is None:
+            for i, rec in enumerate(iter_records(reads_path)):
+                if not i & 63:
+                    _check_deadline(deadline)
+                pieces = split(rec)
+                if pieces is None:
                     write_record(fh, rec)
                     continue
                 cut_reads += 1
-                for tag, lo, hi in (("_o1", 0, cut), ("_o2", cut, len(rec.seq))):
-                    if hi - lo >= _MIN_PIECE:
-                        write_record(fh, FastqRecord(_piece_header(rec.header, tag),
-                                                     rec.seq[lo:hi], rec.plus,
-                                                     rec.qual[lo:hi]))
+                for piece in pieces:
+                    write_record(fh, piece)
+    except _PassTimeout:
+        out.unlink(missing_ok=True)
+        raise
     except (ImportError, *_READ_ERRORS) as exc:
         out.unlink(missing_ok=True)       # never leave a partial file behind
         log.warning("%s: could not cut reads at the origin (%s); polishing without it",
@@ -368,6 +435,356 @@ def _split_at_origin(barcode: str, reads_path: Path, draft_path: Path,
         return reads_path, 0
     log.info("%s: cut %d reads at the draft's origin for Medaka", barcode, cut_reads)
     return out, cut_reads
+
+
+class _ReadsUnreadable(Exception):
+    """The reads could not be read while streaming them to Medaka."""
+
+
+def _medaka_records(barcode: str, reads_path: Path, draft_path: Path, max_depth: float,
+                    counts: dict, deadline: float | None):
+    """The reads Medaka polishes with, as a stream: the same reads, in the same order, that
+    :func:`_depth_capped_reads` then :func:`_split_at_origin` would write to disk. Nothing is
+    written, so a deep barcode with the depth cap off no longer puts a copy of every read in
+    (tmpfs) scratch. ``counts`` receives ``sampled`` (reads kept when the cap sampled them,
+    else 0) and ``cut``. Raises :class:`_ReadsUnreadable` or :class:`_PassTimeout`.
+    """
+    keep = _depth_keep(barcode, reads_path, draft_path, max_depth)
+    try:
+        split = _origin_splitter(draft_path)
+    except (ImportError, *_READ_ERRORS) as exc:
+        log.warning("%s: could not cut reads at the origin (%s); polishing without it",
+                    barcode, exc)
+        split = None
+    counts["sampled"] = counts["cut"] = 0
+    try:
+        for i, rec in enumerate(iter_records(reads_path)):
+            if not i & 63:
+                _check_deadline(deadline)
+            if keep is not None:
+                if not keep(i):
+                    continue
+                counts["sampled"] += 1
+            pieces = split(rec) if split is not None else None
+            if pieces is None:
+                yield rec
+            else:
+                counts["cut"] += 1
+                yield from pieces
+    except _READ_ERRORS as exc:
+        raise _ReadsUnreadable(f"{type(exc).__name__}: {exc}") from exc
+
+
+# --- Medaka without its wrapper ---------------------------------------------------------------
+# medaka_consensus spends most of a plasmid's polish starting Python: before it aligns a read it
+# runs `medaka --version`, `tools list_models`, `tools resolve_model`, `medaka_version_report`,
+# `tools is_compatible`, `tools is_rle_model` and `tools get_alignment_params`, each importing
+# torch (about 2.4 s apiece, 14.5 s of a 22 s pass on the benchmark). The work itself is three
+# steps: mini_align, `medaka inference` and `medaka sequence`. Polish runs those three with the
+# wrapper's own arguments, and resolves the model, its read encoding and the alignment
+# parameters once per process with medaka's own functions, from the same first 100 reads the
+# wrapper inspects, so it reaches the wrapper's answer. The reads are streamed into mini_align,
+# so no read file is written. A custom --medaka-cmd, a model this path does not handle
+# (run-length encoded, or needing dwell tags), or any failure to resolve falls back to the
+# wrapper, as does PLASVALIDATE_MEDAKA_WRAPPER=1.
+_MEDAKA_WRAPPER = "medaka_consensus"
+_WRAPPER_BATCH_SIZE = "100"           # medaka_consensus's -b default
+_MODEL_PEEK = 100                     # medaka reads the basecaller model from the first 100 reads
+_FORCE_WRAPPER_ENV = "PLASVALIDATE_MEDAKA_WRAPPER"
+_RESOLVED: dict = {}                  # (bacteria, model, reads' model tags) -> resolution
+_RESOLVE_SCRIPT = """
+import json, os, sys
+os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
+bacteria, model_arg, data = sys.argv[1] == "1", sys.argv[2], sys.argv[3]
+try:
+    import medaka.medaka as mm, medaka.models as mdl, medaka.options as opt
+    if model_arg:                                   # medaka_consensus -m <model>
+        model = mdl.resolve_model(model_arg)
+    else:                                           # medaka_consensus [--bacteria], auto model
+        try:
+            model = mdl.resolve_model(mdl.model_from_basecaller(
+                data, variant=False, bacteria=bacteria))
+        except Exception as exc:
+            if bacteria:                            # the wrapper refuses; the caller retries -m
+                print(json.dumps({"incompatible": str(exc)}))
+                sys.exit(0)
+            model = mdl.resolve_model(opt.default_models["consensus"])
+    model = os.path.abspath(model)
+    dwells, haplotype = mm.encoder_needs_dwells_and_haplotype(model)
+    out = {"model": model, "rle": bool(mm.is_rle_encoder(model)),
+           "align_params": mm.get_alignment_params(model),
+           "needs_dwells": bool(dwells or haplotype)}
+except Exception as exc:
+    out = {"error": f"{type(exc).__name__}: {exc}"}
+print(json.dumps(out))
+"""
+
+
+def _script_python(script: str) -> str | None:
+    """The interpreter an installed Python entry point (e.g. ``medaka``) runs with."""
+    try:
+        with open(script, "rb") as fh:
+            first = fh.readline().decode("utf-8", "replace").strip()
+    except OSError:
+        return None
+    if not first.startswith("#!"):
+        return None
+    parts = first[2:].split()
+    if not parts:
+        return None
+    if os.path.basename(parts[0]) == "env" and len(parts) > 1:
+        return shutil.which(parts[1])
+    return parts[0] if os.access(parts[0], os.X_OK) else None
+
+
+def _direct_tools(medaka_cmd: str):
+    """``(medaka, its python, mini_align)`` when Medaka can be run without its wrapper, else
+    None (a custom --medaka-cmd, a tool missing, or PLASVALIDATE_MEDAKA_WRAPPER=1)."""
+    if os.environ.get(_FORCE_WRAPPER_ENV) == "1":
+        return None
+    if shlex.split(medaka_cmd) != [_MEDAKA_WRAPPER]:
+        return None
+    medaka, mini_align = shutil.which("medaka"), shutil.which("mini_align")
+    python = _script_python(medaka) if medaka else None
+    if not (medaka and mini_align and python):
+        return None
+    return medaka, python, mini_align
+
+
+def _basecaller_signature(records) -> tuple:
+    """What medaka reads from the first reads to choose a model: for each read, the values of
+    its ``RG:Z:``, ``basecall_model_version_id=`` and ``model_version_id=`` comment fields.
+    Reads with the same signature resolve to the same model."""
+    sig = set()
+    for rec in records:
+        parts = rec.header.split(None, 1)
+        comment = parts[1] if len(parts) > 1 else ""
+        vals = []
+        for key in ("RG:Z:", "basecall_model_version_id=", "model_version_id="):
+            j = comment.find(key)
+            rest = comment[j + len(key):].split() if j >= 0 else []
+            vals.append(rest[0] if rest else None)
+        sig.add(tuple(vals))
+    return tuple(sorted(sig, key=repr))
+
+
+def _resolve_model(python: str, bacteria: bool, model_arg: str | None, peek: list,
+                   work_dir: Path, env: dict, deadline: float | None) -> dict | None:
+    """Medaka's model for these reads, as medaka_consensus would choose it: a dict with
+    ``model``, ``rle``, ``align_params`` and ``needs_dwells``, ``{"incompatible": why}`` when
+    --bacteria cannot be used with these reads, or None when it cannot be worked out here
+    (the caller then falls back to the wrapper). Cached for the process."""
+    key = (bacteria, model_arg or "", None if model_arg else _basecaller_signature(peek))
+    hit = _RESOLVED.get(key)
+    if hit is not None and ("incompatible" in hit or os.path.exists(hit["model"])):
+        return hit
+    sample = work_dir / "_model_reads.fastq"
+    try:
+        with open(sample, "w", encoding="utf-8") as fh:
+            for rec in peek:
+                write_record(fh, rec)
+        proc = subprocess.run([python, "-c", _RESOLVE_SCRIPT, "1" if bacteria else "0",
+                               model_arg or "", str(sample)],
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=env, timeout=_time_left(deadline))
+    except subprocess.TimeoutExpired as exc:
+        raise _PassTimeout() from exc
+    except OSError as exc:
+        log.info("could not resolve the Medaka model directly (%s); using %s", exc,
+                 _MEDAKA_WRAPPER)
+        return None
+    finally:
+        sample.unlink(missing_ok=True)
+    try:
+        res = json.loads((proc.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        res = {"error": _error_line(proc.stderr or proc.stdout or "")}
+    if "error" in res:
+        log.info("could not resolve the Medaka model directly (%s); using %s", res["error"],
+                 _MEDAKA_WRAPPER)
+        return None
+    _RESOLVED[key] = res
+    return res
+
+
+def _start(command, env: dict, **kw) -> subprocess.Popen:
+    try:
+        return subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace", env=env, **kw)
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            f"'{command[0]}' not found on PATH "
+            "(conda install -c bioconda medaka, or pass --medaka-cmd)"
+        ) from exc
+
+
+def _kill_quietly(proc: subprocess.Popen) -> None:
+    _kill_proc_tree(proc.pid)          # the tool and its children, never the work-horse
+    try:
+        proc.communicate(timeout=30)   # bounded drain; a wedged pipe must not hang us
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        pass
+
+
+def _wait(proc: subprocess.Popen, deadline: float | None) -> str:
+    """Wait for *proc* within the pass's budget and return its output. On running out of time
+    it kills the process and its children (see assemble._kill_proc_tree: never the portal's
+    work-horse) and raises :class:`_PassTimeout`."""
+    try:
+        out, _ = proc.communicate(timeout=_time_left(deadline))
+        return out or ""
+    except (subprocess.TimeoutExpired, _PassTimeout) as exc:
+        _kill_quietly(proc)
+        raise _PassTimeout() from exc
+
+
+def _stream_into(proc: subprocess.Popen, records, deadline: float | None) -> str:
+    """Feed *records* to *proc*'s stdin as FASTQ, then wait for it and return its output. A
+    timer kills the process at the deadline even if it has stopped reading. An error from the
+    stream (unreadable reads, or the deadline passing between reads) kills the process and
+    propagates."""
+    chunks: list[str] = []
+    reader = threading.Thread(target=lambda: chunks.append(proc.stdout.read()), daemon=True)
+    reader.start()
+    timed_out = threading.Event()
+    timer = None
+    try:
+        left = _time_left(deadline)
+        if left is not None:
+            def expire():
+                timed_out.set()
+                _kill_proc_tree(proc.pid)
+            timer = threading.Timer(left, expire)
+            timer.daemon = True
+            timer.start()
+        it = iter(records)
+        while True:
+            batch = list(itertools.islice(it, 64))     # stream errors propagate from here
+            if not batch:
+                break
+            try:
+                proc.stdin.write("".join(f"{r.header}\n{r.seq}\n{r.plus}\n{r.qual}\n"
+                                         for r in batch))
+            except OSError:
+                break          # the aligner stopped reading (it failed or was killed); see rc
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        proc.wait(timeout=_time_left(deadline))
+    except subprocess.TimeoutExpired as exc:
+        _kill_quietly(proc)
+        raise _PassTimeout() from exc
+    except BaseException:
+        _kill_quietly(proc)
+        raise
+    finally:
+        if timer is not None:
+            timer.cancel()
+        reader.join(timeout=30)
+    if timed_out.is_set():
+        raise _PassTimeout()
+    return "".join(chunks)
+
+
+def _medaka_direct(records, draft_path: Path, work_dir: Path, tools, res: dict, threads: int,
+                   env: dict, deadline: float | None) -> tuple[int, str]:
+    """medaka_consensus's alignment, inference and stitching, run directly. Returns
+    ``(returncode, output)`` of the first step that failed, or of the last one."""
+    medaka, _, mini_align = tools
+    draft = os.path.realpath(draft_path)
+    output = []
+    # 1. mini_align, reading the reads from stdin. -f rebuilds the draft's indexes, so an index
+    #    left beside a same-named draft by an earlier run can never be reused.
+    align = [mini_align, "-i", "-", "-r", draft, "-p", "calls_to_draft", "-t", str(threads),
+             "-f", "-m", *res["align_params"].split()]
+    proc = _start(align, env, cwd=work_dir, stdin=subprocess.PIPE)
+    output.append(_stream_into(proc, records, deadline))
+    if proc.returncode != 0:
+        return proc.returncode, "".join(output)
+    # 2. medaka inference and 3. medaka sequence, with the wrapper's arguments.
+    steps = [
+        [medaka, "inference", "calls_to_draft.bam", "consensus_probs.hdf", "--model",
+         res["model"], "--batch_size", _WRAPPER_BATCH_SIZE, "--threads", str(threads)],
+        [medaka, "sequence", "consensus_probs.hdf", draft, "consensus.fasta",
+         "--threads", str(threads)] + (["--no-fillgaps"] if res["rle"] else []),
+    ]
+    for cmd in steps:
+        proc = _start(cmd, env, cwd=work_dir)
+        output.append(_wait(proc, deadline))
+        if proc.returncode != 0:
+            return proc.returncode, "".join(output)
+    return 0, "".join(output)
+
+
+def _polish_direct(barcode: str, draft_path: Path, reads_path: Path, work_dir: Path, tools, *,
+                   bacteria: bool, model_arg: str | None, polisher: str, threads: int,
+                   max_depth: float, env: dict, deadline: float | None, counts: dict):
+    """Polish without medaka_consensus. Returns ``(returncode, output, polisher)``, or None
+    to fall back to the wrapper (decided before anything is aligned)."""
+    shutil.rmtree(work_dir, ignore_errors=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    records = _medaka_records(barcode, reads_path, draft_path, max_depth, counts, deadline)
+    peek = list(itertools.islice(records, _MODEL_PEEK))
+    res = _resolve_model(tools[1], bacteria, model_arg, peek, work_dir, env, deadline)
+    named_bacterial = False
+    if res is not None and "incompatible" in res:
+        # What medaka_consensus --bacteria refuses: reads whose headers carry no basecaller
+        # metadata. Name the same bacterial methylation model explicitly, as its error asks.
+        log.info("%s: --bacteria rejected these reads (no basecaller metadata in the FASTQ "
+                 "headers); retrying with -m %s", barcode, _BACTERIAL_MODEL)
+        res = _resolve_model(tools[1], False, _BACTERIAL_MODEL, peek, work_dir, env, deadline)
+        named_bacterial = True
+    if res is None or res["rle"] or res["needs_dwells"]:
+        return None
+    returncode, output = _medaka_direct(itertools.chain(peek, records), draft_path, work_dir,
+                                        tools, res, threads, env, deadline)
+    if counts["sampled"]:
+        log.info("%s: polishing on %d reads (~%.0fx cap)", barcode, counts["sampled"], max_depth)
+    if counts["cut"]:
+        log.info("%s: cut %d reads at the draft's origin for Medaka", barcode, counts["cut"])
+    if named_bacterial and returncode == 0:
+        polisher = f"bacterial methylation ({_BACTERIAL_MODEL})"
+    return returncode, output, polisher
+
+
+def _polish_wrapper(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path,
+                    work_dir: Path, *, medaka_cmd: str, bacteria: bool, model_arg: str | None,
+                    polisher: str, threads: int, max_depth: float, env: dict,
+                    deadline: float | None, counts: dict):
+    """Polish through medaka_consensus (or a custom --medaka-cmd) with read files on disk.
+    Returns ``(returncode, output, polisher)``."""
+    medaka_reads, counts["sampled"] = _depth_capped_reads(
+        barcode, reads_path, draft_path, out_dir, max_depth, deadline=deadline)
+    medaka_reads, counts["cut"] = _split_at_origin(barcode, medaka_reads, draft_path, out_dir,
+                                                   deadline=deadline)
+    cmd = shlex.split(medaka_cmd) + [
+        "-i", str(medaka_reads), "-d", str(draft_path),
+        "-o", str(work_dir), "-t", str(threads),
+    ]
+    # --bacteria selects Medaka's bacterial methylation model and overrides -m.
+    if bacteria:
+        cmd += ["--bacteria"]
+    elif model_arg:
+        cmd += ["-m", model_arg]
+    shutil.rmtree(work_dir, ignore_errors=True)    # never reuse an earlier run's alignment
+    proc = _start(cmd, env)
+    stdout = _wait(proc, deadline)
+    returncode = proc.returncode
+    # Reads with stripped headers carry no basecaller metadata, so --bacteria refuses. Retry
+    # naming the same bacterial methylation model explicitly (what Medaka's error asks for)
+    # instead of shipping an un-polished draft.
+    if returncode != 0 and bacteria and _BACTERIA_INCOMPATIBLE in (stdout or ""):
+        log.info("%s: --bacteria rejected these reads (no basecaller metadata in the FASTQ "
+                 "headers); retrying with -m %s", barcode, _BACTERIAL_MODEL)
+        shutil.rmtree(work_dir, ignore_errors=True)
+        retry = [c for c in cmd if c != "--bacteria"] + ["-m", _BACTERIAL_MODEL]
+        proc = _start(retry, env)
+        stdout = _wait(proc, deadline)
+        returncode = proc.returncode
+        if returncode == 0:
+            polisher = f"bacterial methylation ({_BACTERIAL_MODEL})"
+    return returncode, stdout, polisher
 
 
 def _prune_work_dir(work_dir: Path) -> int:
@@ -510,23 +927,17 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
             model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth):
     """Run Medaka on the prepared reads and deliver the polished (or, on failure, the draft)
     sequence. Returns ``(output, polished_length, status, trimmed_overlap, note, polisher,
-    reads_sampled)``; the caller removes the transient read files whatever happens here."""
-    medaka_reads, reads_sampled = _depth_capped_reads(
-        barcode, reads_path, draft_path, out_dir, max_depth)
-    medaka_reads, _ = _split_at_origin(barcode, medaka_reads, draft_path, out_dir)
-    cmd = shlex.split(medaka_cmd) + [
-        "-i", str(medaka_reads), "-d", str(draft_path),
-        "-o", str(work_dir), "-t", str(threads),
-    ]
+    reads_sampled)``; the caller removes any transient read files whatever happens here.
+
+    ``timeout`` is the whole pass's budget: preparing the reads, the model check, alignment,
+    inference and stitching. On running out, the running tool and its children are killed
+    (see assemble._kill_proc_tree, never the portal's work-horse) and the un-polished draft is
+    delivered. A pathological input can wedge Medaka indefinitely; with no cap it blocks the
+    whole batch, like the Flye barcode45 hang. timeout<=0 means no cap (the CLI default).
+    """
     # --bacteria selects Medaka's bacterial methylation model and overrides -m.
-    if bacteria:
-        cmd += ["--bacteria"]
-        polisher = "bacterial methylation (--bacteria)"
-    elif model and model.lower() != "auto":
-        cmd += ["-m", model]
-        polisher = model
-    else:
-        polisher = "auto"
+    model_arg = None if bacteria else (model if model and model.lower() != "auto" else None)
+    polisher = "bacterial methylation (--bacteria)" if bacteria else (model_arg or "auto")
 
     out_path = out_dir / f"{barcode}.fasta"
     output: Path | None = None
@@ -536,68 +947,37 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
     # Medaka parallelises across contigs/regions, so a single small plasmid barely uses -t; the
     # real lever for a one-contig polish is the ML/BLAS backend's intra-op thread count, set via
     # these env vars. Together with -t (alignment) this lets polish actually use `threads`.
-    import os
     env = os.environ.copy()
     if threads and threads > 0:
         for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                     "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "TF_NUM_INTRAOP_THREADS"):
             env[var] = str(threads)
-    def _start(command):
-        try:
-            return subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, env=env)
-        except FileNotFoundError as exc:
-            raise RuntimeError(
-                f"'{shlex.split(medaka_cmd)[0]}' not found on PATH "
-                "(conda install -c bioconda medaka, or pass --medaka-cmd)"
-            ) from exc
-
-    proc = _start(cmd)
-
-    # Per-polish wall-clock cap, the analogue of Flye's timeout (see assemble._kill_proc_tree).
-    # Medaka stays in the caller's process group (no start_new_session) so the portal's external
-    # group-kill still reaps it; the timeout instead kills only medaka_consensus's subtree (its
-    # minimap2 / inference children) via _kill_proc_tree, which is horse-safe (never the RQ
-    # work-horse). A pathological input can wedge Medaka indefinitely; with no cap it blocks the
-    # whole batch, like the Flye barcode45 hang. On timeout we treat it as a polish failure, so
-    # the fail-loud path (Feature 02) delivers the un-polished draft. timeout<=0 means no cap
-    # (the default, unchanged for CLI users).
+    deadline = time.monotonic() + timeout if timeout and timeout > 0 else None
+    counts = {"sampled": 0, "cut": 0}
     try:
-        stdout, _ = proc.communicate(timeout=timeout if timeout and timeout > 0 else None)
-        returncode = proc.returncode
-    except subprocess.TimeoutExpired:
-        _kill_proc_tree(proc.pid)          # kill medaka + children, not the work-horse
-        try:
-            proc.communicate(timeout=30)   # bounded drain; a wedged pipe must not hang us
-        except subprocess.TimeoutExpired:
-            pass
+        done = None
+        tools = _direct_tools(medaka_cmd)
+        if tools is not None:
+            done = _polish_direct(barcode, draft_path, reads_path, work_dir, tools,
+                                  bacteria=bacteria, model_arg=model_arg, polisher=polisher,
+                                  threads=threads, max_depth=max_depth, env=env,
+                                  deadline=deadline, counts=counts)
+        if done is None:
+            done = _polish_wrapper(barcode, draft_path, reads_path, out_dir, work_dir,
+                                   medaka_cmd=medaka_cmd, bacteria=bacteria,
+                                   model_arg=model_arg, polisher=polisher, threads=threads,
+                                   max_depth=max_depth, env=env, deadline=deadline,
+                                   counts=counts)
+        returncode, stdout, polisher = done
+    except _PassTimeout:
         returncode = -1
         stdout = f"ERROR: Medaka exceeded the {timeout}s timeout"
         log.warning("%s: Medaka exceeded the %ds timeout; killed and treating as a polish "
                     "failure (the un-polished draft is delivered).", barcode, timeout)
-
-    # Reads with stripped headers carry no basecaller metadata, so --bacteria refuses. Retry
-    # naming the same bacterial methylation model explicitly (what Medaka's error asks for)
-    # instead of shipping an un-polished draft.
-    if returncode != 0 and bacteria and _BACTERIA_INCOMPATIBLE in (stdout or ""):
-        log.info("%s: --bacteria rejected these reads (no basecaller metadata in the FASTQ "
-                 "headers); retrying with -m %s", barcode, _BACTERIAL_MODEL)
-        shutil.rmtree(work_dir, ignore_errors=True)
-        retry = [c for c in cmd if c != "--bacteria"] + ["-m", _BACTERIAL_MODEL]
-        proc = _start(retry)
-        try:
-            stdout, _ = proc.communicate(timeout=timeout if timeout and timeout > 0 else None)
-            returncode = proc.returncode
-        except subprocess.TimeoutExpired:
-            _kill_proc_tree(proc.pid)
-            try:
-                proc.communicate(timeout=30)          # bounded drain, as on the first attempt
-            except subprocess.TimeoutExpired:
-                pass
-            returncode = -1
-            stdout = f"ERROR: Medaka exceeded the {timeout}s timeout"
-        if returncode == 0:
-            polisher = f"bacterial methylation ({_BACTERIAL_MODEL})"
+    except _ReadsUnreadable as exc:
+        returncode = 1
+        stdout = f"ERROR: could not read the reads for Medaka ({exc})"
+    reads_sampled = counts["sampled"]
 
     consensus = work_dir / "consensus.fasta"
     if returncode == 0 and consensus.exists():

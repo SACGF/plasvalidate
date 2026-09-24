@@ -14,10 +14,12 @@ Run:  python -m unittest tests.test_polish_origin_split -v
 from __future__ import annotations
 
 import gzip
+import os
 import random
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from validation_engine.steps import polish as P
 from validation_engine.steps.reorient import revcomp
@@ -113,7 +115,13 @@ class TestOriginSplit(unittest.TestCase):
 
 @unittest.skipUnless(_HAVE_MAPPY, _NEEDS_MAPPY)
 class TestPolishHandsMedakaTheSplitReads(unittest.TestCase):
+    """The wrapper path's file of cut reads; test_wsc_medaka_direct covers the direct path,
+    which streams the same reads instead."""
+
     def setUp(self):
+        pin = mock.patch.dict(os.environ, {P._FORCE_WRAPPER_ENV: "1"})
+        pin.start()
+        self.addCleanup(pin.stop)
         self._tmp = TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
