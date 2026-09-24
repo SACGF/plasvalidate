@@ -5,8 +5,10 @@ sequencing run; the portal fans each barcode out to pipeline workers as an isola
 job and returns a standalone validation report per sample.
 
 > **The root [README.md](../README.md) is the canonical documentation** (what the
-> product does, the pipeline, how to run it yourself, the full environment-variable
-> table). This file is just the module-level map for people working in this package.
+> product does, the pipeline, how to run it yourself), and
+> [docs/deploy.md](../docs/deploy.md) covers running the public server, with every
+> environment variable the portal reads. This file is the module-level map for people
+> working in this package.
 
 ## Architecture
 
@@ -22,32 +24,32 @@ User ─▶ NGINX ─▶ FastAPI (gunicorn, N=web_workers)
 The machine's cores are split by `plasvalidate.resources`: **all cores** →
 **`web_workers` (default 4)** + **the rest as pipeline workers** (one tool-thread each
 by default). On a small host this is tuned down via the `PLASVALIDATE_WEB_WORKERS` /
-`_PIPELINE_WORKERS` / `_PIPELINE_THREADS` variables documented in the root README.
+`_PIPELINE_WORKERS` / `_PIPELINE_THREADS` variables documented in docs/deploy.md.
 
 ## Module map
 
 | Module | Responsibility |
 |---|---|
-| `app.py` | FastAPI routes: auth, upload wizard, runs, reports, admin, public `/demo` |
-| `jobs.py` | RQ job definitions; runs the engine per barcode |
+| `app.py` | FastAPI routes: auth, upload wizard, runs, reports, share links, admin, public `/demo` |
+| `jobs.py` | RQ job definitions; runs the engine per barcode; the watchdog |
 | `services.py` | Run/sample registration, retention and purging |
 | `references.py` | Reference sets and reference-validation job dispatch |
 | `refreport.py` | Renders the reference-validation comparison report |
 | `models.py` | SQLAlchemy models (User, Run, Sample, Job, Configuration) |
-| `configs.py` | Named pipeline/QC configurations, merged over engine defaults |
-| `auth.py` | Sessions, access control, login throttling; pluggable backend |
-| `db.py` | Engine/session setup and lightweight column migration |
+| `configs.py` | Named pipeline/QC configurations, merged over engine defaults, and the portal's safety caps |
+| `auth.py` | Sessions, access control, login and share-link throttling; pluggable backend |
+| `db.py` | Engine/session setup and the additive schema updates |
 | `config.py` | Settings, paths, secrets, quotas |
 | `resources.py` | Core split: web workers vs pipeline workers vs tool threads |
 | `reporting.py` | Wraps `plasvalidate/report/generate_report.py` to build the sample report |
-| `cli.py` | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login` |
-| `example_data/` | Bundled ONT sample behind **Generate example run**, plus the report and deliverables served by the public `/demo` |
+| `cli.py` | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `--version` |
+| `example_data/` | Bundled ONT sample behind **Generate example run** and **Run sample data**, plus the report and deliverables served by the public `/demo` |
 
 ## Run
 
 ```bash
 python -m plasvalidate initdb
-python -m plasvalidate createuser --email you@lab.org --password 'strong-pw' --superuser
+python -m plasvalidate createuser --email you@lab.org --superuser    # asks for the password
 
 python -m plasvalidate serve                     # gunicorn web tier + RQ workers (Linux/WSL)
 # or, for local dev:
@@ -56,15 +58,39 @@ python -m plasvalidate worker                    # one extra pipeline worker
 python -m plasvalidate unblock-login --all       # clear login lockouts
 ```
 
-Requires a running **Redis** (broker); Postgres is optional and only for deploy
-(SQLite is the default).
+`createuser` asks for the password twice, or reads it from standard input with
+`--password-stdin`; it refuses one given on the command line, where other users can see it
+in `ps`.
+
+The portal needs a running **Redis** (broker). `serve` starts a private one if none is
+running, but that one keeps nothing on disk, so a server should run Redis as a system
+service. Postgres is optional (SQLite is the default).
 
 ## Access model
 
-One flat role. `createuser` takes `--email`, `--password` and an optional
-`--superuser`; a superuser sees and manages every user's runs and gets the **Workers**
-admin page. Everyone else sees only their own. Access control is by **run owner**, and
-registration is self-service from the sign-in page.
+- **Accounts.** One flat role. Anyone can register from the sign-in page with an email
+  and password, or sign in with GitHub where the server has it configured. A superuser
+  (made with `createuser --superuser`) sees and manages every user's runs and gets the
+  **Workers** admin page; everyone else sees only their own. Access control is by
+  **run owner**.
+- **No login.** `/demo` runs the bundled sample, or the visitor's own reads, without an
+  account. These runs belong to an internal account (`sample@plasvalidate.internal`),
+  wait behind signed-in work on a lower-priority queue, and are limited per client (see
+  docs/deploy.md). An upload lands on its own run page, and that link is the only way back
+  to the results.
+- **Share links.** Every run has a read-only run page at `/r/run/<token>`, listing its
+  samples with live status, and every report has its own link at `/r/<token>`. The tokens
+  are long and random. Anyone with a link can view and download what it points to and
+  nothing else: a report link never reaches its sibling samples, and nothing reached
+  through a share link can change a run. Owners copy both kinds of link from the run's page
+  in the console.
+- **GitHub sign-in.** A GitHub sign-in never enters an existing password account.
+  Registration doesn't verify email addresses, so matching on email could hand an account
+  to whoever holds the GitHub address while someone else still knows its password. When an
+  account already has the GitHub account's email, sign-in is refused, and the owner signs
+  in with their password and chooses **Link GitHub** on their console; from then on either
+  way works. A GitHub identity with no account gets a new GitHub-only account, matched from
+  then on by GitHub's stable user id, and only a verified GitHub email is ever used.
 
 ## Flow
 
@@ -77,4 +103,5 @@ registration is self-service from the sign-in page.
 4. Pipeline workers run `validation_engine.run_barcode` in tmpfs scratch, write
    status/verdict to the DB, and flush deliverables (report, FASTA, annotations, VCF,
    QC) to the persistent volume.
-5. The console shows live progress; each finished sample has its own report.
+5. The console shows live progress; each finished sample has its own report and share
+   link.
