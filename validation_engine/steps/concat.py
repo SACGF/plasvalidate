@@ -213,6 +213,9 @@ def concat_barcode(
         progress.start(barcode_dir.name, total)
 
     start = time.perf_counter()
+    # The output may be a hardlink to a raw chunk from an earlier run: writing through it
+    # would overwrite the user's reads, so drop the name first.
+    out_path.unlink(missing_ok=True)
     if salvage:
         salvaged = _salvage(chunks, out_path, barcode_dir)
         if progress is not None:
