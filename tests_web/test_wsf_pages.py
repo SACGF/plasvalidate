@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from pathlib import Path
 
 from tests_web.harness import PortalTest   # sets the temp-DB env BEFORE plasvalidate imports
 
@@ -80,6 +81,15 @@ class PublicPagesTest(PortalTest):
     def test_privacy_page_names_the_one_third_party_request(self):
         # the interactive plasmid map loads its plotting library from Bokeh's CDN
         self.assertIn("cdn.bokeh.org", self._get("/privacy"))
+
+    def test_every_public_page_says_research_use_only(self):
+        for path in ("/demo", "/guide", "/contact", "/privacy"):   # pages on base.html
+            self.assertIn("For research use only", self._get(path), path)
+
+    def test_the_report_says_research_use_only(self):
+        from plasvalidate.report import generate_report as gr
+        template = Path(gr.__file__).parent / "report_template.html"
+        self.assertIn("For research use only", template.read_text(encoding="utf-8"))
 
     def test_every_public_page_links_the_privacy_statement(self):
         for path in ("/demo", "/guide", "/contact", "/privacy"):   # pages on base.html

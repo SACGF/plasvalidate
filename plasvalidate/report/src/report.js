@@ -654,6 +654,7 @@
         '</div></div>';
     }
 
+    html+='<div class="ruo">For research use only.</div>';
     document.getElementById('sheet').innerHTML=html;
 
     // Wire up the base-support viewer (zoom/pan + the map's window arc) once the DOM is in.

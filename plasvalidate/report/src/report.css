@@ -43,6 +43,7 @@
   .candsub{font-size:10px;color:var(--muted);font-weight:400;margin-top:1px}
   .tanbanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
     border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.tanbanner b{color:var(--warn)}
+  .ruo{padding:6px 34px 14px;color:var(--muted);font-size:11px}
   .whybanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
     border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.whybanner b{color:var(--warn)}
   .whybanner.fail{background:var(--fail-soft);color:var(--fail-strong,#8f2318);border-bottom-color:#c0392b33}
