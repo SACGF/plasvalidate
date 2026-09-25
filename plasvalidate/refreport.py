@@ -77,7 +77,12 @@ def _checklist(F, ref_len, len_tol_bp, insert=False) -> tuple[str, int, int]:
     return html, n_pass, len(rows)
 
 
-def _variants_table(variants) -> str:
+def _variants_table(variants, counted: int = 0) -> str:
+    if not variants and counted:
+        # a row rebuilt from counts alone: say what is known, not a match
+        return (f'<div class="note">{counted:,} difference{"s" if counted != 1 else ""} '
+                'counted; this validation was run before each difference was kept, so run it '
+                'again to list them.</div>')
     if not variants:
         return '<div class="note ok">No variants - the assembly matches the reference base for base.</div>'
     rows = ""
@@ -92,6 +97,48 @@ def _variants_table(variants) -> str:
     more = "" if len(variants) <= 400 else f'<div class="note">…and {len(variants) - 400:,} more.</div>'
     return ('<table class="vt"><thead><tr><th>Position</th><th>Type</th><th>Reference</th>'
             '<th>Assembly</th><th>Length</th></tr></thead><tbody>' + rows + '</tbody></table>' + more)
+
+
+def _share(v) -> str:
+    return "-" if v is None else f"{v * 100:.1f}%"
+
+
+def _reasons_block(check: dict) -> str:
+    """Why the verdict is what it is, in QC's own words (the command line's reasons)."""
+    reasons = (check.get("failures") or []) + (check.get("warnings") or [])
+    verdict = check.get("verdict") or ""
+    if not reasons:
+        return ('<div class="note ok">Identical to the reference across its full length.</div>'
+                if verdict == "PASS" else "")
+    cls = "why fail" if verdict == "FAIL" else "why"
+    return (f'<div class="{cls}"><b>Why {escape(verdict)}:</b><ul>'
+            + "".join(f"<li>{escape(r)}</li>" for r in reasons) + "</ul></div>")
+
+
+def _differences_table(check: dict) -> str:
+    """Each difference as the command line's report shows it: where it is on the plasmid,
+    the change, the reads behind each version, the feature it falls in, and what the reads
+    suggest."""
+    diffs = check.get("differences") or []
+    if not diffs:
+        return ""
+    rows = ""
+    for d in diffs[:400]:
+        reads = ("-" if d.get("plasmid_share") is None else
+                 f'{_share(d["plasmid_share"])} as here<br>{_share(d.get("reference_share"))} '
+                 "as the reference")
+        where = (escape(d["feature"]) + (f' ({escape(d["frame"])})' if d.get("frame") else "")
+                 if d.get("feature") else "-")
+        rows += (f'<tr><td class="mono r">{_n(d.get("plasmid_pos"))}</td>'
+                 f'<td>{escape(d.get("change") or "")}</td><td class="mono r">{reads}</td>'
+                 f'<td>{where}</td><td>{escape(d.get("reading") or "")}</td></tr>')
+    more = "" if len(diffs) <= 400 else f'<div class="note">…and {len(diffs) - 400:,} more.</div>'
+    note = ("" if check.get("read_shares") else
+            '<div class="note" style="margin-top:10px">The read support track was not kept for '
+            "this sample, so the share of reads carrying each version is not shown.</div>")
+    return ('<table class="vt"><thead><tr><th class="r">Base</th><th>Change</th>'
+            '<th class="r">Reads</th><th>Where</th><th>What the reads suggest</th></tr></thead>'
+            "<tbody>" + rows + "</tbody></table>" + more + note)
 
 
 def _msa_block(msa, ref_label="Reference", qry_label="Assembly", max_cols=6000) -> str:
@@ -187,13 +234,24 @@ def build_ref_report(ctx: dict) -> str:
 
     ident_sub = (f"identified as <b>{escape(ref_name)}</b>" if len(cands) > 1
                  else f"against <b>{escape(ref_name)}</b>")
+    check = ctx.get("check")
+    if check:
+        # the verdict and its reasons, the same the command line gives for this reference
+        sec("Verdict", _reasons_block(check), "the command line's reference rules")
     sec("Comparison metrics", '<div class="grid">' + stats + '</div>', "circular-aware alignment")
     if len(cands) > 1:
         sec("Reference set - candidate ranking", _candidates_table(cands),
             f"best of {len(cands)} references, by identity")
     sec("Full construct QC",
         f'<div class="qcline">{n_pass} / {n_total} checks passed</div>' + checks)
-    sec("Full construct variants", _variants_table(F["variants"]))
+    if check:
+        sec("Differences from the reference",
+            _differences_table(check) or _variants_table([]),
+            "each with the reads behind it")
+    else:
+        sec("Full construct variants",
+            _variants_table(F["variants"], counted=(0 if F["variants"] else
+                                                    (F["snp"] or 0) + (1 if F["indel"] else 0))))
     sec("Insert sequences", _inserts_table(inserts), "expected inserts in this set")
     if I is not None:
         i_tol = max(20, int((I["ref"] or 0) * 0.005))
@@ -273,6 +331,9 @@ border:1px solid var(--accent-soft);border-radius:6px;padding:2px 7px;font-weigh
 .msa-mid{{color:var(--accent)}}.msa-gap{{height:8px}}
 .foot-note{{padding:20px 34px 28px;border-top:1px solid var(--line);background:#fafcfb;font-size:11.5px;color:var(--muted);line-height:1.6}}
 .foot-note b{{color:var(--ink)}}
+.why{{font-size:13px;line-height:1.55;background:var(--warn-soft);color:#8a5a00;border:1px solid #b7791f44;border-radius:11px;padding:12px 16px}}
+.why.fail{{background:var(--fail-soft);color:#8f2318;border-color:#c0392b33}}.why ul{{margin:6px 0 0;padding-left:20px}}
+.ruo{{padding:6px 34px 14px;color:var(--muted);font-size:11px}}
 </style></head><body><div class="rp"><div class="sheet">
 <header class="head">
 <div class="brand"><span class="dot"></span> PlasValidate <small>· Reference validation</small></div>
@@ -286,4 +347,5 @@ border:1px solid var(--accent-soft);border-radius:6px;padding:2px 7px;font-weigh
 circular-aware pairwise alignment (minimap2 / mappy), doubling the reference to absorb rotation, then
 counting substitutions and indels over the best alignment. The best-scoring reference is reported; when a
 set has an insert reference, the assembly is additionally checked against it. This report is self-contained.</div>
+<div class="ruo">For research use only.</div>
 </div></div></body></html>"""

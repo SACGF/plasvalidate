@@ -286,6 +286,56 @@ def _reap_scratch(subtree: Path) -> None:
         log.warning("scratch reap failed for %s (non-fatal)", subtree)
 
 
+_SUPPORT_KEPT = ("base_support.tsv", "homopolymers.tsv", "indel_runs.tsv")
+
+
+def _keep_support(subtree: Path, barcode: str, deliv: Path) -> None:
+    """Keep the per-base read support beside the deliverables, in ``support/`` (not a
+    download: an export zips only the files at the top). The scratch subtree is reaped after
+    the run, and a reference validation afterwards needs these to say how many reads carry
+    each version of a difference."""
+    src = subtree / "13_support"
+    for name in _SUPPORT_KEPT:
+        f = src / f"{barcode}.{name}"
+        if f.is_file():
+            (deliv / "support").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(f, deliv / "support" / f.name)
+
+
+def _support_for(sample: "models.Sample", assembly_path: Path):
+    """``(support rows, run-length counts, features)`` kept for *sample*, each empty when
+    missing. The rows are used by the engine only if they were made on this sequence."""
+    import csv
+    import tempfile
+
+    from validation_engine.reference_support import read_runs
+    from validation_engine.steps.variants import load_features
+
+    deliv = assembly_path.parent
+    # kept beside the deliverables, or still in the run's scratch folder
+    folders = [deliv / "support"]
+    if sample.job is not None and sample.job.subtree_path:
+        folders.append(Path(sample.job.subtree_path) / "13_support")
+    sup = next((f for f in folders if (f / f"{sample.barcode}.base_support.tsv").is_file()),
+               folders[0])
+    rows = None
+    track = sup / f"{sample.barcode}.base_support.tsv"
+    if track.is_file():
+        with open(track, encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh, delimiter="\t"))
+    runs: dict = {}
+    for name in ("homopolymers.tsv", "indel_runs.tsv"):
+        runs.update(read_runs(sup / f"{sample.barcode}.{name}"))
+    features = []
+    csvs = sorted(deliv.glob("*.annotations.csv"))
+    if csvs:
+        # load_features reads pLannotate's own file name (<barcode>_pLann.csv)
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copyfile(csvs[0], Path(tmp) / f"{sample.barcode}_pLann.csv")
+            features = load_features(Path(tmp), sample.barcode)
+    return rows, runs, features
+
+
 def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | None) -> Path:
     """Copy the durable deliverables out of the tmpfs subtree to persistent disk.
 
@@ -314,6 +364,8 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     qc = subtree / "qc_summary.tsv"
     if qc.exists():
         shutil.copyfile(qc, deliv / "qc_summary.tsv")
+
+    _keep_support(subtree, sample.barcode, deliv)
 
     # baked, self-contained report (works after the scratch subtree is reaped)
     try:
@@ -1182,14 +1234,28 @@ def run_reference_validation(validation_id: int) -> str:
         best_ref, _ = scored[0]
         best_full = references.load_seq(_Path(best_ref.full_path))
         full_detail = (scored[0][1] if scored[0][1].get("msa") is not None
-                       else compare_detail(our, best_full, want_msa=True))   # MSA + variants
-        ident = round(full_detail["identity"] * 100, 3)
+                       else compare_detail(our, best_full, want_msa=True))   # alignment view
+
+        # The verdict and each difference: the engine's reference check, the same one the
+        # command line's QC applies (any difference FAILs; a partial or wrong design FAILs; an
+        # insert on its own is a region check). compare_detail above only ranks the set and
+        # draws the alignment.
+        import json as _json
+
+        from validation_engine.reference_validation import reference_verdict
+
+        rows, runs, features = _support_for(v.sample, asm)
+        check = reference_verdict(our, best_full, features=features, support_rows=rows,
+                                  runs=runs)
+        ident = (check.identity if check.identity is not None
+                 else round(full_detail["identity"] * 100, 3))
         v.reference_id = best_ref.id
         v.n_candidates = len(scored)
         v.identity = ident
-        v.n_snp = full_detail["snps"]
-        v.indel_bp = full_detail["indel_bp"]
+        v.n_snp = sum(1 for d in check.differences if d["kind"] == "SNP")
+        v.indel_bp = sum(d["bases"] for d in check.differences if d["kind"] != "SNP")
         v.redundancy_bp = full_detail["redundancy_bp"]
+        v.details = _json.dumps(check.to_dict())
 
         insert_seq = references.load_seq(_Path(best_ref.insert_path)) if best_ref.insert_path else ""
         insert_detail = compare_detail(our, insert_seq, want_msa=True) if insert_seq else None
@@ -1198,8 +1264,7 @@ def run_reference_validation(validation_id: int) -> str:
             v.insert_n_snp = insert_detail["snps"]
             v.insert_indel_bp = insert_detail["indel_bp"]
 
-        clean = (v.n_snp or 0) == 0 and (v.indel_bp or 0) == 0 and full_detail["unaligned_bp"] == 0
-        v.verdict = "PASS" if (ident >= 99.0 and clean) else ("WARN" if ident >= 95.0 else "FAIL")
+        v.verdict = check.verdict
 
         # Bake the rich, self-contained report (best-effort; metrics already saved above).
         try:
@@ -1209,7 +1274,7 @@ def run_reference_validation(validation_id: int) -> str:
                 "set_name": v.ref_set.name if v.ref_set else None,
                 "reference_name": best_ref.name, "verdict": v.verdict,
                 "assembly_len": len(our), "created_at": _now().strftime("%Y-%m-%d %H:%M UTC"),
-                "full": full_detail, "insert": insert_detail,
+                "full": full_detail, "insert": insert_detail, "check": check.to_dict(),
                 "insert_name": best_ref.name if insert_seq else None,
                 "candidates": [{
                     "name": ref.name, "identity": round(d["identity"] * 100, 3),

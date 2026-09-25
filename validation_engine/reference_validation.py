@@ -143,10 +143,12 @@ def reference_verdict(assembly: str, reference: str, *, features=None,
     aligned = status in _ALIGNED
     identity = round(cmp.identity * 100, 3) if aligned else None
     use_track = _track_matches(support_rows, assembly)
-    differences = describe(_rows(cmp.variants), assembly,
+    rows = _rows(cmp.variants)
+    differences = describe(rows, assembly,
                            support_rows if use_track else None, runs if use_track else None)
-    for d in differences:
+    for d, r in zip(differences, rows):
         d["reading"] = interpret(d)
+        d["bases"] = max(1, abs(len(r["alt"]) - len(r["ref"])))   # bases changed
     fail, warn = reference_reasons(
         status=status, identity=identity, n_differences=len(differences) if aligned else None,
         ref_len=len(reference), plasmid_len=len(assembly),
