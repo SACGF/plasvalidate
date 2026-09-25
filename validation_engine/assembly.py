@@ -239,6 +239,7 @@ def _parse_canu_contigs(fasta_path: Path) -> tuple[list[Contig], dict[str, str]]
 def canu_assemble(
     reads_path: Path, workdir: Path, name: str, *,
     genome_size: int, threads: int = 1, fast: bool = True,
+    timeout: float | None = None, max_gb: float = 0.0,
 ) -> tuple[list[Contig], dict[str, str]]:
     """Assemble one read set with Canu, an alternative to the miniasm fallback.
 
@@ -250,7 +251,10 @@ def canu_assemble(
     canu's ``genomeSize``; the low-coverage guards let canu run on a single
     high-coverage plasmid subsample without aborting.
 
-    ``canu`` must be on PATH (``conda install -c bioconda canu``).
+    ``canu`` must be on PATH (``conda install -c bioconda canu``). *timeout* holds it to
+    the same per-assembly limit as the other assemblers; *max_gb* goes to canu's own
+    ``maxMemory`` (an address-space limit breaks its Java stages, which reserve far more
+    than they use).
     """
     if not genome_size or genome_size <= 0:
         log.warning("%s: canu needs a genome size; none available, skipping", name)
@@ -272,12 +276,14 @@ def canu_assemble(
     ]
     if fast:
         cmd.append("-fast")
+    if max_gb and max_gb > 0:
+        cmd.append(f"maxMemory={max_gb:g}g")
     cmd += ["-nanopore", str(reads_path)]
 
     contigs: list[Contig] = []
     seqs: dict[str, str] = {}
     try:
-        run_tool(cmd, subprocess.DEVNULL)
+        run_tool(cmd, subprocess.DEVNULL, timeout=timeout)
         contigs_fa = out / f"{name}.contigs.fasta"
         if contigs_fa.exists() and contigs_fa.stat().st_size > 0:
             contigs, seqs = _parse_canu_contigs(contigs_fa)

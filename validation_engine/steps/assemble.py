@@ -425,6 +425,7 @@ def assemble_barcode_fallback(
         contigs, seqs = canu_assemble(
             asm_reads, bc_dir, barcode,
             genome_size=predicted or 0, threads=threads,
+            timeout=timeout or None, max_gb=flye_max_gb,
         )
     else:
         contigs, seqs = miniasm_minipolish_assemble(
