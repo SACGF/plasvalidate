@@ -132,10 +132,12 @@ def record_login_failure(ip: str, email: str) -> None:
         pass
 
 
-def reset_login_failures(ip: str, email: str) -> None:
-    """Clear the counters after a successful login."""
+def reset_login_failures(ip: str, email: str) -> None:  # noqa: ARG001
+    """Clear the account's counter after a successful login. The address's counter is left
+    to expire on its own: clearing it let anyone with an account of their own guess at a
+    victim up to the cap, sign in to their own account, and start again."""
     try:
-        _login_redis.delete(*_login_keys(ip, email))
+        _login_redis.delete(_login_keys(ip, email)[1])
     except Exception:
         pass
 

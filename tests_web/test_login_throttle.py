@@ -94,12 +94,18 @@ class LoginThrottleTest(unittest.TestCase):
             auth.record_login_failure(ip, f"user{i}@example.org")
         self.assertTrue(auth.login_blocked_ip(ip))
 
-    def test_success_reset_clears_ip_counter(self):
+    def test_success_clears_only_that_accounts_counter(self):
+        # A sign-in to one account must not reset the address's counter: an attacker with an
+        # account of their own could guess 49 times at a victim, sign in to their own account,
+        # and repeat without limit.
         ip = "203.0.113.10"
-        for i in range(5):
-            auth.record_login_failure(ip, f"user{i}@example.org")
-        auth.reset_login_failures(ip, "user0@example.org")
-        self.assertFalse(auth.login_blocked_ip(ip))
+        for _ in range(3):
+            auth.record_login_failure(ip, "attacker@example.org")
+        for _ in range(auth.LOGIN_IP_MAX_ATTEMPTS - 3):
+            auth.record_login_failure(ip, "victim@example.org")
+        auth.reset_login_failures(ip, "attacker@example.org")
+        self.assertTrue(auth.login_blocked_ip(ip))
+        self.assertIsNone(self.fake.get("pv:login:acct:attacker@example.org"))
 
 
 if __name__ == "__main__":
