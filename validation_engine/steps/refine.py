@@ -25,7 +25,6 @@ import numpy as np
 from ..fastq import find_barcode_files, iter_records
 from ._align import best_alignment
 from .predict import read_predicted_sizes
-from .reconcile import recover_circularity
 
 log = logging.getLogger(__name__)
 
@@ -329,10 +328,12 @@ def refine_barcode(
         for i in range(0, len(seq), 60):
             fh.write(seq[i:i + 60] + "\n")
 
-    # redundant circular-seam trim: growth across the origin can duplicate the start at the
-    # end — trim it so Medaka polishes a clean, non-redundant molecule.
-    _, trimmed = recover_circularity(out_path, circular=False)
-    final_len = len(seq) - trimmed
+    # No sequence-only seam trim: the reads were aligned to the doubled draft, so a real
+    # duplicated seam already showed as reads skipping it and was deleted above. Trimming
+    # any exact start == end of 20 bp or more cut whole units off a correct draft that
+    # starts inside an exact tandem array (15.7% of starts on a 24 x 50 bp array).
+    trimmed = 0
+    final_len = len(seq)
     _write_track(out_dir / f"{barcode}.{TRACK_SUFFIX}", track, L, track_bins)
     with open(out_dir / f"{barcode}.{CALLS_SUFFIX}", "w", encoding="utf-8") as fh:
         fh.write("pos\tdepth\tagreement\n")
