@@ -114,6 +114,27 @@ class UploadGzipTest(PortalTest):
         body = self._bgzf(_READS * 50) + bomb
         self.assertRefused(self._send(body), "expands more than")
 
+    def test_flat_quality_reads_of_a_small_plasmid_are_not_a_bomb(self):
+        # FASTQ with one quality character throughout (made from a FASTA or a BAM without
+        # qualities) of a 2.7 kb plasmid gzips about 45-fold at -9, and was refused at 20;
+        # real basecaller output is about 3-fold and a gzip bomb about 1000-fold
+        import random
+        rnd = random.Random(11)
+        plasmid = "".join(rnd.choice("ACGT") for _ in range(2700))
+        recs = []
+        for i in range(1500):
+            k = rnd.randrange(2700)
+            s = list(plasmid[k:] + plasmid[:k])
+            for _ in range(8):
+                s[rnd.randrange(len(s))] = rnd.choice("ACGT")
+            s = "".join(s)
+            recs.append(f"@{rnd.getrandbits(64):016x}\n{s}\n+\n{'I' * len(s)}\n")
+        raw = "".join(recs).encode()
+        gz = gzip.compress(raw, 9)
+        self.assertGreater(len(raw) / len(gz), 25)
+        self._patch(webapp, "_GZ_EXPANSION_FLOOR", 1024 * 1024)
+        self.assertEqual(self._send(gz).status_code, 200)
+
     def test_zero_padding_after_the_last_member_is_accepted(self):
         self.assertEqual(self._send(gzip.compress(_READS) + b"\x00" * 512).status_code, 200)
 

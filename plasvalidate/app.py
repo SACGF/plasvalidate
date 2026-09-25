@@ -1693,7 +1693,10 @@ class _UploadSink:
 
 # Nanopore FASTQ gzips to roughly a third or a quarter of its size. Anything that expands far
 # beyond that is not sequencing data, and would later unpack into the job's RAM-backed scratch.
-_MAX_GZ_EXPANSION = 20
+# But reads with one quality character throughout (a FASTQ made from a FASTA, or from a BAM
+# without qualities) of a small plasmid gzip up to about 50-fold at -9, and were refused at
+# 20. A gzip bomb expands about 1000-fold, so 100 still catches one.
+_MAX_GZ_EXPANSION = 100
 _GZ_EXPANSION_FLOOR = 64 * 1024**2      # a small file is never refused on its ratio alone
 
 
