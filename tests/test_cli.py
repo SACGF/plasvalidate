@@ -127,6 +127,29 @@ class TestAutoConfigRoundTrip(unittest.TestCase):
         args = cli.build_parser().parse_args(["auto", "runf", "-o", "out", "--medaka-timeout", "900"])
         self.assertEqual(PipelineConfig.from_args(args).medaka_timeout, 900)
 
+    def test_subsample_subcommand_forwards_the_read_length_cap(self):
+        # the flag was shown in --help but never passed, so giant reads were kept
+        from unittest import mock
+        args = cli.build_parser().parse_args(
+            ["subsample", "-i", "trim", "-s", "sizes.tsv", "-o", "out", "--max-read-multiple",
+             "3", "--no-progress"])
+        with mock.patch.object(cli.subsample_step, "run", return_value=[]) as run, \
+                mock.patch.object(cli, "_print_subsample_summary"):
+            cli.cmd_subsample(args)
+        self.assertEqual(run.call_args.kwargs["max_read_multiple"], 3)
+
+    def test_assemble_subcommand_forwards_its_caps(self):
+        # Flye ran with no timeout and no memory cap, whatever the flags said
+        from unittest import mock
+        args = cli.build_parser().parse_args(
+            ["assemble", "-i", "sub", "-o", "out", "--flye-timeout", "600", "--flye-max-gb",
+             "8", "--no-progress"])
+        with mock.patch.object(cli.assemble_step, "run", return_value=[]) as run, \
+                mock.patch.object(cli, "_print_assemble_summary"):
+            cli.cmd_assemble(args)
+        self.assertEqual((run.call_args.kwargs["timeout"], run.call_args.kwargs["flye_max_gb"]),
+                         (600, 8.0))
+
     def test_polish_subcommand_forwards_medaka_timeout(self):
         # cmd_polish must hand --medaka-timeout to polish.run, not just accept the flag.
         from unittest import mock
