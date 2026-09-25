@@ -27,6 +27,8 @@ from .config import settings
 # oversized "FASTA" can't fill the persistent references dir - the FASTQ upload path has a
 # per-run cap + disk ceiling (app.py), but this path had no storage guard at all.
 MAX_REF_SET_BYTES = int(os.environ.get("PLASVALIDATE_MAX_REF_SET_MB", "32")) * 1024**2
+# Sets are kept until their owner deletes them, so cap how many one account can hold.
+MAX_REF_SETS_PER_USER = int(os.environ.get("PLASVALIDATE_MAX_REF_SETS", "100"))
 
 
 def _safe(name: str) -> str:

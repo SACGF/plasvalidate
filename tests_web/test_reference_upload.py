@@ -65,6 +65,37 @@ class ReferenceUploadCapTest(PortalTest):
         self.assertEqual(r.status_code, 413)
         self.assertEqual(self._sets(), [])                       # nothing persisted
 
+    # -- storage guards: the disk ceiling, the user's quota and a cap on sets --------------
+    def _post(self, name, payload=b">refA\nACGTACGTACGT\n"):
+        return self.client.post("/references", data={"name": name},
+                                files=[("full_fasta", ("full.fasta", payload, "text/plain"))])
+
+    def test_refused_while_the_server_is_full(self):
+        from unittest import mock
+        with mock.patch.object(webapp, "_storage_full", lambda: True):
+            r = self._post("WhileFull")
+        self.assertEqual(r.status_code, 507)
+        self.assertEqual(self._sets(), [])
+
+    def test_refused_past_the_users_quota(self):
+        from unittest import mock
+        from plasvalidate.config import settings
+        with mock.patch.object(type(settings), "user_quota_remaining", lambda self, uid: 10):
+            r = self._post("OverQuota", b">refA\n" + b"ACGT" * 50 + b"\n")
+        self.assertEqual(r.status_code, 413)
+        self.assertEqual(self._sets(), [])
+
+    def test_a_user_can_keep_only_so_many_sets(self):
+        from plasvalidate import references
+        orig = getattr(references, "MAX_REF_SETS_PER_USER", None)
+        references.MAX_REF_SETS_PER_USER = 2
+        self.addCleanup(lambda: setattr(references, "MAX_REF_SETS_PER_USER", orig))
+        self.assertEqual(self._post("One").status_code, 302)
+        self.assertEqual(self._post("Two").status_code, 302)
+        r = self._post("Three")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(len(self._sets()), 2)
+
 
 if __name__ == "__main__":
     import unittest
