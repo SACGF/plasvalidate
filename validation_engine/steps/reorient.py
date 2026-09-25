@@ -440,15 +440,35 @@ def _plannotate_origins(seqs: list[str]) -> list[dict] | None:
     ``{"seq", "ori", "found"}`` (or ``{"error"}``) per sequence, or None when pLannotate is
     not installed or the call fails."""
     import json
+    import os
     import sys
+    import tempfile
 
+    from .assemble import _kill_proc_tree
+
+    # its own temporary folder, removed whatever happens: pLannotate leaves its scratch
+    # behind when it is killed
+    tmp = tempfile.mkdtemp(prefix="pv-origin-")
     try:
-        proc = subprocess.run([sys.executable, "-c", _ORIGIN_SCRIPT], input=json.dumps(seqs),
-                              capture_output=True, text=True, timeout=_ROTATE_TIMEOUT)
-        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+        proc = subprocess.Popen([sys.executable, "-c", _ORIGIN_SCRIPT], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=dict(os.environ, TMPDIR=tmp))
+        try:
+            stdout, _ = proc.communicate(json.dumps(seqs), timeout=_ROTATE_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            # the search's blastn is a grandchild: kill the whole tree, not just the child
+            _kill_proc_tree(proc.pid)
+            try:
+                proc.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+            raise
+        payload = json.loads(stdout.strip().splitlines()[-1])
     except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as exc:
         log.warning("origin rotation unavailable (%s); using the sequence-based frame", exc)
         return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     if "error" in payload:
         log.warning("origin rotation unavailable (%s); using the sequence-based frame",
                     payload["error"])

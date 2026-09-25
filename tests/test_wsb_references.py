@@ -281,5 +281,37 @@ class TestAliasReachesTheReferenceLookup(_Tmp):
         self.assertEqual(tasks[0][8], "sample_01")
 
 
+class TestOriginSearchTimeout(unittest.TestCase):
+    """A wedged origin search was killed at the Python child only: its blastn was left running
+    (reparented) and pLannotate's temporary folder stayed behind."""
+
+    def test_the_whole_process_tree_is_killed_and_its_temp_folder_removed(self):
+        import subprocess
+        from unittest import mock
+        seen = {}
+
+        class Hang:
+            pid = 515151
+
+            def __init__(self, cmd, **kw):
+                seen["tmp"] = Path(kw["env"]["TMPDIR"])
+                (seen["tmp"] / "plannotate-scratch").mkdir()
+                self.waited = False
+
+            def communicate(self, input=None, timeout=None):
+                if not self.waited:
+                    self.waited = True
+                    raise subprocess.TimeoutExpired(cmd="python", timeout=timeout)
+                return "", ""
+
+        killed = []
+        with mock.patch.object(RO.subprocess, "Popen", Hang), \
+                mock.patch("validation_engine.steps.assemble._kill_proc_tree",
+                           side_effect=killed.append):
+            self.assertIsNone(RO._plannotate_origins(["ACGT" * 100]))
+        self.assertEqual(killed, [515151])
+        self.assertFalse(seen["tmp"].exists())
+
+
 if __name__ == "__main__":
     unittest.main()
