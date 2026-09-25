@@ -75,7 +75,8 @@ class QCRecord:
     reads_in_window: int | None = None     # full-length-window reads offered to refine
     reads_aligned: int | None = None       # of those, how many aligned to the consensus
     consensus_depth: float | None = None   # mean depth of the aligned reads over the consensus
-    target_coverage: float | None = None   # the depth floor this run's consensus was held to
+    target_coverage: float | None = None   # the run's target coverage (subsampling)
+    depth_floor: float | None = None       # the consensus-depth floor QC held it to
     size_conflict: bool = False            # reconcile's replicates matched no size anchor
     repeat_collapse_unrescued: bool = False  # replicates collapsed a long repeat, not replaced
     pipeline_error: str = ""                 # the error a barcode stopped on (_error.json)
@@ -810,6 +811,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.reads_aligned = _to_int(ref.get("reads_used"))
         rec.consensus_depth = _to_float(ref.get("mean_depth"))
         rec.target_coverage = t.target_coverage
+        _floor = t.consensus_depth_floor()
+        rec.depth_floor = _floor[0] if _floor else None
 
         var = variants.get(bc)
         if var:

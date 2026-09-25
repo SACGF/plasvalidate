@@ -1027,7 +1027,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         rf = data.get("refinement", {})
         if rf.get("ready"):
             md = rf.get("mean_depth")
-            tc = getattr(rec, "target_coverage", None)
+            # the floor QC held the consensus to, which is not always the target coverage
+            tc = getattr(rec, "depth_floor", None)
             rused, rin = rf.get("reads_used"), rf.get("reads_in_window")
             if md is not None and tc:
                 depth_detail = f"{md:.0f}× / {tc:.0f}× ({rused}/{rin} reads aligned)"
@@ -1035,7 +1036,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 depth_detail = f"{md:.0f}× ({rused}/{rin} reads aligned)"
             else:
                 depth_detail = "-"
-            items.append(["Consensus depth ≥ target", depth_detail,
+            items.append(["Consensus depth ≥ minimum", depth_detail,
                           _sev_support(depth_detail, "consensus depth")])
             cov, low = rf.get("covered"), rf.get("low_agreement")
             frac = (1 - low / cov) if (cov and low is not None) else None

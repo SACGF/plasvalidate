@@ -72,14 +72,26 @@ class TestDepthAgreementDash(unittest.TestCase):
         self.assertEqual(rows["Reads reach target depth"][1], "-")
         self.assertEqual(rows["Reads reach target depth"][2], "fail")
         # consensus depth has a value (4x) and is below target -> fail from the qc reason
-        self.assertEqual(rows["Consensus depth ≥ target"][2], "fail")
+        self.assertEqual(rows["Consensus depth ≥ minimum"][2], "fail")
+
+    def test_the_row_shows_the_floor_qc_used(self):
+        # with the target at 0 ("keep every read") the floor is 60x, and the row said 0x or
+        # nothing (final scan item 10)
+        run = _build_run(achieved_cov=60, mean_depth=45, covered=4900, low_agree=10,
+                         reads_in=400, reads_used=380)
+        (run / "qc_config.json").write_text(
+            '{"target_coverage": 0, "report_read_qc": true, "report_assembly": true,'
+            ' "report_annotation": true, "report_base_support": true}')
+        data, rows = _rows(run)
+        self.assertEqual(rows["Consensus depth ≥ minimum"][1:],
+                         ["45× / 60× (380/400 reads aligned)", "fail"])
 
     def test_healthy_depth_and_agreement_still_pass(self):
         data, rows = _rows(_build_run(
             achieved_cov=60, mean_depth=60, covered=4900, low_agree=10,
             reads_in=400, reads_used=380))
         self.assertEqual(rows["Consensus agreement"][2], "pass")
-        self.assertEqual(rows["Consensus depth ≥ target"][2], "pass")
+        self.assertEqual(rows["Consensus depth ≥ minimum"][2], "pass")
         self.assertEqual(rows["Reads reach target depth"][2], "pass")
         self.assertNotEqual(rows["Consensus agreement"][1], "-")
 
