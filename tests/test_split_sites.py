@@ -273,6 +273,64 @@ class TestMostReadsDisagree(unittest.TestCase):
         self.assertEqual(len(second), 1, rec.warnings)
         self.assertNotIn("978-983", second[0])
 
+    def test_most_reads_disagree_even_when_no_one_other_base_has_half(self):
+        # hac FBC27807 barcode24 base 5,087: T (delivered) 34%, C (the design) 43%, A 11%,
+        # deleted 10%. Two thirds of the reads disagree, but the top alternative is 43%, so
+        # it was a possible second version, a WARN, on a sequence that is wrong there
+        seq = _plain(400)
+        counts, dels = _counts(seq, depth=100)
+        ref = seq[200]
+        a, b = [x for x in "ACGT" if x != ref][:2]
+        idx = {x: i for i, x in enumerate("ACGT")}
+        counts[200] = [0, 0, 0, 0]
+        counts[200][idx[ref]], counts[200][idx[a]], counts[200][idx[b]] = 35, 43, 12
+        dels[200] = 10
+        (site,) = support.split_sites(seq, counts, dels)
+        self.assertEqual((site.alt, site.fraction), (a, 0.43))
+        self.assertAlmostEqual(site.disagree, 0.65)
+        rec = qc.run(_support_run([site]))[0]
+        self.assertEqual(len(rec.disagree_sites), 1)
+        self.assertEqual(rec.disagree_sites[0], f"base 201: {ref} in the sequence but only 35% of "
+                                                f"reads carry it ({a} in 43%)")
+        self.assertEqual(rec.verdict, "FAIL")
+
+    def test_just_over_half_is_not_rounded_down_to_half(self):
+        seq = _plain(400)
+        counts, dels = _counts(seq, depth=2000)
+        _substitute(counts, 200, seq[200], next(x for x in "ACGT" if x != seq[200]),
+                    1001 / 2000, depth=2000)
+        (site,) = support.split_sites(seq, counts, dels)
+        rec = qc.run(_support_run([site]))[0]
+        self.assertEqual(len(rec.disagree_sites), 1, (site, rec.split_sites))
+
+    def test_most_reads_disagree_with_nothing_above_a_fifth(self):
+        # the delivered base in 40% and four others spread thin: still most reads disagree
+        seq = _plain(400)
+        counts, dels = _counts(seq, depth=100)
+        ref = seq[200]
+        others = [x for x in "ACGT" if x != ref]
+        idx = {x: i for i, x in enumerate("ACGT")}
+        counts[200] = [0, 0, 0, 0]
+        counts[200][idx[ref]] = 40
+        for x in others:
+            counts[200][idx[x]] = 16
+        dels[200] = 12
+        (site,) = support.split_sites(seq, counts, dels)
+        self.assertAlmostEqual(site.disagree, 0.60)
+
+    def test_a_deleted_block_disagrees_only_if_all_of_it_does(self):
+        seq = _plain(400)
+        counts, dels = _counts(seq)
+        for pos, share in ((150, 0.9), (151, 0.9), (152, 0.3)):
+            _delete(counts, dels, pos, seq[pos], share)
+        (site,) = support.split_sites(seq, counts, dels)
+        self.assertEqual((site.start, site.end), (150, 152))
+        self.assertFalse(site.most_reads_disagree())
+
+    def test_old_summaries_still_read(self):
+        (site,) = support.decode_sites("901-901:C>T:0.310")
+        self.assertEqual((site.fraction, site.disagree), (0.31, None))
+
     def test_the_report_shows_it_against_consensus_agreement(self):
         from plasvalidate.report import generate_report as gr
         data = gr.extract(_support_run([self.MOST]), "barcode01")

@@ -800,8 +800,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         het = heterogeneity.get(bc, {})
         rec.heterogeneous = het.get("verdict") == "mixed"
         sites = decode_sites(support_sum.get(bc, {}).get("split_sites", ""))
-        rec.split_sites = [s.label() for s in sites if s.fraction <= MOST_READS]
-        rec.disagree_sites = [s.label() for s in sites if s.fraction > MOST_READS]
+        rec.split_sites = [s.label() for s in sites if not s.most_reads_disagree()]
+        rec.disagree_sites = [s.label() for s in sites if s.most_reads_disagree()]
         rec.second_species_share = _to_float(het.get("second_species_share"))
         rec.reads_informative = _to_int(het.get("reads_informative"))
         rec.het_undetermined = het.get("verdict") == "undetermined"
