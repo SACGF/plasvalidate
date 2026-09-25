@@ -310,6 +310,8 @@ class QCThresholds:
     # The consensus-depth floor as its own setting. 0 = the target coverage, or
     # DEFAULT_MIN_CONSENSUS_DEPTH when the target is 0: "keep every read" turned the check off.
     min_consensus_depth: float = 0.0
+    het_enabled: bool = True              # the mixed-clone and second-plasmid checks ran
+    structural_enabled: bool = True       # the structural and read-circularity checks ran
 
     def consensus_depth_floor(self) -> tuple[float, str] | None:
         """(floor, what it is called) for the consensus-depth FAIL, or None for a run with
@@ -338,6 +340,8 @@ class QCThresholds:
             target_coverage=d.get("target_coverage", cls.target_coverage),
             disable_tandem=d.get("qc_disable_tandem_fail", cls.disable_tandem),
             min_consensus_depth=d.get("qc_min_consensus_depth") or 0.0,
+            het_enabled=(d.get("qc_settings") or {}).get("het_enabled", True),
+            structural_enabled=(d.get("qc_settings") or {}).get("structural_enabled", True),
         )
 
 
@@ -613,6 +617,14 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     if record.reads_informative is not None and record.reads_informative < MIN_CALL_READS:
         warn.append(f"only {record.reads_informative} plasmid-length reads, too few to check "
                     f"for a second plasmid")
+
+    # A check switched off in the settings can't clear the sample: say it didn't run.
+    if not t.het_enabled:
+        warn.append("the mixed-clone and second-plasmid checks were switched off in this run's "
+                    "settings")
+    if not t.structural_enabled:
+        warn.append("the structural-variant and read-based circularity checks were switched "
+                    "off in this run's settings")
 
     # Structural variant: a subpopulation of reads carries a large deletion/insertion the
     # consensus averaged away (a recombinant). Loud WARN with the breakpoint + fraction.

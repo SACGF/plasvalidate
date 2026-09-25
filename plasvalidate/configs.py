@@ -184,13 +184,17 @@ FIELDS: list[Field] = [
           "support it (0–1). Drives the read-anchored consensus + the agreement diagram."),
     Field("align_min_mapq", "Read alignment min MAPQ", "int",
           "Min mapping quality for a read to count toward the consensus / support pileup. "
-          "0 = keep all (MAPQ is unreliable on the doubled circular reference)."),
+          "0 = keep all (MAPQ is unreliable on the doubled circular reference). The consensus "
+          "depth and agreement checks are measured on these reads."),
     Field("align_min_identity", "Read alignment min identity", "float",
-          "Min matched-bases / alignment-length for a read to count (0–1)."),
+          "Min matched-bases / alignment-length for a read to count toward the consensus "
+          "(0–1). The consensus depth and agreement checks are measured on these reads."),
     Field("align_min_read_frac", "Read alignment min read fraction", "float",
-          "Min fraction of the read that must align for it to count (0–1)."),
+          "Min fraction of the read that must align for it to count toward the consensus "
+          "(0–1). The consensus depth and agreement checks are measured on these reads."),
     Field("refine_use_all_reads", "Use all reads for consensus", "bool",
-          "Pile up ALL reads, not just the 0.8–1.5× full-length window."),
+          "Pile up ALL reads, not just the 0.8–1.5× full-length window. The consensus depth "
+          "and agreement checks are measured on these reads."),
     Field("refine_max_coverage", "Max consensus coverage (×)", "float",
           "Cap the read-anchored consensus at this fold-coverage of the draft (default 1000). "
           "Realigning every read is slow and past a few hundred × the consensus is unchanged, "
