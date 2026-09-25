@@ -39,7 +39,7 @@ class TestReverseStrandVariants(unittest.TestCase):
         ref = self._ref()
         asm = V.revcomp(ref)                       # same molecule, opposite strand
         n = len(ref)
-        with mock.patch.object(V, "reorient_sequence", return_value=(None, 0.4, "low_coverage")), \
+        with mock.patch.object(V, "orient", return_value=(None, 0.4, "low_coverage", None)), \
              mock.patch.object(V, "_best_hit", return_value=_Hit(-1, 0, n, 0, n, [(n, 0)])):
             variants, _identity, status = V.call_variants(asm, ref, min_coverage=0.5)
         self.assertEqual(variants, [])             # no spurious base-for-base mismatches
@@ -51,7 +51,7 @@ class TestReverseStrandVariants(unittest.TestCase):
         alt = "A" if ref[30] != "A" else "C"
         asm_fwd = ref[:30] + alt + ref[31:]        # one real substitution, plus strand
         asm = V.revcomp(asm_fwd)                    # delivered on the minus strand
-        with mock.patch.object(V, "reorient_sequence", return_value=(None, 0.4, "low_coverage")), \
+        with mock.patch.object(V, "orient", return_value=(None, 0.4, "low_coverage", None)), \
              mock.patch.object(V, "_best_hit", return_value=_Hit(-1, 0, n, 0, n, [(n, 0)])):
             variants, _identity, status = V.call_variants(asm, ref, min_coverage=0.5)
         self.assertEqual(len(variants), 1)         # exactly the real SNP, not n spurious ones
