@@ -27,6 +27,7 @@ from .tsv import read_tsv
 # EPI2ME wf-clone-validation acceptance threshold (params.json). The coverage side is
 # enforced categorically via the variants stage's partial/low_coverage status, not a %.
 EXPECTED_IDENTITY = 99.0     # percent identity to the reference
+DEFAULT_MEDAKA_MODEL = "r1041_e82_400bps_bacterial_methylation"   # polish._BACTERIAL_MODEL
 MIN_COVERAGE_WARN = 30.0     # warn below this achieved fold-coverage
 # Read diversity: the DISTINCT coverage across all subsamples must exceed the per-
 # subsample depth by at least this factor. If not, the subsamples reused the same reads
@@ -87,6 +88,7 @@ class QCRecord:
     ref_plasmid_covered: float | None = None   # share of the plasmid the reference covers
     ref_covered: float | None = None           # share of the reference the plasmid covers
     polish_failed: bool = False            # Medaka polish failed; un-polished draft delivered
+    polish_model: str = ""                 # the model Medaka polished with (polish summary)
     polish_note: str = ""                  # the Medaka failure reason (for the WARN message)
     heterogeneous: bool = False            # two plasmid populations detected (mixed clone)
     # positions where a share of the reads carries another base (split_sites.py), as labels
@@ -478,6 +480,18 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         warn.append(f"Medaka polish failed{detail}; delivering the un-polished draft, so "
                     f"the sequence is not final-polished quality")
 
+    # Reads whose headers don't name their basecaller model are polished with the R10.4.1
+    # bacterial model by default (polish.py names it when --bacteria refuses the reads). Right
+    # for most plasmid runs today, wrong for other chemistries, so say which model was used.
+    if record.polish_model.startswith(f"bacterial methylation ({DEFAULT_MEDAKA_MODEL})"):
+        if record.polish_model.endswith("on R9 reads"):
+            warn.append(f"Medaka's R10.4.1 bacterial model ({DEFAULT_MEDAKA_MODEL}) was applied "
+                        f"to R9-chemistry reads; polishing may introduce errors")
+        else:
+            warn.append(f"polished with Medaka's default model ({DEFAULT_MEDAKA_MODEL}): the "
+                        f"reads' headers don't name their basecaller model, so check it suits "
+                        f"the chemistry")
+
     # Mixed clone / heterogeneous prep: two plasmid populations co-segregate in the reads, so the
     # single consensus averages them (a confident-but-wrong result). Loud WARN with the fraction.
     # Not a single plasmid: a second molecule the delivered sequence does not explain holds more
@@ -688,6 +702,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.length = pol_len
         rec.polish_failed = pol_status == "polish_failed"
         rec.polish_note = pol.get("note", "")
+        rec.polish_model = pol.get("model", "")
 
         # Tandem-duplication check on the final sequence (concatemer / self-ligation).
         if rec.assembled:
