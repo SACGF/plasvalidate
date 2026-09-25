@@ -576,6 +576,13 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         fail.append(f"not a single plasmid: about {share * 100:.0f}% of the plasmid-length reads "
                     f"come from a different molecule that this sequence does not explain, so "
                     f"the sample is a mixture")
+    elif (record.second_species_share is not None
+          and record.second_species_share > SECOND_SPECIES_FAIL
+          and (record.reads_informative or 0) >= MIN_CALL_READS):
+        # above the line, but too few reads to be sure of it: say so rather than pass
+        warn.append(f"possible second plasmid: about {record.second_species_share * 100:.0f}% "
+                    f"of {record.reads_informative} plasmid-length reads come from a different "
+                    f"molecule, too few reads to be sure")
 
     # Mixed clone: two versions of the plasmid whose differences line up in the same reads at
     # 3 or more positions, so the consensus averages them. A mixed colony shouldn't be used,

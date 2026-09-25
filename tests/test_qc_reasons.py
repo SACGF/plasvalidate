@@ -142,11 +142,22 @@ class TestTooFewReadsToCheckForAMixture(unittest.TestCase):
         rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.2667\t30\t22\t")
         self.assertTrue(any("not a single plasmid" in r for r in rec.reasons), rec.reasons)
 
-    def test_a_share_near_the_line_is_not_called_from_few_reads(self):
-        # barcode26 FBC24981 at 30x: 4 of 32 (13%), but 7.8% at full coverage
+    def test_a_share_near_the_line_is_a_warning_not_a_fail(self):
+        # barcode26 FBC24981 at 30x: 4 of 32 (13%), but 7.8% at full coverage: too few reads
+        # to FAIL on, and it passed without a word (final scan item 4)
         rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.125\t32\t28\t")
-        self.assertFalse(any("not a single plasmid" in r or "second plasmid" in r
-                             for r in rec.reasons), rec.reasons)
+        self.assertFalse(any("not a single plasmid" in r for r in rec.reasons), rec.reasons)
+        self.assertIn("possible second plasmid: about 12% of 32 plasmid-length reads come from "
+                      "a different molecule, too few reads to be sure", rec.reasons)
+
+    def test_no_share_above_the_line_passes_at_any_read_count(self):
+        for n in (1, 10, 24, 25, 30, 40, 49, 50, 200):
+            for share in (0.11, 0.15, 0.24, 0.5):
+                k = max(1, round(share * n))
+                rec = self._run(f"barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t{k / n}\t{n}\t"
+                                f"{n - k}\t")
+                if k / n > 0.10:
+                    self.assertTrue(any("plasmid" in r for r in rec.reasons), (n, k, rec.reasons))
 
     def test_the_same_share_from_many_reads_is(self):
         rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.125\t320\t280\t")
