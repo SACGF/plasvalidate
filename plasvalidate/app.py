@@ -2741,9 +2741,22 @@ def references_page(request: Request, op=Depends(auth.current_user), db: Session
 @app.post("/references")
 async def upload_reference_set(request: Request, op=Depends(auth.current_user),
                                db: Session = Depends(get_session)):
+    # The same storage guards as a FASTQ upload: nothing is written while the server is full,
+    # and a set counts against the user's quota. Without them one account could fill the
+    # volume with 32 MB sets.
+    if _storage_full():
+        return _refs_page(request, op, db, "The server is nearly full, so uploads are paused. "
+                          "Try again later.", status_code=status.HTTP_507_INSUFFICIENT_STORAGE)
+    n_sets = db.query(models.ReferenceSet).filter(models.ReferenceSet.owner_id == op.id).count()
+    if n_sets >= references_mod.MAX_REF_SETS_PER_USER:
+        return _refs_page(request, op, db,
+                          f"You have {n_sets} reference sets, the most one account can keep. "
+                          "Delete one you no longer need first.", status_code=400)
     form = await request.form()
     cap = references_mod.MAX_REF_SET_BYTES
-    budget = cap                             # bytes left across the whole set (shared by _concat)
+    quota_left = settings.user_quota_remaining(op.id)
+    # bytes left across the whole set (shared by _concat): the per-set cap or the user's quota
+    budget = min(cap, quota_left)
 
     async def _concat(field):
         """Read every file uploaded under *field* and concatenate their text - so a set
@@ -2764,7 +2777,8 @@ async def upload_reference_set(request: Request, op=Depends(auth.current_user),
                 if budget < 0:
                     raise _UploadRejected(
                         status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        f"reference upload exceeds the {cap // 1024**2} MB limit")
+                        f"reference upload exceeds the {cap // 1024**2} MB limit"
+                        if quota_left >= cap else "your storage quota is used up")
                 chunks.append(chunk)
             if chunks:
                 parts.append(b"".join(chunks).decode("utf-8", "replace"))
