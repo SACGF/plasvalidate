@@ -24,13 +24,14 @@ from tests._support import temp_dir
 _HDR = "ref_pos\tplasmid_pos\tkind\tref\talt\tcontext\tlikely_artifact\tfeature\tframe\n"
 
 
-def _run(tmp: Path, seq: str, diffs: list[str], support: dict[int, dict]) -> Path:
+def _run(tmp: Path, seq: str, diffs: list[str], support: dict[int, dict],
+         header: str = _HDR) -> Path:
     """A barcode folder: the plasmid, its differences and a support track where every
     position has 1000 reads agreeing, except the positions given in *support* (1-based)."""
     (tmp / "09_polish").mkdir()
     (tmp / "09_polish" / "bc.fasta").write_text(f">bc\n{seq}\n")
     (tmp / "12_variants").mkdir()
-    (tmp / "12_variants" / "bc.differences.tsv").write_text(_HDR + "".join(d + "\n" for d in diffs))
+    (tmp / "12_variants" / "bc.differences.tsv").write_text(header + "".join(d + "\n" for d in diffs))
     (tmp / "13_support").mkdir()
     lines = ["pos\tbase\tdepth\tA\tC\tG\tT\tmd\tins"]
     for i, b in enumerate(seq):
@@ -89,6 +90,18 @@ class TestReadSupport(unittest.TestCase):
         self.assertAlmostEqual(d["reference_share"], 0.04)
         self.assertEqual(d["change"], "1 extra base (T) here that the reference lacks")
         self.assertEqual(d["frame"], "frameshift")
+
+    def test_a_run_one_short_on_the_other_strand(self):
+        # the reference reads the plasmid's other strand: its missing A is a missing T here
+        seq = "ACGTTGCAAC" * 20 + "G" + "T" * 6 + "C" + "TGCATGCAAC" * 20
+        run = _run(temp_dir(self), seq,
+                   [f"500\t201\tDEL\tGA\tG\tin a run of 7 A\tyes\t\t\t-"], {},
+                   header=_HDR.rstrip("\n") + "\tstrand\n")
+        (run / "13_support" / "bc.indel_runs.tsv").write_text(
+            "start\tend\treads\tlengths\n202\t207\t1000\t5:10;6:980;7:10\n")
+        (d,) = describe_differences(run, "bc")
+        self.assertAlmostEqual(d["plasmid_share"], 0.98)
+        self.assertEqual(d["change"], "1 base (T) missing here that the reference has")
 
     def test_an_indel_without_measured_lengths_gives_no_shares(self):
         # the base-count track can't count a run's reads fairly, so no guess is shown

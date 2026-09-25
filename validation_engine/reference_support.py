@@ -53,6 +53,16 @@ def _run_around(seq: str, i: int) -> tuple[int, int]:
     return lo, hi
 
 
+def _on_plasmid(row: dict, allele: str) -> str:
+    """A VCF allele (anchor base first) read on the plasmid's strand: when the reference
+    reads the other strand ("-"), the changed bases are reverse-complemented, anchor kept
+    first so [1:] is still the change."""
+    allele = allele.upper()
+    if row.get("strand") != "-" or len(allele) < 2:
+        return allele
+    return allele[0] + allele[1:].translate(_COMP)[::-1]
+
+
 def indel_spans(seq: str, rows: list[dict]) -> list[tuple[int, int]]:
     """For each insertion or deletion in *rows* (a differences file), the stretch of the
     plasmid (0-based, inclusive; empty when lo == hi + 1) whose length tells the plasmid's
@@ -68,7 +78,7 @@ def indel_spans(seq: str, rows: list[dict]) -> list[tuple[int, int]]:
         if not (0 <= i < len(seq)):
             continue
         if kind == "DEL":
-            missing = r["ref"].upper()[1:]
+            missing = _on_plasmid(r, r["ref"])[1:]
             b = missing[0] if missing and len(set(missing)) == 1 else None
             parts = [_run_around(seq, j) for j in (i, i + 1)
                      if b and j < len(seq) and seq[j] == b]
@@ -77,7 +87,7 @@ def indel_spans(seq: str, rows: list[dict]) -> list[tuple[int, int]]:
             else:
                 spans.append((i + 1, i))
         else:
-            extra = r["alt"].upper()[1:]
+            extra = _on_plasmid(r, r["alt"])[1:]
             lo, hi = i, min(i + len(extra) - 1, len(seq) - 1)
             if extra and len(set(extra)) == 1 and seq[i] == extra[0]:
                 lo, hi = _run_around(seq, i)
@@ -139,11 +149,11 @@ def describe_differences(run_dir: Path, barcode: str) -> list[dict]:
             ref_here = ref.translate(_COMP) if flip else ref
             d["change"] = f"{here or alt} here, {ref_here} in the reference"
         elif kind == "DEL":
-            missing = ref[1:]
+            missing = _on_plasmid(r, ref)[1:]
             d["change"] = (f"{len(missing)} base{'s' if len(missing) > 1 else ''} ({missing}) "
                            f"missing here that the reference has")
         else:
-            extra = alt[1:]
+            extra = _on_plasmid(r, alt)[1:]
             d["change"] = (f"{len(extra)} extra base{'s' if len(extra) > 1 else ''} ({extra}) "
                            f"here that the reference lacks")
         if kind == "SNP" and track and i is not None and 0 <= i < len(track):

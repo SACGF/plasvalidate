@@ -68,6 +68,7 @@ class Variant:
     plasmid_pos: int | None = None        # 1-based position on the delivered plasmid
     feature: str = ""                     # annotated feature it falls in, if any
     q_idx: int | None = None              # internal: index in the aligned query
+    strand: str = "+"                     # "-": the reference reads the plasmid's other strand
 
 
 @dataclass
@@ -739,10 +740,22 @@ def compare(
 
     annotate_variants(deduped, reference)
     minus = getattr(hit, "strand", 1) == -1
+    L = len(walk_query)
     for v in deduped:
-        if v.q_idx is not None:
-            idx = len(walk_query) - 1 - v.q_idx if minus else v.q_idx
-            v.plasmid_pos = to_plasmid(idx)
+        if v.q_idx is None:
+            continue
+        idx = v.q_idx
+        if minus:
+            # read on the plasmid's own strand: an insertion by its first base there, a
+            # deletion by the base before the gap there (the base after it on the walk)
+            v.strand = "-"
+            if v.kind == "INS":
+                idx = L - 1 - (v.q_idx + len(v.alt) - 2)
+            elif v.kind == "DEL":
+                idx = L - 1 - (v.q_idx + 1)
+            else:
+                idx = L - 1 - v.q_idx
+        v.plasmid_pos = to_plasmid(idx % L)
     _place(deduped, features, assembly)
     return Comparison(deduped, identity, status, ref_covered, plasmid_covered)
 
@@ -947,7 +960,7 @@ def _write_vcf(path: Path, chrom: str, reference: str, variants: list[Variant]) 
 
 DIFFERENCES_SUFFIX = "differences.tsv"
 _DIFF_COLUMNS = ("ref_pos", "plasmid_pos", "kind", "ref", "alt", "context", "likely_artifact",
-                 "feature", "frame")
+                 "feature", "frame", "strand")
 
 
 def _write_differences(path: Path, variants: list[Variant]) -> None:
@@ -958,7 +971,7 @@ def _write_differences(path: Path, variants: list[Variant]) -> None:
             fh.write("\t".join(str(x) for x in (
                 v.pos, "" if v.plasmid_pos is None else v.plasmid_pos, v.kind, v.ref, v.alt,
                 v.context, "yes" if v.likely_artifact else "no", v.feature,
-                v.frame_consequence or "")) + "\n")
+                v.frame_consequence or "", v.strand)) + "\n")
 
 
 def load_features(annotate_dir: Path | None, barcode: str) -> list[tuple]:
