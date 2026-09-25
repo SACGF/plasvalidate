@@ -1262,6 +1262,22 @@ async def demo_upload_file(token: str, request: Request, db: Session = Depends(g
     return await _receive_fastq(request, base, granted)
 
 
+@app.post("/demo/upload/{token}/cancel")
+def demo_upload_cancel(token: str, db: Session = Depends(get_session)):
+    """Drop an unfinished no-login upload, which the page does when a file fails: the session
+    and its bytes used to count against the client's allowance for 6 hours, so the retry was
+    refused. The token is the capability, as for the file route; a session that became a
+    run is never touched."""
+    import shutil
+    su = _sample_user(db)
+    base = _upload_session_dir(su.id, token)
+    if not (base / "fastq_pass").is_dir() or (base / _FINALISED_FILE).exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    with _anon_client_lock(su.id, _session_client_key(base) or ""):
+        shutil.rmtree(base, ignore_errors=True)
+    return JSONResponse({"ok": True})
+
+
 @app.post("/demo/upload/{token}/finalize")
 def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get_session)):
     """Register the uploaded FASTQs as an anonymous, low-priority run and return the login-free
@@ -1275,16 +1291,20 @@ def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     bc_dirs = [d for d in (base / "fastq_pass").iterdir()
                if d.is_dir() and any(d.iterdir())]
+    refusal = None
     if not bc_dirs:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "no FASTQ reads were uploaded")
-    if len(bc_dirs) > MAX_ANON_BARCODES:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            f"no-login runs are limited to {MAX_ANON_BARCODES} barcodes; this upload has "
-            f"{len(bc_dirs)}. Create a free account to validate larger sets.")
-    problem = _flat_sample_problem(base)
-    if problem:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, problem)
+        refusal = "no FASTQ reads were uploaded"
+    elif len(bc_dirs) > MAX_ANON_BARCODES:
+        refusal = (f"no-login runs are limited to {MAX_ANON_BARCODES} barcodes; this upload has "
+                   f"{len(bc_dirs)}. Create a free account to validate larger sets.")
+    else:
+        refusal = _flat_sample_problem(base)
+    if refusal:
+        # This session can never become a run, and its bytes counted against the client's
+        # allowance for 6 hours: the re-upload the message asks for was refused as too big.
+        import shutil
+        shutil.rmtree(base, ignore_errors=True)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, refusal)
     key = _session_client_key(base) or _anon_client_key(_client_ip(request))
     acquired, existing = _claim_anon_slot(db, key)
     if not acquired:
@@ -2054,15 +2074,33 @@ async def upload_run_sheet(token: str, request: Request, op=Depends(auth.current
     return JSONResponse({"ok": True})
 
 
+@app.post("/runs/upload/{token}/cancel")
+def cancel_upload(token: str, op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Drop an unfinished upload, which the page does when a file fails, so its bytes stop
+    counting against the quota. A session that became a run is refused (409)."""
+    import shutil
+    base = _upload_session_dir(op.id, token)
+    if not base.is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    if db.scalar(select(models.Run.id).where(models.Run.raw_path.in_(
+            [str(base), str(base / "fastq_pass")]))) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this upload is already a run")
+    shutil.rmtree(base, ignore_errors=True)
+    return JSONResponse({"ok": True})
+
+
 @app.post("/runs/upload/{token}/finalize")
 def finalize_upload(token: str, op=Depends(auth.current_user),
                     name: str = Form(""), db: Session = Depends(get_session)):
-    """Register the uploaded folder as a run owned by this user."""
+    """Register the uploaded folder as a run owned by this user. A refused upload is removed:
+    the page starts a fresh one, and the dead session counted against the quota for 6 hours."""
+    import shutil
     base = _upload_session_dir(op.id, token)
     if not base.is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     problem = _flat_sample_problem(base)
     if problem:
+        shutil.rmtree(base, ignore_errors=True)
         return JSONResponse({"ok": False, "error": problem}, status_code=400)
     sheet = base / "sample_sheet.csv"
     try:
@@ -2071,6 +2109,7 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
             sample_sheet=str(sheet) if sheet.exists() else None, owner=op,
         )
     except (FileNotFoundError, ValueError) as exc:
+        shutil.rmtree(base, ignore_errors=True)
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     log.info("registered uploaded run %s (%s) with %d sample(s)", run.id, run.name, n)
     return JSONResponse({"ok": True, "run_id": run.id})

@@ -18,6 +18,9 @@
   <div class="up-drop">
     <div><b>fastq_pass folder</b></div>
     <input id="fastq-folder" type="file" webkitdirectory directory multiple>
+    <div class="hint" style="margin-top:8px">or choose FASTQ files (phones and tablets): files
+      whose names carry a barcode, as MinKNOW names them, go to that barcode; the rest are one sample.</div>
+    <input id="fastq-files" type="file" multiple>
     <div id="up-summary" class="up-stat" style="margin-top:8px">No folder selected.</div>
     <div class="up-list" id="up-list" style="display:none"></div>
   </div>
@@ -100,8 +103,8 @@
   function showErr(msg) { errEl.textContent = msg; errEl.style.display = 'block'; }
   function clearErr() { errEl.style.display = 'none'; }
 
-  folder.addEventListener('change', function () {
-    picked = Array.prototype.slice.call(folder.files).filter(function (f) {
+  function onPicked(input) {
+    picked = Array.prototype.slice.call(input.files).filter(function (f) {
       var path = f.webkitRelativePath || f.name;
       return FASTQ.test(f.name) && !FAIL.test(path) && !isMacMetadata(path);
     });
@@ -120,7 +123,11 @@
       '</b> barcode(s) · ' + fmtBytes(bytes) + ' total';
     listEl.style.display = 'block';
     listEl.textContent = Object.keys(bcs).sort().join('  ');
-  });
+  }
+  // a folder, or files chosen one by one (a phone or tablet has no folder picker)
+  folder.addEventListener('change', function () { onPicked(folder); });
+  var filesInput = document.getElementById('fastq-files');
+  filesInput.addEventListener('change', function () { onPicked(filesInput); });
 
   function uploadOne(token, file) {
     var fd = new FormData();
@@ -156,7 +163,7 @@
 
   go.addEventListener('click', function () {
     clearErr();
-    if (!picked.length) { showErr('Pick a fastq_pass folder that contains barcodeNN sub-folders.'); return; }
+    if (!picked.length) { showErr('Pick a fastq_pass folder, or choose FASTQ files.'); return; }
     go.disabled = true; progress.style.display = 'block';
     var total = picked.length, token = null;
     statusEl.textContent = 'Starting upload…'; fill.style.width = '2%';
@@ -191,6 +198,8 @@
         window.location = '/runs/' + res.d.run_id;
       })
       .catch(function (e) {
+        // give the unfinished upload back, or its bytes count against the quota for 6 hours
+        if (token) fetch('/runs/upload/' + token + '/cancel', { method: 'POST' }).catch(function () {});
         showErr(e.message || 'upload failed'); go.disabled = false;
         progress.style.display = 'none';
       });
