@@ -153,6 +153,14 @@ class TestReading(unittest.TestCase):
             "It is in a run of 9 G, where nanopore reads can miscount the length, so confirm "
             "it by Sanger if it matters.")
 
+    def test_beside_a_run_is_worded_as_such(self):
+        self.assertEqual(
+            self._read(plasmid_share=0.99, reference_share=0.005, likely_artifact=True,
+                       context="beside a run of 5 G"),
+            "The reads agree with the delivered sequence: the clone carries this. It is beside "
+            "a run of 5 G, where nanopore reads can go wrong, so confirm it by Sanger if it "
+            "matters.")
+
     def test_no_reads_no_reading(self):
         self.assertEqual(self._read(), "")
 

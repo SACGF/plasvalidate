@@ -244,7 +244,21 @@ def _homopolymer(v: Variant, reference: str, i: int, min_run: int = 4) -> tuple[
                 run = max(run, length)
         return (b, run) if run + len(added) >= min_run else None
     base, run = _run_at(reference, i)
-    return (base, run) if run >= min_run and base in "ACGT" else None
+    if run >= min_run and base in "ACGT":
+        return base, run
+    return None
+
+
+def _beside_run(reference: str, i: int, min_run: int = 4) -> tuple[str, int] | None:
+    """The (base, length) of a homopolymer of *min_run* or more right beside position *i*:
+    the base next to a run is where nanopore reads go wrong too (split_sites.error_prone
+    checks the same neighbours)."""
+    n = len(reference)
+    for j in ((i - 1) % n, (i + 1) % n):
+        base, run = _run_at(reference, j)
+        if run >= min_run and base in "ACGT":
+            return base, run
+    return None
 
 
 def annotate_variants(variants: list[Variant], reference: str) -> list[Variant]:
@@ -259,13 +273,16 @@ def annotate_variants(variants: list[Variant], reference: str) -> list[Variant]:
     for v in variants:
         i = (v.pos - 1) % n if n else 0
         hp = _homopolymer(v, reference, i) if n else None
-        v.on_homopolymer = hp is not None
+        beside = _beside_run(reference, i) if (n and hp is None and v.kind == "SNP") else None
+        v.on_homopolymer = hp is not None or beside is not None
         at = [i] if v.kind == "SNP" else [i, (i + 1) % n if n else 0]
         dam = n and any(_in_dam_dcm(reference, j) for j in at)
         v.on_dam_dcm = bool(dam)
         words = []
         if hp:
             words.append(f"in a run of {hp[1]} {hp[0]}")
+        elif beside:
+            words.append(f"beside a run of {beside[1]} {beside[0]}")
         if dam:
             motif = "a Dam site (GATC)" if any(
                 "GATC" in "".join(reference[(j + k) % n] for k in range(-3, 4)) for j in at
@@ -277,11 +294,60 @@ def annotate_variants(variants: list[Variant], reference: str) -> list[Variant]:
     return variants
 
 
-def _place(variants: list[Variant], features) -> None:
-    """Name the annotated feature each change falls in (a coding sequence first) and, for an
-    indel in a coding sequence, whether it keeps the reading frame. *features* are
-    (name, type, start, end) on the delivered plasmid, 1-based and inclusive; a feature
-    across the origin has start > end."""
+_COMP = str.maketrans("ACGT", "TGCA")
+_CODON = {a + b + c: aa for (a, b, c), aa in zip(
+    ((x, y, z) for x in "TCAG" for y in "TCAG" for z in "TCAG"),
+    "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG")}
+_AA3 = {"A": "Ala", "R": "Arg", "N": "Asn", "D": "Asp", "C": "Cys", "Q": "Gln", "E": "Glu",
+        "G": "Gly", "H": "His", "I": "Ile", "L": "Leu", "K": "Lys", "M": "Met", "F": "Phe",
+        "P": "Pro", "S": "Ser", "T": "Thr", "W": "Trp", "Y": "Tyr", "V": "Val", "*": "*"}
+
+
+def _protein_change(v: Variant, feature, assembly: str) -> str | None:
+    """What a substitution inside a coding sequence does to the protein, e.g.
+    "missense Leu3Pro", "synonymous Leu3", "nonsense Lys2*", "stop lost *7Gln",
+    reading the codon from the delivered plasmid (the gene may be on either strand and may
+    cross the origin). None if the codon can't be read."""
+    n = len(assembly)
+    start, end = feature[2], feature[3]
+    strand = feature[4] if len(feature) > 4 else 1
+    span = (list(range(start, end + 1)) if start <= end
+            else list(range(start, n + 1)) + list(range(1, end + 1)))
+    if strand == -1:
+        span = span[::-1]
+    try:
+        k = span.index(v.plasmid_pos)
+    except ValueError:
+        return None
+    codon_pos = span[k - k % 3: k - k % 3 + 3]
+    if len(codon_pos) < 3:
+        return None
+    here = assembly[v.plasmid_pos - 1]
+    flip = here != v.alt and here == v.alt.translate(_COMP)
+    design_here = v.ref.translate(_COMP) if flip else v.ref       # on the plasmid's strand
+    comp = (lambda b: b.translate(_COMP)) if strand == -1 else (lambda b: b)
+    clone = "".join(comp(assembly[q - 1]) for q in codon_pos)
+    design = "".join(comp(design_here) if q == v.plasmid_pos else comp(assembly[q - 1])
+                     for q in codon_pos)
+    a, b = _CODON.get(design), _CODON.get(clone)
+    if a is None or b is None:
+        return None
+    no = k // 3 + 1
+    if a == b:
+        return f"synonymous {_AA3[a]}{no}"
+    if b == "*":
+        return f"nonsense {_AA3[a]}{no}*"
+    if a == "*":
+        return f"stop lost *{no}{_AA3[b]}"
+    return f"missense {_AA3[a]}{no}{_AA3[b]}"
+
+
+def _place(variants: list[Variant], features, assembly: str = "") -> None:
+    """Name the annotated feature each change falls in (a coding sequence first) and, inside
+    a coding sequence, its effect: for an indel whether it keeps the reading frame, for a
+    substitution what it does to the protein. *features* are (name, type, start, end[,
+    strand]) on the delivered plasmid, 1-based and inclusive; a feature across the origin
+    has start > end."""
     for v in variants:
         p = v.plasmid_pos
         if p is None or not features:
@@ -295,6 +361,8 @@ def _place(variants: list[Variant], features) -> None:
         if v.kind in ("INS", "DEL") and hits[0][1] == "CDS":
             net = abs(len(v.alt) - len(v.ref))
             v.frame_consequence = "in-frame" if net % 3 == 0 else "frameshift"
+        elif v.kind == "SNP" and hits[0][1] == "CDS" and assembly:
+            v.frame_consequence = _protein_change(v, hits[0], assembly)
 
 
 def _plasmid_mapper(assembly: str, oriented: str):
@@ -408,7 +476,7 @@ def compare(
         if v.q_idx is not None:
             idx = len(walk_query) - 1 - v.q_idx if minus else v.q_idx
             v.plasmid_pos = to_plasmid(idx)
-    _place(deduped, features)
+    _place(deduped, features, assembly)
     return Comparison(deduped, identity, status, ref_covered, plasmid_covered)
 
 
@@ -644,8 +712,12 @@ def load_features(annotate_dir: Path | None, barcode: str) -> list[tuple[str, st
                 start, end = int(float(r["start location"])) + 1, int(float(r["end location"]))
             except (KeyError, TypeError, ValueError):
                 continue
+            try:
+                strand = -1 if int(float(r.get("strand") or 1)) < 0 else 1
+            except ValueError:
+                strand = 1
             out.append((r.get("Feature") or r.get("sseqid") or "", r.get("Type") or "",
-                        start, end))
+                        start, end, strand))
         return out
     return []
 
