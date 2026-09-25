@@ -69,7 +69,7 @@ dependencies:
       - zipstream-ng>=1.7         # streamed download-zip archives (export endpoints):
                                   #   fast first byte + bounded server RAM vs building in memory
       - jinja2>=3.1
-      - python-multipart>=0.0.9   # form / file-upload parsing
+      - python-multipart>=0.0.18  # form / file-upload parsing (the python_multipart module name)
       - itsdangerous>=2.1         # signed session cookies
       - sqlalchemy>=2.0
       - psycopg2-binary>=2.9      # Postgres driver (deploy; SQLite needs nothing)
