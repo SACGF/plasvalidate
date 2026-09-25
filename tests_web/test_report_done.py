@@ -19,7 +19,7 @@ from plasvalidate.report import generate_report as G
 
 
 class ReportDoneTest(unittest.TestCase):
-    SRC = Path("/home/ashton/bench_v1/out_FBC24981_thorough/barcodes/barcode09")
+    SRC = Path("/home/ashton/bench_head/sup_default/out_FBC24981_default/barcodes/barcode09")
 
     def setUp(self):
         if not self.SRC.is_dir():
