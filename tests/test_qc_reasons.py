@@ -108,6 +108,45 @@ class TestWarnings(unittest.TestCase):
                         rec.reasons)
 
 
+class TestDefaultMedakaModel(unittest.TestCase):
+    """Reads whose headers don't name their basecaller model are polished with the R10.4.1
+    bacterial model by default; the report said nothing about it."""
+
+    def _run(self, model):
+        d = _assembled_run()
+        _write(d / "09_polish" / "polish_summary.tsv",
+               "barcode\tpolished_length\ttrimmed_overlap\tstatus\tnote\tmodel\n"
+               f"barcode01\t6361\t0\tok\t\t{model}\n")
+        return qc.run(d)[0]
+
+    def test_a_model_chosen_by_default_is_a_warning(self):
+        from validation_engine.steps.polish import _BACTERIAL_MODEL
+        rec = self._run(f"bacterial methylation ({_BACTERIAL_MODEL})")
+        self.assertTrue(any(_BACTERIAL_MODEL in r and "don't name" in r for r in rec.reasons),
+                        rec.reasons)
+
+    def test_r9_reads_say_so(self):
+        from validation_engine.steps.polish import _BACTERIAL_MODEL
+        rec = self._run(f"bacterial methylation ({_BACTERIAL_MODEL}) on R9 reads")
+        self.assertTrue(any("R9-chemistry reads" in r and "may introduce errors" in r
+                            for r in rec.reasons), rec.reasons)
+
+    def test_a_model_the_reads_name_is_not(self):
+        rec = self._run("bacterial methylation (--bacteria)")
+        self.assertFalse(any("Medaka" in r or "model" in r for r in rec.reasons), rec.reasons)
+
+
+class TestR9Reads(unittest.TestCase):
+    def test_r9_headers_are_noticed(self):
+        from validation_engine.steps.polish import _r9_note
+        d = Path(tempfile.mkdtemp())
+        r9, r10 = d / "r9.fastq", d / "r10.fastq"
+        r9.write_text("@a basecall_model_version_id=dna_r9.4.1_450bps_hac\nACGT\n+\nIIII\n")
+        r10.write_text("@a basecall_model_version_id=dna_r10.4.1_e8.2_400bps_sup@v5.0.0\n"
+                       "ACGT\n+\nIIII\n")
+        self.assertEqual((_r9_note(r9), _r9_note(r10)), (" on R9 reads", ""))
+
+
 class TestSampleSheetMatching(unittest.TestCase):
     def test_sheet_barcodes_match_folders_ignoring_case_and_padding(self):
         d = _assembled_run()

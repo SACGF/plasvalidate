@@ -717,6 +717,23 @@ def _medaka_direct(records, draft_path: Path, work_dir: Path, tools, res: dict, 
     return 0, "".join(output)
 
 
+def _r9_note(reads_path: Path, n: int = 50) -> str:
+    """" on R9 reads" when the first reads' headers name an R9 basecaller model (the default
+    bacterial model is for R10.4.1), else ""."""
+    import gzip
+    opener = gzip.open if str(reads_path).endswith(".gz") else open
+    try:
+        with opener(reads_path, "rt", encoding="utf-8", errors="replace") as fh:
+            for k, line in enumerate(fh):
+                if k >= 4 * n:
+                    break
+                if k % 4 == 0 and any(m in line.lower() for m in ("dna_r9", "r941", "r9.4")):
+                    return " on R9 reads"
+    except (OSError, EOFError):
+        pass
+    return ""
+
+
 def _polish_direct(barcode: str, draft_path: Path, reads_path: Path, work_dir: Path, tools, *,
                    bacteria: bool, model_arg: str | None, polisher: str, threads: int,
                    max_depth: float, env: dict, deadline: float | None, counts: dict):
@@ -744,7 +761,7 @@ def _polish_direct(barcode: str, draft_path: Path, reads_path: Path, work_dir: P
     if counts["cut"]:
         log.info("%s: cut %d reads at the draft's origin for Medaka", barcode, counts["cut"])
     if named_bacterial and returncode == 0:
-        polisher = f"bacterial methylation ({_BACTERIAL_MODEL})"
+        polisher = f"bacterial methylation ({_BACTERIAL_MODEL})" + _r9_note(reads_path)
     return returncode, output, polisher
 
 
@@ -783,7 +800,7 @@ def _polish_wrapper(barcode: str, draft_path: Path, reads_path: Path, out_dir: P
         stdout = _wait(proc, deadline)
         returncode = proc.returncode
         if returncode == 0:
-            polisher = f"bacterial methylation ({_BACTERIAL_MODEL})"
+            polisher = f"bacterial methylation ({_BACTERIAL_MODEL})" + _r9_note(reads_path)
     return returncode, stdout, polisher
 
 
