@@ -278,13 +278,6 @@ class PipelineConfig:
 
     # -- reorient / variants (reference-based, optional) ------------------
     reorient_min_coverage: float = 0.5
-    # Variant-caller backend (Feature 09). "python" (default) diffs the ASSEMBLY vs the
-    # reference (pure mappy, no deps). "clair3" instead calls variants from the READS with
-    # Clair3 (per-call quality/depth; the field-leading ONT caller). Clair3 is a heavy
-    # subprocess and OPT-IN; it degrades to the python diff if not installed.
-    variants_backend: str = "python"       # "python" | "clair3"
-    clair3_model: str | None = None        # --model_path for Clair3 (None = its default)
-    clair3_cmd: str = "run_clair3.sh"
     # Reference-free canonical rotation: when no --references is given, rotate each plasmid
     # so its origin of replication starts at base 1 on the forward strand (pLannotate's
     # rotate_to_origin), or into a fixed sequence-based frame when no origin is recognised,

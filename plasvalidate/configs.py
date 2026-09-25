@@ -234,12 +234,6 @@ FIELDS: list[Field] = [
           "After rotation, run one more Medaka pass over the rotated sequence. Off by default: "
           "the first pass already polishes the circular seam, and in testing a second pass "
           "changed no base while doubling the polishing time."),
-    Field("variants_backend", "Variant caller", "choice",
-          "With a reference: 'python' diffs the assembly vs the reference (default); 'clair3' "
-          "calls read-level variants with Clair3 (per-call quality/depth). Clair3 is opt-in and "
-          "experimental: it falls back to the python diff if it isn't installed, and its calls "
-          "come without plasmid positions or read shares.",
-          choices=("python", "clair3")),
     # -- QC verdict thresholds (QC section) --------------------------------
     Field("qc_predict_size_warn", "Size-vs-prediction WARN", "float",
           "WARN when the assembly length differs from the read-length prediction by more "
@@ -273,14 +267,12 @@ def _pipeline_field_names() -> set[str]:
 
 
 # Choices that need an optional tool on the server, and the executable that must be on PATH.
-# (Clair3 isn't listed: the engine falls back to its own diff when Clair3 is missing, whereas
-# a primary assembler that isn't installed would fail every assembly.)
 _CHOICE_NEEDS = {"canu": "canu"}
 
 
 def available_choices(field: Field) -> tuple[str, ...]:
-    """The choices this server can actually run: an option whose tool isn't installed (Canu,
-    Clair3) is neither offered nor accepted."""
+    """The choices this server can actually run: an option whose tool isn't installed (Canu)
+    is neither offered nor accepted."""
     import shutil
     return tuple(c for c in field.choices
                  if c not in _CHOICE_NEEDS or shutil.which(_CHOICE_NEEDS[c]))

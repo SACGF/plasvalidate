@@ -32,22 +32,15 @@ dependencies:
   - plannotate>=2.0.0    # annotation (11_annotate), and the origin of replication each
                          # plasmid is rotated to start at (10_reorient)
   - minimap2>=2.31       # alignment (mappy is its Python binding)
-  # Medaka's package depends on samtools, bcftools and htslib; PlasValidate itself only calls
-  # samtools, for the optional Clair3 backend. Let the solver pick a consistent set
+  # Medaka's package depends on samtools, bcftools and htslib; PlasValidate calls none of them
+  # directly. Let the solver pick a consistent set
   # (exact-version pins can demand a libdeflate that isn't in every channel snapshot). Only
   # gsl is pinned: bcftools links libgsl.so.25 (GSL 2.7); a newer gsl 2.8 ships
   # libgsl.so.27 and breaks it ("bcftools: libgsl.so.25: cannot open shared object").
-  - samtools             # BAM handling (by Medaka and the optional Clair3 backend)
+  - samtools             # BAM handling (by Medaka)
   - bcftools             # a Medaka dependency
   - htslib               # kept in lockstep by the solver
   - gsl=2.7              # provides libgsl.so.25 (the soname bcftools links)
-  # Optional read-level variant caller (Feature 09): the default variants backend is the
-  # pure-Python assembly-vs-reference diff, and `--variants-backend clair3` degrades to it
-  # when Clair3 is absent, so this is OFF by default and left OUT of the base solve. Clair3
-  # pulls its own ML stack (on top of medaka's) and can complicate/slow the conda solve, so
-  # uncomment only if you want the read-level backend (its `run_clair3.sh` also downloads a
-  # model on first use).
-  #   - clair3>=1.0        # read-level variant caller (12_variants, --variants-backend clair3)
 
   # --- job queue broker (portal): provides the `redis-server` binary ---
   - redis-server         # conda-forge package that ships the redis-server daemon (serve auto-starts it)

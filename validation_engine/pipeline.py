@@ -614,9 +614,6 @@ def run_barcode(
                     variants_step.run(
                         final_dir, d("variants"), references,
                         processes=1, min_coverage=config.reorient_min_coverage,
-                        backend=config.variants_backend, reads_dir=d("trim"),
-                        clair3_model=config.clair3_model, clair3_cmd=config.clair3_cmd,
-                        threads=config.threads,
                         aliases={barcode: alias} if alias else None,
                         annotate_dir=d("annotate"), progress=None,
                     )
