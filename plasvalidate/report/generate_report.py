@@ -481,7 +481,9 @@ def _report_sections(run_dir: Path) -> dict:
 
 def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:
     run_dir = Path(run_dir)
-    entries = load_sample_sheet(sample_sheet) if sample_sheet else []
+    # matched to the folder name as QC matches it ('Barcode1' is barcode01), so the report
+    # and the QC verdict read the same row
+    entries = load_sample_sheet(sample_sheet, [barcode]) if sample_sheet else []
     alias = next((e.alias for e in entries if e.barcode == barcode), "") or barcode
     approx = next((e.approx_size for e in entries if e.barcode == barcode), None)
     stem = sanitize_alias(alias)
@@ -903,7 +905,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             ["Not a tandem duplication", *dup_row],
             ["Read length supports size",
              f"reads ~{read_est:,} bp vs expected {approx:,} bp" if (read_est and approx) else "no expected size (predict)",
-             _sev("reads indicate", "read-length")],
+             _sev("reads indicate ~", "read-length ~")],
             ["Circular topology",
              ("circular" + (f" · {reps['text']}" if reps["text"] else "")
               if circular else "not circularised"),
@@ -992,7 +994,12 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         if data["verification"]["has_reference"]:
             ident = data["verification"]["identity"]
             nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)
-            items.append(["Identity ≥ 99%", f"{ident:.2f}% to reference" if ident else "-", _sev("identity")])
+            # the row says what its title asks, from the identity itself: keyed on QC reasons,
+            # the difference FAIL and the region WARN (which quote the identity) turned a
+            # 99.98% row red or amber, and one difference counted as two failed checks
+            items.append(["Identity ≥ 99%", f"{ident:.2f}% to reference" if ident else "-",
+                          "fail" if not ident or ident < 95 else
+                          "warn" if ident < 99 else "pass"])
             # Any difference FAILs; the verification panel lists each with its reads.
             vf = data["verification"]
             if vf.get("extra_plasmid"):

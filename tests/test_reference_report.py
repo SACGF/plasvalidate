@@ -60,6 +60,37 @@ class TestDifferencesInTheReport(unittest.TestCase):
         rows = {i[0]: i for i in data["checks"]["items"]}
         self.assertEqual(rows["Matches the reference"][1], "1 difference")
         self.assertEqual(rows["Matches the reference"][2], "fail")
+        # one difference is one failed check: 99.98% identity is above the 99% line
+        self.assertEqual(rows["Identity ≥ 99%"][2], "pass")
+
+    def test_identity_below_99_is_amber_and_below_95_red(self):
+        for ident, sev in (("97.500", "warn"), ("93.000", "fail")):
+            run, _ = _with_reference(
+                f"barcode01\t5000\t5000\t3\t0\t0\t3\t0\t{ident}\tok\t100.0\t100.0", [])
+            rows = {i[0]: i for i in gr.extract(run, "barcode01")["checks"]["items"]}
+            self.assertEqual(rows["Identity ≥ 99%"][2], sev, ident)
+
+    def test_a_size_conflict_does_not_colour_the_read_length_row(self):
+        # the replicates disagreeing with the reads' size is not the reads disagreeing with
+        # the expected size, but both reasons say "the reads indicate"
+        run, _ = _with_reference("barcode01\t5000\t5000\t0\t0\t0\t0\t0\t100.000\tidentical\t100.0\t100.0",
+                                 [])
+        (run / "08_reconcile" / "reconcile_summary.tsv").write_text(
+            "barcode\tconsensus_length\tcircular\tstatus\tassembler\n"
+            "barcode01\t5000\tyes\tsize_conflict\tflye\n")
+        rows = {i[0]: i for i in gr.extract(run, "barcode01")["checks"]["items"]}
+        self.assertEqual(rows["Read length supports size"][2], "pass")
+
+    def test_reads_off_the_expected_size_still_colour_it(self):
+        # and the sheet's barcode is matched as QC matches it, ignoring case and padding
+        run, _ = _with_reference("barcode01\t5000\t5000\t0\t0\t0\t0\t0\t100.000\tidentical\t100.0\t100.0",
+                                 [])
+        sheet = run / "sheet.csv"
+        sheet.write_text("barcode,alias,approx_size\nBarcode1,pMyClone,8000\n")
+        data = gr.extract(run, "barcode01", sheet)
+        rows = {i[0]: i for i in data["checks"]["items"]}
+        self.assertEqual(rows["Read length supports size"][1:],
+                         ["reads ~4,950 bp vs expected 8,000 bp", "fail"])
 
     def test_a_short_reference_says_what_it_covers(self):
         run, _ = _with_reference("barcode01\t316\t5000\t0\t0\t0\t0\t0\t100.000\tregion\t100.0\t6.3",
@@ -74,6 +105,7 @@ class TestDifferencesInTheReport(unittest.TestCase):
         self.assertEqual(rows["Matches the reference"][1],
                          "identical over the 316 bp it covers (6% of the plasmid)")
         self.assertEqual(rows["Matches the reference"][2], "warn")
+        self.assertEqual(rows["Identity ≥ 99%"][2], "pass")
 
     def test_a_reference_covering_part_of_the_plasmid_says_so(self):
         run, _ = _with_reference("barcode01\t3000\t5000\t0\t0\t0\t0\t0\t100.000\tpartial\t100.0\t60.0",
