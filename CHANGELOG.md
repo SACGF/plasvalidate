@@ -120,6 +120,26 @@ Checks that used to pass a wrong answer:
   out with 27 extra bases in a repeat that 89-91% of the reads lack; it now FAILs, and the
   report names the bases in the consensus agreement row. No full-depth benchmark run has such
   a site.
+- **A difference from the reference FAILs, and the report says what it is.** Given a design,
+  a difference was a WARN reading "1 variant(s) vs reference", with the detail only in the VCF.
+  Any difference now FAILs, and the report lists each: its position on the plasmid, the change,
+  the share of reads carrying each version, the feature it falls in, and what the reads
+  suggest (the clone carries it, the sample may hold both, or the delivered sequence may be
+  wrong there). For an insertion or deletion the reads are measured one by one over the run
+  it sits in: counting gaps across a noisy run double-counted reads that miss two bases and
+  turned a 20/50 split into 0/100 on hac data. On the benchmark clones that differ from their
+  design: barcode02's base is in 99.5% of reads, barcode19's one-short run of T in 97%, and
+  barcode51's variant in 68% with 31% carrying the design's base.
+- **Homopolymer calls against a reference are flagged where they happen.** An insertion or
+  deletion was checked for a homopolymer at the base VCF anchors it on, which sits outside the
+  run, so a run one base short or long, nanopore's commonest error, went unflagged. It is now
+  checked at the bases the change adds or removes, and named ("in a run of 7 T").
+- **"Frameshift" only for an indel in a gene.** Any indel not a multiple of 3 was labelled a
+  frameshift; the label now needs an annotated coding sequence around it.
+- **An insert on its own is checked as a region.** A reference much shorter than the plasmid
+  gave "identity 95.75%" over a comparison of the whole plasmid with 316 bp. The report now
+  says the reference covers 7% of the plasmid and gives the identity within it, as a WARN
+  since the rest was not checked.
 - **Flye no longer asks for read overlaps as long as the plasmid.** Flye sets its minimum
   overlap to the reads' N90 rounded to the nearest 1,000 bp. Given whole-plasmid reads that
   lands at about the plasmid's own length, and past it when the length ends in 500 to 999 bp;

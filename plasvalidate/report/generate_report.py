@@ -817,8 +817,14 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # Only show the green identity/variant panel when the assembly actually aligned to the
     # reference. A 'no_alignment' result must NOT render as a certified reference match
     # (the QC verdict FAILs it separately).
-    if variants and variants.get("status") in ("ok", "identical", "low_coverage", "partial"):
+    if variants and variants.get("status") in ("ok", "identical", "low_coverage", "partial",
+                                               "region"):
         _vstatus = variants.get("status")
+        from validation_engine.reference_support import describe_differences, interpret
+        _diffs = describe_differences(run_dir, barcode)
+        for _d in _diffs:
+            _d["reading"] = interpret(_d)
+        _pc = _to_float(variants.get("plasmid_covered_pct"))
         data["verification"] = {
             "ready": True, "has_reference": True,
             "status": _vstatus,
@@ -832,6 +838,12 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             # Feature 06: how many calls sit in a homopolymer / Dam-Dcm context and are
             # therefore probable ONT artifacts rather than real design differences.
             "likely_artifact": _to_int(variants.get("likely_artifact")),
+            # each difference: where, what, the reads behind each version, what they suggest
+            "differences": _diffs,
+            # a reference much shorter than the plasmid (an insert) checks only that region
+            "region": _vstatus == "region",
+            "plasmid_covered": _pc / 100 if _pc is not None else None,
+            "ref_len": _to_int(variants.get("ref_len")),
         }
     else:
         data["verification"] = {"ready": True, "has_reference": False}
@@ -976,19 +988,18 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             ident = data["verification"]["identity"]
             nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)
             items.append(["Identity ≥ 99%", f"{ident:.2f}% to reference" if ident else "-", _sev("identity")])
-            nart = data["verification"].get("likely_artifact") or 0
-            _vardetail = f"{nvar} variant(s)" + (f" — {nart} likely ONT artifact(s)" if nart else "")
-            items.append(["No sequence variants", _vardetail, _sev("variant(s) vs reference")])
-            # Feature 06: a pass/context row so a biologist sees at a glance how many calls are
-            # homopolymer/methylation-context (probable miscalls) vs trustworthy real differences.
+            # Any difference FAILs; the verification panel lists each with its reads.
+            vf = data["verification"]
             if nvar:
-                _real = nvar - nart
-                items.append([
-                    "Variant calls in trustworthy context",
-                    (f"{_real} of {nvar} outside homopolymer/methylation context"
-                     if nart else "no homopolymer/methylation-context calls"),
-                    "warn" if (_real > 0) else "pass",
-                ])
+                _match = [f"{nvar} difference{'s' if nvar != 1 else ''}", "fail"]
+            elif vf.get("region"):
+                _cov = (vf.get("plasmid_covered") or 0) * 100
+                _match = [f"identical over the {vf.get('ref_len') or 0:,} bp it covers "
+                          f"({_cov:.0f}% of the plasmid)", "warn"]
+            else:
+                _match = ["identical", _sev("differs from the reference") if vf.get("coverage_ok")
+                          else "fail"]
+            items.append(["Matches the reference", *_match])
         data["checks"] = {"ready": True, "items": items}
     else:
         data["checks"] = {"ready": False}

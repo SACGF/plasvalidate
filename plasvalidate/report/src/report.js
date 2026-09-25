@@ -578,13 +578,28 @@
       '</div></div>'):waiting('waiting for read consensus','Read-anchored consensus')]);
     // sequence verification - ONLY when a reference was supplied (variants ran); omitted otherwise.
     var vf=D.verification||{};
-    if(vf.ready && vf.has_reference){var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);var covOk=vf.coverage_ok!==false;var ok=(nvar===0&&covOk);
+    if(vf.ready && vf.has_reference){
+      var diffs=vf.differences||[];var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);var covOk=vf.coverage_ok!==false;
+      var region=!!vf.region;var ok=(nvar===0&&covOk&&!region);
+      var share=function(v){return v==null?'-':(v*100).toFixed(1)+'%';};
+      var covTxt=region?(Math.round((vf.plasmid_covered||0)*100)+'% of the plasmid ('+n(vf.ref_len)+' bp)'):'';
+      var head=ok?'Meets acceptance criteria':(!covOk?'Does not cover the full reference':(nvar?nvar+' difference'+(nvar===1?'':'s')+' from the reference':'Matches the part the reference covers'));
+      var sub=ok?'Identical to the expected reference across its full length.':(!covOk?'The aligned region matches, but the assembly does not span the whole reference.':(nvar?(nvar===1?'It is':'Each is')+' listed below with the reads behind it.':'The reference covers '+covTxt+'; the rest of the plasmid was not checked.'));
+      if(nvar&&region)sub+=' The reference covers '+covTxt+'; the rest of the plasmid was not checked.';
+      var tone=ok?'var(--pass)':((nvar||!covOk)?'var(--fail)':'var(--warn)');
+      // one row per difference: where, what, the reads behind each version, and what they suggest
+      var tbl=diffs.length?('<div style="overflow-x:auto;margin-top:18px"><table class="ftbl"><thead><tr><th style="text-align:right">Base</th><th>Change</th><th style="text-align:right">Reads</th><th>Where</th><th>What the reads suggest</th></tr></thead><tbody>'+
+        diffs.map(function(d){
+          var reads=d.plasmid_share!=null?(share(d.plasmid_share)+' as here<br>'+share(d.reference_share)+' as the reference'):'-';
+          var where=d.feature?esc(d.feature)+(d.frame?' ('+esc(d.frame)+')':''):'-';
+          return '<tr><td style="text-align:right">'+n(d.plasmid_pos)+'</td><td>'+esc(d.change)+'</td><td style="text-align:right">'+reads+'</td><td>'+where+'</td><td>'+esc(d.reading||'')+'</td></tr>';
+        }).join('')+'</tbody></table></div>'):'';
       secs.push(['Comparison to expected construct','circular-aware alignment',
         '<div class="grid2"><div class="rows">'+
-        row('Reference identity',(vf.identity!=null?vf.identity.toFixed(2):'-')+'%  '+((vf.identity||0)>=99?'<span class="pill g">≥ 99%</span>':''))+
+        row('Reference identity',(vf.identity!=null?vf.identity.toFixed(2):'-')+'%  '+(ok&&(vf.identity||0)>=99?'<span class="pill g">≥ 99%</span>':''))+
+        (region?row('Reference covers',covTxt):'')+
         row('Substitutions (SNP)',n(vf.snp))+row('Insertions',n(vf.ins))+row('Deletions',n(vf.del))+
-        (vf.likely_artifact?row('Likely ONT artifacts',n(vf.likely_artifact)+' of '+n(nvar)+' <span class="prov">(homopolymer / Dam-Dcm context)</span>'):'')+
-        '</div><div style="align-self:center"><div class="verify '+(ok?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+(ok?'var(--pass)':'var(--warn)')+'">'+(ok?'Meets acceptance criteria':(!covOk?'Does not cover the full reference':nvar+' difference(s) from design'))+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+(ok?'Identical to the expected reference across its full length.':(!covOk?'The aligned region matches, but the assembly does not span the whole reference.':'Review the variant report for details.'))+'</p></div></div></div></div>']);
+        '</div><div style="align-self:center"><div class="verify '+(ok?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+tone+'">'+head+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+sub+'</p></div></div></div></div>'+tbl]);
     }
     // plasmid map + annotation (annotation section)
     if(D.map&&D.map.features)D.map.features.forEach(function(f,i){f._i=i;});
