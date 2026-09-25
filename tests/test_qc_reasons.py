@@ -41,6 +41,17 @@ class TestUnprocessedBarcodes(unittest.TestCase):
         self.assertTrue(any("concat" in r and "NoReadsError" in r for r in rec.reasons),
                         rec.reasons)
 
+    def test_a_barcode_that_errors_after_polishing_fails(self):
+        # it assembled, but annotate (or variants, support, ...) crashed, so the checks after
+        # it never ran: judged on the partial outputs it passed with no reasons
+        d = _assembled_run()
+        _write(d / "barcodes" / "barcode01" / "_error.json",
+               json.dumps({"error": "RuntimeError: plannotate not found", "stage": "annotate"}))
+        rec = qc.run(d)[0]
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertTrue(any("annotate" in r and "plannotate not found" in r
+                            for r in rec.reasons), rec.reasons)
+
     def test_a_low_coverage_barcode_says_so(self):
         d = _published_run()
         _write(d / "05_subsample" / "subsample_summary.tsv",
