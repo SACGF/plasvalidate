@@ -113,5 +113,36 @@ def _from_args_min():
     return PipelineConfig.from_args(_min_ns())
 
 
+class TestCapsReachEveryAssembler(unittest.TestCase):
+    """The sketch's miniasm ran with no per-assembly timeout (so the 30-minute fallback) and
+    no memory cap, and Canu got neither, whatever the configuration said."""
+
+    def test_the_sketch_assembly_gets_the_caps(self):
+        from pathlib import Path
+        from unittest import mock
+        from validation_engine import adaptive
+        from validation_engine.config import PipelineConfig
+        cfg = PipelineConfig(flye_timeout=600, flye_max_gb=8.0)
+        sub = mock.Mock(status="ok", outputs=[Path("/tmp/x/barcode01.sub1.fastq")])
+        with mock.patch.object(adaptive.subsample_step, "subsample_barcode", return_value=sub), \
+                mock.patch.object(adaptive.assemble_step, "assemble_barcode_fallback",
+                                  return_value=mock.Mock(length=6000)) as asm:
+            adaptive._sketch_length("barcode01", Path("/tmp/x/in.fastq"), cfg, 6000, 24.0,
+                                    Path("/tmp/x/s"), Path("/tmp/x/a"), index_offset=0)
+        self.assertEqual((asm.call_args.kwargs["timeout"], asm.call_args.kwargs["flye_max_gb"]),
+                         (600, 8.0))
+
+    def test_canu_gets_the_time_and_memory_caps(self):
+        from pathlib import Path
+        from unittest import mock
+        from validation_engine import assembly
+        with mock.patch.object(assembly, "run_tool") as run:
+            assembly.canu_assemble(Path("/tmp/r.fastq"), Path("/tmp/canu-test"), "bc",
+                                   genome_size=6000, timeout=600, max_gb=8.0)
+        cmd = run.call_args.args[0]
+        self.assertIn("maxMemory=8g", cmd)
+        self.assertEqual(run.call_args.kwargs["timeout"], 600)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
