@@ -178,6 +178,9 @@ class TestWriteQcConfig(_TmpCase):
         self.assertEqual(payload["min_quality"], 9.0)
         self.assertEqual(payload["refine_min_agreement"], 0.7)
         self.assertIs(payload["report_read_qc"], True)
+        # every setting that changes QC, for the report's non-default note
+        self.assertEqual(payload["qc_settings"]["target_coverage"], 42.0)
+        self.assertEqual(payload["qc_settings"]["support_min_identity"], 0.7)
 
         # the full documented key set is present.
         self.assertEqual(
@@ -191,6 +194,8 @@ class TestWriteQcConfig(_TmpCase):
                 "min_quality",
                 "refine_min_agreement",
                 "qc_disable_tandem_fail",
+                "qc_min_consensus_depth",
+                "qc_settings",
                 "report_read_qc",
                 "report_assembly",
                 "report_annotation",

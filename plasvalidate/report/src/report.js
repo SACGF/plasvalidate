@@ -202,7 +202,7 @@
       (md!=null?' · '+Math.round(md)+'× avg depth':'');
     var note=sampled?'<div class="sv-note">Showing an even sample of <b>'+n(sup.reads_sampled)+'</b> of <b>'+
       n(sup.reads_total)+'</b> reads (spread across the whole run, thinned to about '+
-      n(Math.round(sup.max_depth||0))+'× depth), not every read. The sequence and verdict use all reads.</div>':'';
+      n(Math.round(sup.max_depth||0))+'× depth), not every read. The sequence is built from all reads; the read checks use this sample.</div>':'';
     return '<div class="sv"><div class="sv-bar"><span class="sv-title">Read support · per-base</span>'+
       (info?'<span class="sv-info">'+info+'</span>':'')+
       '<span class="sv-pos" id="sv-pos"></span><span class="sv-sp"></span>'+
@@ -368,6 +368,12 @@
       '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads - results will populate below as each step completes.')+'</p></div>'+
       '<div class="verdict">'+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress')))+'</span></div></div></header>';
     html+=errBanner;
+    // Why the sample failed or warns, in QC's own words: some reasons (a second plasmid, most
+    // reads disagreeing) showed only as a red chip, with every check passing below it.
+    if(v.ready&&!msRun&&v.status!=='PASS'&&v.reasons&&v.reasons.length){
+      html+='<div class="'+(v.status==='FAIL'?'whybanner fail':'whybanner')+'"><b>Why '+esc(v.status)+':</b><ul>'+
+        v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul></div>';}
+    if(v.ready&&v.settings_note)html+='<div class="infobanner">'+esc(v.settings_note)+'</div>';
     // multi-size fan-out still running - several read-length peaks, no expected size, so the
     // pipeline is validating each candidate size. Shown instead of the baseline's frozen
     // spinner so a stuck-looking dominant size doesn't read as a failure.

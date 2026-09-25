@@ -99,14 +99,15 @@ FIELDS: list[Field] = [
           "pLannotate feature detection + the feature table. Off skips the (slow) annotation "
           "step; the assembly still runs if anything else needs it.", section="Report"),
     Field("report_base_support", "Base-support viewer", "bool",
-          "The Sanger-style per-base read-support / chromatogram viewer. Off skips the support "
-          "pileup step.", section="Report"),
+          "The Sanger-style per-base read-support / chromatogram viewer. Off hides it; the "
+          "read checks behind the verdict still run.", section="Report"),
     Field("support_max_depth", "Base-support depth limit (×)", "float",
           "The viewer counts an even sample of reads (every k-th read across the whole run) up "
           "to about this depth, instead of every read, and says so on the viewer. Deep barcodes "
           "(5,000-20,000×) otherwise spend most of this step re-aligning reads that don't change "
-          "what is shown. Default 2000; 0 = unlimited (every read). Display only: never changes "
-          "the sequence or the verdict.", section="Report"),
+          "what is shown. Default 2000; 0 = unlimited (every read). Display only: the read "
+          "checks never use fewer than 2,000×, so it never changes the sequence or the "
+          "verdict.", section="Report"),
     Field("assembler", "Assembler", "choice",
           "Primary assembly backend for each subsample: miniasm (miniasm+minipolish, the "
           "default; on the benchmark it reproduced more clones than Flye in about a quarter of "
@@ -131,7 +132,8 @@ FIELDS: list[Field] = [
           "The full-length reads must also be at least this fraction of all reads (default "
           "0.15) before the read-guided consensus is attempted."),
     Field("target_coverage", "Target coverage (×)", "float",
-          "Fold depth each subsample is downsampled to (0 = keep all)."),
+          "Fold depth each subsample is downsampled to (0 = keep all). The consensus-depth "
+          "FAIL follows it unless the QC 'Minimum consensus depth' is set."),
     Field("subsamples", "Subsamples per batch", "int",
           "How many independent subsamples to assemble per adaptive round."),
     Field("max_subsamples", "Max subsamples", "int",
@@ -214,11 +216,15 @@ FIELDS: list[Field] = [
     Field("structural_min_fraction", "Structural-variant min fraction", "float",
           "A structural variant must be carried by at least this fraction of reads to be called "
           "(default 0.15)."),
-    Field("support_min_identity", "Support view min identity", "float",
-          "Looser identity for the base-support viewer / Sanger chromatogram (0–1) so more "
-          "reads show and disagreements are visible; the consensus keeps the stricter value."),
-    Field("support_min_read_frac", "Support view min read fraction", "float",
-          "Looser read-fraction for the base-support viewer (0–1)."),
+    Field("support_min_identity", "Read-check min identity", "float",
+          "Reads less alike than this (0–1) are left out of the base-support viewer and of the "
+          "read checks: most reads disagree, mixed clone and structural variant. Default 0.7, "
+          "looser than the consensus's own. Lowering it can hide a mixture or structural "
+          "variant."),
+    Field("support_min_read_frac", "Read-check min read fraction", "float",
+          "Reads aligned over less than this fraction of their length (0–1) are left out of "
+          "the base-support viewer and the read checks. Default 0.4. Lowering it can hide a "
+          "mixture or structural variant."),
     Field("canonical_rotation", "Canonical rotation (reference-free)", "bool",
           "With no reference supplied, rotate each plasmid so its origin of replication starts "
           "at base 1 on the forward strand (or into a fixed sequence-based frame when no origin "
@@ -250,8 +256,12 @@ FIELDS: list[Field] = [
           "neither a concatemer (the reads show whole molecules of the single unit) nor a "
           "duplicated molecule (the reads show the doubled length, as a collapsed repeat "
           "doubled by the assembler also does). Leave off to flag them.", section="QC"),
+    Field("qc_min_consensus_depth", "Minimum consensus depth (×)", "float",
+          "FAIL when fewer reads than this support the consensus (its read-anchored depth). "
+          "0 = the target coverage, or 60× when the target is 0 (keep every read).",
+          section="QC", minimum=0.0),
     # Read support is failed on consensus DEPTH, not on an aligned-read fraction: the reads
-    # that align to the consensus must reach the "Target coverage" (Pipeline section). A low
+    # that align to the consensus must reach the minimum consensus depth above. A low
     # aligned fraction is fine; too little depth from the aligned reads is the failure.
 ]
 FIELDS_BY_KEY = {f.key: f for f in FIELDS}

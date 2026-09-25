@@ -39,7 +39,7 @@ from pathlib import Path
 from . import __version__
 from . import adaptive
 from . import timing
-from .config import COMPRESS_CHOICES, HET_MIN_SITES, PipelineConfig
+from .config import COMPRESS_CHOICES, HET_MIN_SITES, QC_SETTINGS, PipelineConfig
 from .fastq import barcode_name, is_fastq
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
@@ -251,6 +251,8 @@ def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
         "min_quality": config.min_quality,            # read-quality floor (for the report methods)
         "refine_min_agreement": config.refine_min_agreement,
         "qc_disable_tandem_fail": config.qc_disable_tandem_fail,
+        "qc_min_consensus_depth": config.qc_min_consensus_depth,
+        "qc_settings": {k: getattr(config, k) for k in QC_SETTINGS},   # for the report's note
         # which report sections to SHOW (display follows selection; a section can be hidden
         # even though its stage ran because another section needed it).
         "report_read_qc": config.report_read_qc,

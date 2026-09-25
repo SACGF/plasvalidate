@@ -29,6 +29,7 @@ from .tsv import read_tsv
 # enforced categorically via the variants stage's partial/low_coverage status, not a %.
 EXPECTED_IDENTITY = 99.0     # percent identity to the reference
 DEFAULT_MEDAKA_MODEL = "r1041_e82_400bps_bacterial_methylation"   # polish._BACTERIAL_MODEL
+DEFAULT_MIN_CONSENSUS_DEPTH = 60.0   # the default target coverage (config.target_coverage)
 MIN_COVERAGE_WARN = 30.0     # warn below this achieved fold-coverage
 # Read diversity: the DISTINCT coverage across all subsamples must exceed the per-
 # subsample depth by at least this factor. If not, the subsamples reused the same reads
@@ -300,6 +301,20 @@ class QCThresholds:
     # — only on whether the aligned reads reach our coverage target. None = check disabled.
     target_coverage: float | None = None
     disable_tandem: bool = False          # True = don't FAIL on a tandem-repeat assembly
+    # The consensus-depth floor as its own setting. 0 = the target coverage, or
+    # DEFAULT_MIN_CONSENSUS_DEPTH when the target is 0: "keep every read" turned the check off.
+    min_consensus_depth: float = 0.0
+
+    def consensus_depth_floor(self) -> tuple[float, str] | None:
+        """(floor, what it is called) for the consensus-depth FAIL, or None for a run with
+        no recorded settings (the check is off, as it always was)."""
+        if self.min_consensus_depth and self.min_consensus_depth > 0:
+            return self.min_consensus_depth, "minimum consensus depth"
+        if self.target_coverage is None:
+            return None
+        if self.target_coverage > 0:
+            return self.target_coverage, "target coverage"
+        return DEFAULT_MIN_CONSENSUS_DEPTH, "minimum consensus depth"
 
     @classmethod
     def from_file(cls, path: Path) -> "QCThresholds":
@@ -316,6 +331,7 @@ class QCThresholds:
             min_agreement=d.get("refine_min_agreement", cls.min_agreement),
             target_coverage=d.get("target_coverage", cls.target_coverage),
             disable_tandem=d.get("qc_disable_tandem_fail", cls.disable_tandem),
+            min_consensus_depth=d.get("qc_min_consensus_depth") or 0.0,
         )
 
 
@@ -476,12 +492,13 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     # contaminant reads legitimately drop out) — what matters is that the aligned reads give
     # us adequate depth. So we fail on consensus depth < target, not on the aligned fraction
     # (e.g. 4 of 30 window reads aligning is only ~4x, well under target -> FAIL for depth).
-    if (record.consensus_depth is not None and t.target_coverage
+    floor = t.consensus_depth_floor()
+    if (record.consensus_depth is not None and floor
             and record.reads_in_window and record.reads_in_window > 0):
-        if record.consensus_depth < t.target_coverage:
+        if record.consensus_depth < floor[0]:
             fail.append(
                 f"read-anchored consensus depth {record.consensus_depth:.0f}x is below the "
-                f"{t.target_coverage:.0f}x target coverage; too few reads aligned to support "
+                f"{floor[0]:.0f}x {floor[1]}; too few reads aligned to support "
                 f"the consensus")
 
     # Read-anchored consensus agreement: FAIL when fewer than the required fraction of

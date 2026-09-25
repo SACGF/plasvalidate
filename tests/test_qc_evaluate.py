@@ -411,6 +411,29 @@ class TestEvaluateConsensusSupport(unittest.TestCase):
             ["read-anchored consensus depth 4x is below the 30x target coverage; "
              "too few reads aligned to support the consensus"])
 
+    def test_keeping_all_reads_does_not_switch_off_the_depth_check(self):
+        # target coverage 0 means "keep every read"; it also turned off this FAIL
+        rec = _rec(reads_in_window=30, consensus_depth=4)
+        evaluate(rec, QCThresholds(target_coverage=0))
+        self.assertEqual(rec.failures, [
+            "read-anchored consensus depth 4x is below the 60x minimum consensus depth; "
+            "too few reads aligned to support the consensus"])
+
+    def test_the_minimum_depth_has_its_own_setting(self):
+        rec = _rec(reads_in_window=30, consensus_depth=25)
+        evaluate(rec, QCThresholds(target_coverage=60, min_consensus_depth=20))
+        self.assertEqual(rec.failures, [])
+        rec = _rec(reads_in_window=30, consensus_depth=25)
+        evaluate(rec, QCThresholds(target_coverage=0, min_consensus_depth=30))
+        self.assertEqual(len(rec.failures), 1)
+
+    def test_the_minimum_depth_is_read_from_the_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "qc_config.json"
+            path.write_text(json.dumps({"target_coverage": 0, "qc_min_consensus_depth": 25}),
+                            encoding="utf-8")
+            self.assertEqual(QCThresholds.from_file(path).min_consensus_depth, 25)
+
     def test_low_column_agreement_fails(self):
         # 40 of 100 covered columns below the agreement floor -> agree_frac 0.6 < 0.9 -> FAIL.
         rec = _rec(agree_columns=100, low_agree_columns=40)

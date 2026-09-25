@@ -465,7 +465,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--support-max-depth", type=float, default=PipelineConfig.support_max_depth, metavar="X",
         help="base-support viewer: pile up an even sample of about this fold-depth (every k-th "
              "read across the whole file) instead of every read (default: %(default)s). "
-             "Display-only; 0 = every read.",
+             "The read checks (most reads disagree, split sites) use the same sample, never "
+             "below 2000x, so the verdict doesn't depend on it; 0 = every read.",
     )
 
     het_opt = argparse.ArgumentParser(add_help=False)
