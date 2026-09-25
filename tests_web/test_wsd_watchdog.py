@@ -28,10 +28,10 @@ class MultiSizeActivityTest(PortalTest):
         base.mkdir(parents=True, exist_ok=True)
         marker = base / "_multisize.json"
         marker.write_text('{"n": 3}')
-        old = time.time() - 20 * 60
-        os.utime(marker, (old, old))                       # fan-out started 20 min ago
+        old = time.time() - (jobs.STALL_TIMEOUT + 5 * 60)
+        os.utime(marker, (old, old))                       # fan-out started past the limit
         s.job.subtree_path = str(base)
-        s.job.started_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=25)
+        s.job.started_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=jobs.STALL_TIMEOUT + 10 * 60)
         s.job.rq_id = "rq-live"
         self.active.add("rq-live")                         # RQ still has it: not a lost worker
         self.db.commit()
@@ -52,7 +52,7 @@ class MultiSizeActivityTest(PortalTest):
         sib.mkdir(parents=True, exist_ok=True)
         f = sib / "assembly.log"
         f.write_text("stuck\n")
-        old = time.time() - 20 * 60
+        old = time.time() - (jobs.STALL_TIMEOUT + 5 * 60)
         os.utime(f, (old, old))
         jobs.reap_stalled_jobs()
         self.assertEqual(self.reload(s.job).status, models.JOB_ERROR)
@@ -68,12 +68,12 @@ class MultiSizeActivityTest(PortalTest):
 
 class LostQueueRecoveryTest(PortalTest):
     def _queued_job(self, *, anonymous: bool):
-        if anonymous:
-            owner = models.User(email=ANON_OWNER_EMAIL, password_hash=models.OAUTH_NO_PASSWORD_SENTINEL)
+        if anonymous:       # made when the database is set up
+            owner = self.db.query(models.User).filter_by(email=ANON_OWNER_EMAIL).one()
         else:
             owner = models.User(email="lab@t.test", password_hash="x")
-        self.db.add(owner)
-        self.db.flush()
+            self.db.add(owner)
+            self.db.flush()
         run = models.Run(name="r", raw_path="/nonexistent", owner_id=owner.id,
                          status="running", submitted=True)
         self.db.add(run)
@@ -146,3 +146,13 @@ class TimeoutBudgetTest(PortalTest):
         # the watchdog must never be the first to stop a pass Medaka's own timeout allows
         pc = configs.merge_pipeline_config(None, threads=1)
         self.assertLess(pc.medaka_timeout, jobs.STALL_TIMEOUT)
+
+    def test_no_step_the_portal_allows_can_be_reaped_as_stalled(self):
+        # a silent pLannotate hang (its first try is killed at 5 min, the retry at 25) or a
+        # Flye run up to the portal's 30 min cap was reaped at 15 min: the whole job errored,
+        # with no deliverables, instead of an unannotated WARN or a Flye timeout
+        longest = max(configs.PORTAL_LIMITS["flye_timeout"][1],
+                      configs.PORTAL_LIMITS["medaka_timeout"][1],
+                      jobs.ANNOTATE_BUDGET)
+        self.assertGreaterEqual(jobs.ANNOTATE_BUDGET, 30 * 60)
+        self.assertGreaterEqual(jobs.STALL_TIMEOUT, longest + 5 * 60)
