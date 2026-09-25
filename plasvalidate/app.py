@@ -1693,10 +1693,11 @@ class _UploadSink:
 
 # Nanopore FASTQ gzips to roughly a third or a quarter of its size. Anything that expands far
 # beyond that is not sequencing data, and would later unpack into the job's RAM-backed scratch.
-# But reads with one quality character throughout (a FASTQ made from a FASTA, or from a BAM
-# without qualities) of a small plasmid gzip up to about 50-fold at -9, and were refused at
-# 20. A gzip bomb expands about 1000-fold, so 100 still catches one.
-_MAX_GZ_EXPANSION = 100
+# Reads with one quality character throughout (a FASTQ made from a FASTA, or from a BAM
+# without qualities) of a small plasmid gzip up to about 50-fold at -9 and are refused too:
+# 20 keeps a 5 GB upload from unpacking past 100 GB, so the refusal points them at the
+# uncompressed file instead, which counts in full against the quota.
+_MAX_GZ_EXPANSION = 20
 _GZ_EXPANSION_FLOOR = 64 * 1024**2      # a small file is never refused on its ratio alone
 
 
@@ -1735,8 +1736,10 @@ class _GzipCheck:
             if self._out > max(_GZ_EXPANSION_FLOOR, _MAX_GZ_EXPANSION * self._in):
                 raise _UploadRejected(
                     status.HTTP_400_BAD_REQUEST,
-                    f"this .gz file expands more than {_MAX_GZ_EXPANSION}-fold, which "
-                    "sequencing reads never do, so it was refused")
+                    f"this .gz file expands more than {_MAX_GZ_EXPANSION}-fold, far more "
+                    "than sequencing reads do (about 3-fold), so it was refused. If its reads "
+                    "have one quality score throughout (made from a FASTA), upload it "
+                    "uncompressed (.fastq) instead")
             # A member that ended leaves the rest of the chunk (the next members) in
             # unused_data; carrying it to the next call decoded one member per chunk, so most
             # of a BGZF file (64 KB members) was never decoded at all.
