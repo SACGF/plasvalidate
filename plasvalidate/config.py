@@ -46,6 +46,15 @@ USER_QUOTA_BYTES = _env_int("PLASVALIDATE_USER_QUOTA_BYTES", 50 * 1024**3)
 # (for re-runs) and results longer than anonymous no-login runs, which are owned by the
 # internal ANON_OWNER_EMAIL account.
 ANON_OWNER_EMAIL = "sample@plasvalidate.internal"
+INTERNAL_EMAIL_DOMAIN = "@plasvalidate.internal"
+
+
+def is_internal_email(email: str | None) -> bool:
+    """An address on the portal's own internal domain. No person may hold one: whoever
+    registered the no-login owner's address would own every visitor's run."""
+    return (email or "").strip().lower().endswith(INTERNAL_EMAIL_DOMAIN)
+
+
 INPUT_RETENTION_HOURS = _env_int("PLASVALIDATE_INPUT_RETENTION_HOURS", 7 * 24)
 RETENTION_DAYS = _env_int("PLASVALIDATE_RETENTION_DAYS", 30)
 ANON_INPUT_RETENTION_HOURS = _env_int("PLASVALIDATE_ANON_INPUT_RETENTION_HOURS", 24)
