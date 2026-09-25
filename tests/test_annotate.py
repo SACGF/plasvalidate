@@ -265,7 +265,39 @@ class TestAnnotateBarcode(unittest.TestCase):
         self.assertEqual(result.status, "failed")
         self.assertIsNone(result.gbk)
         self.assertIsNone(result.n_features)
-        self.assertEqual(killed, [424242])              # the whole pLannotate tree, once
+        self.assertEqual(killed, [424242, 424242])      # the whole tree, on each attempt
+
+    def test_a_slow_first_attempt_is_retried_with_a_longer_cap(self):
+        # agreed policy: kill at ~5 min, one retry of up to ~25 min, then "annotation failed"
+        caps = []
+        out_dir, side = self.out_dir, self._side_effect(returncode=0, n_features=3)
+
+        class _SlowOnce(_FakePopen):
+            started = 0
+
+            def __init__(self, cmd):
+                super().__init__(cmd)
+                _SlowOnce.started += 1
+                self.first = _SlowOnce.started == 1
+                self.waited = False
+
+            def communicate(self, timeout=None):
+                if not self.waited:                     # the wait, not the post-kill drain
+                    caps.append(timeout)
+                    self.waited = True
+                    if self.first:
+                        raise subprocess.TimeoutExpired(cmd=["plannotate"], timeout=timeout)
+                    side(self.args)                     # the retry finishes and writes
+                return "", None
+
+        with mock.patch.dict(annotate.os.environ, {}, clear=False), \
+                mock.patch.object(annotate.subprocess, "Popen",
+                                  side_effect=lambda c, **k: _SlowOnce(c)), \
+                mock.patch.object(annotate, "_kill_proc_tree"):
+            annotate.os.environ.pop("PLASVALIDATE_ANNOTATE_TIMEOUT", None)
+            result = annotate_barcode("bc01", self.fasta, out_dir)
+        self.assertEqual(caps, [300.0, 1500.0])
+        self.assertEqual((result.status, result.n_features), ("ok", 3))
 
     def test_stale_output_from_an_earlier_run_is_not_reused(self):
         # a previous run left a full annotation; this run fails -> nothing stale ships
