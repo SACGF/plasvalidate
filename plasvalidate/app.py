@@ -1061,11 +1061,15 @@ def _anon_client_lock(uid: int, key: str):
     claim the whole per-client budget."""
     import fcntl
     import hashlib
+    import hmac
     root = settings.user_uploads_dir(uid)
     root.mkdir(parents=True, exist_ok=True)
-    name = ".client-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] + ".lock"
-    with open(root / name, "a+", encoding="utf-8") as fh:
+    # Keyed with the server's secret: a plain hash of an IPv4 address is reversed in minutes.
+    digest = hmac.new(settings.secret_key.encode("utf-8"), key.encode("utf-8"),
+                      hashlib.sha256).hexdigest()[:16]
+    with open(root / f".client-{digest}.lock", "a+", encoding="utf-8") as fh:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        os.utime(fh.fileno())               # its time is its last use, for the sweep
         yield
 
 

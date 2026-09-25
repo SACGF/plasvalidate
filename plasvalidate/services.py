@@ -546,6 +546,10 @@ def _tree_mtime(root: Path) -> float:
     return newest
 
 
+# A no-login client's lock file (app._anon_client_lock) unused for this long is removed.
+CLIENT_LOCK_MAX_AGE = 24 * 3600
+
+
 def purge_orphan_uploads(min_age_seconds: int = 6 * 3600) -> int:
     """Sweep upload sessions left behind by abandoned uploads (started, never finalised).
 
@@ -577,6 +581,14 @@ def purge_orphan_uploads(min_age_seconds: int = 6 * 3600) -> int:
             if not up.is_dir():
                 continue
             for child in up.iterdir():
+                if child.name.startswith(".client-") and child.name.endswith(".lock"):
+                    # a no-login client's lock, named from its address: gone once unused
+                    try:
+                        if now - child.stat().st_mtime > CLIENT_LOCK_MAX_AGE:
+                            child.unlink()
+                    except OSError:
+                        pass
+                    continue
                 if not child.is_dir() or not child.name.startswith("session-"):
                     continue
                 if str(child.resolve()) in referenced:
