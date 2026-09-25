@@ -318,14 +318,24 @@ class TestMostReadsDisagree(unittest.TestCase):
         (site,) = support.split_sites(seq, counts, dels)
         self.assertAlmostEqual(site.disagree, 0.60)
 
-    def test_a_deleted_block_disagrees_only_if_all_of_it_does(self):
+    def test_a_deleted_block_keeps_the_part_most_reads_disagree_with(self):
+        # merged with a 30% neighbour, a 90% deletion took the block's lowest share and the
+        # FAIL became a WARN (final scan item 7): the two stay separate sites
         seq = _plain(400)
         counts, dels = _counts(seq)
         for pos, share in ((150, 0.9), (151, 0.9), (152, 0.3)):
             _delete(counts, dels, pos, seq[pos], share)
-        (site,) = support.split_sites(seq, counts, dels)
-        self.assertEqual((site.start, site.end), (150, 152))
-        self.assertFalse(site.most_reads_disagree())
+        sites = support.split_sites(seq, counts, dels)
+        self.assertEqual([(s.start, s.end, s.most_reads_disagree()) for s in sites],
+                         [(150, 151, True), (152, 152, False)])
+
+    def test_just_over_half_with_an_insertion_is_not_rounded_down(self):
+        seq = _plain(400)
+        counts, dels = _counts(seq, depth=2000)
+        ins = [0] * len(seq)
+        ins[200] = 1001
+        (site,) = support.split_sites(seq, counts, dels, ins)
+        self.assertTrue(site.most_reads_disagree(), site)
 
     def test_old_summaries_still_read(self):
         (site,) = support.decode_sites("901-901:C>T:0.310")
