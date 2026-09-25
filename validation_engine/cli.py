@@ -338,7 +338,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="variant caller (needs --references): '%(default)s' (default) diffs the assembly "
              "vs the reference; 'clair3' calls read-level variants with Clair3 (per-call "
-             "quality/depth). Clair3 is opt-in and falls back to python if not installed.",
+             "quality/depth). Clair3 is opt-in and experimental: it falls back to python if not "
+             "installed, and its calls come without plasmid positions or read shares.",
     )
     reorient_opt.add_argument(
         "--clair3-model", type=str, default=PipelineConfig.clair3_model, metavar="PATH",

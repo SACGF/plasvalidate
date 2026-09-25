@@ -94,7 +94,8 @@ run layout:
   → 08_reconcile (size-anchored) → 08b_refine (read-anchored consensus) → 09_polish (Medaka)
   → 10_reorient (to the origin of replication)
   → 10b_polish (a second Medaka pass, only with --repolish)
-  → 11_annotate (pLannotate) → 12_variants (optional, requires --references)
+  → 11_annotate (pLannotate) → 12_variants (optional, requires --references; the opt-in,
+    experimental Clair3 caller gives no plasmid positions or read shares)
   → 13_support (per-base pileup) → 14_heterogeneity (mixed-clone and second-plasmid verdict)
   → 15_structural (structural-variant verdict, circularity)
 ```
