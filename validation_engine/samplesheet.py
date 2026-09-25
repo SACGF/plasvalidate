@@ -125,7 +125,7 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
     text = _read_text(path)
     entries: list[SampleEntry] = []
     rows_by_key: dict[str, list[str]] = {}
-    for row in csv.DictReader(io.StringIO(text), delimiter=_delimiter(text)):
+    for row in csv.DictReader(io.StringIO(text, newline=None), delimiter=_delimiter(text)):
         # Column matching must be case/whitespace-insensitive: a 'Barcode' or
         # 'approx_size ' header (common from spreadsheet exports) otherwise silently
         # dropped the field -- a capitalised barcode header dropped the WHOLE sheet.
