@@ -20,6 +20,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .reference_support import describe_differences, summarise
 from .split_sites import MOST_READS, decode_sites
 from .tsv import read_tsv
 
@@ -81,6 +82,9 @@ class QCRecord:
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     ref_status: str | None = None          # variants verdict: ok|identical|partial|low_coverage|...
+    ref_differences: list[str] = field(default_factory=list)   # each difference, in a sentence
+    ref_len: int | None = None
+    ref_plasmid_covered: float | None = None   # share of the plasmid the reference covers
     polish_failed: bool = False            # Medaka polish failed; un-polished draft delivered
     polish_note: str = ""                  # the Medaka failure reason (for the WARN message)
     heterogeneous: bool = False            # two plasmid populations detected (mixed clone)
@@ -542,12 +546,29 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         if record.ref_status in ("partial", "low_coverage"):
             fail.append("assembly does not cover the whole reference "
                         f"(only the aligned region matches; {record.ref_status})")
+        elif record.ref_variants:
+            pass                              # the differences below say it, with the identity
         elif record.ref_identity < 95.0:
             fail.append(f"identity {record.ref_identity:.1f}% < 95%")
         elif record.ref_identity < EXPECTED_IDENTITY:
             warn.append(f"identity {record.ref_identity:.2f}% < {EXPECTED_IDENTITY:.0f}%")
+        # Any difference from the reference FAILs: the sequence is not the reference there.
+        # The reason names each (up to three) with the reads behind it, so the user can tell
+        # the clone differing from a mixture or a miscalled homopolymer.
         if record.ref_variants:
-            warn.append(f"{record.ref_variants} variant(s) vs reference")
+            n = record.ref_variants
+            shown = record.ref_differences[:3]
+            more = f"; and {n - len(shown)} more" if shown and n > len(shown) else ""
+            fail.append(f"differs from the reference at {n} position{'s' if n != 1 else ''} "
+                        f"(identity {record.ref_identity:.2f}%)"
+                        + (": " + "; ".join(shown) + more if shown else ""))
+        # A reference much shorter than the plasmid (an insert on its own) checks that region
+        if record.ref_status == "region":
+            cov = record.ref_plasmid_covered or 0.0
+            size = f" ({record.ref_len:,} bp)" if record.ref_len else ""
+            warn.append(f"the reference{size} covers only {cov * 100:.0f}% of the plasmid; "
+                        f"within it the identity is {record.ref_identity:.2f}%, and the rest "
+                        f"of the plasmid was not checked")
 
     record.failures = fail
     record.warnings = warn
@@ -680,9 +701,15 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         var = variants.get(bc)
         if var:
             rec.ref_status = var.get("status")
-            if rec.ref_status in ("ok", "identical", "low_coverage", "partial"):
+            if rec.ref_status in ("ok", "identical", "low_coverage", "partial", "region"):
                 rec.ref_identity = _to_float(var.get("identity_pct"))
                 rec.ref_variants = _to_int(var.get("total"))
+                rec.ref_len = _to_int(var.get("ref_len"))
+                covered = _to_float(var.get("plasmid_covered_pct"))
+                rec.ref_plasmid_covered = covered / 100 if covered is not None else None
+                if rec.ref_variants:
+                    rec.ref_differences = [summarise(d) for d in
+                                           describe_differences(run_dir, bc)]
 
         het = heterogeneity.get(bc, {})
         rec.heterogeneous = het.get("verdict") == "mixed"
