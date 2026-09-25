@@ -33,6 +33,18 @@ def _compress_from_args(args: Any) -> str:
     return chosen or "auto"
 
 
+# Settings that change what QC decides, not only what is drawn. A run records them
+# (qc_config.json) and the report names any that differ from the default next to the verdict:
+# reports are shared by link, and whoever reads one never saw the settings page.
+QC_SETTINGS = (
+    "target_coverage", "qc_min_consensus_depth", "qc_predict_size_warn", "qc_size_window_lo",
+    "qc_size_window_hi", "qc_min_agree_columns", "refine_min_agreement",
+    "qc_disable_tandem_fail", "het_enabled", "het_purity", "het_min_variable",
+    "structural_enabled", "structural_min_fraction", "structural_min_len",
+    "support_min_identity", "support_min_read_frac",
+)
+
+
 @dataclass
 class PipelineConfig:
     """Every knob a single-barcode pipeline run needs, and nothing else."""
@@ -247,7 +259,10 @@ class PipelineConfig:
     # looser thresholds than the consensus gate above — more reads are included and read
     # disagreements are visible (the consensus itself still uses the stricter align_* values).
     # Base-support viewer depth: pile up an even sample of ~this many x (every k-th read)
-    # instead of every read. 0 = every read. Display-only (never the sequence or verdict).
+    # instead of every read. 0 = every read. The read checks QC runs on the same pileup never
+    # get fewer than pipeline.QC_PILEUP_MIN_DEPTH (2000x), so the verdict doesn't depend on it.
+    # support_min_identity / support_min_read_frac filter the reads for the pileup AND for the
+    # mixed-clone and structural checks: expert QC settings, labelled as such in the portal.
     support_max_depth: float = 2000.0
     support_min_identity: float = 0.7
     support_min_read_frac: float = 0.4
@@ -301,6 +316,9 @@ class PipelineConfig:
     # concatemer / self-ligation); leave True to flag them, set False... (see qc.py) — this
     # toggle lets a genuinely repeated design pass instead of failing.
     qc_disable_tandem_fail: bool = False
+    # FAIL when fewer reads than this support the consensus (its read-anchored depth).
+    # 0 = the target coverage, or 60x when the target is 0 ("keep every read").
+    qc_min_consensus_depth: float = 0.0
 
     # -- Report sections: which parts of the report to produce/show. A section that's OFF
     # is hidden AND its pipeline stage is skipped — UNLESS another selected section needs it

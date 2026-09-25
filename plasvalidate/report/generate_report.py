@@ -479,6 +479,37 @@ def _report_sections(run_dir: Path) -> dict:
             "annotation": src["report_annotation"], "base_support": src["report_base_support"]}
 
 
+def _settings_note(run_dir: Path, barcode: str) -> str:
+    """"Verdict computed with non-default QC settings: ..." naming each setting that changes
+    what QC decides (config.QC_SETTINGS) and isn't at its default, or "" (defaults, or a run
+    from before the settings were recorded). Reports are shared by link, and whoever reads
+    one never saw the settings page."""
+    from validation_engine.config import QC_SETTINGS, PipelineConfig
+    from plasvalidate.configs import FIELDS_BY_KEY
+    for path in (run_dir / "barcodes" / barcode / "qc_config.json", run_dir / "qc_config.json"):
+        if path.is_file():
+            try:
+                used = json.loads(path.read_text(encoding="utf-8")).get("qc_settings") or {}
+            except (OSError, ValueError):
+                used = {}
+            break
+    else:
+        return ""
+    default = PipelineConfig()
+
+    def shown(v):
+        return ("on" if v else "off") if isinstance(v, bool) else f"{v:g}" if isinstance(
+            v, (int, float)) else str(v)
+
+    parts = []
+    for key in QC_SETTINGS:
+        if key not in used or used[key] == getattr(default, key):
+            continue
+        label = FIELDS_BY_KEY[key].label if key in FIELDS_BY_KEY else key
+        parts.append(f"{label} {shown(used[key])} (default {shown(getattr(default, key))})")
+    return ("Verdict computed with non-default QC settings: " + "; ".join(parts)) if parts else ""
+
+
 def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:
     run_dir = Path(run_dir)
     # matched to the folder name as QC matches it ('Barcode1' is barcode01), so the report
@@ -629,7 +660,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # assembly) still surfaces its verdict + reasons instead of reading "in progress".
     if rec is not None and (assembled or all_done):
         data["verdict"] = {"ready": True, "status": rec.verdict,
-                           "reasons": rec.reasons}
+                           "reasons": rec.reasons,
+                           "settings_note": _settings_note(run_dir, barcode)}
     else:
         data["verdict"] = {"ready": False}
 
@@ -938,16 +970,23 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         # Single clone (not mixed) - FAIL (red) when two plasmid populations co-segregate; WARN
         # (amber) when a position splits the reads outside the contexts nanopore gets wrong on
         # its own: two versions differing at 1 or 2 bases, which the co-segregation test can't see.
-        if het:
+        # also without the mixed-clone check: a split-site WARN needs a row to show on
+        if het or getattr(rec, "split_sites", None):
             split = getattr(rec, "split_sites", None) or []
+            _second = next((r for r in rec.failures if r.startswith("not a single plasmid")),
+                           None) if rec is not None else None
             if _het_mixed:
                 detail = data["heterogeneity"]["label"] or "two populations detected"
+            elif _second:
+                _share = _to_float(het.get("second_species_share")) if het else None
+                detail = ("a second plasmid in " + (f"~{_share * 100:.0f}% of" if _share
+                                                    else "some of") + " the plasmid-length reads")
             elif split:
                 detail = "possible second version: " + "; ".join(split[:2])
             else:
                 detail = "one population"
             items.append(["Single clone (not mixed)", detail,
-                          "fail" if _het_mixed else ("warn" if split else "pass")])
+                          "fail" if (_het_mixed or _second) else ("warn" if split else "pass")])
         # No structural variants - WARN (amber) when a read subpopulation carries a large indel.
         if sv:
             items.append([

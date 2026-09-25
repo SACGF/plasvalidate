@@ -52,7 +52,8 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
            names=f"{BC}.sub10,{BC}.sub11,{BC}.sub1,{BC}.sub4", assembler="miniasm",
            available_coverage="8877.0", achieved="60.5", reorient_status="no_gene",
            provenance=None, stages=True, seq=None, het=False, split_sites="",
-           het_verdict="homogeneous", finished=True) -> Path:
+           het_verdict="homogeneous", finished=True, second_plasmid="",
+           qc_settings=None) -> Path:
     run = tmp / BC
     run.mkdir(parents=True)
     if finished:                       # the pipeline writes it when the barcode is over
@@ -60,7 +61,8 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
     (run / "qc_config.json").write_text(json.dumps({
         "target_coverage": 60.0, "min_quality": 9.0, "refine_min_agreement": 0.7,
         "report_read_qc": read_qc, "report_assembly": assembly,
-        "report_annotation": annotation, "report_base_support": base_support}))
+        "report_annotation": annotation, "report_base_support": base_support,
+        **({"qc_settings": qc_settings} if qc_settings is not None else {})}))
     (run / "01_concat").mkdir()
     (run / "01_concat" / "freed_summary.tsv").write_text("barcode\tfiles_freed\tbytes_freed\n")
     (run / "03_trim").mkdir()
@@ -122,8 +124,10 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
         (run / "14_heterogeneity").mkdir()
         (run / "14_heterogeneity" / "heterogeneity_summary.tsv").write_text(
             "barcode\tverdict\tminority_fraction\tpurity\tn_variable\treads_phased\tn_peaks\t"
-            "status\n" f"{BC}\t{het_verdict}\t"
-            f"{'0.3' if het_verdict == 'mixed' else '0.0'}\t1.0\t4\t200\t1\tok\n")
+            "status\tsecond_species_share\treads_informative\treads_explained\t"
+            "foreign_coherent\n" f"{BC}\t{het_verdict}\t"
+            f"{'0.3' if het_verdict == 'mixed' else '0.0'}\t1.0\t4\t200\t1\tok\t"
+            f"{second_plasmid or '0.0'}\t400\t300\t\n")
     return run
 
 
@@ -197,9 +201,51 @@ class SplitSiteRowTest(unittest.TestCase):
         d = _extract(het=True, het_verdict="mixed")
         self.assertEqual(_check(d, "Single clone (not mixed)")[2], "fail")
 
+    def test_the_row_shows_with_the_mixed_clone_check_off(self):
+        d = _extract(het=False, split_sites="1681-1681:A>G:0.310")
+        self.assertEqual(_check(d, "Single clone (not mixed)")[2], "warn")
+
     def test_without_one_the_row_is_one_population(self):
         d = _extract(het=True)
         self.assertEqual(_check(d, "Single clone (not mixed)")[1:], ["one population", "pass"])
+
+
+class SecondPlasmidTest(unittest.TestCase):
+    """A second, different plasmid FAILs the sample; the report showed the FAIL chip with
+    every check passing and no reason anywhere."""
+
+    def test_the_single_clone_row_fails(self):
+        d = _extract(het=True, second_plasmid="0.65")
+        self.assertEqual(d["verdict"]["status"], "FAIL")
+        row = _check(d, "Single clone (not mixed)")
+        self.assertEqual(row[2], "fail")
+        self.assertIn("second plasmid", row[1])
+
+    def test_the_reasons_are_in_the_verdict(self):
+        d = _extract(het=True, second_plasmid="0.65")
+        self.assertTrue(any("not a single plasmid" in r for r in d["verdict"]["reasons"]))
+
+
+class SettingsNoteTest(unittest.TestCase):
+    """Reports are shared by link, and whoever reads one never saw the settings page: a
+    verdict reached with non-default QC settings says so."""
+
+    def test_non_default_qc_settings_are_named(self):
+        from validation_engine.config import PipelineConfig, QC_SETTINGS
+        settings = {k: getattr(PipelineConfig(), k) for k in QC_SETTINGS}
+        settings.update(support_min_identity=0.5, het_enabled=False)
+        d = _extract(qc_settings=settings)
+        self.assertEqual(d["verdict"]["settings_note"],
+                         "Verdict computed with non-default QC settings: Mixed-clone detection "
+                         "off (default on); Read-check min identity 0.5 (default 0.7)")
+
+    def test_defaults_say_nothing(self):
+        from validation_engine.config import PipelineConfig, QC_SETTINGS
+        d = _extract(qc_settings={k: getattr(PipelineConfig(), k) for k in QC_SETTINGS})
+        self.assertEqual(d["verdict"].get("settings_note", ""), "")
+
+    def test_an_older_run_without_the_record_says_nothing(self):
+        self.assertEqual(_extract()["verdict"].get("settings_note", ""), "")
 
 
 class AgreementTest(unittest.TestCase):
