@@ -578,6 +578,11 @@ def run_barcode(
                     and d("reorient").is_dir() and any(d("reorient").glob("*.fasta"))
                     and _reorient_changed_sequence(d("polish"), d("reorient"), barcode)):
                 with timing.span("repolish"):
+                    # refine's read calls, carried to the rotated sequence, so this pass is
+                    # guarded like the first: without them a substitution the first pass
+                    # undid against the reads came back here
+                    polish_step.transfer_base_calls(
+                        polish_input / f"{barcode}.fasta", d("reorient") / f"{barcode}.fasta")
                     polish_step.run(
                         d("reorient"), d("trim"), d("repolish"),
                         processes=1, model=config.medaka_model,

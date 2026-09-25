@@ -158,5 +158,38 @@ def _min_ns():
     )
 
 
+class TestTheGuardCoversTheSecondPass(unittest.TestCase):
+    """The first Medaka pass reverts a substitution the reads contradict, using refine's
+    per-base calls beside its draft; the second pass polished the rotated sequence, which had
+    no calls beside it, so the same substitution came back in the delivered sequence."""
+
+    def test_calls_follow_the_sequence_through_rotation_and_strand(self):
+        import random
+        import tempfile
+        from pathlib import Path
+        from validation_engine.steps import polish as P
+        from validation_engine.steps.refine import CALLS_SUFFIX
+        rng = random.Random(8)
+        src = "".join(rng.choice("ACGT") for _ in range(3000))
+        comp = str.maketrans("ACGT", "TGCA")
+        dst = src[700:] + src[:700]
+        dst = dst.translate(comp)[::-1]                 # rotated, and on the other strand
+        d = Path(tempfile.mkdtemp())
+        (d / "refine").mkdir()
+        (d / "reorient").mkdir()
+        (d / "refine" / "bc.fasta").write_text(f">bc\n{src}\n")
+        (d / "refine" / f"bc.{CALLS_SUFFIX}").write_text(
+            "pos\tdepth\tagreement\n" + "".join(f"{i}\t500\t0.99\n" for i in range(3000)))
+        (d / "reorient" / "bc.fasta").write_text(f">bc\n{dst}\n")
+        P.transfer_base_calls(d / "refine" / "bc.fasta", d / "reorient" / "bc.fasta")
+        calls = P._read_base_calls(d / "reorient" / "bc.fasta")
+        self.assertGreater(len(calls), 2900)
+        # a Medaka substitution the reads contradict is undone on the rotated draft too
+        i = 1234
+        polished = dst[:i] + ("A" if dst[i] != "A" else "C") + dst[i + 1:]
+        fixed, n = P._guard_medaka_substitutions(dst, polished, calls)
+        self.assertEqual((fixed, n), (dst, 1))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
