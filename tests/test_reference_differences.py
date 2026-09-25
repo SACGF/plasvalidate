@@ -216,6 +216,35 @@ class TestDifferences(unittest.TestCase):
         cmp = self._compare(clone)
         self.assertEqual([(v.kind, len(v.alt) - len(v.ref)) for v in cmp.variants], [("INS", 1)])
 
+    def test_two_changes_in_one_codon_are_read_together(self):
+        # TGG > TCT: Trp to Ser. Each change was read against a codon that already held the
+        # other, giving "missense Cys3Ser" and "synonymous Ser3"
+        design, s, e = self._orf_design()
+        i = s - 1 + 9                                               # codon 4: TGG
+        clone = design[:i] + "TCT" + design[i + 3:]
+        feats = [("orf", "CDS", s, e, 1)]
+        vs = self._compare(clone, features=feats, reference=design).variants
+        self.assertEqual([v.frame_consequence for v in vs], ["missense Trp4Ser"] * 2)
+
+    def test_a_partial_gene_gives_no_protein_change(self):
+        # pLannotate's fragment hits start mid-gene, so codons counted from the hit start are
+        # off frame: real bench lacZ-alpha changes were called synonymous or stop lost
+        design, s, e = self._orf_design()
+        i = s - 1 + 7                                               # CTG > CCG
+        clone = design[:i] + "C" + design[i + 1:]
+        feats = [("lacZα", "CDS", s, e, 1, (44, 174))]
+        (v,) = self._compare(clone, features=feats, reference=design).variants
+        self.assertIsNone(v.frame_consequence)
+        self.assertEqual(v.feature, "lacZα (partial: 44 of 174 bp)")
+
+    def test_a_partial_gene_still_gives_the_frame_of_an_indel(self):
+        d = self.DESIGN
+        clone = d[:1500] + d[1501:]
+        feats = [("lacZα", "CDS", 1400, 2200, 1, (801, 900))]
+        (v,) = self._compare(clone, features=feats).variants
+        self.assertEqual((v.feature, v.frame_consequence),
+                         ("lacZα (partial: 801 of 900 bp)", "frameshift"))
+
     def test_a_short_reference_is_a_region_check(self):
         insert = self.DESIGN[1000:1400]
         cmp = self._compare(self.DESIGN, reference=insert)
@@ -367,6 +396,19 @@ class TestDifferencesFile(unittest.TestCase):
         self.assertEqual(r["feature"], "KanR")
         summ = next(csv.DictReader(open(d / "out" / "variant_summary.tsv"), delimiter="\t"))
         self.assertEqual(summ["plasmid_covered_pct"], "100.0")
+
+    def test_a_fragment_hit_is_read_as_partial(self):
+        from validation_engine.steps.variants import load_features
+        d = temp_dir(self)
+        (d / "bc01_pLann.csv").write_text(
+            "sseqid,start location,end location,strand,percent identity,full length of "
+            "feature in db,length of found feature,percent match length,fragment,database,"
+            "Feature,Type\n"
+            "x,99,143,1,100.0,174,44,25.3,True,fpbase,lacZα,CDS\n"
+            "y,1100,1900,-1,100.0,801,801,100.0,False,snapgene,KanR,CDS\n")
+        self.assertEqual(load_features(d, "bc01"),
+                         [("lacZα", "CDS", 100, 143, 1, (44, 174)),
+                          ("KanR", "CDS", 1101, 1900, -1, None)])
 
 
 if __name__ == "__main__":

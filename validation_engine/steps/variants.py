@@ -303,11 +303,21 @@ _AA3 = {"A": "Ala", "R": "Arg", "N": "Asn", "D": "Asp", "C": "Cys", "Q": "Gln", 
         "P": "Pro", "S": "Ser", "T": "Thr", "W": "Trp", "Y": "Tyr", "V": "Val", "*": "*"}
 
 
-def _protein_change(v: Variant, feature, assembly: str) -> str | None:
+def _design_base(v: Variant, assembly: str) -> str:
+    """The reference's base at a substitution, on the delivered plasmid's strand."""
+    here = assembly[v.plasmid_pos - 1]
+    flip = here != v.alt and here == v.alt.translate(_COMP)
+    return v.ref.translate(_COMP) if flip else v.ref
+
+
+def _protein_change(v: Variant, feature, assembly: str,
+                    design_at: dict[int, str] | None = None) -> str | None:
     """What a substitution inside a coding sequence does to the protein, e.g.
     "missense Leu3Pro", "synonymous Leu3", "nonsense Lys2*", "stop lost *7Gln",
     reading the codon from the delivered plasmid (the gene may be on either strand and may
-    cross the origin). None if the codon can't be read."""
+    cross the origin). *design_at* holds the reference's base at every substitution
+    (plasmid position -> base), so two changes in one codon are read together. None if the
+    codon can't be read."""
     n = len(assembly)
     start, end = feature[2], feature[3]
     strand = feature[4] if len(feature) > 4 else 1
@@ -322,13 +332,11 @@ def _protein_change(v: Variant, feature, assembly: str) -> str | None:
     codon_pos = span[k - k % 3: k - k % 3 + 3]
     if len(codon_pos) < 3:
         return None
-    here = assembly[v.plasmid_pos - 1]
-    flip = here != v.alt and here == v.alt.translate(_COMP)
-    design_here = v.ref.translate(_COMP) if flip else v.ref       # on the plasmid's strand
+    design_at = dict(design_at or {})
+    design_at.setdefault(v.plasmid_pos, _design_base(v, assembly))
     comp = (lambda b: b.translate(_COMP)) if strand == -1 else (lambda b: b)
     clone = "".join(comp(assembly[q - 1]) for q in codon_pos)
-    design = "".join(comp(design_here) if q == v.plasmid_pos else comp(assembly[q - 1])
-                     for q in codon_pos)
+    design = "".join(comp(design_at.get(q, assembly[q - 1])) for q in codon_pos)
     a, b = _CODON.get(design), _CODON.get(clone)
     if a is None or b is None:
         return None
@@ -346,8 +354,12 @@ def _place(variants: list[Variant], features, assembly: str = "") -> None:
     """Name the annotated feature each change falls in (a coding sequence first) and, inside
     a coding sequence, its effect: for an indel whether it keeps the reading frame, for a
     substitution what it does to the protein. *features* are (name, type, start, end[,
-    strand]) on the delivered plasmid, 1-based and inclusive; a feature across the origin
-    has start > end."""
+    strand[, partial]]) on the delivered plasmid, 1-based and inclusive; a feature across
+    the origin has start > end. *partial* is (bp found, bp in the whole feature) for a
+    fragment hit: it starts somewhere inside the gene, so its codons can't be counted and a
+    substitution gets no protein change, but an indel's frame effect holds."""
+    design_at = {v.plasmid_pos: _design_base(v, assembly) for v in variants
+                 if v.kind == "SNP" and v.plasmid_pos and assembly}
     for v in variants:
         p = v.plasmid_pos
         if p is None or not features:
@@ -357,12 +369,14 @@ def _place(variants: list[Variant], features, assembly: str = "") -> None:
         hits.sort(key=lambda f: f[1] != "CDS")
         if not hits:
             continue
-        v.feature = hits[0][0]
+        partial = hits[0][5] if len(hits[0]) > 5 else None
+        v.feature = hits[0][0] + (f" (partial: {partial[0]} of {partial[1]} bp)"
+                                  if partial else "")
         if v.kind in ("INS", "DEL") and hits[0][1] == "CDS":
             net = abs(len(v.alt) - len(v.ref))
             v.frame_consequence = "in-frame" if net % 3 == 0 else "frameshift"
-        elif v.kind == "SNP" and hits[0][1] == "CDS" and assembly:
-            v.frame_consequence = _protein_change(v, hits[0], assembly)
+        elif v.kind == "SNP" and hits[0][1] == "CDS" and assembly and not partial:
+            v.frame_consequence = _protein_change(v, hits[0], assembly, design_at)
 
 
 @dataclass
@@ -946,9 +960,10 @@ def _write_differences(path: Path, variants: list[Variant]) -> None:
                 v.frame_consequence or "")) + "\n")
 
 
-def load_features(annotate_dir: Path | None, barcode: str) -> list[tuple[str, str, int, int]]:
-    """pLannotate's features for *barcode* as (name, type, start, end), 1-based inclusive on
-    the delivered plasmid; empty when annotation did not run or finish."""
+def load_features(annotate_dir: Path | None, barcode: str) -> list[tuple]:
+    """pLannotate's features for *barcode* as (name, type, start, end, strand, partial),
+    1-based inclusive on the delivered plasmid; *partial* is (bp found, bp in the whole
+    feature) for a fragment hit, else None. Empty when annotation did not run or finish."""
     if annotate_dir is None or not Path(annotate_dir).is_dir():
         return []
     import csv
@@ -968,8 +983,15 @@ def load_features(annotate_dir: Path | None, barcode: str) -> list[tuple[str, st
                 strand = -1 if int(float(r.get("strand") or 1)) < 0 else 1
             except ValueError:
                 strand = 1
+            partial = None
+            if (r.get("fragment") or "").strip().lower() == "true":
+                try:
+                    partial = (int(float(r["length of found feature"])),
+                               int(float(r["full length of feature in db"])))
+                except (KeyError, TypeError, ValueError):
+                    partial = (end - start + 1, 0)
             out.append((r.get("Feature") or r.get("sseqid") or "", r.get("Type") or "",
-                        start, end, strand))
+                        start, end, strand, partial))
         return out
     return []
 
