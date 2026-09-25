@@ -407,6 +407,61 @@ class TestSeam(unittest.TestCase):
                              at)
             self.assertEqual(cmp.status, "region")      # a region check, with a difference
 
+    def test_changes_at_either_end_of_an_insert_are_always_found(self):
+        # minimap2 placed the insert locally; when the backbone after it happened to match
+        # the insert's first bases the hit ran on and the start was never checked (a SNP
+        # 5-12 bp in was missed in 29% of plasmids), and a 20 bp indel near an end was missed
+        from validation_engine.steps.variants import compare
+        rng = random.Random(21)
+        missed = []
+        for trial in range(12):
+            backbone = _plain(3600, 100 + trial)
+            insert = _plain(rng.choice((900, 1200)), 200 + trial)
+            if trial % 3 == 0:                          # backbone starts like the insert
+                backbone = insert[:6] + backbone[6:]
+            L = len(insert)
+            for at in (0, 5, 12, 40, L - 41, L - 13, L - 6, L - 1):
+                for kind in ("SNP", "INS20", "DEL20"):
+                    if kind == "SNP":
+                        m = insert[:at] + ("A" if insert[at] != "A" else "C") + insert[at + 1:]
+                    elif kind == "INS20":
+                        if at in (0, L - 1):
+                            continue                    # at the junction: either reading holds
+                        m = insert[:at] + _plain(20, at) + insert[at:]
+                    else:
+                        a = min(at, L - 20)
+                        m = insert[:a] + insert[a + 20:]
+                    plasmid = backbone + m
+                    k = rng.randrange(len(plasmid))
+                    plasmid = plasmid[k:] + plasmid[:k]
+                    if trial % 2:
+                        plasmid = _rc(plasmid)
+                    cmp = compare(plasmid, insert)
+                    if not cmp.variants or cmp.status != "region":
+                        missed.append((trial, at, kind, cmp.status))
+                    elif 40 <= at <= L - 41 and _apply(insert, cmp.variants) != m:
+                        # away from the junction the calls must rebuild the insert; right
+                        # at it, a cheaper equal reading can move the insert's end instead
+                        missed.append((trial, at, kind, "wrong",
+                                       [(v.pos, v.ref, v.alt) for v in cmp.variants]))
+        self.assertEqual(missed, [])
+
+    def test_an_insert_on_a_plasmid_left_on_the_other_strand(self):
+        from unittest import mock
+        from validation_engine.steps import variants as V
+        insert = _plain(900, 301)
+        m = insert[:5] + ("A" if insert[5] != "A" else "C") + insert[6:]
+        plasmid = _rc(_plain(3600, 302) + m)
+        with mock.patch.object(V, "orient", return_value=(None, 0.4, "low_coverage", None)):
+            cmp = V.compare(plasmid, insert)
+        self.assertEqual(([(v.pos, v.kind) for v in cmp.variants], cmp.status),
+                         ([(6, "SNP")], "region"))
+
+    def test_an_insert_that_is_not_in_the_plasmid_is_never_a_region_match(self):
+        from validation_engine.steps.variants import compare
+        cmp = compare(_plain(3000, 11), _plain(400, 77))
+        self.assertNotEqual(cmp.status, "region")
+
     def test_an_exact_insert_is_still_a_clean_region(self):
         from validation_engine.steps.variants import compare
         design = self.DESIGNS[1]

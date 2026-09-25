@@ -530,6 +530,39 @@ def _affine_cigar(query: str, target: str, mismatch: int = 4, gap_open: int = 6,
     return "".join(cigar)
 
 
+def _affine_span(query: str, target: str, mismatch: int = 4, gap_open: int = 5,
+                 gap_extend: int = 1) -> int:
+    """How much of *target* a whole *query* aligns to when both start together and the
+    target may run on (affine gaps; free trailing target). Places the plasmid's end of an
+    insert-only reference: with unit costs two extra bases at a junction tie with two
+    substitutions, and the insertion was described as SNPs."""
+    n, m = len(query), len(target)
+    if n == 0:
+        return 0
+    INF = float("inf")
+    prev_m = [INF] * (m + 1)
+    prev_x = [INF] * (m + 1)                     # gap in the target (query base unmatched)
+    prev_y = [INF] * (m + 1)                     # gap in the query (target base unmatched)
+    prev_m[0] = 0
+    for j in range(1, m + 1):
+        prev_y[j] = gap_open + j * gap_extend
+    for i in range(1, n + 1):
+        cur_m, cur_x, cur_y = [INF] * (m + 1), [INF] * (m + 1), [INF] * (m + 1)
+        cur_x[0] = gap_open + i * gap_extend
+        qi = query[i - 1]
+        for j in range(1, m + 1):
+            cost = 0 if _base_matches(qi, target[j - 1]) else mismatch
+            cur_m[j] = min(prev_m[j - 1], prev_x[j - 1], prev_y[j - 1]) + cost
+            cur_x[j] = min(prev_m[j] + gap_open, prev_x[j], prev_y[j] + gap_open) + gap_extend
+            cur_y[j] = min(cur_m[j - 1] + gap_open, cur_y[j - 1], cur_x[j - 1] + gap_open) \
+                + gap_extend
+        prev_m, prev_x, prev_y = cur_m, cur_x, cur_y
+    ends = [min(prev_m[j], prev_x[j], prev_y[j]) for j in range(m + 1)]
+    best = min(ends)
+    # on a tie, the span closest to the query's own length
+    return min((j for j in range(m + 1) if ends[j] == best), key=lambda j: abs(j - n))
+
+
 def _calls_between(plasmid_seg: str, ref_seg: str, ref_off: int, q_off: int, ref_at,
                    qlen: int) -> list[Variant]:
     """The differences between a stretch of the plasmid and the stretch of the reference it
@@ -619,44 +652,83 @@ def _seam_calls(query: str, reference: str, r_st: int, r_en: int, q_st: int,
     return _calls_between(plasmid_seg, ref_seg, r_en, q_en, ref_at, qlen)
 
 
-REGION_END_MAX_EDITS = 0.3  # a clipped reference end differing more than this is not aligned
+REGION_MAX_EDITS = 0.3   # an insert whose best placement differs in more bases than this
+                         # share is not found in the plasmid: no region check is made
 
 
-def _region_end_calls(query: str, reference: str, r_st: int, r_en: int, q_st: int,
-                      q_en: int) -> tuple[list[Variant], bool]:
-    """For a reference that is only part of the plasmid (an insert), the reference ends
-    minimap2 soft-clipped: each is aligned in full against the plasmid next to the hit, so an
-    error at a cloning junction is called instead of passing as 'region matches'. Returns the
-    calls and whether both ends aligned (an end that differs in more than a third of its
-    bases, and more than 3, is left unaligned, and the region is then not fully covered)."""
+def _region_calls(query: str, reference: str):
+    """Differences between an insert-only *reference* and the plasmid *query*, checking the
+    insert from its first base to its last. The whole insert is placed on the circular
+    plasmid, on either strand, by an end-to-end (semi-global) alignment, so a change next to
+    either junction is inside the stretch compared; minimap2 aligned it locally and clipped
+    those ends, and a change 5-12 bp from the insert's start was missed in 29% of plasmids.
+    Returns ``(variants, walk_query, minus, identity, plasmid_span)`` with each variant's
+    q_idx on *walk_query*, or None when the insert isn't in the plasmid."""
     import edlib
+    import mappy
 
-    reflen, qlen = len(reference), len(query)
+    L, n = len(query), len(reference)
+    if n == 0 or L == 0:
+        return None
+    best = None
+    for minus, walk in ((False, query), (True, revcomp(query))):
+        hit = edlib.align(reference, walk + walk, mode="HW", task="locations",
+                          additionalEqualities=_iupac_equalities())
+        if hit["editDistance"] >= 0 and hit["locations"] and (
+                best is None or hit["editDistance"] < best[0]):
+            best = (hit["editDistance"], minus, walk, hit["locations"][0])
+    if best is None or best[0] > REGION_MAX_EDITS * n:
+        return None
+    dist, minus, walk, (s, e) = best
+    # a margin either side, so the ends are placed by the affine alignment below, not by
+    # this unit-cost placement
+    margin = 30
+    s -= margin
+    seg = "".join((walk + walk + walk)[L + s + k] for k in range(e + 1 - s + margin))
     ref_at = _RefAt(reference)
-    out: list[Variant] = []
-    ok = True
-    for left in (True, False):
-        flank = reference[:r_st] if left else reference[r_en:]
-        if not flank:
-            continue
-        span = min(len(flank) + max(10, len(flank) // 5), qlen)
-        if left:
-            window = "".join(query[(q_st - span + k) % qlen] for k in range(span))
-            hit = edlib.align(flank[::-1], window[::-1], mode="SHW", task="locations",
-                              additionalEqualities=_iupac_equalities())
-        else:
-            window = "".join(query[(q_en + k) % qlen] for k in range(span))
-            hit = edlib.align(flank, window, mode="SHW", task="locations",
-                              additionalEqualities=_iupac_equalities())
-        if not hit["locations"] or hit["editDistance"] > max(3, REGION_END_MAX_EDITS * len(flank)):
-            ok = False
-            continue
-        used = hit["locations"][0][1] + 1
-        if left:
-            out += _calls_between(window[span - used:], flank, 0, q_st - used, ref_at, qlen)
-        else:
-            out += _calls_between(window[:used], flank, r_en, q_en, ref_at, qlen)
-    return out, ok
+    variants: list[Variant] = []
+    aln = None
+    for preset in _PRESETS:
+        aligner = mappy.Aligner(seq=seg, preset=preset)
+        if aligner:
+            aln = max((h for h in aligner.map(reference) if h.strand == 1),
+                      key=lambda h: h.mlen, default=None)
+        if aln is not None:
+            break
+    if aln is None:
+        return None
+    # the ends minimap2 clipped, each aligned whole against the plasmid beside the hit
+    left_ref, right_ref = reference[:aln.q_st], reference[aln.q_en:]
+    u = _affine_span(left_ref[::-1], seg[:aln.r_st][::-1])
+    variants += _calls_between(seg[aln.r_st - u:aln.r_st], left_ref, 0, s + aln.r_st - u,
+                               ref_at, L)
+    w = _affine_span(right_ref, seg[aln.r_en:])
+    variants += _calls_between(seg[aln.r_en:aln.r_en + w], right_ref, aln.q_en,
+                               s + aln.r_en, ref_at, L)
+    plasmid_span = aln.r_en + w - (aln.r_st - u)
+    qi, ri = aln.q_st, aln.r_st              # into reference, seg
+    for length, op in aln.cigar:
+        if op == 0:
+            for k in range(length):
+                rb, pb = reference[qi + k], seg[ri + k]
+                if not _base_matches(rb, pb):
+                    variants.append(Variant(qi + k + 1, rb, pb, "SNP",
+                                            q_idx=(s + ri + k) % L))
+            qi += length
+            ri += length
+        elif op == 1:                        # in the insert, not the plasmid
+            anchor = ref_at(qi - 1)
+            variants.append(Variant(_pos1(qi - 1, ref_at), anchor + reference[qi:qi + length],
+                                    anchor, "DEL", q_idx=(s + ri - 1) % L))
+            qi += length
+        elif op == 2:                        # in the plasmid, not the insert
+            anchor = ref_at(qi - 1)
+            variants.append(Variant(_pos1(qi - 1, ref_at), anchor,
+                                    anchor + seg[ri:ri + length], "INS",
+                                    q_idx=(s + ri) % L))
+            ri += length
+    identity = 1.0 - dist / n
+    return variants, walk, minus, identity, min(plasmid_span / L, 1.0)
 
 
 def compare(
@@ -684,6 +756,18 @@ def compare(
     if to_plasmid is None:
         to_plasmid = lambda idx: idx + 1          # noqa: E731 - compared as delivered
 
+    # An insert on its own: the result is about that region, checked end to end.
+    region = (_region_calls(query, reference)
+              if reflen < REGION_FRACTION * len(query) else None)
+    if region is not None:
+        variants, walk_query, minus, identity, plasmid_covered = region
+        _finish(variants, reference, walk_query)
+        deduped = _dedup(variants)
+        annotate_variants(deduped, reference)
+        _set_plasmid_pos(deduped, walk_query, minus, to_plasmid)
+        _place(deduped, features, assembly)
+        return Comparison(deduped, identity, "region", 1.0, plasmid_covered)
+
     # Align to the DOUBLED reference so a rotation or a circular over-read in the
     # reference (terminal redundancy) doesn't surface as a spurious terminal indel.
     ref2 = reference + reference
@@ -710,36 +794,45 @@ def compare(
     variants = _call_from_cigar(ref2, walk_query, hit, reflen, q_start)
     q_end = q_start + (hit.q_en - hit.q_st)
     r_st, r_en = hit.r_st % reflen, hit.r_st % reflen + (hit.r_en - hit.r_st)
-    region = reflen < REGION_FRACTION * asm_len
-    if region:
-        if r_en <= reflen:
-            ends, ends_ok = _region_end_calls(walk_query, reference, r_st, r_en, q_start, q_end)
-            variants += ends
-            if ends_ok:
-                ref_covered = 1.0       # the clipped ends are accounted for, base by base
-    else:
+    if reflen >= REGION_FRACTION * asm_len:
         variants += _seam_calls(walk_query, reference, r_st, r_en, q_start, q_end)
+    # (an insert the plasmid doesn't hold end to end is compared as it aligns, and is never
+    # called a region match: its ends weren't checked)
+    _finish(variants, reference, walk_query)
+    deduped = _dedup(variants)
+
+    status = _classify_variant_status(ref_covered, bool(deduped), asm_len, reflen, min_coverage)
+    plasmid_covered = min((hit.q_en - hit.q_st) / asm_len, 1.0) if asm_len else 0.0
+
+    annotate_variants(deduped, reference)
+    _set_plasmid_pos(deduped, walk_query, getattr(hit, "strand", 1) == -1, to_plasmid)
+    _place(deduped, features, assembly)
+    return Comparison(deduped, identity, status, ref_covered, plasmid_covered)
+
+
+def _finish(variants: list[Variant], reference: str, walk_query: str) -> None:
+    """Left-align every indel (VCF convention, as minimap2 places them)."""
     ref_at = _RefAt(reference)
     for v in variants:
         if v.kind in ("INS", "DEL"):
             _left_align(v, ref_at, len(walk_query))
-    # An alignment spanning >1 turn can report the same change twice; collapse.
+
+
+def _dedup(variants: list[Variant]) -> list[Variant]:
+    """An alignment spanning more than one turn can report a change twice: once each."""
     seen: set[tuple[int, str, str, str]] = set()
-    deduped: list[Variant] = []
+    out: list[Variant] = []
     for v in variants:
         key = (v.pos, v.ref, v.alt, v.kind)
         if key not in seen:
             seen.add(key)
-            deduped.append(v)
-    deduped.sort(key=lambda v: v.pos)
+            out.append(v)
+    out.sort(key=lambda v: v.pos)
+    return out
 
-    status = _classify_variant_status(ref_covered, bool(deduped), asm_len, reflen, min_coverage)
-    plasmid_covered = min((hit.q_en - hit.q_st) / asm_len, 1.0) if asm_len else 0.0
-    if reflen < REGION_FRACTION * asm_len and ref_covered >= 0.98:
-        status = "region"        # an insert on its own: the result is about that region
 
-    annotate_variants(deduped, reference)
-    minus = getattr(hit, "strand", 1) == -1
+def _set_plasmid_pos(deduped: list[Variant], walk_query: str, minus: bool, to_plasmid) -> None:
+    """Each change's 1-based position on the delivered plasmid, read on its own strand."""
     L = len(walk_query)
     for v in deduped:
         if v.q_idx is None:
@@ -756,8 +849,6 @@ def compare(
             else:
                 idx = L - 1 - v.q_idx
         v.plasmid_pos = to_plasmid(idx % L)
-    _place(deduped, features, assembly)
-    return Comparison(deduped, identity, status, ref_covered, plasmid_covered)
 
 
 def _classify_variant_status(
