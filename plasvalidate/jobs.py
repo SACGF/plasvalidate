@@ -45,7 +45,15 @@ JOB_TIMEOUT = int(os.environ.get("PLASVALIDATE_JOB_TIMEOUT", "7200"))
 # Watchdog: a RUNNING job with no scratch-subtree file activity for this long is
 # considered hung - it's force-stopped and marked errored. A RUNNING job whose RQ job
 # has vanished (worker crashed/lost) is errored after a short grace instead.
-STALL_TIMEOUT = int(os.environ.get("PLASVALIDATE_STALL_TIMEOUT", str(15 * 60)))
+#
+# It must never be the first to stop a step that runs within its own timeout, or a slow step
+# errors the whole job with no deliverables instead of ending the way the step's timeout
+# would (an unannotated WARN, a Flye timeout). A step can write nothing for its whole run:
+# pLannotate gets 5 minutes, then one retry of up to 25 (ANNOTATE_BUDGET), and Flye up to the
+# portal's 30 minute cap. So the limit is the longest of those plus 10 minutes. A real hang
+# is still caught, later; the 2 h job timeout bounds the lot.
+ANNOTATE_BUDGET = 30 * 60
+STALL_TIMEOUT = int(os.environ.get("PLASVALIDATE_STALL_TIMEOUT", str(40 * 60)))
 LOST_GRACE = int(os.environ.get("PLASVALIDATE_LOST_GRACE", "90"))
 
 
