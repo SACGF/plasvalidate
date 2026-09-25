@@ -213,6 +213,13 @@ class TestFinalSequencePick(_Tmp):
             self.assertEqual(f.call(stage)["final_dir"], self.d("repolish"), stage)
         self.assertEqual(res.length, len(_seq(self.d("repolish"))))
 
+    def test_the_repolish_is_guarded_with_the_first_passs_read_calls(self):
+        f = FakeStages(rotate=True)
+        with mock.patch.object(pipeline.polish_step, "transfer_base_calls") as carry:
+            run_barcode(f, self.sub, PipelineConfig(repolish=True))
+        carry.assert_called_once_with(self.d("refine") / f"{BC}.fasta",
+                                      self.d("reorient") / f"{BC}.fasta")
+
     def test_a_no_op_rotation_is_not_repolished_and_reorient_is_final(self):
         f = FakeStages(rotate=False)
         run_barcode(f, self.sub)

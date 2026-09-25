@@ -146,6 +146,52 @@ def _read_base_calls(draft_path: Path) -> dict[int, tuple[float, float]]:
     return out
 
 
+def transfer_base_calls(src_fasta: Path, dst_fasta: Path) -> int:
+    """Carry refine's per-base read calls from *src_fasta* (the draft they were made on) to
+    *dst_fasta*, the same molecule rotated and maybe on the other strand, and write them
+    beside it, so a Medaka pass over *dst_fasta* is guarded as the first pass was. Returns
+    how many positions were carried; 0 (nothing written) when they can't be placed."""
+    from .refine import CALLS_SUFFIX
+
+    calls = _read_base_calls(src_fasta)
+    src = _read_fasta(src_fasta)
+    dst = _read_fasta(dst_fasta)
+    if not calls or not src or not dst:
+        return 0
+    src_seq, dst_seq = src[0][1].upper(), dst[0][1].upper()
+    import mappy
+
+    aligner = mappy.Aligner(seq=dst_seq + dst_seq, preset="asm5")
+    if not aligner:
+        return 0
+    hit = max(aligner.map(src_seq), key=lambda h: h.mlen, default=None)
+    if hit is None or hit.mlen < 0.9 * len(src_seq):
+        return 0
+    L, n = len(dst_seq), len(src_seq)
+    out: dict[int, tuple[float, float]] = {}
+    r = hit.r_st
+    q = hit.q_st if hit.strand == 1 else n - hit.q_en     # along the aligned strand
+    for length, op in hit.cigar:
+        if op == 0:
+            for i in range(length):
+                s = q + i if hit.strand == 1 else n - 1 - (q + i)
+                if s in calls:
+                    out[(r + i) % L] = calls[s]
+            r += length
+            q += length
+        elif op == 1:
+            q += length
+        elif op in (2, 3):
+            r += length
+    stem = Path(dst_fasta).with_suffix("")
+    with open(stem.parent / f"{stem.name}.{CALLS_SUFFIX}", "w", encoding="utf-8") as fh:
+        fh.write("pos\tdepth\tagreement\n")
+        for pos in sorted(out):
+            depth, agree = out[pos]
+            fh.write(f"{pos}\t{depth}\t{agree}\n")
+    return len(out)
+
+
 def _guard_medaka_substitutions(draft: str, polished: str, calls: dict) -> tuple[str, int]:
     """Undo Medaka substitutions the reads contradict.
 
