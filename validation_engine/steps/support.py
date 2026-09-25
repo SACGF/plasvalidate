@@ -19,6 +19,7 @@ say so. ``max_depth=0`` counts every read. The per-base counting is vectorised w
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter
 
 import logging
@@ -36,6 +37,24 @@ log = logging.getLogger(__name__)
 SUMMARY_FILENAME = "support_summary.tsv"
 TRACK_SUFFIX = "base_support.tsv"
 RUNS_SUFFIX = "indel_runs.tsv"     # per-read lengths of the stretches differences sit in
+HOMOPOLYMER_SUFFIX = "homopolymers.tsv"   # per-read lengths of every long homopolymer
+# Runs this long or longer are measured read by read: where nanopore reads (hac above all)
+# miscount a run, and a consensus one base off can otherwise pass unseen.
+HOMOPOLYMER_MEASURE_MIN = 6
+
+
+def _homopolymer_spans(seq: str, min_run: int = HOMOPOLYMER_MEASURE_MIN):
+    """Every run of *min_run* or more identical bases in *seq*, as (lo, hi, base), 0-based and
+    inclusive; a run across the origin is left out."""
+    out, i, n = [], 0, len(seq)
+    while i < n:
+        j = i
+        while j + 1 < n and seq[j + 1] == seq[i]:
+            j += 1
+        if j - i + 1 >= min_run and seq[i] in "ACGT" and i > 0 and j < n - 1:
+            out.append((i, j, seq[i]))
+        i = j + 1
+    return out
 _BIDX = {"A": 0, "C": 1, "G": 2, "T": 3}
 # byte -> base index (0-3) for A/C/G/T, 4 for anything else (N, IUPAC): not counted.
 _LUT = np.full(256, 4, dtype=np.int8)
@@ -80,7 +99,13 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
     dels = np.zeros(L, dtype=np.int64)
     ins = np.zeros(L, dtype=np.int64)               # reads with extra bases after it
     runs = [Counter() for _ in spans]
-    flanks = [((lo - 1) % L, (hi + 1) % L) for lo, hi in spans]
+    # each span's two flanking bases, at both copies of the doubled reference, sorted, so a
+    # match block finds the flanks it covers by bisection
+    targets = sorted((pos + off, k, side)
+                     for k, (lo, hi) in enumerate(spans)
+                     for side, pos in ((0, (lo - 1) % L), (1, (hi + 1) % L))
+                     for off in (0, L))
+    tpos = [t[0] for t in targets]
     reads_used = reads_total = 0
     for rec in records:
         reads_total += 1
@@ -115,11 +140,11 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
                 b = _LUT[qb[qi:qi + take]]
                 ok = b < 4
                 counts[pos[ok], b[ok]] += 1
-                for k, (a, z) in enumerate(flanks):
-                    for side, target in ((0, a), (1, z)):
-                        t = (target - r) % L
-                        if t < take and at[k][side] is None:
-                            at[k][side] = qi + t
+                if targets:
+                    for j in range(bisect_left(tpos, r), bisect_left(tpos, r + take)):
+                        t, k, side = targets[j]
+                        if at[k][side] is None:
+                            at[k][side] = qi + (t - r)
                 r += length
                 qi += length
             elif op == 1:                           # I: read has extra bases (no final slot):
@@ -242,7 +267,9 @@ def pileup_barcode(
     dels = np.zeros(L, dtype=np.int64)              # reads deleting each final position
     ins = np.zeros(L, dtype=np.int64)               # reads with extra bases after it
     spans = list(spans or [])
-    runs = [Counter() for _ in spans]               # each span's length, read by read
+    homopolymers = _homopolymer_spans(seq)
+    measured = spans + [(lo, hi) for lo, hi, _ in homopolymers]
+    runs = [Counter() for _ in measured]            # each span's length, read by read
     reads_sampled = reads_used = 0
     nthreads = max(1, threads)
     keep, reads_total = _even_sample(Path(reads_path), L, max_depth)
@@ -250,7 +277,7 @@ def pileup_barcode(
 
     if nthreads == 1:
         lc, ld, li, lr, reads_used, reads_sampled = _pileup_chunk(
-            aligner, sampled, L, min_mapq, min_identity, min_read_frac, None, spans)
+            aligner, sampled, L, min_mapq, min_identity, min_read_frac, None, measured)
         _merge(counts, dels, ins, runs, lc, ld, li, lr)
     else:
         # Stripe each bounded batch of reads across a thread pool (each thread has its own
@@ -265,7 +292,7 @@ def pileup_barcode(
             stripes = [(recs[i::nthreads], bufs[i]) for i in range(nthreads)]
             for lc, ld, li, lr, lu, lt in executor.map(
                     lambda a: _pileup_chunk(aligner, a[0], L, min_mapq, min_identity,
-                                            min_read_frac, a[1], spans), stripes):
+                                            min_read_frac, a[1], measured), stripes):
                 _merge(counts, dels, ins, runs, lc, ld, li, lr)
                 reads_used += lu
                 reads_sampled += lt
@@ -302,6 +329,11 @@ def pileup_barcode(
             for (lo, hi), c in zip(spans, runs):
                 fh.write(f"{lo + 1}\t{hi + 1}\t{sum(c.values())}\t"
                          + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
+    with open(out_dir / f"{barcode}.{HOMOPOLYMER_SUFFIX}", "w", encoding="utf-8") as fh:
+        fh.write("start\tend\tbase\tlength\treads\tlengths\n")
+        for (lo, hi, base), c in zip(homopolymers, runs[len(spans):]):
+            fh.write(f"{lo + 1}\t{hi + 1}\t{base}\t{hi - lo + 1}\t{sum(c.values())}\t"
+                     + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
 
     return SupportResult(
         barcode, L, reads_total, reads_used,
