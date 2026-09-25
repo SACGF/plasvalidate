@@ -42,6 +42,9 @@ QC_SETTINGS = (
     "qc_disable_tandem_fail", "het_enabled", "het_purity", "het_min_variable",
     "structural_enabled", "structural_min_fraction", "structural_min_len",
     "support_min_identity", "support_min_read_frac",
+    # the reads the consensus is built from, which the depth and agreement checks measure
+    "align_min_mapq", "align_min_identity", "align_min_read_frac", "refine_use_all_reads",
+    "refine_max_coverage",
 )
 
 

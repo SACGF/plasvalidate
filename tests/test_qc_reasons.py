@@ -179,6 +179,39 @@ class TestTooFewReadsToCheckForAMixture(unittest.TestCase):
                          rec.reasons)
 
 
+class TestChecksSwitchedOff(unittest.TestCase):
+    """Turning the mixed-clone or the structural check off in a configuration removed their
+    FAILs and WARNs, and the sample could PASS without saying so (final scan item 9)."""
+
+    def _run(self, **settings):
+        d = _assembled_run()
+        from validation_engine.config import PipelineConfig, QC_SETTINGS
+        qs = {k: getattr(PipelineConfig(), k) for k in QC_SETTINGS}
+        qs.update(settings)
+        _write(d / "qc_config.json", json.dumps({"target_coverage": 60, "qc_settings": qs}))
+        return qc.run(d)[0]
+
+    def test_the_mixed_clone_check_off_is_said(self):
+        rec = self._run(het_enabled=False)
+        self.assertIn("the mixed-clone and second-plasmid checks were switched off in this "
+                      "run's settings", rec.reasons)
+
+    def test_the_structural_check_off_is_said(self):
+        rec = self._run(structural_enabled=False)
+        self.assertIn("the structural-variant and read-based circularity checks were switched "
+                      "off in this run's settings", rec.reasons)
+
+    def test_defaults_say_nothing(self):
+        rec = self._run()
+        self.assertFalse(any("switched off" in r for r in rec.reasons), rec.reasons)
+
+    def test_the_consensus_read_filters_count_as_qc_settings(self):
+        from validation_engine.config import QC_SETTINGS
+        for key in ("align_min_mapq", "align_min_identity", "align_min_read_frac",
+                    "refine_use_all_reads", "refine_max_coverage"):
+            self.assertIn(key, QC_SETTINGS)
+
+
 class TestDefaultMedakaModel(unittest.TestCase):
     """Reads whose headers don't name their basecaller model are polished with the R10.4.1
     bacterial model by default; the report said nothing about it."""
