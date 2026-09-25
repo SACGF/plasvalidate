@@ -139,27 +139,33 @@ class TestReading(unittest.TestCase):
             self._read(plasmid_share=0.974, reference_share=0.016, likely_artifact=True,
                        context="in a run of 7 T"),
             "The reads agree with the delivered sequence: the clone carries this. It is in a "
-            "run of 7 T, where nanopore reads can miscount the length, so confirm it by "
-            "Sanger if it matters.")
+            "run of 7 T, where nanopore reads can miscount the length.")
 
     def test_reads_spread_over_a_long_run_do_not_settle_it(self):
         # hac barcode18, base 3,180: 29% of reads with the plasmid's 10 G, 29% with the
         # design's 9, the rest spread over other lengths. That is not a mixture.
         self.assertEqual(
-            self._read(plasmid_share=0.294, reference_share=0.29, likely_artifact=True,
+            self._read(kind="DEL", plasmid_share=0.294, reference_share=0.29, likely_artifact=True,
                        context="in a run of 9 G"),
             "The reads are spread over several lengths of this run (29% as here, 29% as the "
             "reference), as nanopore reads often are in long runs, so they don't settle it. "
-            "It is in a run of 9 G, where nanopore reads can miscount the length, so confirm "
-            "it by Sanger if it matters.")
+            "It is in a run of 9 G, where nanopore reads can miscount the length.")
 
     def test_beside_a_run_is_worded_as_such(self):
         self.assertEqual(
             self._read(plasmid_share=0.99, reference_share=0.005, likely_artifact=True,
                        context="beside a run of 5 G"),
             "The reads agree with the delivered sequence: the clone carries this. It is beside "
-            "a run of 5 G, where nanopore reads can go wrong, so confirm it by Sanger if it "
-            "matters.")
+            "a run of 5 G, where nanopore reads can go wrong.")
+
+    def test_a_substitution_beside_a_run_split_evenly_may_be_both(self):
+        # the spread-over-lengths reading is about a run's length, which a substitution
+        # doesn't change: 48% / 45% here is two versions of the base
+        self.assertEqual(
+            self._read(kind="SNP", plasmid_share=0.48, reference_share=0.45,
+                       likely_artifact=True, context="beside a run of 5 G"),
+            "45% of reads carry the reference's version: the sample may hold both. It is "
+            "beside a run of 5 G, where nanopore reads can go wrong.")
 
     def test_no_reads_no_reading(self):
         self.assertEqual(self._read(), "")

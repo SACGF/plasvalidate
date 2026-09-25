@@ -277,9 +277,9 @@ scoring counts that against both tools. barcode51 is a mixture: about 70% of its
 the variant and 30% the design's base, and PlasValidate warns about it (below). So
 PlasValidate reproduced every clone whose design is right. Supplied with the design
 (`--references`), it fails each of them and lists the difference with the reads behind it:
-barcode02's base is carried by 99.5% of reads, barcode19's shorter run by 97% (a homopolymer,
-so the report suggests Sanger confirmation), and barcode51's variant by 68%, with 31% carrying
-the design's base.
+barcode02's base is carried by 99.7% of reads, barcode19's shorter run by 97% (a homopolymer,
+which the report marks as a place nanopore reads can miscount), and barcode51's variant by 68%,
+with 31% carrying the design's base.
 
 The 372 include barcodes 11 and 17, which are mixtures on every flow cell: a third to a half
 of their plasmid-length reads come from a different plasmid. PlasValidate delivers the
