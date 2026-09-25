@@ -595,7 +595,8 @@ def run_barcode(
                         backend=config.variants_backend, reads_dir=d("trim"),
                         clair3_model=config.clair3_model, clair3_cmd=config.clair3_cmd,
                         threads=config.threads,
-                        aliases={barcode: alias} if alias else None, progress=None,
+                        aliases={barcode: alias} if alias else None,
+                        annotate_dir=d("annotate"), progress=None,
                     )
 
             # -- base support (pileup vs the FINAL sequence for the report viewer) --
@@ -606,6 +607,9 @@ def run_barcode(
                 with timing.span("support"):
                     support_step.run(final_dir, d("trim"), d("support"),
                                      draft_dir=polish_input,   # pre-Medaka draft -> flag changes
+                                     # measure the reads over each difference from a reference
+                                     differences_dir=(d("variants") if references is not None
+                                                      else None),
                                      min_mapq=config.align_min_mapq,
                                      min_identity=config.support_min_identity,
                                      min_read_frac=config.support_min_read_frac,

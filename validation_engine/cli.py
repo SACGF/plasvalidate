@@ -1292,6 +1292,8 @@ def cmd_variants(args: argparse.Namespace) -> int:
         backend=getattr(args, "variants_backend", "python"),
         reads_dir=getattr(args, "reads", None),
         clair3_model=getattr(args, "clair3_model", None),
+        # a run folder's annotation sits beside its final sequences
+        annotate_dir=Path(args.input).parent / "11_annotate",
         clair3_cmd=getattr(args, "clair3_cmd", "run_clair3.sh"),
         threads=getattr(args, "threads", 1),
         progress=progress,

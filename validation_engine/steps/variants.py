@@ -62,8 +62,12 @@ class Variant:
     # -- context-aware confidence (Feature 06); filled by annotate_variants() ----------
     on_homopolymer: bool | None = None    # in a >=4 bp homopolymer run (ONT indel-prone)
     on_dam_dcm: bool | None = None        # in a Dam GATC / Dcm CC[AT]GG methylation motif
-    frame_consequence: str | None = None  # for indels: "in-frame" | "frameshift"
+    frame_consequence: str | None = None  # indel in a coding sequence: "in-frame" | "frameshift"
     likely_artifact: bool | None = None   # homopolymer/methylation context => probable ONT miscall
+    context: str = ""                     # e.g. "in a run of 7 A", "in a Dam site (GATC)"
+    plasmid_pos: int | None = None        # 1-based position on the delivered plasmid
+    feature: str = ""                     # annotated feature it falls in, if any
+    q_idx: int | None = None              # internal: index in the aligned query
 
 
 @dataclass
@@ -80,6 +84,8 @@ class VariantResult:
     seconds: float = 0.0
     variants: list[Variant] = field(default_factory=list)
     n_likely_artifact: int = 0   # Feature 06: calls in homopolymer/methylation context
+    ref_covered: float | None = None      # share of the reference the plasmid aligns over
+    plasmid_covered: float | None = None  # share of the plasmid the reference aligns over
 
     @property
     def total(self) -> int:
@@ -124,18 +130,20 @@ def _call_from_cigar(ref2: str, query: str, hit, reflen: int, q_start: int) -> l
         if op == 0:                       # M: match or mismatch — compare bases
             for i in range(length):
                 if not _base_matches(ref2[r + i], query[q + i]):
-                    variants.append(Variant(pos1(r + i), ref2[r + i], query[q + i], "SNP"))
+                    variants.append(Variant(pos1(r + i), ref2[r + i], query[q + i], "SNP",
+                                            q_idx=q + i))
             r += length
             q += length
         elif op == 1:                     # I: bases in the assembly absent from the reference
             ins = query[q:q + length]
             anchor = ref2[r - 1]          # r>=1 always (query oriented to ref start)
-            variants.append(Variant(pos1(r - 1), anchor, anchor + ins, "INS"))
+            variants.append(Variant(pos1(r - 1), anchor, anchor + ins, "INS", q_idx=q))
             q += length
         elif op == 2:                     # D: reference bases missing from the assembly
             deleted = ref2[r:r + length]
             anchor = ref2[r - 1]
-            variants.append(Variant(pos1(r - 1), anchor + deleted, anchor, "DEL"))
+            variants.append(Variant(pos1(r - 1), anchor + deleted, anchor, "DEL",
+                                    q_idx=max(q - 1, 0)))
             r += length
         elif op == 3:                     # N: reference skip (not expected for assemblies)
             r += length
@@ -195,24 +203,127 @@ def _in_dam_dcm(seq: str, i: int) -> bool:
     return False
 
 
-def annotate_variants(variants: list[Variant], reference: str) -> list[Variant]:
-    """Tag each variant with confidence context, IN PLACE (returns the same list).
+def _run_at(seq: str, i: int) -> tuple[str, int]:
+    """The base at position *i* (0-based, circular) and the length of its run."""
+    n = len(seq)
+    base = seq[i % n]
+    run, j = 1, (i - 1) % n
+    while run < n and seq[j] == base:
+        run += 1
+        j = (j - 1) % n
+    j = (i + 1) % n
+    while run < n and seq[j] == base:
+        run += 1
+        j = (j + 1) % n
+    return base, run
 
-    Derived from the reference sequence alone (no reads, no annotation): homopolymer /
-    Dam-Dcm context marks a call *likely_artifact*; indels get a frame consequence.
+
+def _homopolymer(v: Variant, reference: str, i: int, min_run: int = 4) -> tuple[str, int] | None:
+    """The (base, run length in the design) of the homopolymer a change sits in, or None.
+
+    VCF anchors an insertion or deletion on the base BEFORE it, which is outside the run, so
+    the bases the change adds or removes are what count: a deleted base inside a run of
+    *min_run* or more, or inserted bases that match a run beside the insertion point and make
+    it *min_run* or more."""
+    n = len(reference)
+    if v.kind == "DEL":
+        for k in range(1, len(v.ref)):
+            base, run = _run_at(reference, i + k)
+            if run >= min_run and base in "ACGT":
+                return base, run
+        return None
+    if v.kind == "INS":
+        added = v.alt[1:]
+        if not added or len(set(added)) != 1:
+            return None
+        b = added[0]
+        run = 0
+        for j in (i, (i + 1) % n):
+            base, length = _run_at(reference, j)
+            if base == b:
+                run = max(run, length)
+        return (b, run) if run + len(added) >= min_run else None
+    base, run = _run_at(reference, i)
+    return (base, run) if run >= min_run and base in "ACGT" else None
+
+
+def annotate_variants(variants: list[Variant], reference: str) -> list[Variant]:
+    """Tag each variant with its context, IN PLACE (returns the same list).
+
+    Derived from the reference alone: a homopolymer run or a Dam/Dcm site, where nanopore
+    reads miscall on their own, marks a call *likely_artifact* and is named in *context*.
+    Whether an indel shifts a reading frame depends on it being in a coding sequence, which
+    only the annotation knows (see _place); nothing is guessed here.
     """
     n = len(reference)
     for v in variants:
         i = (v.pos - 1) % n if n else 0
-        v.on_homopolymer = _in_homopolymer(reference, i)
-        v.on_dam_dcm = _in_dam_dcm(reference, i)
-        if v.kind in ("INS", "DEL"):
-            net = abs(len(v.alt) - len(v.ref))     # anchor base cancels; net = indel length
-            v.frame_consequence = "in-frame" if net % 3 == 0 else "frameshift"
-        else:
-            v.frame_consequence = None
+        hp = _homopolymer(v, reference, i) if n else None
+        v.on_homopolymer = hp is not None
+        at = [i] if v.kind == "SNP" else [i, (i + 1) % n if n else 0]
+        dam = n and any(_in_dam_dcm(reference, j) for j in at)
+        v.on_dam_dcm = bool(dam)
+        words = []
+        if hp:
+            words.append(f"in a run of {hp[1]} {hp[0]}")
+        if dam:
+            motif = "a Dam site (GATC)" if any(
+                "GATC" in "".join(reference[(j + k) % n] for k in range(-3, 4)) for j in at
+            ) else "a Dcm site (CCWGG)"
+            words.append(f"in {motif}")
+        v.context = "; ".join(words)
+        v.frame_consequence = None
         v.likely_artifact = bool(v.on_homopolymer or v.on_dam_dcm)
     return variants
+
+
+def _place(variants: list[Variant], features) -> None:
+    """Name the annotated feature each change falls in (a coding sequence first) and, for an
+    indel in a coding sequence, whether it keeps the reading frame. *features* are
+    (name, type, start, end) on the delivered plasmid, 1-based and inclusive; a feature
+    across the origin has start > end."""
+    for v in variants:
+        p = v.plasmid_pos
+        if p is None or not features:
+            continue
+        hits = [f for f in features
+                if (f[2] <= p <= f[3] if f[2] <= f[3] else (p >= f[2] or p <= f[3]))]
+        hits.sort(key=lambda f: f[1] != "CDS")
+        if not hits:
+            continue
+        v.feature = hits[0][0]
+        if v.kind in ("INS", "DEL") and hits[0][1] == "CDS":
+            net = abs(len(v.alt) - len(v.ref))
+            v.frame_consequence = "in-frame" if net % 3 == 0 else "frameshift"
+
+
+def _plasmid_mapper(assembly: str, oriented: str):
+    """Map an index in *oriented* (the assembly rotated and maybe reverse-complemented onto
+    the reference) back to a 1-based position on the delivered *assembly*, or None."""
+    n, k = len(assembly), min(40, len(oriented))
+    if n == 0 or k < 12:
+        return lambda idx: None
+    probe = oriented[:k]
+    off = (assembly + assembly).find(probe)
+    if off >= 0:
+        return lambda idx: ((off + idx) % n) + 1
+    rc = revcomp(assembly)
+    off = (rc + rc).find(probe)
+    if off >= 0:
+        return lambda idx: n - ((off + idx) % n)
+    return lambda idx: None
+
+
+@dataclass
+class Comparison:
+    variants: list[Variant]
+    identity: float
+    status: str
+    ref_covered: float = 0.0
+    plasmid_covered: float = 0.0
+
+
+REGION_FRACTION = 0.5   # a reference under half the plasmid's length checks a region of it
 
 
 def call_variants(
@@ -223,14 +334,29 @@ def call_variants(
 ) -> tuple[list[Variant], float, str]:
     """Orient *assembly* to *reference*, align (circular-aware), and call variants.
 
-    Returns (variants, identity, status).
+    Returns (variants, identity, status); see compare() for the full comparison.
+    """
+    c = compare(assembly, reference, min_coverage=min_coverage)
+    return c.variants, c.identity, c.status
+
+
+def compare(
+    assembly: str,
+    reference: str,
+    *,
+    min_coverage: float = 0.5,
+    features=None,
+) -> Comparison:
+    """Compare the delivered *assembly* with *reference*: the differences, each with its
+    context, its position on the plasmid and the feature it falls in (*features*, see
+    _place), the aligned-block identity, and how much of each sequence the alignment covers.
     """
     # Case carries no meaning here (a design exported with lower-case feature regions gave
     # one fake SNP per lower-case base: 6,361 on an exact clone).
     assembly, reference = assembly.upper(), reference.upper()
     reflen = len(reference)
     if reflen == 0:
-        return [], 0.0, "no_alignment"
+        return Comparison([], 0.0, "no_alignment")
 
     # Orient to the reference frame first (rotate + strand + trim seam), so the
     # arbitrary circular start doesn't manufacture end-variants.
@@ -242,7 +368,7 @@ def call_variants(
     ref2 = reference + reference
     hit = _best_hit(query, ref2)
     if hit is None:
-        return [], 0.0, "no_alignment"
+        return Comparison([], 0.0, "no_alignment")
 
     identity = hit.mlen / hit.blen if hit.blen else 0.0
     ref_covered = min((hit.r_en - hit.r_st) / reflen, 1.0)
@@ -271,7 +397,19 @@ def call_variants(
             deduped.append(v)
 
     status = _classify_variant_status(ref_covered, bool(deduped), asm_len, reflen, min_coverage)
-    return deduped, identity, status
+    plasmid_covered = min((hit.q_en - hit.q_st) / asm_len, 1.0) if asm_len else 0.0
+    if reflen < REGION_FRACTION * asm_len and ref_covered >= 0.98:
+        status = "region"        # an insert on its own: the result is about that region
+
+    annotate_variants(deduped, reference)
+    to_plasmid = _plasmid_mapper(assembly, query)
+    minus = getattr(hit, "strand", 1) == -1
+    for v in deduped:
+        if v.q_idx is not None:
+            idx = len(walk_query) - 1 - v.q_idx if minus else v.q_idx
+            v.plasmid_pos = to_plasmid(idx)
+    _place(deduped, features)
+    return Comparison(deduped, identity, status, ref_covered, plasmid_covered)
 
 
 def _classify_variant_status(
@@ -451,6 +589,8 @@ def _vcf_info(v: Variant) -> str:
         parts.append(f"FRAME={v.frame_consequence}")
     if v.likely_artifact:
         parts.append("LIKELY_ARTIFACT")
+    if v.plasmid_pos is not None:
+        parts.append(f"PLASMID_POS={v.plasmid_pos}")
     return ";".join(parts)
 
 
@@ -462,11 +602,52 @@ def _write_vcf(path: Path, chrom: str, reference: str, variants: list[Variant]) 
         fh.write('##INFO=<ID=TYPE,Number=1,Type=String,Description="Variant type">\n')
         fh.write('##INFO=<ID=HOMOPOLYMER,Number=0,Type=Flag,Description="In a >=4 bp homopolymer run (ONT indel-prone)">\n')
         fh.write('##INFO=<ID=DAM_DCM,Number=0,Type=Flag,Description="In a Dam GATC / Dcm CC[AT]GG methylation motif">\n')
-        fh.write('##INFO=<ID=FRAME,Number=1,Type=String,Description="Indel frame consequence: in-frame or frameshift">\n')
-        fh.write('##INFO=<ID=LIKELY_ARTIFACT,Number=0,Type=Flag,Description="Homopolymer/methylation context: probable ONT miscall, not a real mutation">\n')
+        fh.write('##INFO=<ID=FRAME,Number=1,Type=String,Description="Indel in an annotated coding sequence: in-frame or frameshift">\n')
+        fh.write('##INFO=<ID=LIKELY_ARTIFACT,Number=0,Type=Flag,Description="Homopolymer/methylation context: nanopore reads can miscall here on their own">\n')
+        fh.write('##INFO=<ID=PLASMID_POS,Number=1,Type=Integer,Description="Position on the delivered plasmid sequence">\n')
         fh.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
         for v in sorted(variants, key=lambda x: x.pos):
             fh.write(f"{chrom}\t{v.pos}\t.\t{v.ref}\t{v.alt}\t.\t.\t{_vcf_info(v)}\n")
+
+
+DIFFERENCES_SUFFIX = "differences.tsv"
+_DIFF_COLUMNS = ("ref_pos", "plasmid_pos", "kind", "ref", "alt", "context", "likely_artifact",
+                 "feature", "frame")
+
+
+def _write_differences(path: Path, variants: list[Variant]) -> None:
+    """One row per difference, in the delivered plasmid's terms, for QC and the report."""
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\t".join(_DIFF_COLUMNS) + "\n")
+        for v in sorted(variants, key=lambda x: x.pos):
+            fh.write("\t".join(str(x) for x in (
+                v.pos, "" if v.plasmid_pos is None else v.plasmid_pos, v.kind, v.ref, v.alt,
+                v.context, "yes" if v.likely_artifact else "no", v.feature,
+                v.frame_consequence or "")) + "\n")
+
+
+def load_features(annotate_dir: Path | None, barcode: str) -> list[tuple[str, str, int, int]]:
+    """pLannotate's features for *barcode* as (name, type, start, end), 1-based inclusive on
+    the delivered plasmid; empty when annotation did not run or finish."""
+    if annotate_dir is None or not Path(annotate_dir).is_dir():
+        return []
+    import csv
+    for path in sorted(Path(annotate_dir).glob(f"{barcode}_*.csv")):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                rows = list(csv.DictReader(fh))
+        except (OSError, csv.Error):
+            continue
+        out = []
+        for r in rows:
+            try:
+                start, end = int(float(r["start location"])) + 1, int(float(r["end location"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            out.append((r.get("Feature") or r.get("sseqid") or "", r.get("Type") or "",
+                        start, end))
+        return out
+    return []
 
 
 def variant_barcode(
@@ -475,6 +656,7 @@ def variant_barcode(
     reference_path: Path | None,
     out_path: Path,
     *,
+    features=None,
     min_coverage: float = 0.5,
     backend: str = "python",
     reads_path: Path | None = None,
@@ -511,19 +693,19 @@ def variant_barcode(
     except (ReferenceError, OSError) as exc:
         log.warning("%s: reference not usable: %s", barcode, exc)
         return no_call(REFERENCE_UNUSABLE)
+    cmp = compare(assembly, reference, min_coverage=min_coverage, features=features)
+    variants, identity, status = cmp.variants, cmp.identity, cmp.status
     if backend == "clair3":
         variants, identity, status = call_variants_clair3(
             assembly, reference, reads_path, out_path.parent,
             model=clair3_model, clair3_cmd=clair3_cmd, threads=threads,
             min_coverage=min_coverage)
-    else:
-        variants, identity, status = call_variants(assembly, reference, min_coverage=min_coverage)
-
-    annotate_variants(variants, reference)     # Feature 06: tag artifact-prone / frameshift calls
+        annotate_variants(variants, reference)
 
     vcf: Path | None = None
-    if status in ("ok", "identical", "low_coverage", "partial"):
+    if status in ("ok", "identical", "low_coverage", "partial", "region"):
         _write_vcf(out_path, barcode, reference, variants)
+        _write_differences(out_path.with_name(f"{barcode}.{DIFFERENCES_SUFFIX}"), variants)
         vcf = out_path
 
     n_snp = sum(1 for v in variants if v.kind == "SNP")
@@ -538,14 +720,15 @@ def variant_barcode(
         barcode, vcf, len(reference), len(assembly),
         n_snp, n_ins, n_del, identity, status, elapsed, variants,
         n_likely_artifact=n_artifact,
+        ref_covered=cmp.ref_covered, plasmid_covered=cmp.plasmid_covered,
     )
 
 
 def _variant_worker(task) -> VariantResult:
     (barcode, assembly_path, reference_path, out_path, min_coverage,
-     backend, reads_path, clair3_model, clair3_cmd, threads, alias, requested) = task
+     backend, reads_path, clair3_model, clair3_cmd, threads, alias, requested, features) = task
     return variant_barcode(
-        barcode, assembly_path, reference_path, out_path,
+        barcode, assembly_path, reference_path, out_path, features=features,
         min_coverage=min_coverage, backend=backend, reads_path=reads_path,
         clair3_model=clair3_model, clair3_cmd=clair3_cmd, threads=threads,
         alias=alias, reference_requested=requested, progress=None,
@@ -555,13 +738,16 @@ def _variant_worker(task) -> VariantResult:
 def write_summary(path: Path, results: list[VariantResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tref_len\tasm_len\tn_snp\tn_ins\tn_del\ttotal\t"
-                 "likely_artifact\tidentity_pct\tstatus\n")
+                 "likely_artifact\tidentity_pct\tstatus\tref_covered_pct\t"
+                 "plasmid_covered_pct\n")
         for r in results:
             ref_len = "" if r.ref_len is None else str(r.ref_len)
             asm_len = "" if r.asm_len is None else str(r.asm_len)
             fh.write(
                 f"{r.barcode}\t{ref_len}\t{asm_len}\t{r.n_snp}\t{r.n_ins}\t{r.n_del}\t"
-                f"{r.total}\t{r.n_likely_artifact}\t{r.identity * 100:.3f}\t{r.status}\n"
+                f"{r.total}\t{r.n_likely_artifact}\t{r.identity * 100:.3f}\t{r.status}\t"
+                f"{'' if r.ref_covered is None else f'{r.ref_covered * 100:.1f}'}\t"
+                f"{'' if r.plasmid_covered is None else f'{r.plasmid_covered * 100:.1f}'}\n"
             )
 
 
@@ -578,6 +764,7 @@ def run(
     clair3_cmd: str = "run_clair3.sh",
     threads: int = 1,
     aliases: dict[str, str] | None = None,
+    annotate_dir: Path | None = None,
     progress: "BarcodeProgress | None" = None,
 ) -> list[VariantResult]:
     """Call variants for every FASTA in *input_dir* against a matching reference.
@@ -609,16 +796,17 @@ def run(
         (fasta.stem, fasta, find_reference(references, fasta.stem, aliases.get(fasta.stem)),
          output_dir / f"{fasta.stem}.vcf", min_coverage,
          backend, reads_by_bc.get(fasta.stem), clair3_model, clair3_cmd, threads,
-         aliases.get(fasta.stem), references is not None)
+         aliases.get(fasta.stem), references is not None,
+         load_features(annotate_dir, fasta.stem))
         for fasta in fastas
     ]
 
     results: list[VariantResult] = []
     if processes == 1:
         for (bc, fasta, ref, out_path, min_cov,
-             be, reads_path, c3_model, c3_cmd, thr, alias, requested) in tasks:
+             be, reads_path, c3_model, c3_cmd, thr, alias, requested, feats) in tasks:
             results.append(
-                variant_barcode(bc, fasta, ref, out_path, min_coverage=min_cov,
+                variant_barcode(bc, fasta, ref, out_path, features=feats, min_coverage=min_cov,
                                 backend=be, reads_path=reads_path, clair3_model=c3_model,
                                 clair3_cmd=c3_cmd, threads=thr, alias=alias,
                                 reference_requested=requested, progress=progress)
