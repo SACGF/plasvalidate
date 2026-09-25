@@ -55,6 +55,8 @@ JOB_TIMEOUT = int(os.environ.get("PLASVALIDATE_JOB_TIMEOUT", "7200"))
 ANNOTATE_BUDGET = 30 * 60
 STALL_TIMEOUT = int(os.environ.get("PLASVALIDATE_STALL_TIMEOUT", str(40 * 60)))
 LOST_GRACE = int(os.environ.get("PLASVALIDATE_LOST_GRACE", "90"))
+# A queued job that looks orphaned is looked at again after this long before it is requeued.
+ORPHAN_RECHECK_SECONDS = 0.5
 
 
 def queue_available() -> bool:
@@ -618,14 +620,22 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
         if broker_up and registry_ok:
             import uuid
             from sqlalchemy import update as _update
-            for job in queued:
-                # Grace window: a job _launch just committed as QUEUED (rq_id=None) is not yet
-                # enqueued for a sub-second, so without this the watchdog would race the launch
-                # and strand it. Only recover an orphan that has sat past LOST_GRACE.
-                queued_epoch = _epoch(job.queued_at)
-                if not (job.rq_id not in active                   # None (never enqueued) or gone
-                        and (queued_epoch is None or now - queued_epoch > LOST_GRACE)):
-                    continue
+            # Grace window: a job _launch just committed as QUEUED (rq_id=None) is not yet
+            # enqueued for a sub-second, so without this the watchdog would race the launch
+            # and strand it. Only recover an orphan that has sat past LOST_GRACE.
+            orphans = [job for job in queued
+                       if job.rq_id not in active                 # None (never enqueued) or gone
+                       and (_epoch(job.queued_at) is None
+                            or now - _epoch(job.queued_at) > LOST_GRACE)]
+            if any(job.rq_id for job in orphans):
+                # A worker's pop takes the id off the queue a few ms before the job is
+                # registered as started, so a job popped while we looked seems lost; requeueing
+                # it superseded the run just started. Look again: it shows up as started.
+                time.sleep(ORPHAN_RECHECK_SECONDS)
+                again = _active_rq_ids()
+                orphans = [job for job in orphans
+                           if not job.rq_id or (again is not None and job.rq_id not in again)]
+            for job in orphans:
                 # Claim it with the NEW id in a conditional write, committed BEFORE the
                 # enqueue (so a worker never pops a job whose DB rq_id isn't yet set), and only
                 # if nothing re-launched it meanwhile (status and old id unchanged).

@@ -104,6 +104,32 @@ class LostQueueRecoveryTest(PortalTest):
         self.assertEqual(len(self.enqueued), 1)
         self.assertEqual(self.enqueued_low, [])
 
+    def test_a_job_popped_while_the_watchdog_looks_is_left_alone(self):
+        # a worker's pop takes the id off the queue a few ms before it is registered as
+        # started; a snapshot in that gap made the job look lost, and requeueing it
+        # superseded the run the worker had just started (the sample then errored)
+        job = self._queued_job(anonymous=False)
+        from unittest import mock
+        snapshots = [set(), {"rq-lost"}]            # the second look sees it started
+        with mock.patch.object(jobs, "_active_rq_ids",
+                               lambda: snapshots.pop(0) if len(snapshots) > 1 else snapshots[0]), \
+                mock.patch.object(jobs, "ORPHAN_RECHECK_SECONDS", 0, create=True):
+            jobs.reap_stalled_jobs()
+        job = self.reload(job)
+        self.assertEqual(job.rq_id, "rq-lost")
+        self.assertEqual(self.enqueued, [])
+
+    def test_nothing_is_requeued_if_the_second_look_cannot_be_read(self):
+        from unittest import mock
+        job = self._queued_job(anonymous=False)
+        snapshots = [set(), None]
+        with mock.patch.object(jobs, "_active_rq_ids",
+                               lambda: snapshots.pop(0) if len(snapshots) > 1 else snapshots[0]), \
+                mock.patch.object(jobs, "ORPHAN_RECHECK_SECONDS", 0, create=True):
+            jobs.reap_stalled_jobs()
+        self.assertEqual(self.reload(job).rq_id, "rq-lost")
+        self.assertEqual(self.enqueued, [])
+
     def test_if_requeueing_fails_the_job_waits_at_pending(self):
         job = self._queued_job(anonymous=True)
         self._enqueue_fail_at = 0
