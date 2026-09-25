@@ -410,7 +410,9 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
             parts.append("Medaka polishing failed, so the read-anchored consensus was delivered "
                          "unpolished.")
         elif pstatus:
-            if "bacterial" in model.lower():
+            if model.lower().startswith("hac model"):
+                with_model = "Medaka's hac model, matched to the reads' basecaller"
+            elif "bacterial" in model.lower():
                 with_model = "Medaka's bacterial methylation model"
             elif model.lower() in ("auto", "medaka"):
                 with_model = "Medaka, with the model chosen automatically"

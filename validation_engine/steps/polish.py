@@ -15,6 +15,7 @@ basecaller/chemistry gives the best result; omitted, Medaka uses its default.
 
 from __future__ import annotations
 
+import gzip
 import itertools
 import json
 import logging
@@ -853,6 +854,22 @@ def _error_line(output: str) -> str:
     return lines[-1] if lines else "(no output)"
 
 
+def _reads_are_hac(reads_path: Path, n: int = 50) -> bool:
+    """True when the first reads' headers name a hac basecaller model (Dorado's
+    ``..._hac@v...``, in RG:Z: or basecall_model_version_id=)."""
+    try:
+        opener = gzip.open if str(reads_path).endswith(".gz") else open
+        with opener(reads_path, "rt", encoding="utf-8", errors="replace") as fh:
+            for k, line in enumerate(fh):
+                if k >= 4 * n:
+                    break
+                if k % 4 == 0 and "_hac@" in line:
+                    return True
+    except (OSError, EOFError):
+        pass
+    return False
+
+
 def polish_barcode(
     barcode: str,
     draft_path: Path,
@@ -890,11 +907,19 @@ def polish_barcode(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)     # don't depend on the caller having made it
     work_dir = out_dir / barcode
+    # hac reads get the hac model, which Medaka picks from their headers, as EPI2ME does. On
+    # the 384 hac benchmark drafts the bacterial methylation model reproduced 339 designs
+    # exactly and the hac model 343: the bacterial model adds a base to long C/G runs in hac
+    # reads, the hac model miscalls some methylated GATC sites (barcode50). Taking the
+    # bacterial call at Dam/Dcm sites as well rested on that one design, and without it was
+    # worse than the hac model alone. sup reads keep the bacterial model.
+    hac = bacteria and _reads_are_hac(Path(reads_path))
     try:
         (output, polished_length, status, trimmed_overlap, note, polisher,
          reads_sampled) = _polish(barcode, Path(draft_path), Path(reads_path), out_dir, work_dir,
-                                  model=model, threads=threads, medaka_cmd=medaka_cmd,
-                                  max_overlap=max_overlap, bacteria=bacteria,
+                                  model="auto" if hac else model, threads=threads,
+                                  medaka_cmd=medaka_cmd, max_overlap=max_overlap,
+                                  bacteria=False if hac else bacteria,
                                   timeout=timeout, max_depth=max_depth)
     finally:
         # The reads handed to Medaka are transient (the full reads are still where they were).
@@ -907,6 +932,8 @@ def polish_barcode(
         freed = _prune_work_dir(work_dir)
         if freed:
             log.debug("%s: freed %.0f MB of Medaka working files", barcode, freed / 1024**2)
+    if hac:
+        polisher = f"hac model, matched to the reads ({polisher})"
 
     elapsed = time.perf_counter() - start
     if progress is not None:
