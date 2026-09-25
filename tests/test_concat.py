@@ -441,3 +441,23 @@ class TestSingleChunkHardlink(unittest.TestCase):
         self.assertEqual(out.read_bytes(), (self.bc / "reads.fastq").read_bytes())
 
 
+
+    def test_a_rerun_after_a_new_chunk_leaves_the_raw_chunk_alone(self):
+        # the first run links the output to the user's chunk; the second, with two chunks,
+        # opened that name for writing and so truncated the raw file through the link
+        self._reads("a.fastq", b"@r1\nAC\n+\nII\n")
+        out = self.tmp / "barcode01.fastq"
+        concat_barcode(self.bc, out, compress=False)
+        self._reads("b.fastq", b"@r2\nGT\n+\nII\n")
+        concat_barcode(self.bc, out, compress=False)
+        self.assertEqual((self.bc / "a.fastq").read_bytes(), b"@r1\nAC\n+\nII\n")
+        self.assertEqual(out.read_bytes(), b"@r1\nAC\n+\nII\n@r2\nGT\n+\nII\n")
+
+    def test_a_linked_chunk_that_sorts_last_does_not_grow_forever(self):
+        self._reads("b.fastq", b"@r2\nGT\n+\nII\n")
+        out = self.tmp / "barcode01.fastq"
+        concat_barcode(self.bc, out, compress=False)
+        self._reads("a.fastq", b"@r1\nAC\n+\nII\n")
+        concat_barcode(self.bc, out, compress=False)
+        self.assertEqual((self.bc / "b.fastq").read_bytes(), b"@r2\nGT\n+\nII\n")
+        self.assertEqual(out.read_bytes(), b"@r1\nAC\n+\nII\n@r2\nGT\n+\nII\n")
