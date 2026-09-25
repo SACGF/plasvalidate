@@ -237,7 +237,10 @@ def compare_detail(our: str, ref: str, *, want_msa: bool = True) -> dict:
     # Reference bases outside the aligned span are absent from the assembly: a deletion.
     u_start, missing_bp = _uncovered_ref(ref_len, hit)
     if missing_bp:
-        seg = dbl[u_start:u_start + missing_bp]
+        # read round the circle: the hit may sit in the second copy, and cutting the doubled
+        # reference past its end gave a short or empty stretch
+        s0 = u_start % ref_len
+        seg = dbl[s0:s0 + missing_bp]
         ra.append(seg); qa.append("-" * missing_bp); ma.append(" " * missing_bp)
         variants.append({"pos": u_start % ref_len + 1, "ref": seg, "alt": "-", "kind": "DEL",
                          "len": missing_bp})

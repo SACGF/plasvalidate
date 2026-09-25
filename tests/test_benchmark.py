@@ -451,5 +451,24 @@ class TestStrictScoring(unittest.TestCase):
         self.assertEqual(_verdict(row), "CLEANER")
 
 
+class TestMissingEndIsWhole(unittest.TestCase):
+    """A reference end the assembly lacks was cut from the doubled reference past its end
+    when the hit sat in the second copy: the DEL's bases came out short or empty, and the
+    portal's alignment view drew a short reference row."""
+
+    def test_the_missing_stretch_is_read_round_the_circle(self):
+        import random
+        from validation_engine.benchmark import compare_detail
+        rng = random.Random(7)
+        ref = "".join(rng.choice("ACGT") for _ in range(5000))
+        for _ in range(40):
+            s, e = rng.randint(1, 900), rng.randint(4100, 4999)
+            d = compare_detail(ref[s:e], ref)            # both ends cut off
+            dels = [v for v in d["variants"] if v["kind"] == "DEL"]
+            self.assertTrue(dels, (s, e))
+            self.assertEqual([len(v["ref"]) for v in dels], [v["len"] for v in dels], (s, e))
+            self.assertEqual(len(d["msa"]["ref"]), len(d["msa"]["qry"]), (s, e))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
