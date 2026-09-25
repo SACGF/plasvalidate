@@ -62,6 +62,40 @@ class HeadTest(unittest.TestCase):
     def test_a_route_without_get_still_refuses_head(self):
         self.assertEqual(self.client.head("/demo/run").status_code, 405)
 
+    def test_a_streamed_body_stops_after_the_headers(self):
+        # a file or a zip export was read, or built, in full for a HEAD, then thrown away
+        made = []
+
+        async def streaming_app(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200,
+                        "headers": [(b"content-length", b"1000000")]})
+            for i in range(100):
+                made.append(i)
+                await send({"type": "http.response.body", "body": b"x" * 10000,
+                            "more_body": i < 99})
+
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        scope = {"type": "http", "method": "HEAD", "path": "/x", "headers": []}
+        asyncio.run(webapp._HeadAsGet(streaming_app)(scope, receive, send))
+        self.assertLessEqual(len(made), 1)
+        self.assertEqual([m["type"] for m in sent], ["http.response.start", "http.response.body"])
+        self.assertEqual(sent[1], {"type": "http.response.body", "body": b"", "more_body": False})
+        self.assertEqual(dict(sent[0]["headers"])[b"content-length"], b"1000000")
+
+    def test_head_of_a_download_keeps_its_length(self):
+        get = self.client.get("/demo/reads")
+        head = self.client.head("/demo/reads")
+        self.assertEqual(head.status_code, get.status_code)
+        self.assertEqual(head.headers.get("content-length"), get.headers.get("content-length"))
+        self.assertEqual(head.content, b"")
+
 
 if __name__ == "__main__":
     unittest.main()

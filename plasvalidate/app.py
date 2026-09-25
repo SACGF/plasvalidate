@@ -245,12 +245,20 @@ class _HeadAsGet:
 
         async def headers_only(message):
             if message["type"] == "http.response.body":
-                if message.get("more_body", False):
-                    return
-                message = {"type": "http.response.body", "body": b"", "more_body": False}
+                # The headers are out; end the response and stop the app, which would
+                # otherwise read a whole file, or build a whole export, to be thrown away.
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
+                raise _HeadDone
             await send(message)
 
-        await self.app(dict(scope, method="GET"), receive, headers_only)
+        try:
+            await self.app(dict(scope, method="GET"), receive, headers_only)
+        except _HeadDone:
+            pass
+
+
+class _HeadDone(Exception):
+    """Raised through the app once a HEAD response has its headers, to stop the body."""
 
 
 app.add_middleware(_HeadAsGet)
