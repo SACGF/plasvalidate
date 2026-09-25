@@ -1940,8 +1940,11 @@ async def upload_run_file(token: str, request: Request, op=Depends(auth.current_
     base = _upload_session_dir(op.id, token)
     if not (base / "fastq_pass").is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
-    granted = _reserve_for_request(request, base, MAX_RUN_BYTES,
-                                   quota_remaining=settings.user_quota_remaining(op.id))
+    # The quota left outside this session: the walk counts the session's own files, and the
+    # reserve subtracts the session's byte counter, so leaving them in counted them twice.
+    granted = _reserve_for_request(
+        request, base, MAX_RUN_BYTES,
+        quota_remaining=settings.user_quota_remaining(op.id) + _dir_size(base))
     if granted < 0:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
