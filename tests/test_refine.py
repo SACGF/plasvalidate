@@ -103,8 +103,7 @@ def _deletion(q0, _L):
 def _seam(q0, _L):
     """60 bp reads insert a 20 bp copy of the draft's tail (draft[20:40]) BEFORE ref
     position 0 (CIGAR I(20) then M(40)), so the refined molecule grows across the origin
-    and repeats its own tail at the head; 40 bp reads match fully. This is what makes
-    recover_circularity find a nonzero terminal overlap to trim."""
+    and repeats its own tail at the head; 40 bp reads match fully."""
     n = len(q0)
     if n == 60:
         return [FakeHit(1, 0, 0, 60, [(20, 1), (40, 0)])]
@@ -287,23 +286,17 @@ class TestInsertion(_RefineHarness):
 
 
 class TestCircularSeamTrim(_RefineHarness):
-    def test_growth_across_origin_retrims_seam(self):
-        # 8/10 reads duplicate the draft's tail (draft[20:40]) before the origin, growing the
-        # molecule across the circular seam. The refined 60-mer then starts and ends with the
-        # same 20 bp, so recover_circularity trims k == 20 and final_len == 60 - 20 == 40.
-        # This is the only test where trimmed > 0, exercising `final_len = len(seq) - trimmed`.
+    def test_no_sequence_only_trim_after_the_pileup(self):
+        # 8/10 reads (as the fake aligner reports them) carry 20 extra bases at the origin, so
+        # the pileup inserts them. What the reads carry is kept: refine no longer trims an
+        # exact start == end afterwards, which cut units off drafts starting inside a tandem
+        # array (tests/test_refine_seam.py has the real-aligner cases).
         draft = DRAFT40
         ins_read = draft[20:40] + draft                # 60 bp: 20 bp seam copy + full draft
         reads = [ins_read] * 8 + [draft] * 2
         res, out = self._refine(_seam, draft, reads)
         self.assertEqual(res.inserted_bp, 20)
-        self.assertEqual(res.deleted_bp, 0)
-        self.assertEqual(res.subs, 0)
-        self.assertEqual(res.draft_length, 40)
-        self.assertEqual(res.trimmed, 20)              # duplicated seam re-trimmed
-        self.assertEqual(res.length, 40)               # len(refined 60) - trimmed 20
-        # written FASTA has the seam removed -> a clean rotation of the draft
-        self.assertEqual(self._out_seq(out), draft[20:40] + draft[0:20])
+        self.assertEqual((res.trimmed, res.length), (0, 60))
 
 
 class TestDeletion(_RefineHarness):

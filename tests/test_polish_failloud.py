@@ -56,7 +56,7 @@ def _work_dir_from_cmd(cmd):
 
 
 class _MedakaStub:
-    """Installs a fake subprocess.run + a no-op self-overlap trim around polish_barcode.
+    """Installs a fake subprocess.run around polish_barcode.
 
     `mode` decides what the fake Medaka does: 'ok' writes a good consensus, 'empty'
     writes an empty consensus (rc 0), 'fail' returns rc 1 with an error line, 'nofile'
@@ -69,7 +69,6 @@ class _MedakaStub:
         self.error = error
         self.last_cmd = None
         self._orig_run = None
-        self._orig_trim = None
 
     def _fake_run(self, cmd, **kw):
         self.last_cmd = cmd
@@ -87,14 +86,11 @@ class _MedakaStub:
 
     def __enter__(self):
         self._orig_run = P.subprocess.Popen
-        self._orig_trim = P._trim_self_overlap
         P.subprocess.Popen = self._fake_run
-        P._trim_self_overlap = lambda seq, max_overlap=1000, min_identity=0.9: (seq, 0)
         return self
 
     def __exit__(self, *exc):
         P.subprocess.Popen = self._orig_run
-        P._trim_self_overlap = self._orig_trim
 
 
 def _draft(tmp: Path, seq="ACGT" * 500) -> Path:
@@ -136,16 +132,13 @@ class TestPolishFailLoud(unittest.TestCase):
 
         killed: list[int] = []
         orig_popen, orig_kill = P.subprocess.Popen, P._kill_proc_tree
-        orig_trim = P._trim_self_overlap
         P.subprocess.Popen = _fake_popen
         P._kill_proc_tree = lambda pid: killed.append(pid)   # don't actually SIGKILL anything
-        P._trim_self_overlap = lambda seq, max_overlap=1000, min_identity=0.9: (seq, 0)
         try:
             res = P.polish_barcode("bc", draft, reads, tmp / "out",
                                    timeout=5, max_overlap=0)
         finally:
             P.subprocess.Popen, P._kill_proc_tree = orig_popen, orig_kill
-            P._trim_self_overlap = orig_trim
 
         self.assertEqual(killed, [999999])            # only Medaka's subtree, once
         self.assertEqual(res.status, "polish_failed")
@@ -296,13 +289,12 @@ class TestWorkDirPruning(unittest.TestCase):
             def communicate(self, timeout=None):
                 return "", ""
 
-        orig_popen, orig_trim = P.subprocess.Popen, P._trim_self_overlap
+        orig_popen = P.subprocess.Popen
         P.subprocess.Popen = lambda cmd, **kw: _Proc(cmd)
-        P._trim_self_overlap = lambda seq, max_overlap=1000, min_identity=0.9: (seq, 0)
         try:
             res = P.polish_barcode("bc", draft, reads, tmp / "out", max_overlap=0)
         finally:
-            P.subprocess.Popen, P._trim_self_overlap = orig_popen, orig_trim
+            P.subprocess.Popen = orig_popen
         work = tmp / "out" / "bc"
         self.assertEqual(res.status, "ok")
         self.assertEqual(res.polished_length, 2990)
@@ -344,13 +336,12 @@ class TestBacteriaModelRetry(unittest.TestCase):
             calls.append(cmd)
             return _Proc(cmd)
 
-        orig_popen, orig_trim = P.subprocess.Popen, P._trim_self_overlap
+        orig_popen = P.subprocess.Popen
         P.subprocess.Popen = _popen
-        P._trim_self_overlap = lambda seq, max_overlap=1000, min_identity=0.9: (seq, 0)
         try:
             res = P.polish_barcode("bc", draft, reads, tmp / "out", bacteria=True, max_overlap=0)
         finally:
-            P.subprocess.Popen, P._trim_self_overlap = orig_popen, orig_trim
+            P.subprocess.Popen = orig_popen
         return res, calls
 
     def test_retry_uses_the_named_bacterial_model_and_succeeds(self):

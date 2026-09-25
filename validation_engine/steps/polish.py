@@ -33,7 +33,6 @@ from typing import TYPE_CHECKING
 from ..fastq import (FASTQ_SUFFIXES, FastqRecord, even_sample, iter_records, open_text,
                      write_record)
 from .assemble import _kill_proc_tree
-from .reconcile import _exact_terminal_overlap
 
 # Medaka's --bacteria auto-selects its bacterial methylation model, but only if it can read
 # the basecaller metadata from the reads' FASTQ headers. Reads whose headers were stripped
@@ -115,70 +114,6 @@ def _write_fasta(path: Path, records: list[tuple[str, str]]) -> None:
             fh.write(f">{name}\n")
             for i in range(0, len(seq), 60):
                 fh.write(seq[i : i + 60] + "\n")
-
-
-def _tolerant_terminal_overlap(seq: str, cap: int, min_identity: float) -> int:
-    """Length of an *imperfect* terminal over-read via alignment, or 0.
-
-    A circular over-read repeats the start at the end, but polishing can leave the
-    two copies slightly different, so an exact ``seq[:k] == seq[-k:]`` test misses
-    it. Here we align the tail (last *cap* bases) back to the head (first ~2*cap):
-    a genuine over-read shows the tail's END mapping to the head's START. This
-    specifically detects end-duplicates-start (a wrap-around), which distinct
-    internal repeats (e.g. lentiviral LTRs) or an internal segmental duplication
-    do not produce — so those are left untouched.
-    """
-    import mappy
-
-    n = len(seq)
-    if cap < 20:
-        return 0
-    aligner = mappy.Aligner(seq=seq[: 2 * cap], preset="map-ont")
-    if not aligner:
-        return 0
-    tail = seq[n - cap:]
-    best = 0
-    for hit in aligner.map(tail):
-        if hit.strand != 1 or not hit.blen:
-            continue
-        # tail's suffix (q_en ~ cap) aligns to the head's start (r_st ~ 0)
-        if hit.r_st <= 5 and hit.q_en >= cap - 5 and hit.mlen / hit.blen >= min_identity:
-            best = max(best, cap - hit.q_st)
-    return best
-
-
-def _trim_self_overlap(seq: str, max_overlap: int = 1000, min_identity: float = 0.9) -> tuple[str, int]:
-    """Remove terminal redundancy where the sequence's end repeats its start.
-
-    A circular assembly can linearise with a wrap-around overlap: the first *k*
-    bases are duplicated as the last *k* bases. Left in, that redundant fragment
-    ships to the client and, if the sequence is later rotated, moves internally
-    where it reads as an insertion. We trim the largest terminal overlap up to
-    *max_overlap* and return ``(sequence, bp_removed)``.
-
-    Two detectors: an exact ``seq[:k] == seq[-k:]`` scan (k >= 20, shared with
-    reconcile), then an alignment-based tolerant pass for larger/imperfect over-reads
-    whose two copies differ from polishing. Both target *wrap-around* redundancy only
-    (end duplicating start); distinct internal repeats and internal segmental
-    duplications (a mis-assembly, better handled by de-concatenation) are left untouched.
-
-    The exact scan must not go below 20 bp: a clean circle shares its first and last
-    few bases by chance about a third of the time, and trimming those cut 1-4 real
-    bases off the seam (213 of 761 benchmark consensuses; none of the 1-19 bp hits
-    was genuine redundancy).
-    """
-    n = len(seq)
-    if max_overlap <= 0 or n < 4:
-        return seq, 0
-    cap = min(max_overlap, n // 2)
-    exact_k = _exact_terminal_overlap(seq, cap)
-    # Tolerant terminal over-read (imperfect duplicate copies); ignore tiny hits so
-    # a coincidental short alignment is never mistaken for an over-read.
-    tol_k = _tolerant_terminal_overlap(seq, cap, min_identity)
-    k = max(exact_k, tol_k if tol_k >= 10 else 0)
-    if k:
-        return seq[: n - k], k
-    return seq, 0
 
 
 # Medaka's work dir keeps the full read alignment (calls_to_draft.bam, ~60 MB for a deep
@@ -838,8 +773,8 @@ def _deliver_unpolished(
     """Write the un-polished draft as the deliverable when Medaka fails.
 
     Fail-loud fallback (Feature 02): a broken polish must not discard a good assembly
-    NOR pass off a zero-length final as success. We still trim the wrap-around seam so
-    the delivered draft is clean, and return ``(out_path, length, trimmed_bp)``. Returns
+    NOR pass off a zero-length final as success. The draft is delivered as it is (refine
+    already settled its seam from the reads) and ``(out_path, length, 0)`` returned. Returns
     ``None`` when the draft is unreadable/empty (then there is genuinely nothing to ship
     and the caller marks a hard ``failed``).
     """
@@ -849,17 +784,11 @@ def _deliver_unpolished(
         return None
     if not records:
         return None
-    trimmed_total = 0
-    out_records: list[tuple[str, str]] = []
-    for name, seq in records:
-        trimmed, cut = _trim_self_overlap(seq, max_overlap)
-        trimmed_total += cut
-        out_records.append((name, trimmed))
-    length = sum(len(seq) for _, seq in out_records)
+    length = sum(len(seq) for _, seq in records)
     if length <= 0:
         return None
-    _write_fasta(out_path, out_records)
-    return out_path, length, trimmed_total
+    _write_fasta(out_path, records)
+    return out_path, length, 0
 
 
 def _find_reads(reads_dir: Path, barcode: str) -> Path | None:
@@ -1016,7 +945,10 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
             log.info("%s: kept the reads' base at %d position(s) Medaka had substituted "
                      "against >=%.0f%% read support", barcode, reverted,
                      _GUARD_MIN_AGREEMENT * 100)
-        records = [(name, _trim_self_overlap(seq, max_overlap)) for name, seq in guarded]
+        # No sequence-only seam trim: refine's read pileup on the doubled draft already
+        # removed a real duplicated seam, and trimming any exact start == end cut whole
+        # units off a correct plasmid that starts inside an exact tandem array.
+        records = [(name, (seq, 0)) for name, seq in guarded]
         length = sum(len(trimmed) for _, (trimmed, _) in records)
         if length > 0:
             trimmed_overlap = sum(cut for _, (_, cut) in records)

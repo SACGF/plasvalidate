@@ -112,18 +112,16 @@ class TestSeamTrimAtTheCallSite(_PolishCase):
         super().setUp()
         self._support({})
 
-    def test_a_wrap_around_repeat_of_the_start_is_trimmed(self):
-        res, delivered = self._polish(self.draft_seq + self.draft_seq[:40])
-        self.assertEqual(delivered, self.draft_seq)
-        self.assertEqual(res.trimmed_overlap, 40)
-
-    def test_a_chance_repeat_under_20_bp_is_kept(self):
-        # A clean circle shares its first and last few bases by chance about a third of the
-        # time; trimming those used to cut real bases off the seam.
-        consensus = self.draft_seq + self.draft_seq[:12]
-        res, delivered = self._polish(consensus)
-        self.assertEqual(delivered, consensus)
-        self.assertEqual(res.trimmed_overlap, 0)
+    def test_the_consensus_is_delivered_without_a_sequence_only_trim(self):
+        # Refine settles the seam from the reads before Medaka. Trimming any exact
+        # start == end after it cut whole units off a plasmid starting inside an exact
+        # tandem array, and a chance repeat under 20 bp cut real bases; a duplication that
+        # got through is left for the read checks, which see the reads skip it.
+        for extra in (40, 12):
+            consensus = self.draft_seq + self.draft_seq[:extra]
+            res, delivered = self._polish(consensus)
+            self.assertEqual(delivered, consensus)
+            self.assertEqual(res.trimmed_overlap, 0)
 
 
 if __name__ == "__main__":
