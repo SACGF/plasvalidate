@@ -212,7 +212,20 @@ def _clean_sequence(raw: str, source: str) -> str:
 
 
 def _reference_records(path: Path) -> list[tuple[str, str]]:
-    """(header, raw sequence) records from a FASTA or GenBank file, gzipped or not."""
+    """(header, raw sequence) records from a FASTA or GenBank file, gzipped or not. A file
+    that can't be read to the end (a truncated or corrupt .gz, a broken GenBank entry) is a
+    ReferenceError, like any other unusable reference."""
+    import zlib
+    try:
+        return _read_reference_records(path)
+    except (EOFError, zlib.error, ValueError, AssertionError) as exc:
+        if isinstance(exc, ReferenceError):
+            raise
+        raise ReferenceError(f"{path.name}: cannot be read ({type(exc).__name__}: "
+                             f"{str(exc).splitlines()[0] if str(exc) else 'damaged'})") from exc
+
+
+def _read_reference_records(path: Path) -> list[tuple[str, str]]:
     import gzip
 
     stem_name = path.name[:-3] if path.name.lower().endswith(".gz") else path.name
