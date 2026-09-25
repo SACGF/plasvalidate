@@ -21,7 +21,8 @@ from validation_engine import qc
 def _published_run() -> Path:
     """A published run layout with no stage summaries yet."""
     d = Path(tempfile.mkdtemp())
-    for sub in ("04_predict", "05_subsample", "08_reconcile", "09_polish", "12_variants"):
+    for sub in ("04_predict", "05_subsample", "08_reconcile", "09_polish", "12_variants",
+                "14_heterogeneity"):
         (d / sub).mkdir()
     return d
 
@@ -106,6 +107,65 @@ class TestWarnings(unittest.TestCase):
         rec = qc.run(d)[0]
         self.assertTrue(any("chunk_3.fastq.gz" in r and "2136" in r for r in rec.reasons),
                         rec.reasons)
+
+
+_HET_HDR = ("barcode\tverdict\tminority_fraction\tpurity\tn_variable\treads_phased\tn_peaks\t"
+            "status\tsecond_species_share\treads_informative\treads_explained\t"
+            "foreign_coherent\n")
+
+
+class TestTooFewReadsToCheckForAMixture(unittest.TestCase):
+    """A mixture check that had too few reads to decide used to fall through to PASS."""
+
+    def _run(self, row):
+        d = _assembled_run()
+        _write(d / "14_heterogeneity" / "heterogeneity_summary.tsv", _HET_HDR + row + "\n")
+        return qc.run(d)[0]
+
+    def test_no_reads_for_the_mixed_clone_check(self):
+        rec = self._run("barcode01\tundetermined\t\t\t0\t0\t1\tno_reads\t\t\t\t")
+        self.assertTrue(any("could not check for a mixed clone" in r for r in rec.reasons),
+                        rec.reasons)
+
+    def test_too_few_reads_across_the_varying_positions(self):
+        rec = self._run("barcode01\thomogeneous\t0.1\t0.9\t5\t31\t1\tok\t0.0\t400\t400\t")
+        self.assertTrue(any("31 reads" in r and "mixed clone" in r for r in rec.reasons),
+                        rec.reasons)
+
+    def test_too_few_plasmid_length_reads_for_a_second_plasmid(self):
+        rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.3\t22\t15\t")
+        self.assertTrue(any("22 plasmid-length reads" in r and "second plasmid" in r
+                            for r in rec.reasons), rec.reasons)
+
+    def test_a_clear_second_plasmid_is_called_from_25_reads(self):
+        # barcode17 at 30x: 8 of 30 plasmid-length reads from another molecule
+        rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.2667\t30\t22\t")
+        self.assertTrue(any("not a single plasmid" in r for r in rec.reasons), rec.reasons)
+
+    def test_a_share_near_the_line_is_not_called_from_few_reads(self):
+        # barcode26 FBC24981 at 30x: 4 of 32 (13%), but 7.8% at full coverage
+        rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.125\t32\t28\t")
+        self.assertFalse(any("not a single plasmid" in r or "second plasmid" in r
+                             for r in rec.reasons), rec.reasons)
+
+    def test_the_same_share_from_many_reads_is(self):
+        rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.125\t320\t280\t")
+        self.assertTrue(any("not a single plasmid" in r for r in rec.reasons), rec.reasons)
+
+    def test_a_clean_30x_sample_is_not_warned(self):
+        rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.0\t34\t34\t")
+        self.assertFalse(any("second plasmid" in r for r in rec.reasons), rec.reasons)
+
+    def test_the_confidence_bound(self):
+        self.assertAlmostEqual(qc._lower_bound(8, 30), 0.123, places=3)
+        self.assertAlmostEqual(qc._lower_bound(4, 32), 0.035, places=3)
+        self.assertEqual(qc._lower_bound(0, 30), 0.0)
+
+    def test_a_clean_clone_with_nothing_varying_is_not_warned(self):
+        # no candidate positions is a negative result, not an undetermined one
+        rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.0\t400\t400\t")
+        self.assertFalse(any("mixed clone" in r or "second plasmid" in r for r in rec.reasons),
+                         rec.reasons)
 
 
 class TestDefaultMedakaModel(unittest.TestCase):
