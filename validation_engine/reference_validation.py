@@ -1,0 +1,162 @@
+"""Checking a delivered plasmid against its design: one verdict for every route.
+
+The command line checks a reference inside a run (the variants step, then QC); the portal
+checks one after the run, from the sample's page. The portal used its own rule (WARN for
+any difference at 95% identity or more) on its own comparison, so a clone the command line
+FAILed, listing the difference with the reads behind it, came out WARN in the portal with a
+count and nothing else. Both now use this module: the engine's comparison
+(steps.variants.compare) and these rules.
+
+The rules: a plasmid that doesn't align to the reference FAILs; one that doesn't cover the
+whole reference FAILs; a reference that leaves part of the plasmid out FAILs, naming how
+much; any difference FAILs, each listed; a reference much shorter than the plasmid (an insert
+on its own) is a region check, a WARN saying how much it covers.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+EXPECTED_IDENTITY = 99.0      # percent identity to the reference (mirrored in qc.py)
+# the variants step's statuses that carry an identity and coverage
+_ALIGNED = ("ok", "identical", "low_coverage", "partial", "region")
+
+
+def reference_reasons(*, status: str | None, identity: float | None, n_differences: int | None,
+                      ref_len: int | None, plasmid_len: int | None,
+                      plasmid_covered: float | None, ref_covered: float | None,
+                      difference_texts: list[str] | None = None) -> tuple[list[str], list[str]]:
+    """``(failures, warnings)`` for one comparison with a reference. *identity* is the
+    aligned-block identity in percent (None when nothing aligned); the coverages are
+    fractions; *difference_texts* are the differences in a sentence each."""
+    fail: list[str] = []
+    warn: list[str] = []
+    difference_texts = difference_texts or []
+    if status == "no_alignment":
+        # A reference was supplied but the assembly did not align to it at all -- the
+        # deliverable does not match the design; this must not pass silently.
+        fail.append("assembly does not align to the supplied reference")
+    elif identity is not None:
+        # identity is the ALIGNED-BLOCK identity: for a truncated ("partial") or under-covered
+        # ("low_coverage") assembly it can read ~100% while a large arc of the reference is
+        # simply missing. That is not a match -- FAIL it, else a 30% truncation would be
+        # certified as a perfect reference match.
+        # The whole reference is there, but part of the plasmid isn't in it: a partial design,
+        # or a clone carrying extra sequence. It fails either way; say which part is missing.
+        extra = (status in ("partial", "ok")
+                 and (ref_covered or 0) >= 0.98
+                 and plasmid_covered is not None
+                 and plasmid_covered < 0.95)
+        if extra:
+            cov = plasmid_covered
+            unaligned = round((1 - cov) * (plasmid_len or 0), -1)
+            fail.append(f"the reference ({ref_len or 0:,} bp) covers only {cov * 100:.0f}% "
+                        f"of the plasmid: about {unaligned:,.0f} bp of the plasmid are not in it. "
+                        f"If the reference is part of the design, supply the insert alone "
+                        f"(checked as a region) or the full design; if it is the full design, "
+                        f"the plasmid carries extra sequence")
+        if status in ("partial", "low_coverage") and not extra:
+            fail.append("assembly does not cover the whole reference "
+                        f"(only the aligned region matches; {status})")
+        elif n_differences:
+            pass                              # the differences below say it, with the identity
+        elif identity < 95.0:
+            fail.append(f"identity {identity:.1f}% < 95%")
+        elif identity < EXPECTED_IDENTITY:
+            warn.append(f"identity {identity:.2f}% < {EXPECTED_IDENTITY:.0f}%")
+        # Any difference from the reference FAILs: the sequence is not the reference there.
+        # The reason names each (up to three) with the reads behind it, so the user can tell
+        # the clone differing from a mixture or a miscalled homopolymer.
+        if n_differences:
+            n = n_differences
+            shown = difference_texts[:3]
+            more = f"; and {n - len(shown)} more" if shown and n > len(shown) else ""
+            fail.append(f"differs from the reference at {n} position{'s' if n != 1 else ''} "
+                        f"(identity {identity:.2f}%)"
+                        + (": " + "; ".join(shown) + more if shown else ""))
+        # A reference much shorter than the plasmid (an insert on its own) checks that region
+        if status == "region":
+            cov = plasmid_covered or 0.0
+            size = f" ({ref_len:,} bp)" if ref_len else ""
+            warn.append(f"the reference{size} covers only {cov * 100:.0f}% of the plasmid; "
+                        f"within it the identity is {identity:.2f}%, and the rest "
+                        f"of the plasmid was not checked")
+    return fail, warn
+
+
+@dataclass
+class ReferenceCheck:
+    verdict: str                          # PASS | WARN | FAIL
+    status: str                           # the comparison's status (ok, identical, region, ...)
+    identity: float | None                # aligned-block identity, percent
+    ref_len: int
+    plasmid_len: int
+    ref_covered: float | None             # share of the reference the plasmid covers
+    plasmid_covered: float | None         # share of the plasmid the reference covers
+    failures: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    differences: list[dict] = field(default_factory=list)   # describe() dicts, plus "reading"
+    read_shares: bool = False             # a support track for this sequence was used
+
+    @property
+    def reasons(self) -> list[str]:
+        return self.failures + self.warnings
+
+    def to_dict(self) -> dict:
+        return {"verdict": self.verdict, "status": self.status, "identity": self.identity,
+                "ref_len": self.ref_len, "plasmid_len": self.plasmid_len,
+                "ref_covered": self.ref_covered, "plasmid_covered": self.plasmid_covered,
+                "failures": self.failures, "warnings": self.warnings,
+                "differences": self.differences, "read_shares": self.read_shares}
+
+
+def _rows(variants) -> list[dict]:
+    """Variants in the differences-file form reference_support.describe reads."""
+    return [{"ref_pos": str(v.pos), "plasmid_pos": "" if v.plasmid_pos is None else str(v.plasmid_pos),
+             "kind": v.kind, "ref": v.ref, "alt": v.alt, "context": v.context or "",
+             "likely_artifact": "yes" if v.likely_artifact else "no", "feature": v.feature or "",
+             "frame": v.frame_consequence or "", "strand": getattr(v, "strand", "+") or "+"}
+            for v in sorted(variants, key=lambda x: x.pos)]
+
+
+def _track_matches(track: list[dict] | None, seq: str) -> bool:
+    """The support track was made on this very sequence (same length and bases)."""
+    if not track or len(track) != len(seq):
+        return False
+    return all((row.get("base") or "").upper() == b for row, b in zip(track, seq))
+
+
+def reference_verdict(assembly: str, reference: str, *, features=None,
+                      support_rows: list[dict] | None = None, runs: dict | None = None,
+                      min_coverage: float = 0.5) -> ReferenceCheck:
+    """Compare *assembly* (the delivered plasmid) with *reference* and judge it by the rules
+    above. *features* are its annotated features (steps.variants.load_features form);
+    *support_rows* its per-base read support track (13_support base_support.tsv rows) and
+    *runs* its per-read run-length counts, used only when they were made on this sequence,
+    to give each difference the share of reads carrying each version."""
+    from .reference_support import describe, interpret, summarise
+    from .steps.variants import compare
+
+    assembly = assembly.upper()
+    cmp = compare(assembly, reference, min_coverage=min_coverage, features=features)
+    status = cmp.status
+    aligned = status in _ALIGNED
+    identity = round(cmp.identity * 100, 3) if aligned else None
+    use_track = _track_matches(support_rows, assembly)
+    differences = describe(_rows(cmp.variants), assembly,
+                           support_rows if use_track else None, runs if use_track else None)
+    for d in differences:
+        d["reading"] = interpret(d)
+    fail, warn = reference_reasons(
+        status=status, identity=identity, n_differences=len(differences) if aligned else None,
+        ref_len=len(reference), plasmid_len=len(assembly),
+        plasmid_covered=cmp.plasmid_covered if aligned else None,
+        ref_covered=cmp.ref_covered if aligned else None,
+        difference_texts=[summarise(d) for d in differences])
+    return ReferenceCheck(
+        verdict="FAIL" if fail else ("WARN" if warn else "PASS"), status=status,
+        identity=identity, ref_len=len(reference), plasmid_len=len(assembly),
+        ref_covered=cmp.ref_covered if aligned else None,
+        plasmid_covered=cmp.plasmid_covered if aligned else None,
+        failures=fail, warnings=warn, differences=differences if aligned else [],
+        read_shares=use_track)

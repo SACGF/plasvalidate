@@ -95,21 +95,29 @@ def indel_spans(seq: str, rows: list[dict]) -> list[tuple[int, int]]:
     return spans
 
 
+def read_runs(path: Path) -> dict[tuple[int, int], tuple[int, dict[int, int]]]:
+    """A per-read length table the support step writes (indel_runs.tsv, homopolymers.tsv):
+    (start, end) 1-based -> (reads, {length: reads}). Empty when the file is missing."""
+    out: dict[tuple[int, int], tuple[int, dict[int, int]]] = {}
+    if not Path(path).exists():
+        return out
+    with open(path, encoding="utf-8") as fh:
+        for r in csv.DictReader(fh, delimiter="\t"):
+            counts = {}
+            for part in (r.get("lengths") or "").split(";"):
+                if ":" in part:
+                    k, v = part.split(":")
+                    counts[int(k)] = int(v)
+            out[(int(r["start"]), int(r["end"]))] = (int(r["reads"]), counts)
+    return out
+
+
 def _runs(run_dir: Path, barcode: str) -> dict[tuple[int, int], tuple[int, dict[int, int]]]:
     """The support step's per-read length counts: (start, end) 1-based -> (reads, counts)."""
     for folder in (run_dir, run_dir / "barcodes" / barcode):
         p = folder / "13_support" / f"{barcode}.indel_runs.tsv"
         if p.exists():
-            out = {}
-            with open(p, encoding="utf-8") as fh:
-                for r in csv.DictReader(fh, delimiter="\t"):
-                    counts = {}
-                    for part in (r.get("lengths") or "").split(";"):
-                        if ":" in part:
-                            k, v = part.split(":")
-                            counts[int(k)] = int(v)
-                    out[(int(r["start"]), int(r["end"]))] = (int(r["reads"]), counts)
-            return out
+            return read_runs(p)
     return {}
 
 
@@ -130,9 +138,17 @@ def describe_differences(run_dir: Path, barcode: str) -> list[dict]:
         return []
     with open(path, encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh, delimiter="\t"))
-    seq = _final_seq(run_dir, barcode)
-    track = _support(run_dir, barcode)
-    runs = _runs(run_dir, barcode)
+    return describe(rows, _final_seq(run_dir, barcode), _support(run_dir, barcode),
+                    _runs(run_dir, barcode))
+
+
+def describe(rows: list[dict], seq: str, track: list[dict] | None = None,
+             runs: dict | None = None) -> list[dict]:
+    """:func:`describe_differences` on rows already read: *rows* in the differences-file
+    form (string values), *seq* the delivered plasmid, *track* its support rows (or None)
+    and *runs* the per-read length counts (or None). Shared by the command line and the
+    portal's reference validation, which has no run folder."""
+    runs = runs or {}
     out = []
     for r in rows:
         kind, ref, alt = r["kind"], r["ref"].upper(), r["alt"].upper()

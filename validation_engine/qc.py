@@ -22,6 +22,7 @@ from pathlib import Path
 
 from .config import HET_MIN_SITES
 from .reference_support import describe_differences, summarise
+from .reference_validation import reference_reasons
 from .split_sites import MOST_READS, decode_sites
 from .tsv import read_tsv
 
@@ -644,55 +645,15 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         warn.append("the supplied reference could not be used (see the log), so the sequence "
                     "was not checked against it")
 
-    if record.ref_status == "no_alignment":
-        # A reference was supplied but the assembly did not align to it at all -- the
-        # deliverable does not match the design; this must not pass silently.
-        fail.append("assembly does not align to the supplied reference")
-    elif record.ref_identity is not None:
-        # ref_identity is the ALIGNED-BLOCK identity: for a truncated ("partial") or
-        # under-covered ("low_coverage") assembly it can read ~100% while a large arc of
-        # the reference is simply missing. That is not a match -- FAIL it, else a 30%
-        # truncation would be certified as a perfect reference match.
-        # The whole reference is there, but part of the plasmid isn't in it: a partial design,
-        # or a clone carrying extra sequence. It fails either way; say which part is missing.
-        extra = (record.ref_status in ("partial", "ok")
-                 and (record.ref_covered or 0) >= 0.98
-                 and record.ref_plasmid_covered is not None
-                 and record.ref_plasmid_covered < 0.95)
-        if extra:
-            cov = record.ref_plasmid_covered
-            unaligned = round((1 - cov) * (record.length or 0), -1)
-            fail.append(f"the reference ({record.ref_len or 0:,} bp) covers only {cov * 100:.0f}% "
-                        f"of the plasmid: about {unaligned:,.0f} bp of the plasmid are not in it. "
-                        f"If the reference is part of the design, supply the insert alone "
-                        f"(checked as a region) or the full design; if it is the full design, "
-                        f"the plasmid carries extra sequence")
-        if record.ref_status in ("partial", "low_coverage") and not extra:
-            fail.append("assembly does not cover the whole reference "
-                        f"(only the aligned region matches; {record.ref_status})")
-        elif record.ref_variants:
-            pass                              # the differences below say it, with the identity
-        elif record.ref_identity < 95.0:
-            fail.append(f"identity {record.ref_identity:.1f}% < 95%")
-        elif record.ref_identity < EXPECTED_IDENTITY:
-            warn.append(f"identity {record.ref_identity:.2f}% < {EXPECTED_IDENTITY:.0f}%")
-        # Any difference from the reference FAILs: the sequence is not the reference there.
-        # The reason names each (up to three) with the reads behind it, so the user can tell
-        # the clone differing from a mixture or a miscalled homopolymer.
-        if record.ref_variants:
-            n = record.ref_variants
-            shown = record.ref_differences[:3]
-            more = f"; and {n - len(shown)} more" if shown and n > len(shown) else ""
-            fail.append(f"differs from the reference at {n} position{'s' if n != 1 else ''} "
-                        f"(identity {record.ref_identity:.2f}%)"
-                        + (": " + "; ".join(shown) + more if shown else ""))
-        # A reference much shorter than the plasmid (an insert on its own) checks that region
-        if record.ref_status == "region":
-            cov = record.ref_plasmid_covered or 0.0
-            size = f" ({record.ref_len:,} bp)" if record.ref_len else ""
-            warn.append(f"the reference{size} covers only {cov * 100:.0f}% of the plasmid; "
-                        f"within it the identity is {record.ref_identity:.2f}%, and the rest "
-                        f"of the plasmid was not checked")
+    # The reference rules are shared with the portal's reference validation (one verdict
+    # whichever route checked the reference): reference_validation.reference_reasons.
+    ref_fail, ref_warn = reference_reasons(
+        status=record.ref_status, identity=record.ref_identity,
+        n_differences=record.ref_variants, ref_len=record.ref_len,
+        plasmid_len=record.length, plasmid_covered=record.ref_plasmid_covered,
+        ref_covered=record.ref_covered, difference_texts=record.ref_differences)
+    fail += ref_fail
+    warn += ref_warn
 
     record.failures = fail
     record.warnings = warn
