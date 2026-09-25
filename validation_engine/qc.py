@@ -20,6 +20,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .config import HET_MIN_SITES
 from .reference_support import describe_differences, summarise
 from .split_sites import MOST_READS, decode_sites
 from .tsv import read_tsv
@@ -45,7 +46,8 @@ MIN_CREDIBLE_PEAK = 1000     # a read peak below this is fragment noise, not a m
 # the benchmark the two-plasmid mixtures sit at 0.30-0.55 on every flow cell and every clean
 # clone at or below 0.085 (barcode26 carries a ~5-8% second plasmid of its own).
 SECOND_SPECIES_FAIL = 0.10
-MIN_INFORMATIVE_READS = 50   # below this, too few plasmid-length reads to judge a mixture
+MIN_INFORMATIVE_READS = 50   # from here the second-plasmid share is read as it stands
+MIN_CALL_READS = 25          # 25-49: only a share clearly above the line counts; fewer: WARN
 
 
 @dataclass
@@ -99,6 +101,9 @@ class QCRecord:
     het_label: str = ""                    # e.g. "mixed (~70% : 30%)"
     second_species_share: float | None = None  # plasmid reads from another molecule (0..1)
     reads_informative: int | None = None   # plasmid-length reads that share was measured on
+    het_undetermined: bool = False         # the mixed-clone check had no reads at all
+    het_variable: int = 0                  # positions that vary, which the check phases
+    het_phased: int = 0                    # reads it phased across them
     structural: bool = False               # a subpopulation structural variant was detected
     structural_label: str = ""             # e.g. "del ~1200 bp near 3400 bp (~22% of reads)"
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
@@ -314,6 +319,34 @@ class QCThresholds:
         )
 
 
+def _lower_bound(k: int, n: int, alpha: float = 0.05) -> float:
+    """Clopper-Pearson lower end of the two-sided (1 - alpha) interval for k of n."""
+    from math import comb
+    if k <= 0:
+        return 0.0
+    lo, hi = 0.0, 1.0
+    for _ in range(50):
+        p = (lo + hi) / 2
+        tail = 1.0 - sum(comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k))
+        if tail < alpha / 2:
+            lo = p
+        else:
+            hi = p
+    return lo
+
+
+def _second_species_called(share: float, n: int) -> bool:
+    """Enough plasmid-length reads to call a second plasmid at this share? From 50 the share
+    is read as it stands. From 25 (a 30x sample has 25-40) only when even the low end of its
+    95% interval is above the line: on the 30x benchmark that keeps all 8 known mixtures
+    (27-59%) and drops barcode26 FBC24981, 4 of 32 reads (13%) but 7.8% at full coverage."""
+    if n >= MIN_INFORMATIVE_READS:
+        return True
+    if n < MIN_CALL_READS:
+        return False
+    return _lower_bound(round(share * n), n) > SECOND_SPECIES_FAIL
+
+
 def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRecord:
     """Fill in ``verdict`` + ``reasons`` from the record's metrics."""
     t = thresholds or QCThresholds()
@@ -500,7 +533,8 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     # it, because it only phases reads that already align to this sequence.
     if (record.second_species_share is not None
             and record.second_species_share > SECOND_SPECIES_FAIL
-            and (record.reads_informative or 0) >= MIN_INFORMATIVE_READS):
+            and _second_species_called(record.second_species_share,
+                                       record.reads_informative or 0)):
         share = record.second_species_share
         fail.append(f"not a single plasmid: about {share * 100:.0f}% of the plasmid-length reads "
                     f"come from a different molecule that this sequence does not explain, so "
@@ -523,6 +557,18 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         warn.append(f"possible second version of the plasmid ({shown}{more}), outside any "
                     f"homopolymer or methylation site: the sample may hold two versions that "
                     f"differ there, such as a mutagenesis clone and its parent")
+
+    # A mixture check that had too few reads to decide is not a clean result: say so rather
+    # than pass. No positions varying at all is a negative result, and says nothing.
+    if record.het_undetermined:
+        warn.append("could not check for a mixed clone: no reads aligned to the sequence")
+    elif (not record.heterogeneous and record.het_variable >= HET_MIN_SITES
+          and record.het_phased < MIN_INFORMATIVE_READS):
+        warn.append(f"only {record.het_phased} reads span the positions that vary, too few "
+                    f"to tell whether this is a mixed clone")
+    if record.reads_informative is not None and record.reads_informative < MIN_CALL_READS:
+        warn.append(f"only {record.reads_informative} plasmid-length reads, too few to check "
+                    f"for a second plasmid")
 
     # Structural variant: a subpopulation of reads carries a large deletion/insertion the
     # consensus averaged away (a recombinant). Loud WARN with the breakpoint + fraction.
@@ -758,6 +804,9 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.disagree_sites = [s.label() for s in sites if s.fraction > MOST_READS]
         rec.second_species_share = _to_float(het.get("second_species_share"))
         rec.reads_informative = _to_int(het.get("reads_informative"))
+        rec.het_undetermined = het.get("verdict") == "undetermined"
+        rec.het_variable = _to_int(het.get("n_variable")) or 0
+        rec.het_phased = _to_int(het.get("reads_phased")) or 0
         if rec.heterogeneous:
             rec.mixed_fraction = _to_float(het.get("minority_fraction")) or 0.0
             maj = 1.0 - rec.mixed_fraction
