@@ -900,11 +900,18 @@ def call_variants_clair3(
     threads: int = 1,
     min_coverage: float = 0.5,
     runner=_run_clair3,
+    comparison: "Comparison | None" = None,
 ) -> tuple[list[Variant], float, str]:
     """Read-level variant calling with Clair3, falling back to the assembly-vs-reference
     diff on ANY failure. ``identity``/``status`` still come from the assembly-vs-reference
-    alignment (the deliverable comparison); Clair3 supplies the read-level variant CALLS."""
-    py_variants, identity, status = call_variants(assembly, reference, min_coverage=min_coverage)
+    alignment (the deliverable comparison); Clair3 supplies the read-level variant CALLS.
+    *comparison* is that comparison already made (with features placed), reused so the
+    fallback keeps each difference's feature and protein effect."""
+    if comparison is not None:
+        py_variants, identity, status = comparison.variants, comparison.identity, comparison.status
+    else:
+        py_variants, identity, status = call_variants(assembly, reference,
+                                                      min_coverage=min_coverage)
     if status in ("no_alignment",) or not reference:
         return py_variants, identity, status
     if not reads_path or not Path(reads_path).exists():
@@ -919,9 +926,9 @@ def call_variants_clair3(
         log.info("clair3 not installed / produced no VCF; using assembly-vs-reference diff")
         return py_variants, identity, status
     variants = _parse_vcf_variants(vcf)
-    # Preserve a truncated/low-coverage assembly verdict: read-level Clair3 calls do not
-    # change the fact that the assembly does not span the whole reference.
-    if status not in ("low_coverage", "partial"):
+    # Preserve a truncated/low-coverage assembly verdict, or a region check: read-level Clair3
+    # calls do not change how much of the plasmid the reference covers.
+    if status not in ("low_coverage", "partial", "region"):
         status = "identical" if not variants else "ok"
     return variants, identity, status
 
@@ -1059,8 +1066,9 @@ def variant_barcode(
         variants, identity, status = call_variants_clair3(
             assembly, reference, reads_path, out_path.parent,
             model=clair3_model, clair3_cmd=clair3_cmd, threads=threads,
-            min_coverage=min_coverage)
-        annotate_variants(variants, reference)
+            min_coverage=min_coverage, comparison=cmp)
+        if variants is not cmp.variants:          # Clair3's own calls: give them context
+            annotate_variants(variants, reference)
 
     vcf: Path | None = None
     if status in ("ok", "identical", "low_coverage", "partial", "region"):

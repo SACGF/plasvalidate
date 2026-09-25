@@ -109,6 +109,34 @@ class TestGracefulFallback(unittest.TestCase):
         self.assertEqual(ident, 0.995)                  # identity still from the assembly diff
 
 
+class TestKeepsTheComparison(unittest.TestCase):
+    """The Clair3 path rewrote a region check as 'identical' (a WARN became a PASS), and
+    its fallback redid the comparison without the features, losing the protein effects."""
+
+    def test_a_region_check_stays_a_region_check(self):
+        cmp = V.Comparison([], 1.0, "region", 1.0, 0.07)
+        with tempfile.TemporaryDirectory() as t:
+            reads = Path(t) / "reads.fastq"
+            reads.write_text("@r\nACGT\n+\nIIII\n")
+
+            def fake_runner(reference, reads_path, out_dir, model, cmd, threads):
+                p = Path(out_dir) / "clair3.vcf"
+                p.write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+                return p
+            vs, ident, status = V.call_variants_clair3(ASM, REF, reads, Path(t),
+                                                       runner=fake_runner, comparison=cmp)
+        self.assertEqual(status, "region")
+
+    def test_the_fallback_keeps_the_placed_differences(self):
+        v = V.Variant(10, "A", "G", "SNP", feature="AmpR", frame_consequence="missense Leu3Pro")
+        cmp = V.Comparison([v], 0.99, "ok", 1.0, 1.0)
+        with tempfile.TemporaryDirectory() as t:
+            vs, ident, status = V.call_variants_clair3(ASM, REF, None, Path(t),
+                                                       runner=lambda *a, **k: None,
+                                                       comparison=cmp)
+        self.assertEqual((vs, status), ([v], "ok"))
+
+
 class TestConfigDefault(unittest.TestCase):
     def test_default_backend_is_python(self):
         c = PipelineConfig()
