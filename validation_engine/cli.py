@@ -1040,6 +1040,7 @@ def cmd_subsample(args: argparse.Namespace) -> int:
         window_high=args.read_window_high,
         length_bias=args.length_bias,
         auto_length_bias=args.auto_length_bias,
+        max_read_multiple=args.max_read_multiple,
         compress=_cli_compress(args),
         progress=progress,
     )
@@ -1077,6 +1078,8 @@ def cmd_assemble(args: argparse.Namespace) -> int:
         sizes=sizes,
         deconcat_reads=not args.no_deconcat_reads,
         deconcat_copy_tol=args.deconcat_read_copy_tol,
+        timeout=args.flye_timeout,
+        flye_max_gb=args.flye_max_gb,
         progress=progress,
     )
     _print_assemble_summary(results, args.output)

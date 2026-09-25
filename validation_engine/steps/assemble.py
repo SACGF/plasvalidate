@@ -444,11 +444,11 @@ def assemble_barcode_fallback(
 
 def _assemble_worker(task) -> AssembleResult:
     (barcode, reads_path, out_dir, threads, predicted,
-     deconcat_reads, copy_tol) = task
+     deconcat_reads, copy_tol, timeout, flye_max_gb) = task
     return assemble_barcode(
         barcode, reads_path, out_dir, threads=threads, predicted=predicted,
         deconcat_reads=deconcat_reads, deconcat_copy_tol=copy_tol,
-        progress=None,
+        timeout=timeout, flye_max_gb=flye_max_gb, progress=None,
     )
 
 
@@ -469,13 +469,16 @@ def run(
     sizes: dict[str, int | None] | None = None,
     deconcat_reads: bool = True,
     deconcat_copy_tol: float = 0.15,
+    timeout: int = 0,
+    flye_max_gb: float = 0.0,
     progress: "BarcodeProgress | None" = None,
 ) -> list[AssembleResult]:
     """Assemble every per-barcode FASTQ in *reads_dir* with Flye.
 
     If *sizes* (barcode -> predicted monomer size) is given and *deconcat_reads*
     is set, each subsample's reads are monomerised (tandem-concatemer reads
-    collapsed) before Flye.
+    collapsed) before Flye. *timeout* (seconds, 0 = none) and *flye_max_gb* (address-space
+    cap, 0 = none) hold each assembly as they do in the pipeline.
     """
     reads_dir = Path(reads_dir)
     output_dir = Path(output_dir)
@@ -489,16 +492,16 @@ def run(
     tasks = [
         (bc, path, output_dir, threads,
          (sizes.get(base_barcode(bc)) if sizes else None),
-         deconcat_reads, deconcat_copy_tol)
+         deconcat_reads, deconcat_copy_tol, timeout, flye_max_gb)
         for bc, path in files
     ]
 
     results: list[AssembleResult] = []
     if processes == 1:
-        for bc, path, od, th, predicted, dc, ct in tasks:
+        for bc, path, od, th, predicted, dc, ct, to, gb in tasks:
             results.append(assemble_barcode(
                 bc, path, od, threads=th, predicted=predicted, deconcat_reads=dc,
-                deconcat_copy_tol=ct, progress=progress,
+                deconcat_copy_tol=ct, timeout=to, flye_max_gb=gb, progress=progress,
             ))
     else:
         with mp.Pool(processes=processes) as pool:
