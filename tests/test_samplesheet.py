@@ -161,6 +161,14 @@ class TestLoadSampleSheet(_CsvTempMixin):
         self.assertEqual(entries[0].approx_size, 0)
         self.assertEqual(entries[0], SampleEntry("b0", "zero", 0))
 
+    def test_old_mac_line_endings(self):
+        # a sheet saved with CR alone between lines crashed the csv reader
+        path = self._write("")
+        path.write_bytes(b"barcode,alias,approx_size\rbarcode01,Sample A,3000\rbarcode02,B,\r")
+        entries = load_sample_sheet(path)
+        self.assertEqual(entries, [SampleEntry("barcode01", "Sample A", 3000),
+                                   SampleEntry("barcode02", "B", None)])
+
     def test_header_order_independent_with_extra_columns_and_bom(self):
         # Reordered header, an extra column, and a UTF-8 BOM must all be tolerated.
         csv_text = (
