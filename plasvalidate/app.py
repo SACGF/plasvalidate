@@ -1690,11 +1690,9 @@ class _GzipCheck:
         data = chunk
         while data:
             if self._d.eof:
-                rest = self._d.unused_data + data
-                if not rest.strip(b"\x00"):         # zero padding after the last member
+                if not data.strip(b"\x00"):         # zero padding after the last member
                     break
                 self._d = self._zlib.decompressobj(31)
-                data = rest
             try:
                 out = self._d.decompress(data, self._STEP)
             except self._zlib.error:
@@ -1709,7 +1707,10 @@ class _GzipCheck:
                     status.HTTP_400_BAD_REQUEST,
                     f"this .gz file expands more than {_MAX_GZ_EXPANSION}-fold, which "
                     "sequencing reads never do, so it was refused")
-            data = self._d.unconsumed_tail
+            # A member that ended leaves the rest of the chunk (the next members) in
+            # unused_data; carrying it to the next call decoded one member per chunk, so most
+            # of a BGZF file (64 KB members) was never decoded at all.
+            data = self._d.unused_data if self._d.eof else self._d.unconsumed_tail
         return self._head
 
     def finish(self) -> None:

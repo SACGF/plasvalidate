@@ -87,6 +87,33 @@ class UploadGzipTest(PortalTest):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self._stored(), ["reads.fastq.gz"])
 
+    # -- many small members (BGZF: bgzip, samtools fastq) ---------------------------------
+    # Each chunk decoded only one member and carried the rest over, so most of a BGZF file
+    # was never decoded: a truncated tail was accepted, a bomb after small members got past
+    # the expansion cap, and the carried backlog made big uploads quadratic.
+    @staticmethod
+    def _bgzf(data: bytes, block: int = 60_000) -> bytes:
+        return b"".join(gzip.compress(data[i:i + block]) for i in range(0, len(data), block))
+
+    def test_every_member_of_a_bgzf_file_is_decoded(self):
+        data = _READS * 400
+        chk = webapp._GzipCheck()
+        gz = self._bgzf(data)
+        for i in range(0, len(gz), 1 << 20):
+            chk.feed(gz[i:i + (1 << 20)])
+        chk.finish()
+        self.assertEqual(chk._out, len(data))
+
+    def test_a_truncated_bgzf_tail_is_refused(self):
+        gz = self._bgzf(_READS * 400)
+        self.assertRefused(self._send(gz[: len(gz) - 40]), "truncated")
+
+    def test_a_bomb_after_small_members_is_refused(self):
+        self._patch(webapp, "_GZ_EXPANSION_FLOOR", 1024 * 1024)
+        bomb = gzip.compress(b"A" * (8 * 1024 * 1024))
+        body = self._bgzf(_READS * 50) + bomb
+        self.assertRefused(self._send(body), "expands more than")
+
     def test_zero_padding_after_the_last_member_is_accepted(self):
         self.assertEqual(self._send(gzip.compress(_READS) + b"\x00" * 512).status_code, 200)
 
