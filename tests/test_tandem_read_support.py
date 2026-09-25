@@ -135,6 +135,45 @@ class TestQcRun(unittest.TestCase):
         self.assertEqual(rec.duplicate_copies, 2)
         self.assertTrue(any("near-identical copies" in r for r in rec.reasons), rec.reasons)
 
+    # -- a real k-copy molecule the reads resolve (Ashi, consult 20260925-150722-6f9e #8) --
+    def _dup_run(self, full_span, disagree="", split=""):
+        run = _run_dir(DOUBLED_COLLAPSE, 4650)
+        (run / "15_structural").mkdir()
+        (run / "15_structural" / "structural_summary.tsv").write_text(
+            "barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
+            "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\n"
+            f"bc01\tclean\t0\t\t\t\t\tok\t70\t80\tyes\t1\t{full_span}\n")
+        if disagree or split:
+            (run / "13_support").mkdir()
+            (run / "13_support" / "support_summary.tsv").write_text(
+                "barcode\tlength\treads_total\treads_used\tmean_depth\tstatus\t"
+                "reads_sampled\tmax_depth\tsplit_sites\n"
+                f"bc01\t4690\t900\t900\t180\tok\t900\t2000\t{disagree or split}\n")
+        return qc.run(run)[0]
+
+    def test_copies_whole_reads_run_across_are_a_warning(self):
+        # reads of the whole molecule align end to end and agree with it everywhere: a
+        # k-copy molecule is really there (a dimer design, lox variants), not a guess
+        rec = self._dup_run(full_span=40)
+        self.assertEqual(rec.verdict, "WARN", rec.reasons)
+        self.assertTrue(any("near-identical copies" in r and "resolved by 40 reads" in r
+                            for r in rec.reasons), rec.reasons)
+
+    def test_too_few_whole_reads_stays_a_fail(self):
+        rec = self._dup_run(full_span=3)
+        self.assertEqual(rec.verdict, "FAIL")
+
+    def test_whole_reads_that_disagree_with_a_copy_stay_a_fail(self):
+        # a collapsed repeat doubled: the reads carry the other copy's junction there
+        rec = self._dup_run(full_span=40, disagree="2346-2365:ACGTACGTACGTACGTACGT>-:0.95")
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertTrue(any("near-identical copies" in r for r in rec.failures), rec.failures)
+
+    def test_whole_reads_split_between_two_junctions_stay_a_fail(self):
+        # the reads can't tell the copies apart, so each junction gets about half of each
+        rec = self._dup_run(full_span=40, split="4-4:A>G:0.450:0.4500")
+        self.assertEqual(rec.verdict, "FAIL")
+
     def test_the_read_estimate_decides_not_a_forced_size(self):
         # a forced 2,345 bp run: predicted_size is the operator's, the reads still peak at
         # 4,650, so the doubled collapse is a duplicate, not a concatemer to re-run

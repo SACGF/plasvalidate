@@ -103,6 +103,16 @@ class TestSeamEvidence(unittest.TestCase):
         self.assertEqual(flipped[j - 1] + flipped[j],
                          PLASMID[0].translate(comp) + PLASMID[-1].translate(comp))
 
+    def test_whole_molecule_reads_are_counted(self):
+        # reads running end to end over the whole sequence resolve near-identical copies
+        whole = []
+        for _ in range(30):
+            k = RND.randrange(len(PLASMID))
+            whole.append(PLASMID[k:] + PLASMID[:k])
+        parts = [PLASMID[a:a + 2000] for a in range(0, 3000, 100)]
+        self.assertEqual(_analyse(whole).full_span_reads, 30)
+        self.assertEqual(_analyse(parts).full_span_reads, 0)
+
     def test_too_few_reads_is_unknown(self):
         res = _analyse([PLASMID[:3000]])
         self.assertEqual(res.circular, "")
