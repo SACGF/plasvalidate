@@ -374,6 +374,11 @@
       html+='<div class="'+(v.status==='FAIL'?'whybanner fail':'whybanner')+'"><b>Why '+esc(v.status)+':</b><ul>'+
         v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul></div>';}
     if(v.ready&&v.settings_note)html+='<div class="infobanner">'+esc(v.settings_note)+'</div>';
+    // every homopolymer whose length the reads don't back, when the QC reason (which names
+    // three) doesn't already show them all
+    var hps=D.homopolymers||[];
+    if(v.ready&&hps.length>3)html+='<div class="whybanner"><b>Homopolymer lengths the reads don\'t back ('+hps.length+'):</b><ul>'+
+      hps.map(function(h){return '<li>'+esc(h)+'</li>';}).join('')+'</ul>Nanopore reads often miscount runs this long, so these bases are uncertain.</div>';
     // multi-size fan-out still running - several read-length peaks, no expected size, so the
     // pipeline is validating each candidate size. Shown instead of the baseline's frozen
     // spinner so a stuck-looking dominant size doesn't read as a failure.
