@@ -100,6 +100,56 @@ class NoLoginRoutingTest(_UploadRoutingBase):
         self._send("fastq_pass/barcode02/b.fastq")
         self.assertEqual(self._finalize().status_code, 200)
 
+    # -- the barcode is a whole folder name, innermost first ------------------------------
+    # The first "barcodeNN" anywhere in the path was taken, so a picked folder called
+    # "plasmids_barcode13-24", or a MinKNOW sample ID "barcode01-12", sent every barcode's
+    # reads into one sample.
+    def test_a_parent_folder_naming_a_barcode_range_is_not_a_barcode(self):
+        self._send("plasmids_barcode13-24/fastq_pass/barcode13/a.fastq")
+        self._send("plasmids_barcode13-24/fastq_pass/barcode14/b.fastq")
+        self.assertEqual(self._stored(), ["barcode13/a.fastq", "barcode14/b.fastq"])
+
+    def test_reads_directly_in_a_range_folder_are_a_flat_sample(self):
+        self._send("plasmids_barcode13-24/reads.fastq")
+        self._send("barcode13-24/more.fastq")
+        self.assertEqual(self._stored(), ["barcode01/more.fastq", "barcode01/reads.fastq"])
+
+    def test_a_minknow_sample_id_folder_is_not_a_barcode(self):
+        self._send("barcode01-12/20260101_1200_MN1_FAW1_abc/fastq_pass/barcode05/x.fastq")
+        self.assertEqual(self._stored(), ["barcode05/x.fastq"])
+
+    def test_a_parent_folder_mentioning_unclassified_is_not_unclassified(self):
+        self._send("unclassified_tests/fastq_pass/barcode02/x.fastq")
+        self.assertEqual(self._stored(), ["barcode02/x.fastq"])
+
+    def test_the_innermost_barcode_folder_wins(self):
+        self._send("barcode09/barcode03/x.fastq")
+        self.assertEqual(self._stored(), ["barcode03/x.fastq"])
+
+    def test_files_chosen_one_by_one_are_placed_by_the_barcode_in_their_name(self):
+        # a phone has no folder picker: MinKNOW's own file names carry the barcode
+        self._send("FAW12345_pass_barcode07_1a2b3c4d_0.fastq")
+        self._send("FAW12345_pass_barcode08_1a2b3c4d_0.fastq")
+        self.assertEqual(self._stored(), ["barcode07/FAW12345_pass_barcode07_1a2b3c4d_0.fastq",
+                                          "barcode08/FAW12345_pass_barcode08_1a2b3c4d_0.fastq"])
+
+    # -- macOS AppleDouble twins ("._reads.fastq.gz") -----------------------------------
+    # Chrome's folder picker includes them, and exFAT drives, SMB shares and Mac zips make
+    # them: a 4 KB metadata file named like a FASTQ, refused as "not a valid gzip file",
+    # which aborted the whole upload.
+    def test_appledouble_files_are_skipped(self):
+        r = self._send("fastq_pass/barcode01/._reads.fastq.gz", b"\x00\x05\x16\x07" + b"\x00" * 60)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json(), {"skipped": True})
+        r = self._send("__MACOSX/fastq_pass/barcode01/reads.fastq", b"\x00\x05\x16\x07")
+        self.assertEqual(r.json(), {"skipped": True})
+        self.assertEqual(self._stored(), [])
+
+    def test_a_refused_file_is_named_in_the_error(self):
+        r = self._send("fastq_pass/barcode01/broken_3.fastq.gz", b"not gzip at all")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("broken_3.fastq.gz", r.json()["detail"])
+
 
 class SignedInRoutingTest(_UploadRoutingBase):
     def setUp(self):

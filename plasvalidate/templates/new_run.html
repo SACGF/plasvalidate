@@ -63,8 +63,23 @@
 {% block script %}
 <script>
 (function () {
-  var FASTQ = /\.(fastq|fq)(\.gz)?$/i, BARCODE = /(barcode\d+|unclassified)/i,
+  var FASTQ = /\.(fastq|fq)(\.gz)?$/i,
       FAIL = /(^|\/)fastq_fail(\/|$)/i;     // the server skips reads that failed basecalling QC
+  // The same rules as the server (app._barcode_of, app._is_mac_metadata): the innermost
+  // folder named exactly barcodeNN, else a barcodeNN word in the file name; macOS "._" twins
+  // and __MACOSX folders are metadata, not reads.
+  function barcodeOf(path) {
+    var parts = path.split('/');
+    for (var k = parts.length - 2; k >= 0; k--) {
+      if (/^(barcode\d+|unclassified)$/i.test(parts[k])) return parts[k].toLowerCase();
+    }
+    var m = parts[parts.length - 1].match(/(?:^|[^A-Za-z0-9])(barcode\d+|unclassified)(?![A-Za-z0-9])/i);
+    return m ? m[1].toLowerCase() : null;
+  }
+  function isMacMetadata(path) {
+    var parts = path.split('/');
+    return parts[parts.length - 1].indexOf('._') === 0 || parts.slice(0, -1).indexOf('__MACOSX') >= 0;
+  }
   var folder = document.getElementById('fastq-folder');
   var sheetInput = document.getElementById('sheet-file');
   var summary = document.getElementById('up-summary');
@@ -87,13 +102,13 @@
 
   folder.addEventListener('change', function () {
     picked = Array.prototype.slice.call(folder.files).filter(function (f) {
-      return FASTQ.test(f.name) && !FAIL.test(f.webkitRelativePath || '');
+      var path = f.webkitRelativePath || f.name;
+      return FASTQ.test(f.name) && !FAIL.test(path) && !isMacMetadata(path);
     });
     var bcs = {}, bytes = 0;
     picked.forEach(function (f) {
       bytes += f.size;
-      var m = (f.webkitRelativePath || f.name).match(BARCODE);
-      bcs[m ? m[1].toLowerCase() : 'barcode01'] = 1;   // flat folder → single barcode
+      bcs[barcodeOf(f.webkitRelativePath || f.name) || 'barcode01'] = 1;   // flat folder → single barcode
     });
     var nbc = Object.keys(bcs).length;
     if (!picked.length) {

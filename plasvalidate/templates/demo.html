@@ -74,8 +74,12 @@
     var input = document.getElementById('anon-fastq');
     var status = document.getElementById('anon-status');
     var btn = document.getElementById('anon-run-btn');
+    // the server skips these too: reads that failed basecalling QC, and macOS "._" twins
+    // (Chrome's folder picker includes them), which only used up the upload allowance
     var files = Array.prototype.slice.call(input.files || []).filter(function(f){
-      return /\.(fastq|fq)(\.gz)?$/i.test(f.name);
+      var path = f.webkitRelativePath || f.name, parts = path.split('/');
+      return /\.(fastq|fq)(\.gz)?$/i.test(f.name) && !/(^|\/)fastq_fail(\/|$)/i.test(path)
+        && parts[parts.length - 1].indexOf('._') !== 0 && parts.slice(0, -1).indexOf('__MACOSX') < 0;
     });
     if (!files.length){ status.textContent = 'Pick a folder that contains FASTQ (.fastq/.fq[.gz]) files.'; return false; }
     btn.disabled = true; btn.innerHTML = '<span class="sp-ring"></span> Uploading…';

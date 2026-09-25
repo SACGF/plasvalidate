@@ -1437,7 +1437,6 @@ def create_run(
 # individually (so multi-GB runs stream to disk one part at a time, never buffered
 # whole), then finalises. Files land under uploads/session-<token>/fastq_pass/<barcode>/.
 _TOKEN_RE = re.compile(r"^[0-9a-f]{16,64}$")
-_BARCODE_RE = re.compile(r"(barcode\d+|unclassified)", re.IGNORECASE)
 _FASTQ_RE = re.compile(r"\.(fastq|fq)(\.gz)?$", re.IGNORECASE)
 _UPLOAD_CHUNK = 1 << 20      # 1 MiB
 
@@ -1869,6 +1868,30 @@ def create_upload_session(op=Depends(auth.current_user)):
 
 
 _FAIL_DIR_RE = re.compile(r"(^|/)fastq_fail(/|$)", re.IGNORECASE)
+_BARCODE_DIR_RE = re.compile(r"^(barcode\d+|unclassified)$", re.IGNORECASE)
+_BARCODE_IN_NAME_RE = re.compile(r"(?<![A-Za-z0-9])(barcode\d+|unclassified)(?![A-Za-z0-9])",
+                                 re.IGNORECASE)
+
+
+def _barcode_of(relpath: str) -> str | None:
+    """The barcode an uploaded file belongs to: the innermost folder named exactly barcodeNN
+    (or unclassified), else a barcodeNN word in the file's own name (MinKNOW names each file
+    ..._barcode07_..., which is all a phone's file chooser sends), else None (a flat sample).
+    The first match anywhere in the path used to win, so a picked folder called
+    "plasmids_barcode13-24" or a MinKNOW sample ID "barcode01-12" merged every barcode."""
+    parts = relpath.split("/")
+    for folder in reversed(parts[:-1]):
+        if _BARCODE_DIR_RE.match(folder):
+            return folder.lower()
+    m = _BARCODE_IN_NAME_RE.search(parts[-1])
+    return m.group(1).lower() if m else None
+
+
+def _is_mac_metadata(relpath: str) -> bool:
+    """A macOS AppleDouble file ("._reads.fastq.gz") or anything under a zip's __MACOSX
+    folder: metadata named like the file beside it, never reads."""
+    parts = relpath.split("/")
+    return parts[-1].startswith("._") or "__MACOSX" in parts[:-1]
 _CHUNK_INDEX_RE = re.compile(r"(_\d+)+$")      # MinKNOW's ..._0, ..._1 chunk numbering
 
 
@@ -1940,13 +1963,14 @@ async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResp
             return None                     # not a FASTQ: skipped, not an error
         if _FAIL_DIR_RE.search(relpath):
             return None                     # reads that failed basecalling QC are not used
+        if _is_mac_metadata(relpath) or _is_mac_metadata(filename or ""):
+            return None                     # a macOS "._" twin, not reads
         name = _normalised_fastq_name(Path(filename or "reads").name)
+        placed["name"] = name
         # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
         # flat folder of FASTQs is ONE sample ("barcode01"), which finalize checks.
-        m = _BARCODE_RE.search(relpath)
-        if m:
-            barcode = m.group(1).lower()
-        else:
+        barcode = _barcode_of(relpath)
+        if barcode is None:
             barcode = "barcode01"
             _note_flat_sample(base, relpath, name)
         # Store uploads AS-IS for speed while the volume has room; once it passes the compress
@@ -1963,7 +1987,10 @@ async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResp
     try:
         sink = await _receive_upload(request, open_sink)
     except _UploadRejected as exc:
-        raise HTTPException(exc.status_code, exc.detail)
+        # name the file: the page uploads a whole folder, and "not a valid gzip file" alone
+        # left the user to guess which of hundreds it was
+        detail = f"{placed['name']}: {exc.detail}" if placed.get("name") else exc.detail
+        raise HTTPException(exc.status_code, detail)
     finally:
         # Give back whatever was reserved but not kept (a skipped or rejected file, or a
         # client that sent fewer bytes than it declared), so the total tracks bytes on disk.
