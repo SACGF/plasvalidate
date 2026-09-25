@@ -483,6 +483,33 @@ class TestReferenceCoverageVerdict(unittest.TestCase):
         self.assertEqual(out.verdict, "FAIL")
         self.assertTrue(any("whole reference" in f for f in out.failures))
 
+    def test_a_reference_covering_part_of_the_plasmid_says_so(self):
+        # A design covering 60% of a 5,000 bp plasmid aligns in full, but 2,000 bp of the
+        # plasmid are not in it. It still FAILs (a full design would mean the clone carries
+        # extra sequence), but it says what happened and what to do, instead of "does not
+        # cover the whole reference".
+        rec = evaluate(_rec(ref_identity=100.0, ref_variants=0, ref_status="partial",
+                            ref_len=3000, ref_covered=1.0, ref_plasmid_covered=0.6))
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(rec.failures, [
+            "the reference (3,000 bp) covers only 60% of the plasmid: about 2,000 bp of the "
+            "plasmid are not in it. If the reference is part of the design, supply the insert "
+            "alone (checked as a region) or the full design; if it is the full design, the "
+            "plasmid carries extra sequence"])
+
+    def test_extra_plasmid_sequence_beside_differences_is_named_too(self):
+        rec = evaluate(_rec(ref_identity=99.9, ref_variants=1, ref_status="ok", ref_len=3500,
+                            ref_covered=1.0, ref_plasmid_covered=0.7,
+                            ref_differences=["base 5: T here, G in the reference"]))
+        self.assertEqual(len(rec.failures), 2)
+        self.assertTrue(rec.failures[0].startswith("the reference (3,500 bp) covers only 70%"))
+        self.assertTrue(rec.failures[1].startswith("differs from the reference at 1 position"))
+
+    def test_a_plasmid_missing_part_of_the_reference_keeps_its_message(self):
+        rec = evaluate(_rec(ref_identity=100.0, ref_variants=0, ref_status="partial",
+                            ref_len=6000, ref_covered=0.8, ref_plasmid_covered=1.0))
+        self.assertTrue(any("whole reference" in f for f in rec.failures))
+
     def test_low_coverage_ref_status_fails(self):
         out = evaluate(_rec(ref_identity=100.0, ref_variants=0, ref_status="low_coverage"))
         self.assertEqual(out.verdict, "FAIL")

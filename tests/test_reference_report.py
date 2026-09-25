@@ -75,6 +75,16 @@ class TestDifferencesInTheReport(unittest.TestCase):
                          "identical over the 316 bp it covers (6% of the plasmid)")
         self.assertEqual(rows["Matches the reference"][2], "warn")
 
+    def test_a_reference_covering_part_of_the_plasmid_says_so(self):
+        run, _ = _with_reference("barcode01\t3000\t5000\t0\t0\t0\t0\t0\t100.000\tpartial\t100.0\t60.0",
+                                 [])
+        data = gr.extract(run, "barcode01")
+        v = data["verification"]
+        self.assertTrue(v["extra_plasmid"])
+        rows = {i[0]: i for i in data["checks"]["items"]}
+        self.assertEqual(rows["Matches the reference"][1:],
+                         ["the reference covers only 60% of the plasmid", "fail"])
+
     def test_an_identical_full_reference_passes(self):
         run, _ = _with_reference("barcode01\t5000\t5000\t0\t0\t0\t0\t0\t100.000\tidentical\t100.0\t100.0",
                                  [])

@@ -844,6 +844,11 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "region": _vstatus == "region",
             "plasmid_covered": _pc / 100 if _pc is not None else None,
             "ref_len": _to_int(variants.get("ref_len")),
+            # the whole reference is there but part of the plasmid isn't in it (a partial
+            # design, or a clone with extra sequence): QC FAILs it and says which
+            "extra_plasmid": (_vstatus in ("partial", "ok")
+                              and (_to_float(variants.get("ref_covered_pct")) or 0) >= 98
+                              and _pc is not None and _pc < 95),
         }
     else:
         data["verification"] = {"ready": True, "has_reference": False}
@@ -990,7 +995,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             items.append(["Identity ≥ 99%", f"{ident:.2f}% to reference" if ident else "-", _sev("identity")])
             # Any difference FAILs; the verification panel lists each with its reads.
             vf = data["verification"]
-            if nvar:
+            if vf.get("extra_plasmid"):
+                _match = [f"the reference covers only {(vf.get('plasmid_covered') or 0) * 100:.0f}% "
+                          f"of the plasmid", "fail"]
+            elif nvar:
                 _match = [f"{nvar} difference{'s' if nvar != 1 else ''}", "fail"]
             elif vf.get("region"):
                 _cov = (vf.get("plasmid_covered") or 0) * 100

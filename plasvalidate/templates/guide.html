@@ -126,7 +126,9 @@
         Nearly every read agreeing means the clone really carries the change; a real share carrying the
         design's version means the sample may hold both; a change in a homopolymer run or a methylation site,
         where nanopore reads go wrong on their own, is marked so you can confirm it by Sanger if it matters.
-        An assembly that does not cover the whole reference FAILs. A reference much shorter than the plasmid,
+        An assembly that does not cover the whole reference FAILs, and so does a reference of half the plasmid or
+        more that leaves part of the plasmid out (it may be a partial design, or the clone may carry extra
+        sequence; the report says how much it covers). A reference much shorter than the plasmid,
         such as an insert on its own, is checked as a region: the report says how much of the plasmid it covers
         and the identity within it (WARN, since the rest was not checked).</li>
     </ul>
