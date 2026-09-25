@@ -677,7 +677,9 @@ def run_barcode(
                         min_identity=config.support_min_identity,
                         min_read_frac=config.support_min_read_frac,
                     )
-                    structural_step.run(final_dir, d("trim"), d("structural"), params=sp)
+                    # judged at the assembly's own ends (09_polish, before any rotation)
+                    structural_step.run(final_dir, d("trim"), d("structural"), params=sp,
+                                        draft_dir=d("polish"))
 
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(
@@ -798,6 +800,20 @@ def _final_stats(subtree: Path, barcode: str) -> tuple[bool, int | None, bool, s
                 if ai is not None and ai < len(parts):
                     agreement = parts[ai].strip()
                 break
+
+    # The same rule QC uses: reads across the assembly's ends decide when there are enough
+    # of them, and only otherwise the assembler's flag. The CLI printed "non-circular" beside
+    # a QC that said circular, and the portal ranked candidate sizes on the stale flag.
+    sv = subtree / "15_structural" / "structural_summary.tsv"
+    if sv.exists():
+        header, rows = read_tsv(sv)
+        if "circular" in header:
+            ci = header.index("circular")
+            for parts in rows:
+                if parts and parts[0] == barcode and ci < len(parts) \
+                        and parts[ci].strip() in ("yes", "no"):
+                    circular = parts[ci].strip() == "yes"
+                    break
 
     if final is None:
         return False, None, circular, agreement
