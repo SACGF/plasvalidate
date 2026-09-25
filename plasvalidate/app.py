@@ -48,7 +48,8 @@ from zipstream import ZIP_DEFLATED, ZipStream
 
 from . import __version__, auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
-                     INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, settings)
+                     INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, is_internal_email,
+                     settings)
 from .db import get_session, init_db
 
 log = logging.getLogger("plasvalidate")
@@ -730,7 +731,7 @@ def _find_or_create_github_user(db: Session, gh_sub, email: str | None):
         models.User.oauth_provider == "github", models.User.oauth_sub == gh_sub))
     if user is not None:
         return user, None
-    if not email:
+    if not email or is_internal_email(email):
         return None, "email"
     existing = db.scalar(select(models.User).where(models.User.email == email))
     if existing is not None:
@@ -941,6 +942,13 @@ def _sample_user(db: Session) -> models.User:
             # Two first-ever no-login requests raced to create it; use the winner's row.
             db.rollback()
             u = db.scalar(select(models.User).where(models.User.email == _SAMPLE_USER_EMAIL))
+    if u.password_hash != models.OAUTH_NO_PASSWORD_SENTINEL or u.oauth_sub:
+        # Someone holds a password (or a GitHub sign-in) for the owner of every visitor's
+        # run: never hand them another one.
+        log.error("the no-login owner %s has a real sign-in; no-login runs are refused "
+                  "until an operator removes that account", _SAMPLE_USER_EMAIL)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "No-login runs are unavailable right now.")
     return u
 
 
@@ -1299,7 +1307,7 @@ def register(request: Request, email: str = Form(""), password: str = Form(""),
         return _register_view(request,
             "Self-registration isn't available on this deployment.", status_code=400)
     email = (email or "").strip().lower()
-    if not _EMAIL_RE.match(email):
+    if not _EMAIL_RE.match(email) or is_internal_email(email):
         return _register_view(request, "Enter a valid email address.", email, 400)
     if len(password) < 8:
         return _register_view(request, "Password must be at least 8 characters.", email, 400)

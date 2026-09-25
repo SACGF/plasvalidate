@@ -70,6 +70,11 @@ def cmd_createuser(args) -> int:
     from .db import SessionLocal, init_db
     from . import auth, models
 
+    from .config import is_internal_email
+    if is_internal_email(args.email):
+        print(f"createuser: {args.email.strip().lower()} is reserved for the portal's own use",
+              file=sys.stderr)
+        return 1
     password = _new_password(args)
     if password is None:
         return 2

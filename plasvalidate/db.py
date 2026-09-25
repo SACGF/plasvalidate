@@ -85,6 +85,27 @@ def init_db() -> None:
     _ensure_index("ref_validation", "sample_id")
     from . import configs
     configs.ensure_default()
+    _ensure_anon_owner()
+
+
+def _ensure_anon_owner() -> None:
+    """Create the internal account that owns no-login runs, with no usable password. It used
+    to be made by the first no-login request, so on a fresh database anyone could register
+    the address first and own every visitor's run."""
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+
+    from . import models
+    from .config import ANON_OWNER_EMAIL
+    with SessionLocal() as s:
+        if s.scalar(select(models.User).where(models.User.email == ANON_OWNER_EMAIL)) is None:
+            s.add(models.User(email=ANON_OWNER_EMAIL,
+                              password_hash=models.OAUTH_NO_PASSWORD_SENTINEL,
+                              is_superuser=False))
+            try:
+                s.commit()
+            except IntegrityError:          # another worker seeded it at the same moment
+                s.rollback()
 
 
 def _ensure_columns() -> None:
