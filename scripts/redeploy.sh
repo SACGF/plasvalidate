@@ -46,7 +46,9 @@ warn() { printf '\033[1;33m    %s\033[0m\n' "$*"; }
 
 usage() { sed -n '3,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
-service_known() { systemctl list-unit-files 2>/dev/null | grep -q "^${SERVICE}.service"; }
+# grep reads the whole list: with -q it stopped at the match, systemctl died of SIGPIPE writing
+# the rest, and pipefail made a running service look missing, so it was stopped undrained.
+service_known() { systemctl list-unit-files 2>/dev/null | grep "^${SERVICE}.service" >/dev/null; }
 
 # The service's own plasvalidate command: an operator's shell usually has no conda env on PATH.
 service_plasvalidate() {

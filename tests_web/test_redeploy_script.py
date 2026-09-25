@@ -30,7 +30,12 @@ _SHIMS = {
     "systemctl": r'''
 echo "systemctl $*" >> "$LOG"
 case "$1" in
-  list-unit-files) echo "plasvalidate.service enabled enabled" ;;
+  list-unit-files)
+    echo "plasvalidate.service enabled enabled"
+    # a real machine lists hundreds of units after it: more than a pipe holds
+    if [ -n "${FAKE_LONG_UNIT_LIST:-}" ]; then
+      for i in $(seq 1 20000); do echo "zz-other-unit-$i.service enabled enabled"; done
+    fi ;;
   is-active) exit "${FAKE_ACTIVE:-0}" ;;
   show)
     case "$3" in
@@ -104,6 +109,13 @@ class RedeployScriptTest(unittest.TestCase):
             "plasvalidate resume")]
         self.assertNotIn(None, order, calls)
         self.assertEqual(order, sorted(order), calls)
+
+    def test_the_service_is_found_among_many_units(self):
+        # grep -q left systemctl writing to a closed pipe: it died of SIGPIPE, pipefail made
+        # the check fail, and a running service was stopped without being drained
+        proc, calls = self._run(FAKE_LONG_UNIT_LIST=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIsNotNone(self._index(calls, "plasvalidate drain"), calls)
 
     def test_a_drain_that_times_out_stops_nothing(self):
         proc, calls = self._run(FAKE_DRAIN_RC=1)
