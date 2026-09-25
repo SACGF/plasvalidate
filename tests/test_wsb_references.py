@@ -114,6 +114,29 @@ class TestLoadReference(_Tmp):
         p.write_text(">pasted\n" + "\n".join(lines) + "\n")
         self.assertEqual(RO.load_reference(p, "barcode01"), SEQ)
 
+    def test_a_truncated_gzip_is_a_reference_error(self):
+        # EOFError escaped the (ReferenceError, OSError) handlers, so every barcode errored
+        # at reorient after a full assembly
+        p = _fasta(self.tmp / "r.fasta.gz", ("r", SEQ))
+        p.write_bytes(p.read_bytes()[:-12])
+        with self.assertRaises(RO.ReferenceError):
+            RO.load_reference(p, "barcode01")
+
+    def test_a_corrupt_gzip_is_a_reference_error(self):
+        p = _fasta(self.tmp / "r.fasta.gz", ("r", SEQ))
+        raw = bytearray(p.read_bytes())
+        raw[20:30] = b"\xff" * 10
+        p.write_bytes(bytes(raw))
+        with self.assertRaises(RO.ReferenceError):
+            RO.load_reference(p, "barcode01")
+
+    def test_a_broken_genbank_is_a_reference_error(self):
+        p = self.tmp / "r.gb"
+        p.write_text("LOCUS       x 20 bp DNA circular\nFEATURES             Location/Qualifiers\n"
+                     "     CDS             join(5..\nORIGIN\n        1 acgtacgtac gtacgtacgt\n//\n")
+        with self.assertRaises(RO.ReferenceError):
+            RO.load_reference(p, "barcode01")
+
     def test_text_that_is_not_a_sequence_is_an_error(self):
         p = self.tmp / "notes.fasta"
         p.write_text(">x\nthis is my plasmid, see the attached map!\n")
