@@ -337,6 +337,14 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         kept = ", ".join(f"{name} ({n} complete reads kept)" for name, n in record.salvaged)
         warn.append(f"{len(record.salvaged)} damaged read file(s) were only partly read: {kept}")
 
+    if record.assembled and record.pipeline_error:
+        # It assembled but a later step crashed, so the checks after it never ran: the
+        # outputs that exist can't clear it.
+        where = f"the {record.pipeline_error_stage} step" if record.pipeline_error_stage \
+            else "the pipeline"
+        fail.append(f"not finished: {where} failed ({record.pipeline_error}), so the checks "
+                    f"after it did not run")
+
     if not record.assembled:
         if record.pipeline_error:
             where = f"the {record.pipeline_error_stage} step" if record.pipeline_error_stage \
