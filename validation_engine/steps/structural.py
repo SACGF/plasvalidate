@@ -68,9 +68,10 @@ class StructuralResult:
     n_events: int = 0
     events: list[StructuralEvent] = field(default_factory=list)
     status: str = "ok"               # ok | low_depth | no_seq | no_reads
-    seam_reads: int = 0              # reads aligned across the delivered sequence's origin
+    seam_reads: int = 0              # reads aligned across where the assembly's ends meet
     mean_depth: float = 0.0          # aligned reads' coverage of the circle (their spans / L)
     circular: str = ""               # "yes" | "no" | "" (not enough reads to judge)
+    seam_at: int | None = None       # 1-based position on the delivered sequence of that join
 
     @property
     def top(self) -> StructuralEvent | None:
@@ -165,10 +166,30 @@ def _read_signatures(cigar, r_start: int, L: int, min_sv_len: int, span_cap: int
     return sigs
 
 
+def _assembly_join(seq: str, draft: str | None) -> int:
+    """Where the assembly's own ends meet on the delivered *seq* (0-based: the base that was
+    the draft's first), or 0 (the delivered sequence's own start) when *draft* can't be
+    placed. Every sequence is rotated before this check, to its origin or a fixed frame, so
+    the delivered start is an arbitrary point: for a linear molecule, an interior one."""
+    L, k = len(seq), 30
+    if not draft or len(draft) < 2 * k or L < 2 * k:
+        return 0
+    window = draft[-k:] + draft[:k]
+    doubled = seq + seq
+    i = doubled.find(window)
+    if i < 0:
+        comp = str.maketrans("ACGT", "TGCA")
+        i = doubled.find(window.translate(comp)[::-1])
+    return (i + k) % L if i >= 0 else 0
+
+
 def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: Path,
-                    p: StructuralParams | None = None) -> StructuralResult:
+                    p: StructuralParams | None = None,
+                    draft_fasta: Path | None = None) -> StructuralResult:
     """One alignment pass over the reads vs the FINAL sequence; collect large-indel
-    signatures per read and classify. Aligns to the DOUBLED sequence (circular wrap)."""
+    signatures per read and classify. Aligns to the DOUBLED sequence (circular wrap).
+    *draft_fasta* is the sequence before it was rotated (09_polish), whose ends are the
+    assembly's: circularity is judged by reads running across them."""
     p = p or StructuralParams()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -190,6 +211,9 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     # as cover any other point, which is the mean depth (the aligned spans, each capped at one
     # turn, over L); for a sequence whose ends don't join, almost none do.
     seam_reads = 0
+    draft = (_load_single_fasta(Path(draft_fasta)) if draft_fasta is not None
+             and Path(draft_fasta).is_file() else None)
+    join = _assembly_join(seq, draft)
     span_bp = 0
     cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
     for rec in iter_records(reads_path):
@@ -205,7 +229,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         span_cap = min(ref_span, L)
         signatures.extend(_read_signatures(best.cigar, best.r_st, L, p.min_sv_len, span_cap))
         span_bp += span_cap
-        if best.r_st < L < best.r_st + ref_span:
+        if any(best.r_st < j < best.r_st + ref_span for j in (join, join + L)):
             seam_reads += 1
         covered_bp += best.q_en - best.q_st
         if cap_bp is not None and covered_bp >= cap_bp:
@@ -216,6 +240,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     if n_reads == 0:
         res.status = "no_reads"
     res.seam_reads = seam_reads
+    res.seam_at = join + 1
     res.mean_depth = round(span_bp / L, 1)
     if seam_reads >= p.seam_min_reads and seam_reads >= p.seam_min_ratio * res.mean_depth:
         res.circular = "yes"
@@ -227,17 +252,18 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
 def write_summary(path: Path, results: list[StructuralResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
-                 "seam_reads\tmean_depth\tcircular\n")
+                 "seam_reads\tmean_depth\tcircular\tseam_at\n")
         for r in results:
             t = r.top
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.n_events}\t"
                      f"{t.kind if t else ''}\t{t.pos if t else ''}\t{t.length if t else ''}\t"
                      f"{t.fraction if t else ''}\t{r.status}\t{r.seam_reads}\t{r.mean_depth}\t"
-                     f"{r.circular}\n")
+                     f"{r.circular}\t{r.seam_at or ''}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
-        params: StructuralParams | None = None) -> list[StructuralResult]:
+        params: StructuralParams | None = None,
+        draft_dir: Path | None = None) -> list[StructuralResult]:
     """Structural-variant verdict for every final FASTA in *final_dir* against *reads_dir*."""
     final_dir, reads_dir, output_dir = Path(final_dir), Path(reads_dir), Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -250,6 +276,7 @@ def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
         if reads is None:
             results.append(StructuralResult(bc, status="no_reads"))
             continue
-        results.append(analyze_barcode(bc, fa, reads, output_dir, params))
+        draft = Path(draft_dir) / fa.name if draft_dir is not None else None
+        results.append(analyze_barcode(bc, fa, reads, output_dir, params, draft_fasta=draft))
     write_summary(output_dir / SUMMARY_FILENAME, results)
     return results

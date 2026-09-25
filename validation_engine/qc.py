@@ -59,6 +59,9 @@ class QCRecord:
     assembled: bool = False
     length: int | None = None
     circular: bool = False
+    # the assembler called it circular but the reads crossing its ends don't back that:
+    # (reads across, mean depth) for the reason; None otherwise
+    circular_unsupported: tuple[int, float] | None = None
     coverage: float | None = None          # per-subsample achieved depth (~target)
     unique_coverage: float | None = None   # distinct depth across ALL subsamples
     features: int | None = None
@@ -593,7 +596,12 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         warn.append(f"structural variant - a read subpopulation carries "
                     f"{record.structural_label or 'a large indel'} not in the consensus")
 
-    if not record.circular:
+    if record.circular_unsupported is not None:
+        n, depth = record.circular_unsupported
+        warn.append(f"circularity not supported by the reads: only {n} read"
+                    f"{'' if n == 1 else 's'} run{'s' if n == 1 else ''} across the "
+                    f"assembly's ends at {depth:.0f}x depth")
+    elif not record.circular:
         warn.append("assembly not circularised")
 
     # Depth floor = the operator's configured target coverage (what subsamples are drawn to),
@@ -780,9 +788,16 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         # Circular = the delivered sequence's ends join: reads run across its origin (the
         # structural pass measures it on the final sequence). The reconcile flag describes the
         # draft BEFORE refine repaired its seam, so it is only the fallback.
-        seam = structural.get(bc, {}).get("circular", "")
-        rec.circular = (seam == "yes" if seam in ("yes", "no")
-                        else reconcile.get(bc, {}).get("circular", "").lower() == "yes")
+        # Reads decide: a circle has as many reads across the assembly's ends as anywhere
+        # else, a linear molecule none. The assembler's flag stands only when there are too
+        # few reads to judge, and one the reads don't back is said to be unsupported.
+        sv_row = structural.get(bc, {})
+        seam = sv_row.get("circular", "")
+        flagged = reconcile.get(bc, {}).get("circular", "").lower() == "yes"
+        rec.circular = seam == "yes" if seam in ("yes", "no") else flagged
+        if seam == "no" and flagged:
+            rec.circular_unsupported = (_to_int(sv_row.get("seam_reads")) or 0,
+                                        _to_float(sv_row.get("mean_depth")) or 0.0)
         rec.size_conflict = reconcile.get(bc, {}).get("status", "") == "size_conflict"
         rec.repeat_collapse_unrescued = (
             reconcile.get(bc, {}).get("repeat_collapse", "") == "unrescued")

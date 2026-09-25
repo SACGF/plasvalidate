@@ -950,7 +950,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              _sev("reads indicate ~", "read-length ~")],
             ["Circular topology",
              ("circular" + (f" · {reps['text']}" if reps["text"] else "")
-              if circular else "not circularised"),
+              if circular else
+              (f"circular to the assembler, but only {rec.circular_unsupported[0]} reads run "
+               f"across its ends" if getattr(rec, "circular_unsupported", None)
+               else "not circularised")),
              "pass" if circular else "warn"],
             ["Size within expected",
              f"{length:,} bp vs {approx:,} bp" if (length and approx) else "no expected size (predict)",

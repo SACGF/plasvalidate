@@ -109,6 +109,18 @@ class TestFinalStats(_TmpCase):
         # 10b_polish (12 bp) wins over 09_polish (8 bp); circular=no -> False.
         self.assertEqual(_final_stats(subtree, "bc"), (True, 12, False, "7/9"))
 
+    def test_reads_across_the_ends_decide_circularity_as_in_qc(self):
+        # the CLI printed "non-circular" beside a QC that said circular (bench barcode35)
+        subtree = self.tmp / "bc"
+        _fasta(subtree / "09_polish" / "bc.fasta", "bc", _seq(8))
+        self._reconcile(subtree, agreement="4/9", circular="no")
+        _write(subtree / "15_structural" / "structural_summary.tsv",
+               "barcode\tverdict\tseam_reads\tmean_depth\tcircular\nbc\tclean\t70\t80\tyes\n")
+        self.assertEqual(_final_stats(subtree, "bc"), (True, 8, True, "4/9"))
+        _write(subtree / "15_structural" / "structural_summary.tsv",
+               "barcode\tverdict\tseam_reads\tmean_depth\tcircular\nbc\tclean\t1\t2\t\n")
+        self.assertEqual(_final_stats(subtree, "bc")[2], False)     # too few reads: the flag
+
     def test_reorient_middle_tier_wins_over_polish(self):
         subtree = self.tmp / "bc"
         _fasta(subtree / "09_polish" / "bc.fasta", "bc", _seq(8))
