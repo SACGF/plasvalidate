@@ -75,3 +75,44 @@ class RequestCeilingFollowsTheSettingTest(PortalTest):
         references.MAX_REF_SET_BYTES = 40 * 1024**2
         self.assertEqual(webapp._body_limit("/references"),
                          40 * 1024**2 + webapp._BODY_SLACK)
+
+
+class ReferenceTextTest(PortalTest):
+    """The reference library reads a sequence the way the engine does. It stored FASTA lines
+    as they came, so a sequence pasted from a GenBank or SnapGene view (numbered lines,
+    10 bp blocks) kept its digits and spaces: an exact clone scored identity 0 and FAILed,
+    while the CLI read the same file as 100%. Anything else, 'ACGT-ACGT*' or prose, was
+    stored as a reference too."""
+
+    def _owner(self):
+        user = models.User(email="text@t.test", password_hash="x")
+        self.db.add(user)
+        self.db.commit()
+        return user
+
+    def test_a_numbered_genbank_style_sequence_is_cleaned(self):
+        import random
+        rng = random.Random(7)
+        seq = "".join(rng.choice("acgt") for _ in range(300))
+        lines = [f"{i + 1:>9} " + " ".join(seq[i:i + 60][j:j + 10] for j in range(0, 60, 10))
+                 for i in range(0, len(seq), 60)]
+        rs = references.create_set(self.db, self._owner().id, "numbered", None,
+                                   ">pDesign\n" + "\n".join(lines) + "\n")
+        ref = rs.references[0]
+        self.assertEqual(ref.full_length, 300)
+        self.assertEqual(references.load_seq(ref.full_path), seq.upper())
+
+    def test_a_genbank_file_is_read(self):
+        gb = ("LOCUS       pX   24 bp    DNA     circular SYN 01-JAN-2026\n"
+              "FEATURES             Location/Qualifiers\n"
+              "ORIGIN\n        1 acgtacgtac gtacgtacgt acgt\n//\n")
+        rs = references.create_set(self.db, self._owner().id, "gb", None, gb)
+        self.assertEqual(references.load_seq(rs.references[0].full_path), "ACGT" * 6)
+
+    def test_text_that_is_not_dna_is_refused(self):
+        owner = self._owner()
+        for bad in (">bad\nACGT-ACGT*\n", ">notes\nThis is my plasmid, please check it\n"):
+            with self.assertRaises(ValueError, msg=bad):
+                references.create_set(self.db, owner.id, "bad", None, bad)
+            self.db.rollback()
+        self.assertEqual(self.db.query(models.ReferenceSet).count(), 0)
