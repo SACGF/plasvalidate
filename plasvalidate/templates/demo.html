@@ -63,29 +63,48 @@
     <p class="hint" id="anon-paused" role="status" style="margin:0"><strong>{{ anon_paused }}</strong></p>
     {% else %}
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-      <input id="anon-fastq" type="file" webkitdirectory directory multiple style="max-width:100%">
+      <label style="margin:0">Choose a folder
+        <input id="anon-fastq" type="file" webkitdirectory directory multiple style="max-width:100%"></label>
+      <label style="margin:0">or choose FASTQ files (phones and tablets)
+        <input id="anon-files" type="file" multiple style="max-width:100%"></label>
       <button class="btn" id="anon-run-btn" type="button" onclick="return startAnonUpload()">Upload &amp; validate</button>
     </div>
+    <p class="hint" style="margin:10px 0 0">Choosing files instead of a folder: files whose names
+      carry a barcode (as MinKNOW names them) go to that barcode; the rest are one sample.</p>
     {% endif %}
     <p class="hint" id="anon-status" style="margin:14px 0 0"></p>
   </div>
   <script>
+  // Whichever picker was used last: a folder, or files chosen one by one (a phone or tablet
+  // has no folder picker).
+  var anonChosen = null;
+  ['anon-fastq', 'anon-files'].forEach(function(id){
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('change', function(){ anonChosen = el; });
+  });
   function startAnonUpload(){
-    var input = document.getElementById('anon-fastq');
+    var input = anonChosen || document.getElementById('anon-fastq');
     var status = document.getElementById('anon-status');
     var btn = document.getElementById('anon-run-btn');
     // the server skips these too: reads that failed basecalling QC, and macOS "._" twins
     // (Chrome's folder picker includes them), which only used up the upload allowance
-    var files = Array.prototype.slice.call(input.files || []).filter(function(f){
+    var files = Array.prototype.slice.call((input && input.files) || []).filter(function(f){
       var path = f.webkitRelativePath || f.name, parts = path.split('/');
       return /\.(fastq|fq)(\.gz)?$/i.test(f.name) && !/(^|\/)fastq_fail(\/|$)/i.test(path)
         && parts[parts.length - 1].indexOf('._') !== 0 && parts.slice(0, -1).indexOf('__MACOSX') < 0;
     });
-    if (!files.length){ status.textContent = 'Pick a folder that contains FASTQ (.fastq/.fq[.gz]) files.'; return false; }
+    if (!files.length){ status.textContent = 'Choose a folder, or files, containing FASTQ (.fastq/.fq[.gz]) reads.'; return false; }
     btn.disabled = true; btn.innerHTML = '<span class="sp-ring"></span> Uploading…';
-    var token = null, done = 0;
-    function fail(e){ status.textContent = 'Upload failed: ' + (e && e.message ? e.message : e); btn.disabled = false; btn.innerHTML = 'Upload &amp; validate'; }
-    function asErr(r){ return r.json().then(function(j){ throw new Error((j && j.detail) || ('HTTP ' + r.status)); }); }
+    var token = null, done = 0, stopped = false;
+    function fail(e){
+      // Stop everything and give the session back: its bytes would otherwise count against
+      // this address's allowance for 6 hours, and the retry be refused.
+      stopped = true;
+      if (token) fetch('/demo/upload/' + token + '/cancel', {method:'POST'}).catch(function(){});
+      status.textContent = 'Upload failed: ' + (e && e.message ? e.message : e);
+      btn.disabled = false; btn.innerHTML = 'Upload &amp; validate';
+    }
+    function asErr(r){ return r.json().catch(function(){ return {}; }).then(function(j){ throw new Error((j && j.detail) || ('HTTP ' + r.status)); }); }
     fetch('/demo/upload', {method:'POST'})
       .then(function(r){ return r.ok ? r.json() : asErr(r); })
       .then(function(d){
@@ -93,6 +112,7 @@
         return new Promise(function(resolve, reject){
           var i = 0, active = 0, N = 3;
           function pump(){
+            if (stopped) return;
             if (done >= files.length && active === 0){ resolve(); return; }
             while (active < N && i < files.length){
               var f = files[i++]; active++;
@@ -101,8 +121,13 @@
               fd.append('file', f, f.name);
               fetch('/demo/upload/' + token + '/file', {method:'POST', body:fd})
                 .then(function(r){ return r.ok ? r.json() : asErr(r); })
-                .then(function(){ active--; done++; status.textContent = 'Uploaded ' + done + ' / ' + files.length + ' files…'; pump(); })
-                .catch(function(e){ active--; reject(e); });
+                .then(function(){
+                  active--; done++;
+                  if (stopped) return;
+                  status.textContent = 'Uploaded ' + done + ' / ' + files.length + ' files…';
+                  pump();
+                })
+                .catch(function(e){ active--; stopped = true; reject(e); });
             }
           }
           pump();

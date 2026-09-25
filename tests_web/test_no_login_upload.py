@@ -13,7 +13,7 @@ from tests_web.harness import PortalTest
 from plasvalidate import app as webapp, jobs, models
 
 
-class NoLoginUploadTest(PortalTest):
+class _NoLoginBase(PortalTest):
     def setUp(self):
         super().setUp()
         # Each test starts from a fresh DB (user ids restart at 1), so start from a fresh
@@ -46,6 +46,8 @@ class NoLoginUploadTest(PortalTest):
             files={"file": (name, content if content is not None else self._fastq(), "application/octet-stream")},
         )
 
+
+class NoLoginUploadTest(_NoLoginBase):
     def test_session_file_and_finalize_happy_path(self):
         token = self.client.post("/demo/upload").json()["token"]
         # a flat FASTQ name routes to barcode01
@@ -101,3 +103,45 @@ class NoLoginUploadTest(PortalTest):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class RefusedUploadReleasesItsBytesTest(_NoLoginBase):
+    """A refused or failed no-login upload used to keep its session, and its bytes, for 6
+    hours: the re-upload the refusal asked for got 413 (its bytes still counted against the
+    client's 5 GB), and after three refusals every new upload got 429 for 6 hours, for everyone
+    behind the same address. A refusal at finalize now removes the session, and the page
+    cancels a session whose upload failed."""
+
+    def _session(self):
+        return self.client.post("/demo/upload").json()["token"]
+
+    def test_a_refused_finalize_removes_the_session(self):
+        for _ in range(4):                       # a fourth start used to get 429
+            token = self._session()
+            self._file(token, "mine/sampleA.fastq")
+            self._file(token, "mine/sampleB.fastq")
+            r = self.client.post(f"/demo/upload/{token}/finalize")
+            self.assertEqual(r.status_code, 400)
+            su = webapp._sample_user(self.db)
+            from plasvalidate.config import settings
+            self.assertFalse((settings.user_uploads_dir(su.id) / f"session-{token}").exists())
+
+    def test_cancel_removes_an_unfinished_session(self):
+        from plasvalidate.config import settings
+        token = self._session()
+        self._file(token, "barcode01/r.fastq")
+        r = self.client.post(f"/demo/upload/{token}/cancel")
+        self.assertEqual(r.status_code, 200)
+        su = webapp._sample_user(self.db)
+        self.assertFalse((settings.user_uploads_dir(su.id) / f"session-{token}").exists())
+        for _ in range(3):
+            self.assertEqual(self.client.post("/demo/upload").status_code, 200)
+
+    def test_cancel_never_touches_a_run(self):
+        from plasvalidate.config import settings
+        token = self._session()
+        self._file(token, "barcode01/r.fastq")
+        self.assertEqual(self.client.post(f"/demo/upload/{token}/finalize").status_code, 200)
+        self.assertEqual(self.client.post(f"/demo/upload/{token}/cancel").status_code, 404)
+        su = webapp._sample_user(self.db)
+        self.assertTrue((settings.user_uploads_dir(su.id) / f"session-{token}").exists())

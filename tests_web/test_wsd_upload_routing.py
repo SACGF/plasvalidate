@@ -174,6 +174,25 @@ class SignedInRoutingTest(_UploadRoutingBase):
         self.assertIn("sampleA", r.json()["error"])
         self.assertEqual(self.db.query(models.Run).count(), 0)
 
+    def test_a_refused_upload_does_not_keep_its_bytes(self):
+        # the refusal asks for a fresh upload; the dead session counted against the quota
+        self._send("mine/sampleA.fastq")
+        self._send("mine/sampleB.fastq")
+        self.client.post(f"/runs/upload/{self.token}/finalize", data={"name": "x"})
+        self.assertFalse(webapp._upload_session_dir(self.user.id, self.token).exists())
+
+    def test_cancel_removes_an_unfinished_upload_but_never_a_run(self):
+        self._send("fastq_pass/barcode01/a.fastq")
+        self.assertEqual(self.client.post(f"/runs/upload/{self.token}/cancel").status_code, 200)
+        self.assertFalse(webapp._upload_session_dir(self.user.id, self.token).exists())
+        token = self.client.post("/runs/upload").json()["token"]
+        self.client.post(f"/runs/upload/{token}/file", data={"relpath": "barcode01/a.fastq"},
+                         files={"file": ("a.fastq", _READS, "application/octet-stream")})
+        self.assertEqual(self.client.post(f"/runs/upload/{token}/finalize",
+                                          data={"name": "x"}).status_code, 200)
+        self.assertEqual(self.client.post(f"/runs/upload/{token}/cancel").status_code, 409)
+        self.assertTrue(webapp._upload_session_dir(self.user.id, token).exists())
+
     def test_one_flat_sample_still_registers(self):
         self._send("mine/reads_0.fastq")
         self._send("mine/reads_1.fastq")
