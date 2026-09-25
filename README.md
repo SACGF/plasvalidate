@@ -335,7 +335,7 @@ mixed-clone and structural verdict is the one analysis gap not otherwise filled.
 ## License
 
 Licensed under the **Creative Commons Attribution-NonCommercial 4.0 International Licence
-(CC BY-NC 4.0)**. See [LICENSE](LICENSE).
+(CC BY-NC 4.0)**. See [LICENSE](LICENSE). For research use only.
 
 Academic, research and educational use is free. Commercial use requires a separate licence;
 contact the copyright holder.
