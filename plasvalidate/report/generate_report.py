@@ -383,7 +383,8 @@ def _replicates(recon: dict | None) -> dict:
 
 def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assembly_ran: bool,
              polish: dict | None, reorient_status: str, repolished: bool, annotated: bool,
-             has_reference: bool, provenance: dict | None, reorient_anchor: str = "") -> dict:
+             has_reference: bool, provenance: dict | None, reorient_anchor: str = "",
+             attempted: bool = False) -> dict:
     """The methods paragraph and provenance rows, from what the run recorded. Built here, not
     in the page script, so the wording is tested against real summaries."""
     q = cfg.get("min_quality")
@@ -434,6 +435,9 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
         parts.append(start + (" and polished again after the rotation." if repolished else "."))
         if annotated:
             parts.append("Features were annotated with pLannotate.")
+    elif attempted:
+        parts.append("Assembly was attempted, but no sequence came out of it (the QC reasons "
+                     "above say why).")
     if has_reference:
         parts.append("The sequence was compared with the supplied reference.")
     else:
@@ -1129,13 +1133,17 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         "has_reference": bool(has_ref),
     }
     _reo = _tsv_row(run_dir / "10_reorient" / "reorient_summary.tsv", barcode)
+    _ann = _tsv_row(run_dir / "11_annotate" / "annotation_summary.tsv", barcode)
     data["methods"] = _methods(
         cfg=_cfg, asm_key=asm_key, asm_label=asm_label, n_attempted=reps["attempted"],
-        assembly_ran=bool(recon), polish=polish,
+        # only what this barcode actually got: a barcode that never assembled was said to
+        # be assembled with Flye, polished with Medaka and annotated with pLannotate
+        assembly_ran=bool(recon) and assembled, attempted=bool(recon), polish=polish,
         reorient_status=(_reo.get("status") if _reo else "") or "",
         reorient_anchor=(_reo.get("anchor") if _reo else "") or "",
         repolished=(run_dir / "10b_polish" / "polish_summary.tsv").exists(),
-        annotated=annotated, has_reference=bool(has_ref), provenance=provenance)
+        annotated=bool(annotated and _ann and _ann.get("status") == "ok"),
+        has_reference=bool(has_ref), provenance=provenance)
     return data
 
 

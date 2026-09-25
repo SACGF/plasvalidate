@@ -362,6 +362,26 @@ class ProvenanceTest(unittest.TestCase):
         self.assertIn("supplied reference",
                       _extract(reorient_status="ok")["methods"]["text"])
 
+    def test_methods_text_claims_nothing_for_a_barcode_that_did_not_assemble(self):
+        # the footer said "assembled with Flye ... polished with Medaka ... annotated with
+        # pLannotate" beside a FAIL for no assembly
+        run = _build(Path(tempfile.mkdtemp()))
+        (run / "08_reconcile" / "reconcile_summary.tsv").write_text(
+            _RECON_HDR + f"{BC}\t-,-,-,-\t\tno\t0/4\tno_assembly\t\tflye\n")
+        (run / "09_polish" / "polish_summary.tsv").write_text(_POLISH_HDR)
+        (run / "09_polish" / f"{BC}.fasta").unlink()
+        (run / "10_reorient" / "reorient_summary.tsv").write_text(
+            "barcode\tlength\tref_coverage\tstatus\n")
+        ann = run / "11_annotate"
+        for f in ann.iterdir():
+            f.unlink()
+        (ann / "annotation_summary.tsv").write_text("barcode\tn_features\tgbk\thtml\tstatus\n")
+        m = gr.extract(run, BC)["methods"]
+        for word in ("assembled with", "Medaka", "pLannotate", "rotated"):
+            self.assertNotIn(word, m["text"])
+        self.assertEqual([r[0] for r in m["rows"] if r[0] in ("Assembler", "Polisher",
+                                                              "Annotation")], [])
+
     def test_methods_text_skips_annotation_when_it_did_not_run(self):
         text = _extract(annotation=False)["methods"]["text"]
         self.assertNotIn("pLannotate", text)
