@@ -86,6 +86,14 @@ class TestContext(unittest.TestCase):
         self.assertTrue(v.on_dam_dcm)
         self.assertEqual(v.context, "in a Dam site (GATC)")
 
+    def test_a_substitution_beside_a_run_is_flagged(self):
+        # the base next to a homopolymer is where nanopore reads go wrong too
+        design = _plain(200) + "T" + "G" * 5 + "C" + _plain(200, 12)
+        v = self._variant(design, "SNP", 201, "T", "A")           # the T before the run
+        self.assertTrue(v.on_homopolymer)
+        self.assertTrue(v.likely_artifact)
+        self.assertEqual(v.context, "beside a run of 5 G")
+
     def test_no_frame_call_outside_a_coding_sequence(self):
         design = _plain(400)
         v = self._variant(design, "DEL", 200, design[199:201], design[199])
@@ -138,6 +146,58 @@ class TestDifferences(unittest.TestCase):
         (v,) = cmp.variants
         self.assertEqual(v.feature, "attL2")
         self.assertIsNone(v.frame_consequence)
+
+    # -- what a substitution does to the protein -----------------------------------------
+    ORF = "ATG" + "AAA" + "CTG" + "TGG" + "CAG" + "GAA" + "TAA"      # M K L W Q E *
+
+    def _orf_design(self, minus=False):
+        orf = _rc(self.ORF) if minus else self.ORF
+        left, right = _plain(1000, 21), _plain(1000, 22)
+        return left + orf + right, 1001, 1000 + len(orf)            # CDS at 1001-1021
+
+    def _protein_change(self, codon_no, pos_in_codon, new_base, minus=False, rotate=0):
+        design, s, e = self._orf_design(minus)
+        k = (codon_no - 1) * 3 + pos_in_codon                        # 0-based in the ORF
+        i = (e - 1 - k) if minus else (s - 1 + k)                    # 0-based in the design
+        base = new_base.translate(_COMP) if minus else new_base
+        clone = design[:i] + base + design[i + 1:]
+        n = len(clone)
+        delivered = clone[rotate:] + clone[:rotate]
+        fs, fe = ((s - 1 - rotate) % n) + 1, ((e - 1 - rotate) % n) + 1
+        feats = [("orf", "CDS", fs, fe, -1 if minus else 1)]
+        (v,) = self._compare(delivered, features=feats, reference=design).variants
+        return v.frame_consequence
+
+    def test_a_missense_change_names_both_amino_acids(self):
+        self.assertEqual(self._protein_change(3, 1, "C"), "missense Leu3Pro")   # CTG>CCG
+
+    def test_a_synonymous_change_says_so(self):
+        self.assertEqual(self._protein_change(3, 2, "A"), "synonymous Leu3")    # CTG>CTA
+
+    def test_a_new_stop_codon(self):
+        self.assertEqual(self._protein_change(2, 0, "T"), "nonsense Lys2*")     # AAA>TAA
+
+    def test_a_lost_stop_codon(self):
+        self.assertEqual(self._protein_change(7, 0, "C"), "stop lost *7Gln")    # TAA>CAA
+
+    def test_a_gene_on_the_other_strand(self):
+        self.assertEqual(self._protein_change(3, 1, "C", minus=True), "missense Leu3Pro")
+
+    def test_a_plasmid_delivered_on_the_other_strand_from_its_design(self):
+        # the delivered sequence is the reverse complement of the design, so the design's
+        # base must be complemented before it is put into the codon
+        design, s0, e0 = self._orf_design()
+        i = s0 - 1 + 7                                               # codon 3, 2nd base: CTG
+        clone = design[:i] + "C" + design[i + 1:]                    # CTG > CCG
+        delivered = _rc(clone)
+        n = len(clone)
+        feats = [("orf", "CDS", n - e0 + 1, n - s0 + 1, -1)]
+        (v,) = self._compare(delivered, features=feats, reference=design).variants
+        self.assertEqual(v.frame_consequence, "missense Leu3Pro")
+
+    def test_a_codon_across_the_origin(self):
+        # rotate so the plasmid starts inside codon 3: the gene, and codon 3, wrap the origin
+        self.assertEqual(self._protein_change(3, 1, "C", rotate=1008), "missense Leu3Pro")
 
     def test_a_short_reference_is_a_region_check(self):
         insert = self.DESIGN[1000:1400]

@@ -134,8 +134,14 @@ Checks that used to pass a wrong answer:
   deletion was checked for a homopolymer at the base VCF anchors it on, which sits outside the
   run, so a run one base short or long, nanopore's commonest error, went unflagged. It is now
   checked at the bases the change adds or removes, and named ("in a run of 7 T").
-- **"Frameshift" only for an indel in a gene.** Any indel not a multiple of 3 was labelled a
-  frameshift; the label now needs an annotated coding sequence around it.
+- **What a difference does to the protein.** Inside an annotated coding sequence, an
+  insertion or deletion is labelled frameshift or in-frame (any indel not a multiple of 3 was
+  called a frameshift, gene or not), and a substitution gets its effect on the protein:
+  missense Leu3Pro, synonymous Leu3, nonsense Lys2* or stop lost *7Gln (codons counted from
+  the annotated start; barcode02's difference is missense Trp163Cys in AmpR), read from the
+  delivered plasmid whichever strand the gene is on and across the origin.
+- **A substitution beside a homopolymer is flagged too,** as the insertions and deletions
+  around runs already were.
 - **An insert on its own is checked as a region.** A reference much shorter than the plasmid
   gave "identity 95.75%" over a comparison of the whole plasmid with 316 bp. The report now
   says the reference covers 7% of the plasmid and gives the identity within it, as a WARN

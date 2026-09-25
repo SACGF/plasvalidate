@@ -204,7 +204,8 @@ def interpret(d: dict) -> str:
             text = "The reads agree with the delivered sequence: the clone carries this."
     if d.get("likely_artifact") and d.get("context"):
         where = d["context"].split("; ")[0]
-        why = ("where nanopore reads can miscount the length" if "run of" in where
+        why = ("where nanopore reads can miscount the length" if where.startswith("in a run")
+               else "where nanopore reads can go wrong" if where.startswith("beside")
                else "where nanopore reads can miscall")
         text = (text + " " if text else "") + (
             f"It is {where}, {why}, so confirm it by Sanger if it matters.")
