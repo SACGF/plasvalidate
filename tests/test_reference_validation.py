@@ -43,6 +43,16 @@ class TestVerdict(unittest.TestCase):
         self.assertTrue(any(x.startswith("differs from the reference at 1 position")
                             for x in r.failures), r.failures)
 
+    def test_many_differences_are_one_fail_not_an_identity_warning_too(self):
+        # the differences say it, with the identity; a second "identity < 99%" line only
+        # repeated it
+        clone = DESIGN
+        for i in range(100, 4900, 80):
+            clone = _snp(clone, i)
+        r = self._check(clone)
+        self.assertLess(r.identity, 99.0)
+        self.assertEqual((r.verdict, r.warnings), ("FAIL", []))
+
     def test_a_small_deletion_fails(self):
         r = self._check(DESIGN[:3000] + DESIGN[3003:])
         self.assertEqual(r.verdict, "FAIL")

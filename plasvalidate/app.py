@@ -3084,7 +3084,14 @@ def _ref_report_html(sample: models.Sample, v: "models.RefValidation") -> str:
         return Path(v.report_path).read_text(encoding="utf-8")
     from . import refreport
     ref = v.reference
+    check = None
+    if v.details:
+        try:
+            check = json.loads(v.details)
+        except ValueError:
+            check = None
     return refreport.build_ref_report({
+        "check": check,
         "sample_alias": sample.alias, "sample_barcode": sample.barcode,
         "reference_name": ref.name if ref else "-", "verdict": v.verdict,
         "set_name": v.ref_set.name if v.ref_set else None,

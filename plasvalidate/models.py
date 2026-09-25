@@ -310,6 +310,10 @@ class RefValidation(Base):
     insert_identity: Mapped[Optional[float]] = mapped_column(default=None)
     insert_n_snp: Mapped[Optional[int]] = mapped_column(default=None)
     insert_indel_bp: Mapped[Optional[int]] = mapped_column(default=None)
+    # The engine's reference check as JSON (reference_validation.ReferenceCheck.to_dict()):
+    # verdict reasons and each difference with its reads, so the report can be rebuilt
+    # from the row alone. NULL for validations run before it was kept.
+    details: Mapped[Optional[str]] = mapped_column(Text, default=None)
     report_path: Mapped[Optional[str]] = mapped_column(Text, default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)
     error: Mapped[Optional[str]] = mapped_column(Text, default=None)

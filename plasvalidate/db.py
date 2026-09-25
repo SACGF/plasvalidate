@@ -159,6 +159,7 @@ def _ensure_columns() -> None:
             ("insert_identity", "FLOAT"),
             ("insert_n_snp", "INTEGER"),
             ("insert_indel_bp", "INTEGER"),
+            ("details", "TEXT"),          # the reference check as JSON (reasons, differences)
         ],
     }
     for table, spec in additive.items():
