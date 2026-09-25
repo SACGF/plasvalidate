@@ -127,20 +127,40 @@ def _github_client():
     return client
 
 
-@app.middleware("http")
-async def _share_link_hardening(request: Request, call_next):
+class _ShareLinkHardening:
     """Security headers for the login-free share routes (``/r/<public_id>/...``).
 
     Every response under ``/r/`` - including the opaque 404s - is marked un-indexable and
     strips the Referer, so a shared link can't leak into a search index or bleed its token
     to anything the report links out to (see the auth-and-sharing design, section 6). Cheap
-    prefix check; no effect on any other route."""
-    response = await call_next(request)
-    p = request.url.path
-    if p == "/r" or p.startswith("/r/"):
-        response.headers["X-Robots-Tag"] = "noindex, nofollow"
-        response.headers["Referrer-Policy"] = "no-referrer"
-    return response
+    prefix check; no effect on any other route.
+
+    Plain ASGI, not ``@app.middleware("http")``: that runs the app in a task group, which
+    wrapped a 413 raised while a chunked body arrived into an ExceptionGroup, so an oversized
+    request got a 500 and a reset connection."""
+
+    _HEADERS = [(b"x-robots-tag", b"noindex, nofollow"), (b"referrer-policy", b"no-referrer")]
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        p = scope.get("path", "") if scope["type"] == "http" else ""
+        if not (p == "/r" or p.startswith("/r/")):
+            await self.app(scope, receive, send)
+            return
+
+        async def with_headers(message):
+            if message["type"] == "http.response.start":
+                drop = {k for k, _v in self._HEADERS}
+                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() not in drop]
+                message = dict(message, headers=headers + self._HEADERS)
+            await send(message)
+
+        await self.app(scope, receive, with_headers)
+
+
+app.add_middleware(_ShareLinkHardening)
 
 
 # Request-body ceilings. Every form a route parses with request.form() is read whole, any file
@@ -1769,13 +1789,18 @@ async def _receive_upload(request: Request, open_sink, *,
         "on_header_value": on_header_value, "on_header_end": on_header_end,
         "on_headers_finished": on_headers_finished,
     })
+    from python_multipart.exceptions import ParseError
     try:
-        async for chunk in request.stream():
-            parser.write(chunk)
-            for data in pending:
-                await upload["sink"].write(data)
-            pending.clear()
-        parser.finalize()
+        try:
+            async for chunk in request.stream():
+                parser.write(chunk)
+                for data in pending:
+                    await upload["sink"].write(data)
+                pending.clear()
+            parser.finalize()
+        except ParseError as exc:          # a body the parser can't read is the client's error
+            raise _UploadRejected(status.HTTP_400_BAD_REQUEST,
+                                  "the upload was not a readable multipart body") from exc
         if upload["sink"] is not None:
             await upload["sink"].finish()
     except BaseException:
