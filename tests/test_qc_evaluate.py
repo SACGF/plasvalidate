@@ -280,12 +280,41 @@ class TestEvaluateRefIdentity(unittest.TestCase):
         self.assertFalse(any("identity" in r for r in rec.reasons))
         self.assertEqual(rec.failures, [])
 
-    def test_high_identity_with_variants_warns_without_identity_fail(self):
-        rec = _rec(ref_identity=99.5, ref_variants=3)
+    def test_any_difference_from_the_reference_fails_and_says_where(self):
+        # Every difference FAILs: the sequence is not the reference there. The reason names
+        # each one (up to three) with its read support, so the user can judge it.
+        rec = _rec(ref_identity=99.5, ref_variants=4, ref_differences=[
+            "base 1,386: A here, C in the reference (99.7% of reads as here, 0.1% as the "
+            "reference)", "base 20: x", "base 30: y", "base 40: z"])
         evaluate(rec)
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(rec.failures, [
+            "differs from the reference at 4 positions (identity 99.50%): base 1,386: A here, "
+            "C in the reference (99.7% of reads as here, 0.1% as the reference); base 20: x; "
+            "base 30: y; and 1 more"])
+        self.assertEqual(rec.warnings, [])
+
+    def test_one_difference_reads_in_the_singular(self):
+        rec = evaluate(_rec(ref_identity=99.98, ref_variants=1,
+                            ref_differences=["base 5: T here, G in the reference"]))
+        self.assertEqual(rec.failures, ["differs from the reference at 1 position (identity "
+                                        "99.98%): base 5: T here, G in the reference"])
+
+    def test_a_short_reference_says_how_much_of_the_plasmid_it_checked(self):
+        rec = evaluate(_rec(ref_identity=100.0, ref_variants=0, ref_status="region",
+                            ref_len=316, ref_plasmid_covered=0.067))
         self.assertEqual(rec.verdict, "WARN")
-        self.assertEqual(rec.warnings, ["3 variant(s) vs reference"])
-        self.assertEqual(rec.failures, [])
+        self.assertEqual(rec.warnings, [
+            "the reference (316 bp) covers only 7% of the plasmid; within it the identity is "
+            "100.00%, and the rest of the plasmid was not checked"])
+
+    def test_a_difference_inside_a_short_reference_still_fails(self):
+        rec = evaluate(_rec(ref_identity=99.68, ref_variants=1, ref_status="region",
+                            ref_len=316, ref_plasmid_covered=0.067,
+                            ref_differences=["base 170: T here, G in the reference"]))
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(len(rec.failures), 1)
+        self.assertEqual(len(rec.warnings), 1)
 
 
 class TestEvaluateSoftWarnings(unittest.TestCase):
@@ -462,9 +491,9 @@ class TestReferenceCoverageVerdict(unittest.TestCase):
         out = evaluate(_rec(ref_identity=99.99, ref_variants=0, ref_status="identical"))
         self.assertEqual(out.verdict, "PASS")
 
-    def test_ok_status_with_variants_still_only_warns(self):
+    def test_ok_status_with_variants_fails(self):
         out = evaluate(_rec(ref_identity=99.5, ref_variants=2, ref_status="ok"))
-        self.assertEqual(out.verdict, "WARN")
+        self.assertEqual(out.verdict, "FAIL")
 
     def test_no_alignment_fails(self):
         # A reference was supplied but the assembly did not align at all -> FAIL, not pass.
