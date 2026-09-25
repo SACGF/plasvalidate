@@ -108,7 +108,8 @@ def split_sites(seq: str, counts, dels, ins=None, *, min_fraction: float = SPLIT
             share = int(ins[i]) / depth if depth else 0.0
             if (depth >= min_depth and share >= min_fraction and not error_prone(seq, i)
                     and not error_prone(seq, (i + 1) % length)):
-                sites.append(SplitSite(i, i, seq[i], "+", round(share, 3)))
+                # the share itself is the disagreement, kept to 4 decimals as below
+                sites.append(SplitSite(i, i, seq[i], "+", round(share, 3), round(share, 4)))
         ref = seq[i]
         if ref not in "ACGT":
             continue
@@ -125,7 +126,11 @@ def split_sites(seq: str, counts, dels, ins=None, *, min_fraction: float = SPLIT
         last = next((s for s in reversed(sites) if s.alt != "+"), None)
         # 4 decimals: at the 2,000-read cap, 1,001 disagreeing is 0.5005, which 3 rounded to
         # 0.5 and so to a possible second version rather than most reads disagreeing
-        if alt == "-" and last is not None and last.alt == "-" and last.end == i - 1:
+        # a deleted run is one site, but never across the line where most reads disagree:
+        # merged with a 30% neighbour, a 90% deletion took the lower share and passed as a
+        # possible second version
+        if (alt == "-" and last is not None and last.alt == "-" and last.end == i - 1
+                and (last.disagree > MOST_READS) == (disagree > MOST_READS)):
             last.end = i
             last.ref += ref
             last.fraction = min(last.fraction, round(fraction, 3))
