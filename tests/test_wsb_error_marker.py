@@ -64,6 +64,26 @@ class TestErrorMarker(unittest.TestCase):
         run_barcode(FakeStages(), self.sub, start="polish")
         self.assertFalse((self.sub / "_error.json").exists())
 
+    def test_an_earlier_runs_end_marker_is_gone_while_it_runs(self):
+        # the report reads _timings.json as "this barcode is over"; a rerun into the same
+        # folder must not look finished before it is
+        run_barcode(FakeStages(), self.sub)
+        self.assertTrue((self.sub / "_timings.json").exists())
+        seen = []
+
+        def polish(*a, **k):
+            seen.append((self.sub / "_timings.json").exists())
+            raise RuntimeError("stop here")
+
+        with ExitStack() as stack:
+            for p in FakeStages().patches():
+                stack.enter_context(p)
+            stack.enter_context(mock.patch.object(pipeline.polish_step, "run", polish))
+            pipeline.run_barcode("barcode07", self.raw, self.sub, pipeline.PipelineConfig(),
+                                 start="polish")
+        self.assertEqual(seen, [False])
+        self.assertTrue((self.sub / "_timings.json").exists())     # and back at the end
+
     def test_a_clean_run_writes_none(self):
         run_barcode(FakeStages(), self.sub)
         self.assertFalse((self.sub / "_error.json").exists())

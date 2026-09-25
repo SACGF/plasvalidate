@@ -114,7 +114,8 @@ class FakeStages:
         (Path(output_dir) / "variant_summary.tsv").write_text("barcode\tstatus\n", encoding="utf-8")
 
     def support_run(self, final_dir, reads_dir, output_dir, **kw):
-        self._log("support", final_dir=Path(final_dir), draft_dir=Path(kw.get("draft_dir")))
+        self._log("support", final_dir=Path(final_dir), draft_dir=Path(kw.get("draft_dir")),
+                  max_depth=kw.get("max_depth"))
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
     def het_run(self, final_dir, reads_dir, output_dir, **kw):
@@ -254,9 +255,18 @@ class TestOptionsOff(_Tmp):
             report_annotation=False, report_base_support=False, het_enabled=False,
             structural_enabled=False, repolish=False))
         names = f.names()
-        for stage in ("annotate", "support", "heterogeneity", "structural", "variants"):
+        for stage in ("annotate", "heterogeneity", "structural", "variants"):
             self.assertNotIn(stage, names)
         self.assertEqual(names.count("polish"), 1)
+        # the viewer off only hides it: the read checks QC runs on its pileup (most reads
+        # disagree, split sites) still run, or the sample could pass without them
+        self.assertIn("support", names)
+
+    def test_the_viewer_depth_limit_never_starves_the_read_checks(self):
+        for limit, used in ((10, 2000), (2000, 2000), (5000, 5000), (0, 0)):
+            f = FakeStages()
+            run_barcode(f, self.sub, PipelineConfig(support_max_depth=limit))
+            self.assertEqual(f.call("support")["max_depth"], used, limit)
 
     def test_no_assembly_section_runs_no_assembly(self):
         f = FakeStages()
