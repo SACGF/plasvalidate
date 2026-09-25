@@ -199,6 +199,23 @@ class TestDifferences(unittest.TestCase):
         # rotate so the plasmid starts inside codon 3: the gene, and codon 3, wrap the origin
         self.assertEqual(self._protein_change(3, 1, "C", rotate=1008), "missense Leu3Pro")
 
+    # -- the reference must not shape the delivered sequence ------------------------------
+    def test_a_real_insertion_is_never_trimmed_to_the_reference_length(self):
+        # the seam trim cut the plasmid back to the reference's length whenever its first
+        # and last extra bases matched: a genuine 1-bp insertion lost a real base 25% of
+        # the time, and the delivered sequence took the design's length
+        from validation_engine.steps.reorient import reorient_sequence
+        d = self.DESIGN[:-1] + self.DESIGN[0]              # first and last bases the same
+        for p in range(1, 3000, 7):
+            clone = d[:p] + ("A" if d[p - 1] != "A" else "C") + d[p:]
+            oriented, _cov, status = reorient_sequence(clone, d)
+            self.assertEqual((status, len(oriented)), ("ok", 3001), p)
+
+    def test_a_duplicated_seam_is_reported_not_hidden(self):
+        clone = self.DESIGN + self.DESIGN[:1]
+        cmp = self._compare(clone)
+        self.assertEqual([(v.kind, len(v.alt) - len(v.ref)) for v in cmp.variants], [("INS", 1)])
+
     def test_a_short_reference_is_a_region_check(self):
         insert = self.DESIGN[1000:1400]
         cmp = self._compare(self.DESIGN, reference=insert)
@@ -211,6 +228,118 @@ class TestDifferences(unittest.TestCase):
         cmp = self._compare(self.DESIGN)
         self.assertEqual(cmp.status, "identical")
         self.assertAlmostEqual(cmp.plasmid_covered, 1.0, places=2)
+
+
+def _apply(reference: str, variants) -> str:
+    """The sequence the differences describe: *reference* with each change applied (VCF
+    positions, 1-based)."""
+    out, last = [], 0
+    for v in sorted(variants, key=lambda v: v.pos):
+        i = v.pos - 1
+        out.append(reference[last:i])
+        out.append(v.alt)
+        last = i + len(v.ref)
+    out.append(reference[last:])
+    return "".join(out)
+
+
+def _same_circle(a: str, b: str) -> bool:
+    return len(a) == len(b) and a in b + b
+
+
+@requires_mappy
+class TestSeam(unittest.TestCase):
+    """Differences next to the reference's first base. The plasmid is aligned as a line cut
+    there, so minimap2 soft-clipped its ends: a SNP within ~20 bp of the cut, or a short
+    indel within ~40 bp, was never called and the clone came back identical."""
+
+    DESIGNS = [_plain(3000, 31), _plain(6361, 32)]
+    CHANGES = [("SNP", 1), ("INS", 1), ("INS", 2), ("INS", 3), ("INS", 20),
+               ("DEL", 1), ("DEL", 2), ("DEL", 3), ("DEL", 20)]
+
+    def _mutate(self, design, kind, n, at):
+        if kind == "SNP":
+            return design[:at] + ("A" if design[at] != "A" else "C") + design[at + 1:]
+        if kind == "INS":
+            return design[:at] + _plain(n, 99 + at) + design[at:]
+        return design[:at] + design[at + n:]
+
+    def test_every_change_near_the_cut_is_called(self):
+        from validation_engine.steps.variants import compare
+        missed = []
+        for design in self.DESIGNS:
+            L = len(design)
+            for at in list(range(1, 61, 3)) + list(range(L - 60, L - 20, 3)):
+                for kind, n in self.CHANGES:
+                    clone = self._mutate(design, kind, n, at)
+                    for rot, minus in ((0, False), (len(clone) // 3, True)):
+                        delivered = clone[rot:] + clone[:rot]
+                        if minus:
+                            delivered = _rc(delivered)
+                        cmp = compare(delivered, design)
+                        if not cmp.variants or not _same_circle(_apply(design, cmp.variants),
+                                                                clone):
+                            missed.append((L, at, kind, n, rot, minus, cmp.status,
+                                           [(v.pos, v.ref, v.alt) for v in cmp.variants]))
+        self.assertEqual(missed, [])
+
+    def test_a_deletion_in_a_run_near_the_cut_sits_where_minimap2_would_put_it(self):
+        # leftmost in the run (VCF convention), the same as a call in mid-sequence
+        from validation_engine.steps.variants import compare
+        design = _plain(3000, 42) + "C" + "A" * 5 + "G" + _plain(4, 41)
+        clone = design[:3003] + design[3004:]                   # one A fewer
+        (v,) = compare(clone, design).variants
+        self.assertEqual((v.pos, v.ref, v.alt), (3001, "CA", "C"))
+
+    def test_a_deletion_at_the_first_base_does_not_wrap(self):
+        # a VCF record can't run over the end of the reference
+        from validation_engine.steps.variants import compare
+        for design, cut in (("AA" + _plain(2997, 43)[2:] + "CA", 1),   # a run over the origin
+                            ("GA" + _plain(2997, 44)[2:] + "CT", 0)):  # the first base itself
+            clone = design[:cut] + design[cut + 1:]
+            (v,) = compare(clone, design).variants
+            self.assertEqual(v.kind, "DEL")
+            self.assertGreaterEqual(v.pos, 1)
+            self.assertLessEqual(v.pos + len(v.ref) - 1, len(design))
+            self.assertTrue(_same_circle(_apply(design, [v]), clone))
+
+    def test_a_deletion_and_a_substitution_near_the_cut_are_two_changes(self):
+        from validation_engine.steps.variants import compare
+        design = self.DESIGNS[0]
+        alt = "A" if design[30] != "A" else "C"
+        clone = design[:10] + design[30:]
+        clone = clone[:12] + alt + clone[13:]                    # design[32] changed too
+        cmp = compare(clone, design)
+        self.assertEqual(sorted((v.kind, abs(len(v.alt) - len(v.ref))) for v in cmp.variants),
+                         [("DEL", 20), ("SNP", 0)])
+        self.assertTrue(_same_circle(_apply(design, cmp.variants), clone))
+
+    def test_a_substitution_at_the_cut_has_its_plasmid_position(self):
+        from validation_engine.steps.variants import compare
+        design = self.DESIGNS[0]
+        for at in (0, 5, 2995):
+            alt = "A" if design[at] != "A" else "C"
+            clone = design[:at] + alt + design[at + 1:]
+            (v,) = compare(clone, design).variants
+            self.assertEqual((v.pos, v.kind, clone[v.plasmid_pos - 1]), (at + 1, "SNP", alt))
+
+    def test_an_insert_reference_calls_errors_at_its_junctions(self):
+        from validation_engine.steps.variants import compare
+        design = self.DESIGNS[1]
+        insert = design[2000:2400]
+        for at in (2003, 2010, 2390, 2397):
+            alt = "A" if design[at] != "A" else "C"
+            clone = design[:at] + alt + design[at + 1:]
+            cmp = compare(clone, insert)
+            self.assertEqual([(v.pos, v.kind) for v in cmp.variants], [(at - 2000 + 1, "SNP")],
+                             at)
+            self.assertEqual(cmp.status, "region")      # a region check, with a difference
+
+    def test_an_exact_insert_is_still_a_clean_region(self):
+        from validation_engine.steps.variants import compare
+        design = self.DESIGNS[1]
+        cmp = compare(design, design[2000:2400])
+        self.assertEqual((cmp.status, cmp.variants), ("region", []))
 
 
 @requires_mappy

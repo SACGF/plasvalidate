@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 
 from ..fastq import find_barcode_files
 from .reorient import (REFERENCE_NOT_FOUND, REFERENCE_UNUSABLE, ReferenceError, _longest_seq,
-                       find_reference, load_reference, reorient_sequence, revcomp)
+                       find_reference, load_reference, orient, revcomp)
 
 # A reference base that is an IUPAC ambiguity code matches any base it stands for: an N or an
 # R in the design is not a definite base, so an assembly base it allows is not a variant.
@@ -365,23 +365,6 @@ def _place(variants: list[Variant], features, assembly: str = "") -> None:
             v.frame_consequence = _protein_change(v, hits[0], assembly)
 
 
-def _plasmid_mapper(assembly: str, oriented: str):
-    """Map an index in *oriented* (the assembly rotated and maybe reverse-complemented onto
-    the reference) back to a 1-based position on the delivered *assembly*, or None."""
-    n, k = len(assembly), min(40, len(oriented))
-    if n == 0 or k < 12:
-        return lambda idx: None
-    probe = oriented[:k]
-    off = (assembly + assembly).find(probe)
-    if off >= 0:
-        return lambda idx: ((off + idx) % n) + 1
-    rc = revcomp(assembly)
-    off = (rc + rc).find(probe)
-    if off >= 0:
-        return lambda idx: n - ((off + idx) % n)
-    return lambda idx: None
-
-
 @dataclass
 class Comparison:
     variants: list[Variant]
@@ -408,6 +391,258 @@ def call_variants(
     return c.variants, c.identity, c.status
 
 
+SEAM_GAP_MAX = 0.05     # an unaligned stretch longer than this share of the reference is a
+                        # structural difference, left to the coverage statuses
+
+
+def _iupac_equalities() -> list[tuple[str, str]]:
+    return [(code, base) for code, bases in _IUPAC.items() if len(bases) > 1 for base in bases]
+
+
+def _left_align(v: Variant, ref_at, qlen: int | None) -> Variant:
+    """Shift an insertion or deletion to its leftmost equivalent place (VCF convention, as
+    minimap2 places them), so a change in a run gets the same position wherever it was
+    found. It doesn't cross the reference's first base: a VCF record can't wrap. *ref_at*
+    gives the reference base at a 0-based index (circular). Takes a record anchored on the
+    base before the change; run it once per record."""
+    L = ref_at.length
+    if v.kind == "DEL":
+        seq, start = v.ref[1:], v.pos % L    # first deleted base, 0-based
+        # one that runs over the first base is moved right, where an equivalent exists
+        while start + len(seq) > L and ref_at(start) == ref_at(start + len(seq)) \
+                and start < 2 * L:
+            seq = seq[1:] + ref_at(start + len(seq))
+            start += 1
+            if v.q_idx is not None:
+                v.q_idx += 1
+        start %= L
+        while start >= 2 and ref_at(start - 1) == seq[-1]:
+            start -= 1
+            seq = ref_at(start) + seq[:-1]
+            if v.q_idx is not None:
+                v.q_idx -= 1
+        if start == 0 and len(seq) < L:
+            # the reference's first bases are missing: VCF anchors on the base after
+            nxt = ref_at(len(seq))
+            v.pos, v.ref, v.alt = 1, seq + nxt, nxt
+        else:
+            anchor = ref_at(start - 1)
+            v.pos, v.ref, v.alt = start, anchor + seq, anchor
+    elif v.kind == "INS":
+        seq, after = v.alt[1:], (v.pos - 1) % L   # inserted after this 0-based index
+        while after >= 1 and ref_at(after) == seq[-1]:
+            seq = ref_at(after) + seq[:-1]
+            after -= 1
+            if v.q_idx is not None:
+                v.q_idx -= 1
+        anchor = ref_at(after)
+        v.pos, v.ref, v.alt = after + 1, anchor, anchor + seq
+    if v.q_idx is not None and qlen:
+        v.q_idx %= qlen
+    return v
+
+
+def _pos1(idx: int, ref_at) -> int:
+    return (idx % ref_at.length) + 1
+
+
+def _affine_cigar(query: str, target: str, mismatch: int = 4, gap_open: int = 6,
+                  gap_extend: int = 1) -> str:
+    """Global alignment with affine gaps (Gotoh), as a CIGAR of =, X, I (query only) and D
+    (target only). A unit-cost aligner splits one 20-base deletion into a scatter of small
+    ones at the same cost; with a price on opening a gap it stays one. For the short
+    stretches minimap2 leaves unaligned, so plain Python is fast enough."""
+    n, m = len(query), len(target)
+    INF = float("inf")
+    # M: ends in a match/mismatch; X: ends in a gap in the target (I); Y: gap in query (D)
+    M = [[INF] * (m + 1) for _ in range(n + 1)]
+    X = [[INF] * (m + 1) for _ in range(n + 1)]
+    Y = [[INF] * (m + 1) for _ in range(n + 1)]
+    M[0][0] = 0
+    for i in range(1, n + 1):
+        X[i][0] = gap_open + i * gap_extend
+    for j in range(1, m + 1):
+        Y[0][j] = gap_open + j * gap_extend
+    for i in range(1, n + 1):
+        qi = query[i - 1]
+        Mi, Mp, Xi, Xp, Yi = M[i], M[i - 1], X[i], X[i - 1], Y[i]
+        Yp = Y[i - 1]
+        for j in range(1, m + 1):
+            cost = 0 if _base_matches(target[j - 1], qi) else mismatch
+            Mi[j] = min(Mp[j - 1], Xp[j - 1], Yp[j - 1]) + cost
+            Xi[j] = min(Mp[j] + gap_open, Xp[j], Yp[j] + gap_open) + gap_extend
+            Yi[j] = min(Mi[j - 1] + gap_open, Yi[j - 1], Xi[j - 1] + gap_open) + gap_extend
+    ops: list[str] = []
+    i, j = n, m
+    state = min(("M", M[n][m]), ("X", X[n][m]), ("Y", Y[n][m]), key=lambda t: t[1])[0]
+    while i > 0 or j > 0:
+        if state == "M":
+            cost = 0 if _base_matches(target[j - 1], query[i - 1]) else mismatch
+            ops.append("=" if cost == 0 else "X")
+            prev = M[i][j] - cost
+            state = "M" if M[i - 1][j - 1] == prev else "X" if X[i - 1][j - 1] == prev else "Y"
+            i, j = i - 1, j - 1
+        elif state == "X":
+            ops.append("I")
+            if i - 1 >= 0 and X[i - 1][j] + gap_extend == X[i][j] and i > 1:
+                state = "X"
+            elif M[i - 1][j] + gap_open + gap_extend == X[i][j]:
+                state = "M"
+            elif Y[i - 1][j] + gap_open + gap_extend == X[i][j]:
+                state = "Y"
+            i -= 1
+        else:
+            ops.append("D")
+            if Y[i][j - 1] + gap_extend == Y[i][j] and j > 1:
+                state = "Y"
+            elif M[i][j - 1] + gap_open + gap_extend == Y[i][j]:
+                state = "M"
+            elif X[i][j - 1] + gap_open + gap_extend == Y[i][j]:
+                state = "X"
+            j -= 1
+    ops.reverse()
+    cigar, run, last = [], 0, ""
+    for op in ops:
+        if op == last:
+            run += 1
+        else:
+            if last:
+                cigar.append(f"{run}{last}")
+            last, run = op, 1
+    if last:
+        cigar.append(f"{run}{last}")
+    return "".join(cigar)
+
+
+def _calls_between(plasmid_seg: str, ref_seg: str, ref_off: int, q_off: int, ref_at,
+                   qlen: int) -> list[Variant]:
+    """The differences between a stretch of the plasmid and the stretch of the reference it
+    stands for, aligned end to end. *ref_off* and *q_off* are where the stretches start on
+    the reference and on the aligned plasmid (0-based, circular)."""
+    # The bases the two stretches share at either end match; only the core between differs.
+    head = 0
+    while head < min(len(plasmid_seg), len(ref_seg)) and _base_matches(ref_seg[head],
+                                                                        plasmid_seg[head]):
+        head += 1
+    tail = 0
+    while tail < min(len(plasmid_seg), len(ref_seg)) - head and _base_matches(
+            ref_seg[-1 - tail], plasmid_seg[-1 - tail]):
+        tail += 1
+    q_core = plasmid_seg[head:len(plasmid_seg) - tail]
+    r_core = ref_seg[head:len(ref_seg) - tail]
+    if not q_core and not r_core:
+        return []
+    if not q_core:
+        core = f"{len(r_core)}D"
+    elif not r_core:
+        core = f"{len(q_core)}I"
+    else:
+        core = _affine_cigar(q_core, r_core)
+    cigar = (f"{head}=" if head else "") + core + (f"{tail}=" if tail else "")
+    out: list[Variant] = []
+    i = j = 0                                    # into ref_seg, plasmid_seg
+    num = ""
+    for ch in cigar:
+        if ch.isdigit():
+            num += ch
+            continue
+        n, num = int(num), ""
+        if ch in "=X":
+            for k in range(n):
+                rb, qb = ref_seg[i + k], plasmid_seg[j + k]
+                if not _base_matches(rb, qb):
+                    out.append(Variant(_pos1(ref_off + i + k, ref_at), rb, qb, "SNP",
+                                       q_idx=(q_off + j + k) % qlen))
+            i += n
+            j += n
+        elif ch == "I":                          # bases in the plasmid, not in the reference
+            anchor = ref_at(ref_off + i - 1)
+            out.append(Variant(_pos1(ref_off + i - 1, ref_at), anchor,
+                               anchor + plasmid_seg[j:j + n], "INS", q_idx=(q_off + j) % qlen))
+            j += n
+        elif ch == "D":                          # reference bases the plasmid lacks
+            anchor = ref_at(ref_off + i - 1)
+            out.append(Variant(_pos1(ref_off + i - 1, ref_at), anchor + ref_seg[i:i + n],
+                               anchor, "DEL", q_idx=(q_off + j - 1) % qlen))
+            i += n
+    return out
+
+
+class _RefAt:
+    """Circular base lookup on the reference."""
+    def __init__(self, reference: str):
+        self.reference, self.length = reference, len(reference)
+
+    def __call__(self, idx: int) -> str:
+        return self.reference[idx % self.length]
+
+
+def _seam_calls(query: str, reference: str, r_st: int, r_en: int, q_st: int,
+                q_en: int) -> list[Variant]:
+    """The differences minimap2 leaves out at the ends of its alignment. The plasmid is
+    aligned as a line cut at the reference's first base, so the stretch it leaves unaligned
+    at both ends is one piece of each circle: plasmid query[q_en:] + query[:q_st] against
+    reference [r_en, r_st + len) (circular). A SNP within ~20 bp of the cut, or a short
+    indel within ~40 bp, was soft-clipped and never called, so the clone read as identical."""
+    reflen, qlen = len(reference), len(query)
+    ref_gap = r_st + reflen - r_en
+    q_gap = qlen - (q_en - q_st)
+    if q_gap < 0 or max(abs(ref_gap), q_gap) > SEAM_GAP_MAX * reflen:
+        return []
+    ref_at = _RefAt(reference)
+    if ref_gap < 0:
+        # The alignment runs past a full turn: its last -ref_gap bases repeat the start of
+        # the plasmid, a duplicated seam. They and any unaligned bases are extra.
+        k = -ref_gap
+        return _calls_between(query[q_en - k:] + query[:q_st], "", r_st, q_en - k, ref_at,
+                              qlen)
+    if ref_gap == 0 and q_gap == 0:
+        return []
+    ref_seg = "".join(ref_at(k) for k in range(r_en, r_en + ref_gap))
+    plasmid_seg = query[q_en:] + query[:q_st]
+    return _calls_between(plasmid_seg, ref_seg, r_en, q_en, ref_at, qlen)
+
+
+REGION_END_MAX_EDITS = 0.3  # a clipped reference end differing more than this is not aligned
+
+
+def _region_end_calls(query: str, reference: str, r_st: int, r_en: int, q_st: int,
+                      q_en: int) -> tuple[list[Variant], bool]:
+    """For a reference that is only part of the plasmid (an insert), the reference ends
+    minimap2 soft-clipped: each is aligned in full against the plasmid next to the hit, so an
+    error at a cloning junction is called instead of passing as 'region matches'. Returns the
+    calls and whether both ends aligned (an end that differs in more than a third of its
+    bases, and more than 3, is left unaligned, and the region is then not fully covered)."""
+    import edlib
+
+    reflen, qlen = len(reference), len(query)
+    ref_at = _RefAt(reference)
+    out: list[Variant] = []
+    ok = True
+    for left in (True, False):
+        flank = reference[:r_st] if left else reference[r_en:]
+        if not flank:
+            continue
+        span = min(len(flank) + max(10, len(flank) // 5), qlen)
+        if left:
+            window = "".join(query[(q_st - span + k) % qlen] for k in range(span))
+            hit = edlib.align(flank[::-1], window[::-1], mode="SHW", task="locations",
+                              additionalEqualities=_iupac_equalities())
+        else:
+            window = "".join(query[(q_en + k) % qlen] for k in range(span))
+            hit = edlib.align(flank, window, mode="SHW", task="locations",
+                              additionalEqualities=_iupac_equalities())
+        if not hit["locations"] or hit["editDistance"] > max(3, REGION_END_MAX_EDITS * len(flank)):
+            ok = False
+            continue
+        used = hit["locations"][0][1] + 1
+        if left:
+            out += _calls_between(window[span - used:], flank, 0, q_st - used, ref_at, qlen)
+        else:
+            out += _calls_between(window[:used], flank, r_en, q_en, ref_at, qlen)
+    return out, ok
+
+
 def compare(
     assembly: str,
     reference: str,
@@ -426,10 +661,12 @@ def compare(
     if reflen == 0:
         return Comparison([], 0.0, "no_alignment")
 
-    # Orient to the reference frame first (rotate + strand + trim seam), so the
-    # arbitrary circular start doesn't manufacture end-variants.
-    oriented, _cov, _orient_status = reorient_sequence(assembly, reference, min_coverage)
+    # Orient to the reference frame first (rotate + strand), so the arbitrary circular
+    # start doesn't manufacture end-variants.
+    oriented, _cov, _orient_status, to_plasmid = orient(assembly, reference, min_coverage)
     query = oriented if oriented is not None else assembly
+    if to_plasmid is None:
+        to_plasmid = lambda idx: idx + 1          # noqa: E731 - compared as delivered
 
     # Align to the DOUBLED reference so a rotation or a circular over-read in the
     # reference (terminal redundancy) doesn't surface as a spurious terminal indel.
@@ -455,6 +692,21 @@ def compare(
         q_start = hit.q_st
 
     variants = _call_from_cigar(ref2, walk_query, hit, reflen, q_start)
+    q_end = q_start + (hit.q_en - hit.q_st)
+    r_st, r_en = hit.r_st % reflen, hit.r_st % reflen + (hit.r_en - hit.r_st)
+    region = reflen < REGION_FRACTION * asm_len
+    if region:
+        if r_en <= reflen:
+            ends, ends_ok = _region_end_calls(walk_query, reference, r_st, r_en, q_start, q_end)
+            variants += ends
+            if ends_ok:
+                ref_covered = 1.0       # the clipped ends are accounted for, base by base
+    else:
+        variants += _seam_calls(walk_query, reference, r_st, r_en, q_start, q_end)
+    ref_at = _RefAt(reference)
+    for v in variants:
+        if v.kind in ("INS", "DEL"):
+            _left_align(v, ref_at, len(walk_query))
     # An alignment spanning >1 turn can report the same change twice; collapse.
     seen: set[tuple[int, str, str, str]] = set()
     deduped: list[Variant] = []
@@ -463,6 +715,7 @@ def compare(
         if key not in seen:
             seen.add(key)
             deduped.append(v)
+    deduped.sort(key=lambda v: v.pos)
 
     status = _classify_variant_status(ref_covered, bool(deduped), asm_len, reflen, min_coverage)
     plasmid_covered = min((hit.q_en - hit.q_st) / asm_len, 1.0) if asm_len else 0.0
@@ -470,7 +723,6 @@ def compare(
         status = "region"        # an insert on its own: the result is about that region
 
     annotate_variants(deduped, reference)
-    to_plasmid = _plasmid_mapper(assembly, query)
     minus = getattr(hit, "strand", 1) == -1
     for v in deduped:
         if v.q_idx is not None:

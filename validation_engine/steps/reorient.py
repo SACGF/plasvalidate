@@ -111,47 +111,39 @@ def _align_offset(assembly: str, reference: str):
     return best.strand, offset, coverage
 
 
-def _trim_circular_overlap(assembly: str, reference: str, max_excess: int = 200) -> str:
-    """Remove terminal redundancy (circular overlap) using the reference length.
-
-    Circular assemblies often carry a small overlap (the start repeated at the
-    end). If left in, rotating the sequence relocates that duplicate base
-    internally, where it reads as a frameshift-causing insertion. Since the
-    reference gives the canonical length, we can safely trim: only when the excess
-    over the reference is small AND is a genuine terminal duplication
-    (``assembly[:excess] == assembly[-excess:]``). A real length difference
-    (indel) is NOT a terminal duplication, so it is preserved.
-    """
-    excess = len(assembly) - len(reference)
-    if 0 < excess <= max_excess and assembly[:excess] == assembly[len(assembly) - excess:]:
-        return assembly[: len(assembly) - excess]
-    return assembly
-
-
 def reorient_sequence(assembly: str, reference: str, min_coverage: float = 0.5):
     """Rotate/flip *assembly* to start where *reference* starts.
 
-    Returns (sequence_or_None, coverage, status).
+    Returns (sequence_or_None, coverage, status). The sequence keeps every base: the
+    reference only sets where it starts and which strand it reads on. It used to be trimmed
+    back to the reference's length when its first and last extra bases matched, which cut
+    a real base from 1 in 4 genuine insertions and hid a duplicated seam from the comparison.
     """
-    # Trim any circular overlap first, so rotation can't push it internally.
-    assembly = _trim_circular_overlap(assembly, reference)
+    seq, coverage, status, _to_plasmid = orient(assembly, reference, min_coverage)
+    return seq, coverage, status
 
+
+def orient(assembly: str, reference: str, min_coverage: float = 0.5):
+    """As reorient_sequence, plus a function mapping a 0-based index in the returned
+    sequence to its 1-based position on *assembly* (None when not oriented)."""
     result = _align_offset(assembly, reference)
     if result is None:
-        return None, 0.0, "no_alignment"
+        return None, 0.0, "no_alignment", None
     strand, offset, coverage = result
     if coverage < min_coverage:
-        return None, coverage, "low_coverage"
+        return None, coverage, "low_coverage", None
 
+    n = len(assembly)
     if strand == -1:
         # Flip, then re-derive the (now forward-strand) offset.
         assembly = revcomp(assembly)
         result = _align_offset(assembly, reference)
         if result is not None:
             _strand, offset, coverage = result
-
+        rotated = assembly[offset:] + assembly[:offset]
+        return rotated, coverage, "ok", lambda idx: n - ((offset + idx) % n)
     rotated = assembly[offset:] + assembly[:offset]
-    return rotated, coverage, "ok"
+    return rotated, coverage, "ok", lambda idx: ((offset + idx) % n) + 1
 
 
 def _write_fasta(path: Path, name: str, seq: str) -> None:
