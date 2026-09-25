@@ -116,41 +116,55 @@ def _sheet_size(barcode: str, raw: str) -> int | None:
     return size
 
 
-def _read_sheet(path: Path) -> dict[str, dict]:
+def _read_sheet(path: Path, barcodes=None) -> dict[str, dict]:
     """Read barcode -> {alias, approx_size, client, config} from a sample sheet CSV.
 
     Tolerant of column naming/casing; ``client`` and ``config`` are optional
     (originating-lab grouping label / per-sample pipeline configuration by name).
+
+    The text, delimiter and barcode matching are the engine's (the live report reads the same
+    sheet with it): UTF-8 with or without a BOM, else cp1252; comma, semicolon or tab; and
+    with *barcodes* (the run's folder names) a sheet barcode is keyed by the folder it names,
+    whatever its case or zero-padding ('barcode1' is barcode01). A barcode on two rows is
+    refused (ValueError): the last row used to win silently, and the live reports went blank.
     """
+    from validation_engine.samplesheet import _delimiter, _read_text, barcode_key
     rows: dict[str, dict] = {}
     if not path or not Path(path).exists():
         return rows
-    # utf-8-sig: Excel writes a BOM, which would otherwise become part of the first column
-    # name ("\ufeffbarcode") and make the whole sheet look like it has no barcode column.
-    with open(path, newline="", encoding="utf-8-sig") as fh:
-        reader = csv.DictReader(fh)
-        lower = {(c or "").strip().lower(): c for c in (reader.fieldnames or [])}
-        bc_col = lower.get("barcode")
-        al_col = lower.get("alias")
-        sz_col = lower.get("approx_size") or lower.get("approx size")
-        cl_col = lower.get("client")
-        cfg_col = lower.get("config") or lower.get("configuration")
-        if not bc_col:
-            return rows
-        for r in reader:
-            bc = (r.get(bc_col) or "").strip()
-            if not bc:
-                continue
-            # A short CSV row makes DictReader fill missing cells with None, so
-            # r.get(sz_col, "") returns None (the key exists) and None.strip() crashed.
-            sz_raw = (r.get(sz_col) or "").strip() if sz_col else ""
-            size = _sheet_size(bc, sz_raw)
-            rows[bc] = {
-                "alias": (r.get(al_col) or bc).strip() if al_col else bc,
-                "approx_size": size,
-                "client": (r.get(cl_col) or "").strip() if cl_col else "",
-                "config": (r.get(cfg_col) or "").strip() if cfg_col else "",
-            }
+    text = _read_text(Path(path))
+    folder_for = {barcode_key(b): b for b in (barcodes or ())}
+    seen: dict[str, list[str]] = {}
+    reader = csv.DictReader(io.StringIO(text, newline=None), delimiter=_delimiter(text))
+    lower = {(c or "").strip().lower(): c for c in (reader.fieldnames or [])}
+    bc_col = lower.get("barcode")
+    al_col = lower.get("alias")
+    sz_col = lower.get("approx_size") or lower.get("approx size")
+    cl_col = lower.get("client")
+    cfg_col = lower.get("config") or lower.get("configuration")
+    if not bc_col:
+        return rows
+    for r in reader:
+        bc = (r.get(bc_col) or "").strip()
+        if not bc:
+            continue
+        # A short CSV row makes DictReader fill missing cells with None, so
+        # r.get(sz_col, "") returns None (the key exists) and None.strip() crashed.
+        sz_raw = (r.get(sz_col) or "").strip() if sz_col else ""
+        size = _sheet_size(bc, sz_raw)
+        seen.setdefault(barcode_key(bc), []).append(bc)
+        alias = (r.get(al_col) or bc).strip() if al_col else bc
+        bc = folder_for.get(barcode_key(bc), bc)
+        rows[bc] = {
+            "alias": alias,
+            "approx_size": size,
+            "client": (r.get(cl_col) or "").strip() if cl_col else "",
+            "config": (r.get(cfg_col) or "").strip() if cfg_col else "",
+        }
+    dupes = {k: v for k, v in seen.items() if len(v) > 1}
+    if dupes:
+        listed = "; ".join(f"{k} ({', '.join(v)})" for k, v in dupes.items())
+        raise ValueError(f"sample sheet: a barcode is listed on more than one row: {listed}")
     return rows
 
 
@@ -215,7 +229,7 @@ def register_run(
     if not present:
         raise ValueError(f"no barcodeNN folders with FASTQ found under {fastq_pass}")
 
-    sheet = _read_sheet(Path(sample_sheet)) if sample_sheet else {}
+    sheet = _read_sheet(Path(sample_sheet), present) if sample_sheet else {}
     barcodes = sorted(present & set(sheet)) if sheet else sorted(present)
     if not barcodes:
         raise ValueError("none of the present barcodes match the sample sheet")
