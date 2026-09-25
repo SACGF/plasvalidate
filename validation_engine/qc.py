@@ -85,6 +85,7 @@ class QCRecord:
     ref_differences: list[str] = field(default_factory=list)   # each difference, in a sentence
     ref_len: int | None = None
     ref_plasmid_covered: float | None = None   # share of the plasmid the reference covers
+    ref_covered: float | None = None           # share of the reference the plasmid covers
     polish_failed: bool = False            # Medaka polish failed; un-polished draft delivered
     polish_note: str = ""                  # the Medaka failure reason (for the WARN message)
     heterogeneous: bool = False            # two plasmid populations detected (mixed clone)
@@ -543,7 +544,21 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         # under-covered ("low_coverage") assembly it can read ~100% while a large arc of
         # the reference is simply missing. That is not a match -- FAIL it, else a 30%
         # truncation would be certified as a perfect reference match.
-        if record.ref_status in ("partial", "low_coverage"):
+        # The whole reference is there, but part of the plasmid isn't in it: a partial design,
+        # or a clone carrying extra sequence. It fails either way; say which part is missing.
+        extra = (record.ref_status in ("partial", "ok")
+                 and (record.ref_covered or 0) >= 0.98
+                 and record.ref_plasmid_covered is not None
+                 and record.ref_plasmid_covered < 0.95)
+        if extra:
+            cov = record.ref_plasmid_covered
+            unaligned = round((1 - cov) * (record.length or 0), -1)
+            fail.append(f"the reference ({record.ref_len or 0:,} bp) covers only {cov * 100:.0f}% "
+                        f"of the plasmid: about {unaligned:,.0f} bp of the plasmid are not in it. "
+                        f"If the reference is part of the design, supply the insert alone "
+                        f"(checked as a region) or the full design; if it is the full design, "
+                        f"the plasmid carries extra sequence")
+        if record.ref_status in ("partial", "low_coverage") and not extra:
             fail.append("assembly does not cover the whole reference "
                         f"(only the aligned region matches; {record.ref_status})")
         elif record.ref_variants:
@@ -707,6 +722,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
                 rec.ref_len = _to_int(var.get("ref_len"))
                 covered = _to_float(var.get("plasmid_covered_pct"))
                 rec.ref_plasmid_covered = covered / 100 if covered is not None else None
+                ref_cov = _to_float(var.get("ref_covered_pct"))
+                rec.ref_covered = ref_cov / 100 if ref_cov is not None else None
                 if rec.ref_variants:
                     rec.ref_differences = [summarise(d) for d in
                                            describe_differences(run_dir, bc)]

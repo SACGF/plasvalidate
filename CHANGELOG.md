@@ -146,6 +146,12 @@ Checks that used to pass a wrong answer:
   gave "identity 95.75%" over a comparison of the whole plasmid with 316 bp. The report now
   says the reference covers 7% of the plasmid and gives the identity within it, as a WARN
   since the rest was not checked.
+- **A design covering only part of the plasmid says so.** A reference of half the plasmid or
+  more is taken as the full design, so plasmid sequence it lacks FAILs, since the clone may
+  carry extra sequence. The reason said the assembly "does not cover the whole reference",
+  the wrong way round; it now says how much of the plasmid the reference covers and how many
+  bases are not in it, and to supply the insert alone or the full design if the reference is
+  only part of it.
 - **Flye no longer asks for read overlaps as long as the plasmid.** Flye sets its minimum
   overlap to the reads' N90 rounded to the nearest 1,000 bp. Given whole-plasmid reads that
   lands at about the plasmid's own length, and past it when the length ends in 500 to 999 bp;
