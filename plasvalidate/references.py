@@ -69,6 +69,26 @@ def parse_fasta(text: str) -> list[tuple[str, str]]:
     return recs
 
 
+def read_sequences(text: str, label: str) -> list[tuple[str, str]]:
+    """(name, sequence) per record of an uploaded FASTA or GenBank text, each sequence read
+    the way the engine reads a reference (``--references``): whitespace and digits dropped,
+    so a sequence pasted from a GenBank or SnapGene view is the bare sequence, and anything
+    that isn't an IUPAC letter refused with a ValueError naming *label*. The raw lines used to
+    be stored as they came: an exact clone of a numbered sequence scored identity 0 and
+    FAILed, while the CLI read the same file as 100%."""
+    import tempfile
+    from validation_engine.steps.reorient import _clean_sequence, _reference_records
+    if (text or "").lstrip().startswith("LOCUS"):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / f"{_safe(label)}.gb"
+            p.write_text(text, encoding="utf-8")
+            recs = [((h.split() or [f"seq{i + 1}"])[0], s)
+                    for i, (h, s) in enumerate(_reference_records(p))]
+    else:
+        recs = parse_fasta(text)
+    return [(name, _clean_sequence(seq, f"{label} record {name}")) for name, seq in recs]
+
+
 def load_seq(path: Path | str | None) -> str:
     if not path:
         return ""
@@ -99,10 +119,10 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
             f"Reference upload is too large ({total / 1024**2:.1f} MB); the limit is "
             f"{MAX_REF_SET_BYTES // 1024**2} MB per set."
         )
-    full_records = parse_fasta(full_text)
+    full_records = read_sequences(full_text, "full-reference file")
     if not full_records:
         raise ValueError("The full-reference FASTA had no sequences.")
-    inserts = dict(parse_fasta(insert_text)) if insert_text else {}
+    inserts = dict(read_sequences(insert_text, "insert file")) if insert_text else {}
 
     # Names are unique PER USER now (not globally), so two users can each have "MyRefs".
     dup = (db.query(models.ReferenceSet)
