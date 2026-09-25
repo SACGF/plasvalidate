@@ -478,7 +478,8 @@ quote these same settings.
 
 | Variable | Default | Notes |
 |---|---|---|
-| `PLASVALIDATE_ANNOTATE_TIMEOUT` | 1800 | pLannotate limit per barcode, in seconds; a barcode that hits it is reported unannotated. 0 = none. |
+| `PLASVALIDATE_ANNOTATE_TIMEOUT` | 300 | pLannotate limit per barcode, in seconds, for the first attempt; a barcode that hits it is tried once more. 0 = no limit and no retry. |
+| `PLASVALIDATE_ANNOTATE_RETRY_TIMEOUT` | 1500 | The limit for that one retry; a barcode that hits it too is reported unannotated (a WARN). |
 | `PLASVALIDATE_FALLBACK_TIMEOUT` | 1800 | Limit for a miniasm or Canu run that has no assembly timeout. Portal jobs always have one (below), so it only applies on the command line with `--flye-timeout 0`. |
 | `PLASVALIDATE_FLYE_MAX_GB` | 0 (off) | Older assembly memory cap (either assembler), used only when none is configured; portal jobs always have one. |
 | `PLASVALIDATE_MEDAKA_WRAPPER` | off | 1 runs Medaka through `medaka_consensus` instead of calling its steps directly. |

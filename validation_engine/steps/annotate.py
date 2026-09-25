@@ -26,6 +26,16 @@ from typing import TYPE_CHECKING
 
 from .assemble import _kill_proc_tree
 
+ANNOTATE_TIMEOUT = 300.0          # first attempt, seconds
+ANNOTATE_RETRY_TIMEOUT = 1500.0   # the one retry, seconds
+
+
+def _env_seconds(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default) or 0)
+    except ValueError:
+        return default
+
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
 
@@ -116,40 +126,46 @@ def annotate_barcode(
         # search is Infernal-bound, so this is the main pLannotate speed lever.
         "--cores", str(max(1, threads)),
     ]
-    # Per-barcode wall-clock cap. pLannotate's Infernal (cmscan) search can wedge on a
+    # Per-barcode wall-clock caps. pLannotate's Infernal (cmscan) search can wedge on a
     # pathological input; with no cap one barcode stalls the whole batch (the pLannotate
-    # analogue of the Flye barcode45 hang). On timeout we log and treat the barcode as
-    # unannotated -- the same outcome as any other pLannotate failure, so the report still
-    # completes. Generous default (well above a real annotation's runtime); override or
-    # disable with PLASVALIDATE_ANNOTATE_TIMEOUT (0 = no cap).
-    try:
-        timeout = float(os.environ.get("PLASVALIDATE_ANNOTATE_TIMEOUT", "1800") or "0")
-    except ValueError:
-        timeout = 1800.0
-    status = "ok"
-    try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    except FileNotFoundError as exc:
-        raise RuntimeError(
-            "'plannotate' not found on PATH (conda install -c bioconda plannotate)"
-        ) from exc
-    try:
-        stdout, _ = proc.communicate(timeout=timeout if timeout > 0 else None)
-    except subprocess.TimeoutExpired:
-        # Kill pLannotate AND its Infernal/BLAST children (a plain timeout only kills the
-        # direct child, leaving the search running), same as the Flye/Medaka timeouts.
-        _kill_proc_tree(proc.pid)
+    # analogue of the Flye barcode45 hang). A real annotation takes seconds to a minute, so
+    # the first attempt is killed at 5 minutes and tried once more for up to 25 (a hang is
+    # rarely repeatable; a genuinely slow machine gets its time). Then the barcode is
+    # unannotated, a WARN, and the report still completes. PLASVALIDATE_ANNOTATE_TIMEOUT and
+    # PLASVALIDATE_ANNOTATE_RETRY_TIMEOUT override them (seconds; 0 = no cap, no retry).
+    caps = [_env_seconds("PLASVALIDATE_ANNOTATE_TIMEOUT", ANNOTATE_TIMEOUT)]
+    if caps[0] > 0:
+        caps.append(_env_seconds("PLASVALIDATE_ANNOTATE_RETRY_TIMEOUT", ANNOTATE_RETRY_TIMEOUT))
+    status = "failed"
+    for attempt, timeout in enumerate(caps, start=1):
         try:
-            proc.communicate(timeout=30)          # bounded drain
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True)
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                "'plannotate' not found on PATH (conda install -c bioconda plannotate)"
+            ) from exc
+        try:
+            stdout, _ = proc.communicate(timeout=timeout if timeout > 0 else None)
         except subprocess.TimeoutExpired:
-            pass
-        log.warning("%s: pLannotate exceeded the %.0fs timeout; killed and treating as "
-                    "unannotated (the pipeline continues).", barcode, timeout)
-        status = "failed"
-    else:
+            # Kill pLannotate AND its Infernal/BLAST children (a plain timeout only kills the
+            # direct child, leaving the search running), same as the Flye/Medaka timeouts.
+            _kill_proc_tree(proc.pid)
+            try:
+                proc.communicate(timeout=30)          # bounded drain
+            except subprocess.TimeoutExpired:
+                pass
+            log.warning("%s: pLannotate exceeded the %.0fs timeout (attempt %d of %d); killed%s",
+                        barcode, timeout, attempt, len(caps),
+                        "; trying once more" if attempt < len(caps)
+                        else " and treating as unannotated (the pipeline continues)")
+            continue
         if proc.returncode != 0:
-            log.warning("%s: pLannotate failed (exit %d): %s", barcode, proc.returncode, _error_line(stdout))
-            status = "failed"
+            log.warning("%s: pLannotate failed (exit %d): %s", barcode, proc.returncode,
+                        _error_line(stdout))
+        else:
+            status = "ok"
+        break
 
     gbk = _own_output(out_dir, barcode, ".gbk") if status == "ok" else None
     html = _own_output(out_dir, barcode, ".html") if status == "ok" else None
