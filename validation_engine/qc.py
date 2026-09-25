@@ -48,6 +48,7 @@ MIN_CREDIBLE_PEAK = 1000     # a read peak below this is fragment noise, not a m
 # clone at or below 0.085 (barcode26 carries a ~5-8% second plasmid of its own).
 SECOND_SPECIES_FAIL = 0.10
 MIN_INFORMATIVE_READS = 50   # from here the second-plasmid share is read as it stands
+MIN_SPANNING_READS = 5       # whole-molecule reads that resolve near-identical copies
 MIN_CALL_READS = 25          # 25-49: only a share clearly above the line counts; fewer: WARN
 
 
@@ -86,6 +87,7 @@ class QCRecord:
     tandem_unit: int | None = None         # length of the repeated unit (the likely true size)
     duplicate_copies: int = 1              # k>1 = k near-identical copies, reads at the full length
     duplicate_unit: int | None = None
+    full_span_reads: int = 0               # reads aligned end to end across the whole molecule
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     ref_status: str | None = None          # variants verdict: ok|identical|partial|low_coverage|...
@@ -436,13 +438,27 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     # consensus off). Its copies are identical where the real repeat copies differ.
     if not t.disable_tandem and record.duplicate_copies and record.duplicate_copies >= 2:
         unit = record.duplicate_unit
-        fail.append(
-            f"recovered {record.length} bp is {record.duplicate_copies} near-identical copies"
-            f"{f' of a ~{unit} bp sequence' if unit else ''}, while the reads show whole "
-            f"molecules of ~{record.read_estimate} bp: either the prep carries a "
-            f"{record.duplicate_copies}-copy form of the plasmid, or the assembly collapsed a "
-            f"long repeat and doubled it. The read-guided consensus, or the design supplied as "
-            f"a reference, tells them apart")
+        of_unit = f" of a ~{unit} bp sequence" if unit else ""
+        # Reads of the whole molecule running end to end across every copy, and agreeing
+        # with it everywhere, show the k-copy molecule is really there (a dimer design, lox
+        # variants): a WARN. A collapsed repeat doubled leaves the reads carrying the other
+        # copy's junction where the sequence has this one's, splitting the reads there (a
+        # simulated barcode75 collapse: 45-49% at each junction), so that stays a FAIL.
+        if (record.full_span_reads >= MIN_SPANNING_READS and not record.disagree_sites
+                and not record.split_sites):
+            warn.append(
+                f"recovered {record.length} bp is {record.duplicate_copies} near-identical "
+                f"copies{of_unit}, resolved by {record.full_span_reads} reads running across "
+                f"the whole molecule and agreeing with it: the prep carries a "
+                f"{record.duplicate_copies}-copy form")
+        else:
+            fail.append(
+                f"recovered {record.length} bp is {record.duplicate_copies} near-identical "
+                f"copies{of_unit}, while the reads show whole molecules of "
+                f"~{record.read_estimate} bp: either the prep carries a "
+                f"{record.duplicate_copies}-copy form of the plasmid, or the assembly "
+                f"collapsed a long repeat and doubled it. The read-guided consensus, or the "
+                f"design supplied as a reference, tells them apart")
 
     # Assembly length vs the READ-length prediction (always available): a big divergence —
     # e.g. reads predict ~1.3 kb but the assembly is 10 kb — is a WARN (the assembly doesn't
@@ -792,6 +808,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         # else, a linear molecule none. The assembler's flag stands only when there are too
         # few reads to judge, and one the reads don't back is said to be unsupported.
         sv_row = structural.get(bc, {})
+        rec.full_span_reads = _to_int(sv_row.get("full_span_reads")) or 0
         seam = sv_row.get("circular", "")
         flagged = reconcile.get(bc, {}).get("circular", "").lower() == "yes"
         rec.circular = seam == "yes" if seam in ("yes", "no") else flagged

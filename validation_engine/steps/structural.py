@@ -29,6 +29,9 @@ log = logging.getLogger(__name__)
 SUMMARY_FILENAME = "structural_summary.tsv"
 
 
+FULL_SPAN_FRACTION = 0.98   # of the sequence, aligned in one piece: a read across all of it
+
+
 @dataclass(frozen=True)
 class StructuralParams:
     min_sv_len: int = 50            # only cluster indels at least this long (ignore SNP noise)
@@ -72,6 +75,7 @@ class StructuralResult:
     mean_depth: float = 0.0          # aligned reads' coverage of the circle (their spans / L)
     circular: str = ""               # "yes" | "no" | "" (not enough reads to judge)
     seam_at: int | None = None       # 1-based position on the delivered sequence of that join
+    full_span_reads: int = 0         # reads aligned end to end over a whole turn, no large indel
 
     @property
     def top(self) -> StructuralEvent | None:
@@ -211,6 +215,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     # as cover any other point, which is the mean depth (the aligned spans, each capped at one
     # turn, over L); for a sequence whose ends don't join, almost none do.
     seam_reads = 0
+    full_span = 0
     draft = (_load_single_fasta(Path(draft_fasta)) if draft_fasta is not None
              and Path(draft_fasta).is_file() else None)
     join = _assembly_join(seq, draft)
@@ -227,7 +232,11 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         n_reads += 1
         ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))   # M/D/N consume reference
         span_cap = min(ref_span, L)
-        signatures.extend(_read_signatures(best.cigar, best.r_st, L, p.min_sv_len, span_cap))
+        sigs = _read_signatures(best.cigar, best.r_st, L, p.min_sv_len, span_cap)
+        signatures.extend(sigs)
+        # a whole turn in one piece: the read runs across every copy of a k-copy sequence
+        if ref_span >= FULL_SPAN_FRACTION * L and not sigs:
+            full_span += 1
         span_bp += span_cap
         if any(best.r_st < j < best.r_st + ref_span for j in (join, join + L)):
             seam_reads += 1
@@ -241,6 +250,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         res.status = "no_reads"
     res.seam_reads = seam_reads
     res.seam_at = join + 1
+    res.full_span_reads = full_span
     res.mean_depth = round(span_bp / L, 1)
     if seam_reads >= p.seam_min_reads and seam_reads >= p.seam_min_ratio * res.mean_depth:
         res.circular = "yes"
@@ -252,13 +262,13 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
 def write_summary(path: Path, results: list[StructuralResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
-                 "seam_reads\tmean_depth\tcircular\tseam_at\n")
+                 "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\n")
         for r in results:
             t = r.top
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.n_events}\t"
                      f"{t.kind if t else ''}\t{t.pos if t else ''}\t{t.length if t else ''}\t"
                      f"{t.fraction if t else ''}\t{r.status}\t{r.seam_reads}\t{r.mean_depth}\t"
-                     f"{r.circular}\t{r.seam_at or ''}\n")
+                     f"{r.circular}\t{r.seam_at or ''}\t{r.full_span_reads}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
