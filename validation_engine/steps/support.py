@@ -19,6 +19,8 @@ say so. ``max_depth=0`` counts every read. The per-base counting is vectorised w
 
 from __future__ import annotations
 
+from collections import Counter
+
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +35,7 @@ log = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "support_summary.tsv"
 TRACK_SUFFIX = "base_support.tsv"
+RUNS_SUFFIX = "indel_runs.tsv"     # per-read lengths of the stretches differences sit in
 _BIDX = {"A": 0, "C": 1, "G": 2, "T": 3}
 # byte -> base index (0-3) for A/C/G/T, 4 for anything else (N, IUPAC): not counted.
 _LUT = np.full(256, 4, dtype=np.int8)
@@ -64,14 +67,20 @@ def _load_single_fasta(path: Path) -> str:
     return "".join(seq).upper()
 
 
-def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, buf):
-    """Pile up one chunk of reads into local ``(counts, dels, reads_used, reads_total)``
+def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, buf, spans=()):
+    """Pile up one chunk of reads into local ``(counts, dels, ins, runs, reads_used,
+    reads_total)``. *spans* are stretches of the final sequence (0-based, inclusive; empty when
+    lo == hi + 1) whose length is measured in each read, between the bases either side: *runs*
+    holds a Counter of those lengths per span.
     numpy arrays. Runs on a worker thread with its OWN ``mappy.ThreadBuffer`` (``buf``) and
     local arrays, so no locking is needed - the caller merges the locals. ``mappy.map``
     releases the GIL during the C-level alignment, so these threads genuinely run the
     (dominant) alignment work in parallel."""
     counts = np.zeros((L, 4), dtype=np.int64)       # A/C/G/T matches per final position
     dels = np.zeros(L, dtype=np.int64)
+    ins = np.zeros(L, dtype=np.int64)               # reads with extra bases after it
+    runs = [Counter() for _ in spans]
+    flanks = [((lo - 1) % L, (hi + 1) % L) for lo, hi in spans]
     reads_used = reads_total = 0
     for rec in records:
         reads_total += 1
@@ -96,6 +105,7 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
         r_start = r
         ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))
         span_cap = min(ref_span, L)
+        at = [[None, None] for _ in spans]          # the read index at each span's flanks
         for length, op in best.cigar:
             if (r - r_start) >= span_cap:
                 break
@@ -105,15 +115,25 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
                 b = _LUT[qb[qi:qi + take]]
                 ok = b < 4
                 counts[pos[ok], b[ok]] += 1
+                for k, (a, z) in enumerate(flanks):
+                    for side, target in ((0, a), (1, z)):
+                        t = (target - r) % L
+                        if t < take and at[k][side] is None:
+                            at[k][side] = qi + t
                 r += length
                 qi += length
-            elif op == 1:                           # I: read has extra bases (no final slot)
+            elif op == 1:                           # I: read has extra bases (no final slot):
+                if r > r_start:                     # counted after the base before them
+                    ins[(r - 1) % L] += 1
                 qi += length
             elif op in (2, 3):                      # D/N: read skips these final bases
                 take = min(length, span_cap - (r - r_start))
                 dels[np.arange(r, r + take) % L] += 1
                 r += length
-    return counts, dels, reads_used, reads_total
+        for k, (qa, qz) in enumerate(at):
+            if qa is not None and qz is not None and qz > qa:
+                runs[k][qz - qa - 1] += 1
+    return counts, dels, ins, runs, reads_used, reads_total
 
 
 # Shared with polish (which caps Medaka's depth the same way); see fastq.even_sample.
@@ -121,10 +141,13 @@ _read_totals = read_totals
 _even_sample = even_sample
 
 
-def _merge(counts, dels, lc, ld):
-    """Add a chunk's local (lc, ld) into the running (counts, dels)."""
+def _merge(counts, dels, ins, runs, lc, ld, li, lr):
+    """Add a chunk's local (lc, ld, li, lr) into the running (counts, dels, ins, runs)."""
     counts += lc
     dels += ld
+    ins += li
+    for total, part in zip(runs, lr):
+        total.update(part)
 
 
 def _medaka_changed(aligner, seq: str, L: int, draft_fasta: Path, *,
@@ -180,6 +203,7 @@ def pileup_barcode(
     threads: int = 1,
     draft_fasta: Path | None = None,
     max_depth: float = 0.0,
+    spans: list[tuple[int, int]] | None = None,
 ) -> SupportResult:
     """Realign **every** read to *final_fasta* and count, per final position, how many reads
     carry each base (+ how many delete it). This is a true pileup — fragment reads are counted
@@ -216,15 +240,18 @@ def pileup_barcode(
 
     counts = np.zeros((L, 4), dtype=np.int64)       # A/C/G/T matches per final position
     dels = np.zeros(L, dtype=np.int64)              # reads deleting each final position
+    ins = np.zeros(L, dtype=np.int64)               # reads with extra bases after it
+    spans = list(spans or [])
+    runs = [Counter() for _ in spans]               # each span's length, read by read
     reads_sampled = reads_used = 0
     nthreads = max(1, threads)
     keep, reads_total = _even_sample(Path(reads_path), L, max_depth)
     sampled = (rec for i, rec in enumerate(iter_records(reads_path)) if keep(i))
 
     if nthreads == 1:
-        lc, ld, reads_used, reads_sampled = _pileup_chunk(
-            aligner, sampled, L, min_mapq, min_identity, min_read_frac, None)
-        _merge(counts, dels, lc, ld)
+        lc, ld, li, lr, reads_used, reads_sampled = _pileup_chunk(
+            aligner, sampled, L, min_mapq, min_identity, min_read_frac, None, spans)
+        _merge(counts, dels, ins, runs, lc, ld, li, lr)
     else:
         # Stripe each bounded batch of reads across a thread pool (each thread has its own
         # ThreadBuffer + local arrays), then merge - so memory stays flat and the alignment
@@ -236,10 +263,10 @@ def pileup_barcode(
         def _flush(recs, executor):
             nonlocal reads_used, reads_sampled
             stripes = [(recs[i::nthreads], bufs[i]) for i in range(nthreads)]
-            for lc, ld, lu, lt in executor.map(
+            for lc, ld, li, lr, lu, lt in executor.map(
                     lambda a: _pileup_chunk(aligner, a[0], L, min_mapq, min_identity,
-                                            min_read_frac, a[1]), stripes):
-                _merge(counts, dels, lc, ld)
+                                            min_read_frac, a[1], spans), stripes):
+                _merge(counts, dels, ins, runs, lc, ld, li, lr)
                 reads_used += lu
                 reads_sampled += lt
 
@@ -260,13 +287,21 @@ def pileup_barcode(
     covered = 0
     rows = counts.tolist()
     with open(out_path, "w", encoding="utf-8") as fh:
-        fh.write("pos\tbase\tdepth\tA\tC\tG\tT\tmd\n")
+        fh.write("pos\tbase\tdepth\tA\tC\tG\tT\tmd\tins\n")
         for pos, (a, c, g, t) in enumerate(rows):
             depth = a + c + g + t + int(dels[pos])  # reads present at this column
             if depth:
                 covered += 1
                 depth_sum += depth
-            fh.write(f"{pos}\t{seq[pos]}\t{depth}\t{a}\t{c}\t{g}\t{t}\t{md[pos]}\n")
+            fh.write(f"{pos}\t{seq[pos]}\t{depth}\t{a}\t{c}\t{g}\t{t}\t{md[pos]}"
+                     f"\t{int(ins[pos])}\n")
+
+    if spans:
+        with open(out_dir / f"{barcode}.{RUNS_SUFFIX}", "w", encoding="utf-8") as fh:
+            fh.write("start\tend\treads\tlengths\n")
+            for (lo, hi), c in zip(spans, runs):
+                fh.write(f"{lo + 1}\t{hi + 1}\t{sum(c.values())}\t"
+                         + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
 
     return SupportResult(
         barcode, L, reads_total, reads_used,
@@ -287,8 +322,24 @@ def write_summary(path: Path, results: list[SupportResult]) -> None:
                      f"{encode_sites(r.split_sites)}\n")
 
 
+def _difference_spans(differences_dir: Path | None, barcode: str, final_fasta: Path):
+    """The stretches to measure in the reads: those the barcode's differences from its
+    reference (the variant step's differences file) sit in."""
+    if differences_dir is None:
+        return []
+    path = Path(differences_dir) / f"{barcode}.differences.tsv"
+    if not path.exists():
+        return []
+    import csv
+    from ..reference_support import indel_spans
+    with open(path, encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    return indel_spans(_load_single_fasta(final_fasta), rows)
+
+
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
-        draft_dir: Path | None = None, **kw) -> list[SupportResult]:
+        draft_dir: Path | None = None, differences_dir: Path | None = None,
+        **kw) -> list[SupportResult]:
     """Pileup every final FASTA in *final_dir* against the reads in *reads_dir*. When
     *draft_dir* (the pre-Medaka draft, e.g. the refine/reconcile output) is given, each
     barcode's final bases are also compared to its draft so the report can flag the ones
@@ -306,6 +357,7 @@ def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
             results.append(SupportResult(bc, status="no_reads"))
             continue
         draft_fa = next(iter(sorted(draft_dir.glob(f"{bc}*.fasta"))), None) if draft_dir else None
-        results.append(pileup_barcode(bc, fa, reads, output_dir, draft_fasta=draft_fa, **kw))
+        results.append(pileup_barcode(bc, fa, reads, output_dir, draft_fasta=draft_fa,
+                                      spans=_difference_spans(differences_dir, bc, fa), **kw))
     write_summary(output_dir / SUMMARY_FILENAME, results)
     return results

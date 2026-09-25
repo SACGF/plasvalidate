@@ -1,0 +1,91 @@
+"""The base-support track counts reads with extra bases, not only substitutions and gaps.
+
+To say how many reads back a difference from the reference, each kind of difference needs
+its own count. A base the plasmid has but the design lacks shows as reads that DELETE it
+(already counted); a base the design has but the plasmid lacks shows as reads with an
+INSERTION there, which the pileup used to skip. The track now has an ``ins`` column: reads
+with extra bases just after each position.
+
+Run:  python -m unittest tests.test_support_insertions -v
+"""
+
+from __future__ import annotations
+
+import csv
+import random
+import unittest
+
+from tests._support import requires_mappy, temp_dir
+
+
+def _plain(n: int, seed: int = 7) -> str:
+    rng = random.Random(seed)
+    out = []
+    while len(out) < n:
+        b = rng.choice("ACGT")
+        if len(out) >= 2 and out[-1] == out[-2] == b:
+            continue
+        out.append(b)
+    return "".join(out)
+
+
+@requires_mappy
+class TestInsertionCounts(unittest.TestCase):
+    def test_reads_with_an_extra_base_are_counted_where_it_sits(self):
+        from validation_engine.fastq import FastqRecord, open_text, write_record
+        from validation_engine.steps import support
+
+        seq = _plain(3000)
+        pos = 1500
+        extra = next(b for b in "ACGT" if b not in (seq[pos - 1], seq[pos]))
+        d = temp_dir(self)
+        (d / "final.fasta").write_text(f">bc\n{seq}\n")
+        with open_text(d / "reads.fastq", "wt") as fh:
+            for i in range(100):
+                read = seq[:pos] + extra + seq[pos:] if i % 10 < 3 else seq    # 30% carry it
+                # start each read at a different point of the circle (a read starting at 0
+                # maps equally well to both copies of the doubled reference), keeping the
+                # extra base well inside the read
+                rot = 200 + (i * 97) % 1000
+                read = read[rot:] + read[:rot]
+                write_record(fh, FastqRecord(f"@r{i}", read, "+", "I" * len(read)))
+
+        support.pileup_barcode("bc", d / "final.fasta", d / "reads.fastq", d / "out")
+        rows = list(csv.DictReader(open(d / "out" / "bc.base_support.tsv"), delimiter="\t"))
+        self.assertIn("ins", rows[0])
+        ins = [int(r["ins"]) for r in rows]
+        self.assertEqual(ins[pos - 1], 30)                       # after the base before it
+        self.assertEqual(sum(ins) - ins[pos - 1], 0)             # and nowhere else
+
+
+    def test_run_lengths_are_measured_read_by_read(self):
+        # a run of 6 A in the plasmid; 30% of reads carry 7. Summing gaps over a noisy run
+        # double-counts reads that miss two bases, so the lengths are measured per read
+        # between the bases either side of the run.
+        from validation_engine.fastq import FastqRecord, open_text, write_record
+        from validation_engine.steps import support
+
+        left, right = _plain(1500), _plain(1500, 9)
+        left = left[:-1] + ("C" if left[-1] == "A" else left[-1])
+        right = ("G" if right[0] == "A" else right[0]) + right[1:]
+        seq = left + "A" * 6 + right
+        d = temp_dir(self)
+        (d / "final.fasta").write_text(f">bc\n{seq}\n")
+        with open_text(d / "reads.fastq", "wt") as fh:
+            for i in range(100):
+                read = left + "A" * (7 if i % 10 < 3 else 6) + right
+                rot = 200 + (i * 97) % 1000
+                read = read[rot:] + read[:rot]
+                write_record(fh, FastqRecord(f"@r{i}", read, "+", "I" * len(read)))
+        lo, hi = len(left), len(left) + 5                  # the run, 0-based inclusive
+        support.pileup_barcode("bc", d / "final.fasta", d / "reads.fastq", d / "out",
+                               spans=[(lo, hi)])
+        rows = list(csv.DictReader(open(d / "out" / "bc.indel_runs.tsv"), delimiter="\t"))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["start"], rows[0]["end"], rows[0]["reads"]),
+                         (str(lo + 1), str(hi + 1), "100"))
+        self.assertEqual(rows[0]["lengths"], "6:70;7:30")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,211 @@
+"""Each difference from the reference, described with the reads behind it.
+
+The variant step lists where the delivered plasmid differs from the reference
+(``12_variants/<barcode>.differences.tsv``); the support step counts, at every position of
+the plasmid, the reads carrying each base, the reads deleting it and the reads with extra
+bases after it (``13_support/<barcode>.base_support.tsv``). Together they say whether a
+difference is the clone (nearly every read carries the plasmid's version), a mixture (a real
+share carries the reference's) or possibly the reads' own error (a homopolymer both versions
+can be miscalled in). Pure Python, shared by QC and the report.
+"""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+_COMP = str.maketrans("ACGTN", "TGCAN")
+_FINAL_DIRS = ("10b_polish", "10_reorient", "09_polish")
+
+
+def _final_seq(run_dir: Path, barcode: str) -> str:
+    for sub in _FINAL_DIRS:
+        for folder in (run_dir, run_dir / "barcodes" / barcode):
+            p = folder / sub / f"{barcode}.fasta"
+            if p.exists():
+                return "".join(line.strip() for line in p.read_text(encoding="utf-8").splitlines()
+                               if not line.startswith(">")).upper()
+    return ""
+
+
+def _support(run_dir: Path, barcode: str) -> list[dict] | None:
+    for folder in (run_dir, run_dir / "barcodes" / barcode):
+        p = folder / "13_support" / f"{barcode}.base_support.tsv"
+        if p.exists():
+            with open(p, encoding="utf-8") as fh:
+                return list(csv.DictReader(fh, delimiter="\t"))
+    return None
+
+
+def _int(row: dict, key: str) -> int:
+    try:
+        return int(row.get(key) or 0)
+    except ValueError:
+        return 0
+
+
+def _run_around(seq: str, i: int) -> tuple[int, int]:
+    lo = hi = i
+    while lo > 0 and seq[lo - 1] == seq[i]:
+        lo -= 1
+    while hi < len(seq) - 1 and seq[hi + 1] == seq[i]:
+        hi += 1
+    return lo, hi
+
+
+def indel_spans(seq: str, rows: list[dict]) -> list[tuple[int, int]]:
+    """For each insertion or deletion in *rows* (a differences file), the stretch of the
+    plasmid (0-based, inclusive; empty when lo == hi + 1) whose length tells the plasmid's
+    version from the reference's: the homopolymer run the change sits in, else the change
+    itself. The support step measures that length in every read, between the bases either
+    side."""
+    spans = []
+    for r in rows:
+        kind = r.get("kind")
+        if kind not in ("DEL", "INS") or not r.get("plasmid_pos"):
+            continue
+        i = int(r["plasmid_pos"]) - 1
+        if not (0 <= i < len(seq)):
+            continue
+        if kind == "DEL":
+            missing = r["ref"].upper()[1:]
+            b = missing[0] if missing and len(set(missing)) == 1 else None
+            parts = [_run_around(seq, j) for j in (i, i + 1)
+                     if b and j < len(seq) and seq[j] == b]
+            if parts:
+                spans.append((min(p[0] for p in parts), max(p[1] for p in parts)))
+            else:
+                spans.append((i + 1, i))
+        else:
+            extra = r["alt"].upper()[1:]
+            lo, hi = i, min(i + len(extra) - 1, len(seq) - 1)
+            if extra and len(set(extra)) == 1 and seq[i] == extra[0]:
+                lo, hi = _run_around(seq, i)
+            spans.append((lo, hi))
+    return spans
+
+
+def _runs(run_dir: Path, barcode: str) -> dict[tuple[int, int], tuple[int, dict[int, int]]]:
+    """The support step's per-read length counts: (start, end) 1-based -> (reads, counts)."""
+    for folder in (run_dir, run_dir / "barcodes" / barcode):
+        p = folder / "13_support" / f"{barcode}.indel_runs.tsv"
+        if p.exists():
+            out = {}
+            with open(p, encoding="utf-8") as fh:
+                for r in csv.DictReader(fh, delimiter="\t"):
+                    counts = {}
+                    for part in (r.get("lengths") or "").split(";"):
+                        if ":" in part:
+                            k, v = part.split(":")
+                            counts[int(k)] = int(v)
+                    out[(int(r["start"]), int(r["end"]))] = (int(r["reads"]), counts)
+            return out
+    return {}
+
+
+def describe_differences(run_dir: Path, barcode: str) -> list[dict]:
+    """The differences from the reference for *barcode*, each as a dict: ``plasmid_pos``,
+    ``ref_pos``, ``kind``, ``change`` (in words, on the plasmid's strand), ``context``,
+    ``likely_artifact``, ``feature``, ``frame``, ``depth`` and the shares of reads carrying
+    the plasmid's version (``plasmid_share``) and the reference's (``reference_share``),
+    None when there is no support track. Empty when there are no differences or no file."""
+    run_dir = Path(run_dir)
+    path = None
+    for folder in (run_dir, run_dir / "barcodes" / barcode):
+        p = folder / "12_variants" / f"{barcode}.differences.tsv"
+        if p.exists():
+            path = p
+            break
+    if path is None:
+        return []
+    with open(path, encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    seq = _final_seq(run_dir, barcode)
+    track = _support(run_dir, barcode)
+    runs = _runs(run_dir, barcode)
+    out = []
+    for r in rows:
+        kind, ref, alt = r["kind"], r["ref"].upper(), r["alt"].upper()
+        pos = int(r["plasmid_pos"]) if r.get("plasmid_pos") else None
+        d = {"ref_pos": int(r["ref_pos"]), "plasmid_pos": pos, "kind": kind,
+             "context": r.get("context", ""), "likely_artifact": r.get("likely_artifact") == "yes",
+             "feature": r.get("feature", ""), "frame": r.get("frame", ""),
+             "plasmid_share": None, "reference_share": None, "depth": None}
+        i = pos - 1 if pos else None
+        here = seq[i] if (seq and i is not None and 0 <= i < len(seq)) else ""
+        if kind == "SNP":
+            # the reference may be on the other strand from the delivered plasmid
+            flip = here and here != alt and here == alt.translate(_COMP)
+            ref_here = ref.translate(_COMP) if flip else ref
+            d["change"] = f"{here or alt} here, {ref_here} in the reference"
+        elif kind == "DEL":
+            missing = ref[1:]
+            d["change"] = (f"{len(missing)} base{'s' if len(missing) > 1 else ''} ({missing}) "
+                           f"missing here that the reference has")
+        else:
+            extra = alt[1:]
+            d["change"] = (f"{len(extra)} extra base{'s' if len(extra) > 1 else ''} ({extra}) "
+                           f"here that the reference lacks")
+        if kind == "SNP" and track and i is not None and 0 <= i < len(track):
+            row = track[i]
+            depth = _int(row, "depth")
+            d["depth"] = depth
+            if depth and here:
+                d["plasmid_share"] = _int(row, here) / depth
+                d["reference_share"] = _int(row, ref_here) / depth
+        elif kind in ("DEL", "INS") and seq and i is not None:
+            # a run's length in each read, measured by the support step; the base-count track
+            # can't count a noisy run's reads fairly, so without it no share is given
+            (span,) = indel_spans(seq, [r]) or [None]
+            measured = runs.get((span[0] + 1, span[1] + 1)) if span else None
+            if measured and measured[0]:
+                reads, counts = measured
+                here_len = span[1] - span[0] + 1
+                change = len(ref) - 1 if kind == "DEL" else -(len(alt) - 1)
+                d["depth"] = reads
+                d["plasmid_share"] = counts.get(here_len, 0) / reads
+                d["reference_share"] = counts.get(here_len + change, 0) / reads
+        out.append(d)
+    return out
+
+
+def summarise(d: dict) -> str:
+    """One difference in a sentence, for a QC reason."""
+    where = f"base {d['plasmid_pos']:,}" if d.get("plasmid_pos") else f"reference base {d['ref_pos']:,}"
+    text = f"{where}: {d['change']}"
+    if d.get("plasmid_share") is not None:
+        text += (f" ({d['plasmid_share'] * 100:.1f}% of reads as here, "
+                 f"{d['reference_share'] * 100:.1f}% as the reference)")
+    if d.get("feature"):
+        text += f", in {d['feature']}" + (f" ({d['frame']})" if d.get("frame") else "")
+    if d.get("context"):
+        text += f", {d['context']}"
+    return text
+
+
+def interpret(d: dict) -> str:
+    """What the reads suggest about one difference, in plain words for the report. It
+    informs; the verdict is already a FAIL for any difference."""
+    ps, rs = d.get("plasmid_share"), d.get("reference_share")
+    text = ""
+    in_run = bool(d.get("likely_artifact")) and "run of" in (d.get("context") or "")
+    if ps is not None and rs is not None:
+        if in_run and max(ps, rs) < 0.6 and abs(ps - rs) < 0.1:
+            text = (f"The reads are spread over several lengths of this run ({ps * 100:.0f}% as "
+                    f"here, {rs * 100:.0f}% as the reference), as nanopore reads often are in "
+                    f"long runs, so they don't settle it.")
+        elif rs > ps:
+            text = (f"More reads carry the reference's version ({rs * 100:.0f}%) than the "
+                    f"delivered one ({ps * 100:.0f}%): the delivered sequence may be wrong here.")
+        elif rs >= 0.2:
+            text = (f"{rs * 100:.0f}% of reads carry the reference's version: the sample may "
+                    f"hold both.")
+        elif ps >= 0.9:
+            text = "The reads agree with the delivered sequence: the clone carries this."
+    if d.get("likely_artifact") and d.get("context"):
+        where = d["context"].split("; ")[0]
+        why = ("where nanopore reads can miscount the length" if "run of" in where
+               else "where nanopore reads can miscall")
+        text = (text + " " if text else "") + (
+            f"It is {where}, {why}, so confirm it by Sanger if it matters.")
+    return text

@@ -125,12 +125,16 @@ class TestAnnotate(unittest.TestCase):
         self.assertIsNone(v.frame_consequence)         # SNPs get no frame call
 
     def test_indel_frame_consequence(self):
+        # the frame is only called for an indel inside an annotated coding sequence
+        from validation_engine.steps.variants import _place
         ref = "ATGACGACGACGTAA"
         # 1 bp insertion -> frameshift
-        ins = Variant(pos=5, ref="A", alt="AG", kind="INS")
+        ins = Variant(pos=5, ref="A", alt="AG", kind="INS", plasmid_pos=5)
         # 3 bp deletion -> in-frame
-        dele = Variant(pos=5, ref="ACGA", alt="A", kind="DEL")
+        dele = Variant(pos=5, ref="ACGA", alt="A", kind="DEL", plasmid_pos=5)
         annotate_variants([ins, dele], ref)
+        self.assertIsNone(ins.frame_consequence)                # no gene known yet
+        _place([ins, dele], [("orf", "CDS", 1, 15)])
         self.assertEqual(ins.frame_consequence, "frameshift")   # net 1, 1%3!=0
         self.assertEqual(dele.frame_consequence, "in-frame")    # net 3, 3%3==0
 
