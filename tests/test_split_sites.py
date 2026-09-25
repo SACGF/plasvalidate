@@ -113,6 +113,56 @@ class TestFindingSites(unittest.TestCase):
         _delete(counts, dels, 199, seq[199], 0.3)                  # the base beside it
         self.assertEqual(support.split_sites(seq, counts, dels), [])
 
+    # -- insertions (the pileup counted them, but nothing looked) ------------------------
+    def _ins(self, pos, share, depth=100):
+        ins = [0] * len(self.seq)
+        ins[pos] = round(depth * share)
+        return ins
+
+    def test_an_insertion_in_a_third_of_the_reads_is_reported(self):
+        sites = support.split_sites(self.seq, self.counts, self.dels, self._ins(200, 0.31))
+        self.assertEqual([(s.start, s.end, s.alt, s.fraction) for s in sites],
+                         [(200, 200, "+", 0.31)])
+        self.assertEqual(sites[0].label(), "base 201: extra bases after it in 31% of reads")
+
+    def test_an_insertion_below_a_fifth_is_not(self):
+        self.assertEqual(support.split_sites(self.seq, self.counts, self.dels,
+                                             self._ins(200, 0.15)), [])
+
+    def test_an_insertion_before_a_homopolymer_is_not_reported(self):
+        # an extra base goes between two bases, so the context of both counts: here the
+        # base after it sits beside a run
+        seq = self.seq[:201] + "GGGGG" + self.seq[206:]
+        counts, dels = _counts(seq)
+        ins = [0] * len(seq)
+        ins[199] = 30
+        self.assertEqual(support.split_sites(seq, counts, dels, ins), [])
+
+    def test_an_insertion_after_a_run_is_not_reported(self):
+        b = next(x for x in "ACGT" if x not in (self.seq[195], self.seq[200]))
+        seq = self.seq[:196] + b * 4 + self.seq[200:]                # run 196-199
+        counts, dels = _counts(seq)
+        ins = [0] * len(seq)
+        ins[200] = 30                                               # after the base beside it
+        self.assertEqual(support.split_sites(seq, counts, dels, ins), [])
+
+    def test_an_insertion_inside_a_deleted_block_keeps_it_one_site(self):
+        for pos in range(150, 160):
+            _delete(self.counts, self.dels, pos, self.seq[pos], 0.30)
+        sites = support.split_sites(self.seq, self.counts, self.dels, self._ins(154, 0.25))
+        self.assertEqual(sorted((s.start, s.end, s.alt) for s in sites),
+                         [(150, 159, "-"), (154, 154, "+")])
+
+    def test_an_insertion_most_reads_carry_is_a_disagreement(self):
+        from validation_engine.split_sites import MOST_READS
+        (site,) = support.split_sites(self.seq, self.counts, self.dels, self._ins(200, 0.7))
+        self.assertGreater(site.fraction, MOST_READS)
+
+    def test_an_insertion_survives_the_summary(self):
+        sites = support.split_sites(self.seq, self.counts, self.dels, self._ins(200, 0.31))
+        self.assertEqual([s.label() for s in support.decode_sites(support.encode_sites(sites))],
+                         [s.label() for s in sites])
+
     def test_sites_survive_the_summary(self):
         ref = self.seq[200]
         _substitute(self.counts, 200, ref, next(b for b in "ACGT" if b != ref), 0.31)

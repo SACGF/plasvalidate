@@ -340,7 +340,7 @@ def pileup_barcode(
         round(depth_sum / covered, 1) if covered else 0.0,
         status="ok" if reads_used else "no_reads", output=out_path,
         reads_sampled=reads_sampled, max_depth=max_depth or 0.0,
-        split_sites=split_sites(seq, rows, dels.tolist()) if reads_used else [],
+        split_sites=split_sites(seq, rows, dels.tolist(), ins.tolist()) if reads_used else [],
     )
 
 

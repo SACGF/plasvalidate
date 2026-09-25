@@ -12,6 +12,11 @@ barcode69 (a 10 bp deletion, 29-31%) and barcode30 (a 3 bp deletion, 27-28%) on 
 each the same on both strands, and no clean clone (all 13% or less). barcode68 carries
 barcode69's deletion at 16-20%, so it sits on the line.
 
+Reads with extra bases after a position count too (alt "+"): the pileup counted them, but
+nothing read them, so a second version with a short insertion went unseen. On the 768 runs
+this adds one site, hac FBC27848 barcode11 base 2,062 (70% of reads), in the sample that
+already fails as a second plasmid.
+
 A site where more than ``MOST_READS`` of the reads carry the other base is not a second
 version: the consensus is meant to follow the reads, so the sequence is wrong there (barcode34
 at 100x kept 27 bases that 89-91% of its reads lack). QC fails those and warns about the rest.
@@ -40,6 +45,8 @@ class SplitSite:
 
     def label(self) -> str:
         pct = f"{self.fraction * 100:.0f}%"
+        if self.alt == "+":
+            return f"base {self.start + 1:,}: extra bases after it in {pct} of reads"
         if self.alt == "-":
             where = (f"base {self.start + 1:,}" if self.start == self.end
                      else f"bases {self.start + 1:,}-{self.end + 1:,}")
@@ -75,13 +82,22 @@ def error_prone(seq: str, i: int) -> bool:
     return False
 
 
-def split_sites(seq: str, counts, dels, *, min_fraction: float = SPLIT_MIN_FRACTION,
+def split_sites(seq: str, counts, dels, ins=None, *, min_fraction: float = SPLIT_MIN_FRACTION,
                 min_depth: int = SPLIT_MIN_DEPTH) -> list[SplitSite]:
     """Positions of *seq* where at least *min_fraction* of the reads carry another base or a
-    deletion, outside error-prone contexts. *counts* holds each position's [A, C, G, T] read
-    counts and *dels* its deletions."""
+    deletion, or extra bases after it, outside error-prone contexts. *counts* holds each
+    position's [A, C, G, T] read counts, *dels* its deletions and *ins* the reads with
+    extra bases after it (alt "+"). An insertion sits between two bases, so the context of
+    both counts."""
     sites: list[SplitSite] = []
+    length = len(seq)
     for i, (a, c, g, t) in enumerate(counts):
+        if ins is not None and seq[i] in "ACGT":
+            depth = a + c + g + t + int(dels[i])
+            share = int(ins[i]) / depth if depth else 0.0
+            if (depth >= min_depth and share >= min_fraction and not error_prone(seq, i)
+                    and not error_prone(seq, (i + 1) % length)):
+                sites.append(SplitSite(i, i, seq[i], "+", round(share, 3)))
         ref = seq[i]
         if ref not in "ACGT":
             continue
@@ -94,7 +110,7 @@ def split_sites(seq: str, counts, dels, *, min_fraction: float = SPLIT_MIN_FRACT
         fraction = n / depth
         if fraction < min_fraction or error_prone(seq, i):
             continue
-        last = sites[-1] if sites else None
+        last = next((s for s in reversed(sites) if s.alt != "+"), None)
         if alt == "-" and last is not None and last.alt == "-" and last.end == i - 1:
             last.end = i
             last.ref += ref
