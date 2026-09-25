@@ -545,6 +545,16 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # track when the run is producing one.
     if all_done and sections["base_support"]:
         all_done = (run_dir / "13_support" / f"{barcode}.{_SUPPORT_SUFFIX}").exists()
+    # The stage markers can't say the run is over: a barcode too thin to assemble never
+    # writes the later ones (its report said "Processing" for good), and the support track
+    # appears seconds before the mixed-clone and structural checks finish (the live view
+    # stopped polling on a PASS they then turned into a FAIL). The pipeline writes
+    # _timings.json when a barcode finishes, however it ends, and a finished CLI run has its
+    # qc_summary.tsv; either one says the run is over.
+    finished = any(p.exists() for p in (run_dir / "_timings.json",
+                                         run_dir / "barcodes" / barcode / "_timings.json",
+                                         run_dir / "qc_summary.tsv"))
+    all_done = finished
     annotated = "annotate" in done_keys
 
     data: dict = {

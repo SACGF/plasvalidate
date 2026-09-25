@@ -284,6 +284,19 @@ SALVAGE_FILENAME = "salvaged_chunks.tsv"
 # vanished from qc_summary.tsv); removed at the start of every run of that barcode.
 ERROR_FILENAME = "_error.json"
 
+# The read checks QC runs on the support pileup need depth to judge a share of the reads: at
+# a viewer limit of 10, a base 88% of the reads disagree with drops under the 20-read floor
+# and the FAIL became a PASS. The limit can raise the depth, never lower it below this.
+QC_PILEUP_MIN_DEPTH = 2000.0
+
+
+def qc_pileup_depth(viewer_limit: float) -> float:
+    """The support pileup's depth cap: the viewer's limit, but never below
+    QC_PILEUP_MIN_DEPTH (0 = every read)."""
+    if not viewer_limit or viewer_limit <= 0:
+        return 0.0
+    return max(float(viewer_limit), QC_PILEUP_MIN_DEPTH)
+
 
 def _write_error_marker(subtree: Path, error: str | None, stage: str | None) -> None:
     """Best-effort: a marker that cannot be written must not mask the original error."""
@@ -352,6 +365,8 @@ def run_barcode(
     subtree.mkdir(parents=True, exist_ok=True)
     _clear_stale_stages(subtree, start)       # an earlier run's output must not feed this one
     (subtree / ERROR_FILENAME).unlink(missing_ok=True)   # nor an earlier run's failure
+    # nor its end: the report takes _timings.json to mean this barcode is over
+    (subtree / timing.TIMINGS_FILENAME).unlink(missing_ok=True)
     # Resolve compress="auto" once, here, from this barcode's own filesystem; every stage
     # below (including the adaptive unit) then sees a plain bool.
     gzip_reads, disk_pct = resolve_compress(config.compress, subtree)
@@ -603,7 +618,10 @@ def run_barcode(
             # Per-final-position A/C/G/T read counts + depth, in the SAME coordinates as the
             # published sequence/map/annotations, so the report's base-support viewer can
             # overlay letters, per-column support, and features on one axis.
-            if active("support") and config.report_base_support:
+            # Runs whether or not the viewer is shown: QC's read checks (most reads disagree,
+            # split sites) read this pileup, and turning the viewer off skipped them, so the
+            # sample could pass without them. The viewer switch only hides it in the report.
+            if active("support") and config.assembly_needed:
                 with timing.span("support"):
                     support_step.run(final_dir, d("trim"), d("support"),
                                      draft_dir=polish_input,   # pre-Medaka draft -> flag changes
@@ -614,7 +632,7 @@ def run_barcode(
                                      min_identity=config.support_min_identity,
                                      min_read_frac=config.support_min_read_frac,
                                      threads=config.threads,
-                                     max_depth=config.support_max_depth)
+                                     max_depth=qc_pileup_depth(config.support_max_depth))
 
             # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------
             # Reuse the read alignment against the FINAL sequence to ask whether the minority

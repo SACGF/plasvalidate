@@ -52,9 +52,11 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
            names=f"{BC}.sub10,{BC}.sub11,{BC}.sub1,{BC}.sub4", assembler="miniasm",
            available_coverage="8877.0", achieved="60.5", reorient_status="no_gene",
            provenance=None, stages=True, seq=None, het=False, split_sites="",
-           het_verdict="homogeneous") -> Path:
+           het_verdict="homogeneous", finished=True) -> Path:
     run = tmp / BC
     run.mkdir(parents=True)
+    if finished:                       # the pipeline writes it when the barcode is over
+        (run / "_timings.json").write_text('{"spans": []}')
     (run / "qc_config.json").write_text(json.dumps({
         "target_coverage": 60.0, "min_quality": 9.0, "refine_min_agreement": 0.7,
         "report_read_qc": read_qc, "report_assembly": assembly,
@@ -153,7 +155,7 @@ class AnnotationOffTest(unittest.TestCase):
         self.assertEqual([f["ext"] for f in d["deliverables"]["files"]], ["FASTA"])
 
     def test_genes_row_waits_while_annotation_is_still_running(self):
-        d = _extract(annotation=True, annotated=False, support=False)
+        d = _extract(annotation=True, annotated=False, support=False, finished=False)
         self.assertFalse(d["_done"])
         genes = _check(d, "Genes annotated")
         self.assertTrue(genes is None or genes[2] != "fail", genes)
@@ -161,6 +163,17 @@ class AnnotationOffTest(unittest.TestCase):
     def test_a_finished_empty_annotation_warns(self):
         d = _extract(n_features=0)
         self.assertEqual(_check(d, "Genes annotated")[2], "warn")
+
+    def test_a_barcode_too_thin_to_assemble_finishes(self):
+        # it never writes the later stage markers; its report said "Processing" for good
+        d = _extract(stages=False, support=False)
+        self.assertTrue(d["_done"])
+
+    def test_the_support_track_alone_does_not_end_the_run(self):
+        # the mixed-clone and structural checks finish seconds after it; the live view
+        # stopped polling on a PASS they then turned into a FAIL
+        d = _extract(finished=False)
+        self.assertFalse(d["_done"])
 
     def test_read_qc_only_run_completes_without_assembly_stages(self):
         d = _extract(assembly=False, annotation=False, base_support=False, stages=False,
