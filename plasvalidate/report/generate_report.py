@@ -658,6 +658,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         "reads_sampled": _to_int(polish.get("reads_sampled")) if polish else None,
     }
 
+    data["homopolymers"] = [r.label() for r in
+                            (getattr(rec, "uncertain_homopolymers", None) or [])]
+
     # ---- verdict ----
     # Show the verdict once the run has finished its required stages (all_done) - not only
     # when it assembled, so a FAIL (e.g. reads don't support the expected size, or no
@@ -994,6 +997,13 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 detail = "one population"
             items.append(["Single clone (not mixed)", detail,
                           "fail" if (_het_mixed or _second) else ("warn" if split else "pass")])
+        # Homopolymer lengths the reads don't back (the QC reason names three; all are listed)
+        _hp = getattr(rec, "uncertain_homopolymers", None) or []
+        if _hp or support:
+            items.append(["Homopolymer lengths",
+                          f"{len(_hp)} not backed by the reads" if _hp
+                          else "every run of 6 or more backed by the reads",
+                          "warn" if _hp else "pass"])
         # No structural variants - WARN (amber) when a read subpopulation carries a large indel.
         if sv:
             items.append([

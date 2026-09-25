@@ -90,6 +90,7 @@ class QCRecord:
     duplicate_copies: int = 1              # k>1 = k near-identical copies, reads at the full length
     duplicate_unit: int | None = None
     full_span_reads: int = 0               # reads aligned end to end across the whole molecule
+    uncertain_homopolymers: list = field(default_factory=list)   # UncertainRun, all of them
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     ref_status: str | None = None          # variants verdict: ok|identical|partial|low_coverage|...
@@ -344,6 +345,55 @@ class QCThresholds:
             het_enabled=(d.get("qc_settings") or {}).get("het_enabled", True),
             structural_enabled=(d.get("qc_settings") or {}).get("structural_enabled", True),
         )
+
+
+HOMOPOLYMER_RATIO = 0.7     # another length with this share of the delivered length's reads
+HOMOPOLYMER_MIN_READS = 20
+
+
+@dataclass
+class UncertainRun:
+    start: int            # 1-based, on the delivered sequence
+    base: str
+    length: int
+    alt_length: int       # the other length the most reads show
+    here: float           # share of reads showing the delivered length
+    alt: float            # share showing the other one
+
+    def label(self) -> str:
+        return (f"base {self.start:,}: the sequence has {self.length} {self.base}, but the reads "
+                f"disagree ({self.alt * 100:.0f}% show {self.alt_length}, {self.here * 100:.0f}% "
+                f"show {self.length})")
+
+    def short(self) -> str:
+        return (f"base {self.start:,} ({self.length} {self.base}; {self.alt * 100:.0f}% of reads "
+                f"show {self.alt_length}, {self.here * 100:.0f}% show {self.length})")
+
+
+def uncertain_homopolymers(rows: list[dict]) -> list[UncertainRun]:
+    """Runs whose delivered length the reads don't back: another length has at least
+    HOMOPOLYMER_RATIO of the delivered length's reads. *rows* are the support step's
+    homopolymers.tsv. Calibrated on 384 sup and 384 hac clones: it catches all 49 hac runs
+    that are one base off, and warns on 26 correct hac and 23 sup clones."""
+    out: list[UncertainRun] = []
+    for r in rows:
+        try:
+            n, length = int(r["reads"]), int(r["length"])
+            counts = {int(k): int(v) for k, v in
+                      (x.split(":") for x in (r.get("lengths") or "").split(";") if x)}
+        except (KeyError, ValueError):
+            continue
+        if n < HOMOPOLYMER_MIN_READS:
+            continue
+        here = counts.get(length, 0)
+        others = [(v, -abs(k - length), k) for k, v in counts.items() if k != length]
+        if not others:
+            continue
+        alt_n, _, alt_len = max(others)
+        if alt_n >= HOMOPOLYMER_RATIO * here:
+            out.append(UncertainRun(int(r["start"]), r.get("base", ""), length, alt_len,
+                                    here / n, alt_n / n))
+    return out
 
 
 def _lower_bound(k: int, n: int, alpha: float = 0.05) -> float:
@@ -619,6 +669,18 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         warn.append(f"only {record.reads_informative} plasmid-length reads, too few to check "
                     f"for a second plasmid")
 
+    # A homopolymer whose length the reads don't back: hac consensuses come out one base off
+    # in long runs and the reads share the miscount, so it can only be said, not corrected.
+    runs = record.uncertain_homopolymers
+    if len(runs) == 1:
+        warn.append(f"homopolymer length uncertain at {runs[0].label()}; nanopore reads often "
+                    f"miscount runs this long")
+    elif runs:
+        more = f" and {len(runs) - 3} more" if len(runs) > 3 else ""
+        warn.append(f"{len(runs)} homopolymer lengths uncertain: "
+                    + "; ".join(r.short() for r in runs[:3]) + more
+                    + "; nanopore reads often miscount runs this long")
+
     # A check switched off in the settings can't clear the sample: say it didn't run.
     if not t.het_enabled:
         warn.append("the mixed-clone and second-plasmid checks were switched off in this run's "
@@ -831,6 +893,11 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 
         het = heterogeneity.get(bc, {})
         rec.heterogeneous = het.get("verdict") == "mixed"
+        for hp in (subtrees / bc / "13_support" / f"{bc}.homopolymers.tsv",
+                   run_dir / "13_support" / f"{bc}.homopolymers.tsv"):
+            if hp.exists():
+                rec.uncertain_homopolymers = uncertain_homopolymers(_read_rows(hp))
+                break
         sites = decode_sites(support_sum.get(bc, {}).get("split_sites", ""))
         rec.split_sites = [s.label() for s in sites if not s.most_reads_disagree()]
         rec.disagree_sites = [s.label() for s in sites if s.most_reads_disagree()]

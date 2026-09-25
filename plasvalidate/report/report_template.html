@@ -341,6 +341,9 @@ if(v.ready&&!msRun&&v.status!=='PASS'&&v.reasons&&v.reasons.length){
 html+='<div class="'+(v.status==='FAIL'?'whybanner fail':'whybanner')+'"><b>Why '+esc(v.status)+':</b><ul>'+
 v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul></div>';}
 if(v.ready&&v.settings_note)html+='<div class="infobanner">'+esc(v.settings_note)+'</div>';
+var hps=D.homopolymers||[];
+if(v.ready&&hps.length>3)html+='<div class="whybanner"><b>Homopolymer lengths the reads don\'t back ('+hps.length+'):</b><ul>'+
+hps.map(function(h){return '<li>'+esc(h)+'</li>';}).join('')+'</ul>Nanopore reads often miscount runs this long, so these bases are uncertain.</div>';
 if(msRun){
 var msN=D.multisize_running.n||0;
 html+='<div class="candbanner"><b><span class="sp"></span> Multiple possible sizes - still running.</b> '+
