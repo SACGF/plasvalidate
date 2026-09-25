@@ -231,7 +231,8 @@ FIELDS: list[Field] = [
     Field("variants_backend", "Variant caller", "choice",
           "With a reference: 'python' diffs the assembly vs the reference (default); 'clair3' "
           "calls read-level variants with Clair3 (per-call quality/depth). Clair3 is opt-in and "
-          "falls back to the python diff if it isn't installed.",
+          "experimental: it falls back to the python diff if it isn't installed, and its calls "
+          "come without plasmid positions or read shares.",
           choices=("python", "clair3")),
     # -- QC verdict thresholds (QC section) --------------------------------
     Field("qc_predict_size_warn", "Size-vs-prediction WARN", "float",
