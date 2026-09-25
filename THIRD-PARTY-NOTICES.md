@@ -50,13 +50,12 @@ derived from PlasValidate.
 | Flye | 2.9.6 | BSD-3-Clause | fallback assembler |
 | Canu (optional) | 2.3 | GPL-2.0-or-later and others (bioconda) | alternative assembler, only if installed and chosen |
 | Medaka | 2.2.1 | Oxford Nanopore Technologies PLC. Public License Version 1.0 | consensus polishing |
-| samtools | 1.23.1 | MIT | BAM handling (by Medaka, and by the optional Clair3 backend) |
+| samtools | 1.23.1 | MIT | BAM handling (by Medaka) |
 | htslib (bgzip, tabix) | 1.23.1 | MIT | compression and indexing (by Medaka) |
 | pLannotate | 2.0.0 | GPL-3.0 | feature annotation; the origin of replication each plasmid is rotated to |
 | BLAST+ | 2.16.0 | Public domain (NCBI) | run by pLannotate |
 | DIAMOND | 2.1.10 | GPL-3.0-or-later | run by pLannotate |
 | Infernal (cmscan) | 1.1.5 | BSD-3-Clause | run by pLannotate |
-| Clair3 (optional) | 2.0.2 | BSD-3-Clause | read-level variant backend, only if installed and chosen |
 | Redis server | 8.8.0 | SSPL-1.0 or RSALv2 (as packaged by conda-forge) | portal job-queue broker, a separate server process |
 
 Medaka's conda package also installs bcftools 1.24 (MIT/Expat or GPL at the user's choice;

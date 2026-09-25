@@ -28,7 +28,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..fastq import find_barcode_files
 from .reorient import (REFERENCE_NOT_FOUND, REFERENCE_UNUSABLE, ReferenceError, _longest_seq,
                        find_reference, load_reference, orient, revcomp)
 
@@ -884,146 +883,6 @@ def _classify_variant_status(
     return "identical" if length_ok else "partial"
 
 
-# --------------------------------------------------------------------------- #
-# Feature 09 - optional Clair3 read-level backend
-#
-# The default `call_variants` diffs the ASSEMBLY vs the reference (the deliverable
-# comparison, pure-Python/mappy, no heavy deps). Clair3 instead calls variants from the
-# READS aligned to the reference, giving per-call quality/depth — the field-leading ONT
-# caller now that Medaka's diploid workflow is deprecated. It is a heavy subprocess
-# (minimap2 + samtools + Clair3 + a model), so it is opt-in behind --variants-backend and
-# degrades GRACEFULLY to the pure-Python diff on any failure: missing tool, no reads, or a
-# caller error never crash the stage or change the summary shape.
-# --------------------------------------------------------------------------- #
-def _parse_vcf_variants(vcf_path: Path) -> list[Variant]:
-    """Parse a (Clair3) VCF into ``Variant`` records, classifying SNP/INS/DEL by allele
-    length. Handles plain or gzipped VCF; keeps only PASS/'.' calls."""
-    import gzip
-
-    variants: list[Variant] = []
-    opener = gzip.open if str(vcf_path).endswith(".gz") else open
-    with opener(vcf_path, "rt", encoding="utf-8") as fh:  # type: ignore[operator]
-        for line in fh:
-            if line.startswith("#") or not line.strip():
-                continue
-            f = line.rstrip("\n").split("\t")
-            if len(f) < 5:
-                continue
-            if len(f) > 6 and f[6] not in (".", "PASS"):
-                continue
-            try:
-                pos = int(f[1])
-            except ValueError:
-                continue
-            ref = f[3].upper()
-            alt = f[4].split(",")[0].upper()          # first ALT allele
-            if not ref or not alt or alt == ".":
-                continue
-            if len(ref) == 1 and len(alt) == 1:
-                kind = "SNP"
-            elif len(alt) > len(ref):
-                kind = "INS"
-            elif len(alt) < len(ref):
-                kind = "DEL"
-            else:
-                kind = "SNP"
-            variants.append(Variant(pos, ref, alt, kind))
-    return variants
-
-
-def _run_clair3(reference: str, reads_path: Path, out_dir: Path,
-                model: str | None, clair3_cmd: str, threads: int) -> Path | None:
-    """Align reads to the reference and run Clair3; return the merged VCF path, or None if
-    the tool chain isn't installed. Raises on a genuine mid-run error (caught by the caller,
-    which then falls back to the pure-Python diff)."""
-    import shlex
-    import shutil as _sh
-    import subprocess
-
-    tools = [shlex.split(clair3_cmd)[0], "minimap2", "samtools"]
-    if any(_sh.which(t) is None for t in tools):
-        return None
-
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    ref_fa = out_dir / "clair3_ref.fa"
-    ref_fa.write_text(f">ref\n{reference}\n", encoding="utf-8")
-    subprocess.run(["samtools", "faidx", str(ref_fa)], check=True, capture_output=True)
-
-    bam = out_dir / "clair3_reads.bam"
-    # minimap2 | samtools sort. Popen as a context manager so minimap2 is always closed
-    # and reaped even when samtools sort raises (otherwise it leaks as a zombie holding an
-    # open pipe). Its __exit__ closes the pipe (SIGPIPE-ing minimap2) before waiting, so no
-    # deadlock on the failure path. Also check minimap2's own exit: it could die mid-stream
-    # while sort still succeeds on a truncated BAM.
-    with subprocess.Popen(
-        ["minimap2", "-ax", "map-ont", "-t", str(threads), str(ref_fa), str(reads_path)],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    ) as mm:
-        subprocess.run(["samtools", "sort", "-@", str(threads), "-o", str(bam)],
-                       stdin=mm.stdout, check=True, capture_output=True)
-        mm.stdout.close()
-        mm.wait()
-        if mm.returncode:
-            raise subprocess.CalledProcessError(mm.returncode, "minimap2")
-    subprocess.run(["samtools", "index", str(bam)], check=True, capture_output=True)
-
-    c3_out = out_dir / "clair3"
-    cmd = shlex.split(clair3_cmd) + [
-        f"--bam_fn={bam}", f"--ref_fn={ref_fa}", f"--output={c3_out}",
-        "--platform=ont", f"--threads={threads}", "--include_all_ctgs",
-    ]
-    if model:
-        cmd.append(f"--model_path={model}")
-    subprocess.run(cmd, check=True, capture_output=True)
-    vcf = c3_out / "merge_output.vcf.gz"
-    return vcf if vcf.exists() else None
-
-
-def call_variants_clair3(
-    assembly: str,
-    reference: str,
-    reads_path: Path | None,
-    out_dir: Path,
-    *,
-    model: str | None = None,
-    clair3_cmd: str = "run_clair3.sh",
-    threads: int = 1,
-    min_coverage: float = 0.5,
-    runner=_run_clair3,
-    comparison: "Comparison | None" = None,
-) -> tuple[list[Variant], float, str]:
-    """Read-level variant calling with Clair3, falling back to the assembly-vs-reference
-    diff on ANY failure. ``identity``/``status`` still come from the assembly-vs-reference
-    alignment (the deliverable comparison); Clair3 supplies the read-level variant CALLS.
-    *comparison* is that comparison already made (with features placed), reused so the
-    fallback keeps each difference's feature and protein effect."""
-    if comparison is not None:
-        py_variants, identity, status = comparison.variants, comparison.identity, comparison.status
-    else:
-        py_variants, identity, status = call_variants(assembly, reference,
-                                                      min_coverage=min_coverage)
-    if status in ("no_alignment",) or not reference:
-        return py_variants, identity, status
-    if not reads_path or not Path(reads_path).exists():
-        log.warning("clair3 backend: no reads available; using assembly-vs-reference diff")
-        return py_variants, identity, status
-    try:
-        vcf = runner(reference, Path(reads_path), Path(out_dir), model, clair3_cmd, threads)
-    except Exception as exc:                       # any subprocess/env error -> fall back
-        log.warning("clair3 backend failed (%s); using assembly-vs-reference diff", exc)
-        return py_variants, identity, status
-    if vcf is None or not Path(vcf).exists():
-        log.info("clair3 not installed / produced no VCF; using assembly-vs-reference diff")
-        return py_variants, identity, status
-    variants = _parse_vcf_variants(vcf)
-    # Preserve a truncated/low-coverage assembly verdict, or a region check: read-level Clair3
-    # calls do not change how much of the plasmid the reference covers.
-    if status not in ("low_coverage", "partial", "region"):
-        status = "identical" if not variants else "ok"
-    return variants, identity, status
-
-
 def _vcf_info(v: Variant) -> str:
     """VCF INFO string carrying the Feature 06 confidence context (flags only when set)."""
     parts = [f"TYPE={v.kind}"]
@@ -1116,11 +975,6 @@ def variant_barcode(
     *,
     features=None,
     min_coverage: float = 0.5,
-    backend: str = "python",
-    reads_path: Path | None = None,
-    clair3_model: str | None = None,
-    clair3_cmd: str = "run_clair3.sh",
-    threads: int = 1,
     alias: str | None = None,
     reference_requested: bool = False,
     progress: "BarcodeProgress | None" = None,
@@ -1153,13 +1007,6 @@ def variant_barcode(
         return no_call(REFERENCE_UNUSABLE)
     cmp = compare(assembly, reference, min_coverage=min_coverage, features=features)
     variants, identity, status = cmp.variants, cmp.identity, cmp.status
-    if backend == "clair3":
-        variants, identity, status = call_variants_clair3(
-            assembly, reference, reads_path, out_path.parent,
-            model=clair3_model, clair3_cmd=clair3_cmd, threads=threads,
-            min_coverage=min_coverage, comparison=cmp)
-        if variants is not cmp.variants:          # Clair3's own calls: give them context
-            annotate_variants(variants, reference)
 
     vcf: Path | None = None
     if status in ("ok", "identical", "low_coverage", "partial", "region"):
@@ -1185,12 +1032,10 @@ def variant_barcode(
 
 def _variant_worker(task) -> VariantResult:
     (barcode, assembly_path, reference_path, out_path, min_coverage,
-     backend, reads_path, clair3_model, clair3_cmd, threads, alias, requested, features) = task
+     alias, requested, features) = task
     return variant_barcode(
         barcode, assembly_path, reference_path, out_path, features=features,
-        min_coverage=min_coverage, backend=backend, reads_path=reads_path,
-        clair3_model=clair3_model, clair3_cmd=clair3_cmd, threads=threads,
-        alias=alias, reference_requested=requested, progress=None,
+        min_coverage=min_coverage, alias=alias, reference_requested=requested, progress=None,
     )
 
 
@@ -1217,20 +1062,12 @@ def run(
     *,
     processes: int = 1,
     min_coverage: float = 0.5,
-    backend: str = "python",
-    reads_dir: Path | None = None,
-    clair3_model: str | None = None,
-    clair3_cmd: str = "run_clair3.sh",
-    threads: int = 1,
     aliases: dict[str, str] | None = None,
     annotate_dir: Path | None = None,
     progress: "BarcodeProgress | None" = None,
 ) -> list[VariantResult]:
     """Call variants for every FASTA in *input_dir* against a matching reference.
 
-    ``backend`` selects the caller: ``"python"`` (default) is the pure-Python
-    assembly-vs-reference diff; ``"clair3"`` is the read-level Clair3 caller, which needs
-    the reads (``reads_dir``) and degrades to the Python diff if Clair3 isn't installed.
     *aliases* maps a barcode to its sample-sheet alias, for alias-named references.
     """
     aliases = aliases or {}
@@ -1248,13 +1085,10 @@ def run(
         write_summary(output_dir / SUMMARY_FILENAME, [])
         return []
 
-    reads_by_bc = dict(find_barcode_files(reads_dir)) if reads_dir else {}
-
     output_dir.mkdir(parents=True, exist_ok=True)
     tasks = [
         (fasta.stem, fasta, find_reference(references, fasta.stem, aliases.get(fasta.stem)),
          output_dir / f"{fasta.stem}.vcf", min_coverage,
-         backend, reads_by_bc.get(fasta.stem), clair3_model, clair3_cmd, threads,
          aliases.get(fasta.stem), references is not None,
          load_features(annotate_dir, fasta.stem))
         for fasta in fastas
@@ -1262,13 +1096,10 @@ def run(
 
     results: list[VariantResult] = []
     if processes == 1:
-        for (bc, fasta, ref, out_path, min_cov,
-             be, reads_path, c3_model, c3_cmd, thr, alias, requested, feats) in tasks:
+        for (bc, fasta, ref, out_path, min_cov, alias, requested, feats) in tasks:
             results.append(
                 variant_barcode(bc, fasta, ref, out_path, features=feats, min_coverage=min_cov,
-                                backend=be, reads_path=reads_path, clair3_model=c3_model,
-                                clair3_cmd=c3_cmd, threads=thr, alias=alias,
-                                reference_requested=requested, progress=progress)
+                                alias=alias, reference_requested=requested, progress=progress)
             )
     else:
         with mp.Pool(processes=processes) as pool:

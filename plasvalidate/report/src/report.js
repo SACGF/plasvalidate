@@ -592,7 +592,6 @@
       var head=ok?'Meets acceptance criteria':(!covOk?'Does not cover the full reference':(nvar?nvar+' difference'+(nvar===1?'':'s')+' from the reference':'Matches the part the reference covers'));
       var sub=ok?'Identical to the expected reference across its full length.':(!covOk?'The aligned region matches, but the assembly does not span the whole reference.':(nvar?(nvar===1?'It is':'Each is')+' listed below with the reads behind it.':'The reference covers '+covTxt+'; the rest of the plasmid was not checked.'));
       if(nvar&&region)sub+=' The reference covers '+covTxt+'; the rest of the plasmid was not checked.';
-      if(diffs.length&&diffs.every(function(d){return d.plasmid_pos==null;}))sub+=' Positions on the plasmid and read shares are not available with the Clair3 caller.';
       if(vf.extra_plasmid){var pc=Math.round((vf.plasmid_covered||0)*100);head='The reference covers only '+pc+'% of the plasmid';
         sub='The rest of the plasmid is not in it. If the reference is part of the design, supply the insert alone or the full design; if it is the full design, the plasmid carries extra sequence.'+(nvar?' The differences inside it are listed below.':'');}
       var tone=ok?'var(--pass)':((nvar||!covOk)?'var(--fail)':'var(--warn)');

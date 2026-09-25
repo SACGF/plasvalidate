@@ -101,7 +101,7 @@ class ConfigFormTest(PortalTest):
         self._patch(shutil, "which", lambda name: None)
         f = {x.key: x for x in configs.FIELDS}
         for key, bad in (("assembler", "spades"), ("assembler", "canu"),
-                         ("fallback_assembler", "raven"), ("variants_backend", "gatk")):
+                         ("fallback_assembler", "raven")):
             with self.assertRaises(ValueError, msg=f"{key}={bad}"):
                 configs.coerce(f[key], bad)
         self.assertEqual(configs.coerce(f["assembler"], "miniasm"), "miniasm")

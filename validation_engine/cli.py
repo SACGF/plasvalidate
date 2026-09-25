@@ -333,22 +333,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="don't run the second Medaka pass after rotation (the default; kept so existing "
              "scripts still work).",
     )
-    reorient_opt.add_argument(
-        "--variants-backend", choices=("python", "clair3"), default=PipelineConfig.variants_backend,
-        metavar="NAME",
-        help="variant caller (needs --references): '%(default)s' (default) diffs the assembly "
-             "vs the reference; 'clair3' calls read-level variants with Clair3 (per-call "
-             "quality/depth). Clair3 is opt-in and experimental: it falls back to python if not "
-             "installed, and its calls come without plasmid positions or read shares.",
-    )
-    reorient_opt.add_argument(
-        "--clair3-model", type=str, default=PipelineConfig.clair3_model, metavar="PATH",
-        help="--variants-backend clair3: Clair3 --model_path (default: Clair3's own).",
-    )
-    reorient_opt.add_argument(
-        "--clair3-cmd", type=str, default=PipelineConfig.clair3_cmd, metavar="CMD",
-        help="--variants-backend clair3: the Clair3 entry command (default: %(default)s).",
-    )
 
     predict_opt = argparse.ArgumentParser(add_help=False)
     predict_opt.add_argument(
@@ -1294,13 +1278,8 @@ def cmd_variants(args: argparse.Namespace) -> int:
         args.input, args.output, args.references,
         processes=args.processes,
         min_coverage=args.reorient_min_coverage,
-        backend=getattr(args, "variants_backend", "python"),
-        reads_dir=getattr(args, "reads", None),
-        clair3_model=getattr(args, "clair3_model", None),
         # a run folder's annotation sits beside its final sequences
         annotate_dir=Path(args.input).parent / "11_annotate",
-        clair3_cmd=getattr(args, "clair3_cmd", "run_clair3.sh"),
-        threads=getattr(args, "threads", 1),
         progress=progress,
     )
     _print_variant_summary(results, args.output)

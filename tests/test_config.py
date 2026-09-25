@@ -56,7 +56,6 @@ class TestDefaults(unittest.TestCase):
 
     def test_scalar_defaults(self):
         cfg = PipelineConfig()
-        self.assertEqual(cfg.variants_backend, "python")
         self.assertEqual(cfg.fallback_assembler, "flye")
         self.assertEqual(cfg.flye_timeout, 600)
         self.assertEqual(cfg.flye_max_gb, 0.0)
@@ -165,8 +164,7 @@ class TestFromArgsGetattrDefaults(unittest.TestCase):
         # plain getattr defaults:
         self.assertIs(cfg.ensemble, False)
         self.assertIs(cfg.two_pass_sketch, False)
-        self.assertEqual(cfg.variants_backend, "python")
-        self.assertEqual(cfg.clair3_cmd, "run_clair3.sh")
+        self.assertFalse(hasattr(cfg, "variants_backend"))   # Clair3 removed for 1.0
         self.assertEqual(cfg.flye_timeout, 600)
         self.assertEqual(cfg.flye_max_gb, 0.0)
         self.assertEqual(cfg.auto_length_bias, 2.0)
@@ -177,16 +175,12 @@ class TestFromArgsPresentValues(unittest.TestCase):
 
     def test_reads_present_optional_values(self):
         ns = _min_ns()
-        ns.variants_backend = "clair3"
-        ns.clair3_model = "/m"
         ns.auto_length_bias = 3.0
         ns.structural_min_len = 80
         ns.het_purity = 0.95
         ns.flye_timeout = 120
         ns.flye_max_gb = 8.0
         cfg = PipelineConfig.from_args(ns)
-        self.assertEqual(cfg.variants_backend, "clair3")
-        self.assertEqual(cfg.clair3_model, "/m")
         self.assertEqual(cfg.auto_length_bias, 3.0)
         self.assertEqual(cfg.structural_min_len, 80)
         self.assertEqual(cfg.het_purity, 0.95)
