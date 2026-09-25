@@ -122,10 +122,11 @@
         difference between it and the delivered plasmid FAILs the sample, and the report lists each one: its
         position on the plasmid, the change, the share of reads carrying each version, the feature it falls in
         (and, in a gene, whether an insertion or deletion shifts the frame or what a substitution does to the
-        protein, such as missense Leu3Pro), and what the reads suggest.
+        protein, such as missense Leu3Pro; not for a partial copy of a gene, whose frame isn't known), and
+        what the reads suggest.
         Nearly every read agreeing means the clone really carries the change; a real share carrying the
         design's version means the sample may hold both; a change in a homopolymer run or a methylation site,
-        where nanopore reads go wrong on their own, is marked so you can confirm it by Sanger if it matters.
+        where nanopore reads go wrong on their own, is marked as such.
         An assembly that does not cover the whole reference FAILs, and so does a reference of half the plasmid or
         more that leaves part of the plasmid out (it may be a partial design, or the clone may carry extra
         sequence; the report says how much it covers). A reference much shorter than the plasmid,

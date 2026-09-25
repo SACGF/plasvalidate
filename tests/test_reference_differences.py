@@ -73,6 +73,14 @@ class TestContext(unittest.TestCase):
         v = self._variant(design, "INS", 201, "T", "TG")
         self.assertTrue(v.on_homopolymer)
 
+    def test_a_new_run_with_nothing_beside_it_is_not_a_homopolymer_call(self):
+        # 4 A inserted between C and G: there is no run in the design to miscount, and the
+        # context read "in a run of 0 A"
+        design = _plain(200) + "C" + "G" + _plain(200, 12)
+        v = self._variant(design, "INS", 201, "C", "CAAAA")
+        self.assertFalse(v.on_homopolymer)
+        self.assertNotIn("run of 0", v.context)
+
     def test_an_indel_away_from_any_run_is_not(self):
         design = _plain(400)
         v = self._variant(design, "DEL", 200, design[199:201], design[199])
@@ -244,6 +252,13 @@ class TestDifferences(unittest.TestCase):
         (v,) = self._compare(clone, features=feats).variants
         self.assertEqual((v.feature, v.frame_consequence),
                          ("lacZα (partial: 801 of 900 bp)", "frameshift"))
+
+    def test_the_vcf_info_has_no_spaces(self):
+        # htsjdk (GATK, Picard, IGV) rejects a whole VCF with a space in INFO
+        from validation_engine.steps.variants import Variant, _vcf_info
+        v = Variant(10, "C", "T", "SNP", frame_consequence="missense Leu3Pro")
+        self.assertNotIn(" ", _vcf_info(v))
+        self.assertIn("FRAME=missense_Leu3Pro", _vcf_info(v))
 
     def test_a_short_reference_is_a_region_check(self):
         insert = self.DESIGN[1000:1400]

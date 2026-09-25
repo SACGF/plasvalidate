@@ -188,7 +188,9 @@ def interpret(d: dict) -> str:
     informs; the verdict is already a FAIL for any difference."""
     ps, rs = d.get("plasmid_share"), d.get("reference_share")
     text = ""
-    in_run = bool(d.get("likely_artifact")) and "run of" in (d.get("context") or "")
+    # reads spread over a run's lengths only speak to a change in its length
+    in_run = (d.get("kind") in ("INS", "DEL") and bool(d.get("likely_artifact"))
+              and "run of" in (d.get("context") or ""))
     if ps is not None and rs is not None:
         if in_run and max(ps, rs) < 0.6 and abs(ps - rs) < 0.1:
             text = (f"The reads are spread over several lengths of this run ({ps * 100:.0f}% as "
@@ -208,5 +210,5 @@ def interpret(d: dict) -> str:
                else "where nanopore reads can go wrong" if where.startswith("beside")
                else "where nanopore reads can miscall")
         text = (text + " " if text else "") + (
-            f"It is {where}, {why}, so confirm it by Sanger if it matters.")
+            f"It is {where}, {why}.")
     return text

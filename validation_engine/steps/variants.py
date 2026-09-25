@@ -242,7 +242,8 @@ def _homopolymer(v: Variant, reference: str, i: int, min_run: int = 4) -> tuple[
             base, length = _run_at(reference, j)
             if base == b:
                 run = max(run, length)
-        return (b, run) if run + len(added) >= min_run else None
+        # an inserted run with no run of that base beside it has nothing to miscount
+        return (b, run) if run and run + len(added) >= min_run else None
     base, run = _run_at(reference, i)
     if run >= min_run and base in "ACGT":
         return base, run
@@ -920,7 +921,7 @@ def _vcf_info(v: Variant) -> str:
     if v.on_dam_dcm:
         parts.append("DAM_DCM")
     if v.frame_consequence:
-        parts.append(f"FRAME={v.frame_consequence}")
+        parts.append(f"FRAME={v.frame_consequence.replace(' ', '_')}")   # VCF INFO: no spaces
     if v.likely_artifact:
         parts.append("LIKELY_ARTIFACT")
     if v.plasmid_pos is not None:
@@ -936,7 +937,7 @@ def _write_vcf(path: Path, chrom: str, reference: str, variants: list[Variant]) 
         fh.write('##INFO=<ID=TYPE,Number=1,Type=String,Description="Variant type">\n')
         fh.write('##INFO=<ID=HOMOPOLYMER,Number=0,Type=Flag,Description="In a >=4 bp homopolymer run (ONT indel-prone)">\n')
         fh.write('##INFO=<ID=DAM_DCM,Number=0,Type=Flag,Description="In a Dam GATC / Dcm CC[AT]GG methylation motif">\n')
-        fh.write('##INFO=<ID=FRAME,Number=1,Type=String,Description="Indel in an annotated coding sequence: in-frame or frameshift">\n')
+        fh.write('##INFO=<ID=FRAME,Number=1,Type=String,Description="Effect in an annotated coding sequence: in-frame or frameshift for an indel, the protein change for a substitution (e.g. missense_Leu3Pro)">\n')
         fh.write('##INFO=<ID=LIKELY_ARTIFACT,Number=0,Type=Flag,Description="Homopolymer/methylation context: nanopore reads can miscall here on their own">\n')
         fh.write('##INFO=<ID=PLASMID_POS,Number=1,Type=Integer,Description="Position on the delivered plasmid sequence">\n')
         fh.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
