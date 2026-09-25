@@ -121,3 +121,36 @@ class AnonSlotTest(PortalTest):
                              files={"file": ("r.fastq", b"@r\nACGT\n+\nIIII\n", "text/plain")})
         self.assertEqual(self.client.post(f"/demo/upload/{t1}/finalize").status_code, 200)
         self.assertEqual(self.client.post(f"/demo/upload/{t2}/finalize").status_code, 409)
+
+    # -- the slot is never left holding a placeholder ------------------------------------
+    def test_slot_released_when_setting_up_the_sample_run_fails(self):
+        # a full disk while copying the sample reads (the sample run is exempt from the disk
+        # pause) left the placeholder behind: the client's network was locked out for 2 h
+        import errno
+        from unittest import mock
+
+        def enospc(*a, **k):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        client = TestClient(webapp.app, raise_server_exceptions=False)
+        self.addCleanup(client.close)
+        with mock.patch.object(shutil, "copy", enospc):
+            r = client.post("/demo/run", follow_redirects=False)
+        self.assertEqual(r.status_code, 500)
+        self.assertEqual(self.slots, {})
+        self.assertEqual(self._upload().status_code, 200)
+
+    def test_a_run_that_started_holds_the_slot_even_if_marking_it_fails(self):
+        import errno
+        import pathlib
+        from unittest import mock
+        orig = pathlib.Path.touch
+
+        def touch(p, *a, **k):
+            if p.name == webapp._FINALISED_FILE:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return orig(p, *a, **k)
+        with mock.patch.object(pathlib.Path, "touch", touch):
+            r = self._upload()
+        self.assertEqual(r.status_code, 200)
+        (held,) = self.slots.values()
+        self.assertTrue(held.startswith("run/"), held)

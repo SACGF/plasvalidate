@@ -1015,6 +1015,16 @@ _MAX_ANON_OPEN_SESSIONS = 3             # unfinalised no-login uploads per clien
 _STALE_EMPTY_SESSION_SECONDS = 600       # an empty session this old is an abandoned tab
 
 
+def _mark_finalised(session_dir: Path) -> None:
+    """Mark a session as a queued run. The run is already queued and holds the client's slot,
+    so a marker that can't be written (a full disk) is logged, not raised: raising after the
+    queueing sent the client an error for a run that was going ahead."""
+    try:
+        (session_dir / _FINALISED_FILE).touch()
+    except OSError as exc:
+        log.warning("could not mark %s as finalised: %s", session_dir, exc)
+
+
 def _session_client_key(session_dir: Path) -> str | None:
     try:
         return (session_dir / _ANON_KEY_FILE).read_text(encoding="utf-8").strip() or None
@@ -1130,26 +1140,28 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
             return RedirectResponse(f"/r/{existing}", status_code=303)
         return RedirectResponse("/demo?busy=1", status_code=303)
 
-    su = _sample_user(db)
-    settings.ensure_user_dirs(su.id)
-    base = settings.user_uploads_dir(su.id) / f"sample-{uuid.uuid4().hex}"
-    bc_dir = base / "fastq_pass" / "barcode01"
-    bc_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy(_SAMPLE_READS, bc_dir / _SAMPLE_READS.name)
-    (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
+    # Everything from here until the run is queued gives the slot back if it fails (a full
+    # disk while copying, say), or the placeholder would lock the client out for 2 h.
     try:
+        su = _sample_user(db)
+        settings.ensure_user_dirs(su.id)
+        base = settings.user_uploads_dir(su.id) / f"sample-{uuid.uuid4().hex}"
+        bc_dir = base / "fastq_pass" / "barcode01"
+        bc_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy(_SAMPLE_READS, bc_dir / _SAMPLE_READS.name)
+        (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
         run, _n = services.register_run(db, name="Sample plasmid run", raw_path=str(base),
                                         sample_sheet=None, owner=su)
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
         jobs.release_sample_run(key)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
-    except Exception:
+    except BaseException:
         jobs.release_sample_run(key)
         raise
-    (base / _FINALISED_FILE).touch()
     sample = run.samples[0]
     jobs.store_sample_run(key, sample.public_id)
+    _mark_finalised(base)
     log.info("anonymous sample run %s queued (low priority) for client=%s", run.id, key)
     return RedirectResponse(f"/r/{sample.public_id}", status_code=303)
 
@@ -1255,22 +1267,22 @@ def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get
         # One anonymous run in flight per client. Say so rather than silently sending them to
         # the old run, which would look as though this upload had been accepted.
         return _anon_busy_response()
-    if not (base / _ANON_KEY_FILE).exists():
-        (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
     try:
+        if not (base / _ANON_KEY_FILE).exists():
+            (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
         run, _n = services.register_run(db, name="No-login upload", raw_path=str(base),
                                         sample_sheet=None, owner=su)
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
         jobs.release_sample_run(key)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
-    except Exception:
+    except BaseException:
         jobs.release_sample_run(key)
         raise
-    (base / _FINALISED_FILE).touch()
     # Every upload lands on its run page (all barcodes, live), even a single barcode. The
     # guard stores the path under /r/ so a repeat attempt is sent back to the same page.
     jobs.store_sample_run(key, f"run/{run.share_id}")
+    _mark_finalised(base)
     log.info("anonymous upload run %s queued (low priority, %d barcode(s)) for client=%s",
              run.id, len(bc_dirs), key)
     return JSONResponse({"ok": True, "report_url": f"/r/run/{run.share_id}"})

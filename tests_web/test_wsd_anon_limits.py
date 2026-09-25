@@ -176,6 +176,9 @@ class Ipv6PrefixTest(_AnonBase):
 class SampleUserRaceTest(PortalTest):
     def test_a_concurrent_first_request_reuses_the_owner_it_lost_the_race_to(self):
         from plasvalidate import db as dbmod
+        # init_db seeds the owner now; take it out to test the lookup's own fallback
+        self.db.query(models.User).filter_by(email=webapp._SAMPLE_USER_EMAIL).delete()
+        self.db.commit()
         other = dbmod.SessionLocal()
         other.add(models.User(email=webapp._SAMPLE_USER_EMAIL,
                               password_hash=models.OAUTH_NO_PASSWORD_SENTINEL))
