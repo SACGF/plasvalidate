@@ -130,6 +130,34 @@ class TestDifferences(unittest.TestCase):
         p = cmp.variants[0].plasmid_pos
         self.assertEqual(delivered[p - 1], alt.translate(_COMP))
 
+    def _unoriented(self, delivered):
+        # the plasmid left on the other strand from the reference (orientation failed, or
+        # a standalone run on a FASTA oriented elsewhere)
+        from unittest import mock
+        from validation_engine.steps import variants as V
+        with mock.patch.object(V, "orient", return_value=(None, 0.4, "low_coverage", None)):
+            return V.compare(delivered, self.DESIGN)
+
+    def test_an_insertion_on_the_other_strand_points_at_its_first_base(self):
+        d = self.DESIGN
+        clone = d[:1500] + "GTC" + d[1500:]
+        delivered = _rc(clone)
+        (v,) = self._unoriented(delivered).variants
+        self.assertEqual(v.kind, "INS")
+        self.assertEqual(delivered[v.plasmid_pos - 1:v.plasmid_pos + 2], _rc("GTC"))
+        self.assertEqual(v.strand, "-")
+
+    def test_a_deletion_on_the_other_strand_points_at_the_base_before_it(self):
+        d = self.DESIGN
+        clone = d[:1500] + d[1502:]
+        delivered = _rc(clone)
+        (v,) = self._unoriented(delivered).variants
+        self.assertEqual(v.kind, "DEL")
+        # the base before the gap, reading the plasmid's own strand: on the reference, the
+        # base after the deleted ones (the call is left-aligned, so read it from the call)
+        p, n = v.plasmid_pos, len(v.ref) - 1
+        self.assertEqual(delivered[p - 1] + delivered[p], _rc(d[v.pos + n]) + _rc(d[v.pos - 1]))
+
     def test_a_difference_in_a_gene_names_it_and_gives_the_frame(self):
         d = self.DESIGN
         clone = d[:1500] + d[1501:]                          # one base deleted
