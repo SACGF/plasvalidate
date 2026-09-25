@@ -237,9 +237,11 @@ def cmd_dev(args) -> int:
 def cmd_worker(args) -> int:
     # Run an RQ worker via the API (there's no `python -m rq` entry point in RQ 2.x).
     import redis
-    from rq import Queue, Worker
+    from rq import Queue
 
     from .config import settings
+    # parks while the queue is suspended, so a drain before a redeploy holds idle workers too
+    from .queue_drain import ParkingWorker as Worker
 
     # Use the SAME resolved URL as the web tier (respects REDIS_URL, defaults to the
     # 127.0.0.1 loopback) - don't keep a second hardcoded "localhost" default here.
@@ -267,10 +269,20 @@ def cmd_drain(args) -> int:
         print(f"drain: can't reach Redis ({exc}); set REDIS_URL to the one the service uses",
               file=sys.stderr)
         return 2
+    # A hang-up (the SSH session dropped) or a SIGTERM must end the drain the way Ctrl-C does,
+    # so the workers are resumed instead of left suspended with nothing to undo it.
+    def _hang_up(signum, _frame):
+        raise KeyboardInterrupt
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, _hang_up)
     try:
         result = queue_drain.drain(conn, timeout=args.timeout, poll=args.poll)
     except KeyboardInterrupt:
         return 130
+    except Exception as exc:                  # the workers were resumed on the way out
+        print(f"drain: failed ({exc}); the workers were resumed and nothing was stopped",
+              file=sys.stderr)
+        return 2
     return {"drained": 0, "timeout": 1, "no-workers": 3}[result]
 
 
