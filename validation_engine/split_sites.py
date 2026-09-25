@@ -42,6 +42,14 @@ class SplitSite:
     ref: str              # the delivered base(s)
     alt: str              # the other base, or "-" for a deletion
     fraction: float       # share of the reads carrying it (a deleted block: its lowest)
+    # share of the reads NOT carrying the delivered base (another base or a deletion): more
+    # than MOST_READS is the sequence being wrong there, even with no one other base at half.
+    # None where it wasn't recorded (an insertion, or an older summary): *fraction* stands.
+    disagree: float | None = None
+
+    def most_reads_disagree(self) -> bool:
+        share = self.disagree if self.disagree is not None else self.fraction
+        return share > MOST_READS
 
     def label(self) -> str:
         pct = f"{self.fraction * 100:.0f}%"
@@ -51,6 +59,9 @@ class SplitSite:
             where = (f"base {self.start + 1:,}" if self.start == self.end
                      else f"bases {self.start + 1:,}-{self.end + 1:,}")
             return f"{where} missing in {pct} of reads"
+        if self.disagree is not None and self.disagree > MOST_READS >= self.fraction:
+            return (f"base {self.start + 1:,}: {self.ref} in the sequence but only "
+                    f"{(1 - self.disagree) * 100:.0f}% of reads carry it ({self.alt} in {pct})")
         return f"base {self.start + 1:,}: {self.alt} in {pct} of reads, {self.ref} in the sequence"
 
 
@@ -108,21 +119,27 @@ def split_sites(seq: str, counts, dels, ins=None, *, min_fraction: float = SPLIT
         calls = (("A", a), ("C", c), ("G", g), ("T", t), ("-", d))
         alt, n = max((call for call in calls if call[0] != ref), key=lambda call: call[1])
         fraction = n / depth
-        if fraction < min_fraction or error_prone(seq, i):
+        disagree = 1 - dict(calls)[ref] / depth
+        if (fraction < min_fraction and disagree <= MOST_READS) or error_prone(seq, i):
             continue
         last = next((s for s in reversed(sites) if s.alt != "+"), None)
+        # 4 decimals: at the 2,000-read cap, 1,001 disagreeing is 0.5005, which 3 rounded to
+        # 0.5 and so to a possible second version rather than most reads disagreeing
         if alt == "-" and last is not None and last.alt == "-" and last.end == i - 1:
             last.end = i
             last.ref += ref
             last.fraction = min(last.fraction, round(fraction, 3))
+            last.disagree = min(last.disagree, round(disagree, 4))
         else:
-            sites.append(SplitSite(i, i, ref, alt, round(fraction, 3)))
+            sites.append(SplitSite(i, i, ref, alt, round(fraction, 3), round(disagree, 4)))
     return sites
 
 
 def encode_sites(sites: list[SplitSite]) -> str:
-    """One summary-table cell: ``start-end:ref>alt:fraction`` (1-based), joined by ';'."""
-    return ";".join(f"{s.start + 1}-{s.end + 1}:{s.ref}>{s.alt}:{s.fraction:.3f}" for s in sites)
+    """One summary-table cell: ``start-end:ref>alt:fraction[:disagree]`` (1-based), joined
+    by ';'."""
+    return ";".join(f"{s.start + 1}-{s.end + 1}:{s.ref}>{s.alt}:{s.fraction:.3f}"
+                    + (f":{s.disagree:.4f}" if s.disagree is not None else "") for s in sites)
 
 
 def decode_sites(text: str) -> list[SplitSite]:
@@ -130,10 +147,12 @@ def decode_sites(text: str) -> list[SplitSite]:
     out: list[SplitSite] = []
     for item in (text or "").split(";"):
         try:
-            span, change, fraction = item.strip().split(":")
+            span, change, fraction, *rest = item.strip().split(":")
             first, last = span.split("-")
             ref, alt = change.split(">")
-            out.append(SplitSite(int(first) - 1, int(last) - 1, ref, alt, float(fraction)))
-        except ValueError:
+            disagree = float(rest[0]) if rest else None
+            out.append(SplitSite(int(first) - 1, int(last) - 1, ref, alt, float(fraction),
+                                 disagree))
+        except (ValueError, IndexError):
             continue
     return out
