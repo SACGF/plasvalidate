@@ -636,6 +636,11 @@ def _purge_refvalidations_for_sample(db: Session, sample: "models.Sample",
     is deleted or cleared. RefCandidate rows cascade with the RefValidation."""
     vals = db.scalars(
         select(models.RefValidation).where(models.RefValidation.sample_id == sample.id)).all()
+    # A no-login design is uploaded for one validation and belongs to no library, so it goes
+    # with it. A signed-in user's reference sets are their library and stay.
+    anon_id = db.scalar(select(models.User.id).where(models.User.email == ANON_OWNER_EMAIL))
+    designs = {v.set_id for v in vals
+               if v.ref_set is not None and anon_id is not None and v.ref_set.owner_id == anon_id}
     for v in vals:
         if v.rq_id and v.status in (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING):
             jobs.cancel_job(v.rq_id)
@@ -649,6 +654,14 @@ def _purge_refvalidations_for_sample(db: Session, sample: "models.Sample",
                 except OSError:
                     pass
         db.delete(v)          # cascades to RefCandidate rows
+    if designs:
+        db.flush()
+        for set_id in designs:
+            rs = db.get(models.ReferenceSet, set_id)
+            if rs is not None:
+                shutil.rmtree(settings.user_references_dir(rs.owner_id) / str(rs.id),
+                              ignore_errors=True)
+                db.delete(rs)     # cascades to its references
     return None
 
 

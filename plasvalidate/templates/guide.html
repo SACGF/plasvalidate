@@ -37,8 +37,9 @@
     <p style="margin:0 0 12px"><b>Without an account</b>, <b>Upload &amp; validate</b> on the
       <a href="/demo">Demo</a> page does all of this in one step: choose your folder or files, and every
       sample runs with the Default configuration and a size predicted from its reads. Your run's link
-      lists each sample and opens its report when it is ready. Expected sizes, your own configurations and
-      comparing against a design need an account, and follow the steps below.</p>
+      lists each sample and opens its report when it is ready. To check a finished sample against its design,
+      choose <b>Compare to a design</b> beside it and upload the design's FASTA or GenBank file. Expected sizes
+      and your own configurations need an account, and follow the steps below.</p>
     <ol class="gsteps">
       <li><b>Upload.</b> On <a href="/runs/new">New run</a>, choose your <code>fastq_pass</code> folder.
         Each <code>barcodeNN</code> sub-folder becomes one sample, and a flat folder of FASTQs is treated
@@ -131,7 +132,8 @@
       <li><b>Un-polished draft (WARN).</b> If the final Medaka polishing step fails, PlasValidate still delivers
         the read-anchored consensus, flagged with an amber <b>Un-polished draft</b> banner. That draft can
         carry residual basecalling errors, so treat it as provisional and re-run once the issue is resolved.</li>
-      <li><b>Comparison to a reference (FAIL for any difference).</b> With a design sequence supplied, any
+      <li><b>Comparison to a reference (FAIL for any difference).</b> Choose <b>Compare to a design</b> for a
+        finished sample (<b>Validate</b> on the run page with an account), and upload the design. With a design sequence supplied, any
         difference between it and the delivered plasmid FAILs the sample, and the report lists each one: its
         position on the plasmid, the change, the share of reads carrying each version, the feature it falls in
         (and, in a gene, whether an insertion or deletion shifts the frame or what a substitution does to the

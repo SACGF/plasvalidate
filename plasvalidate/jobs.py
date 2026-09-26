@@ -129,9 +129,11 @@ def enqueue_sample(sample_id: int, job_id: str | None = None, *, low_priority: b
     return job.id
 
 
-def enqueue_reference_validation(validation_id: int) -> str:
-    """Queue an on-demand reference validation. Returns the RQ job id."""
-    job = queue.enqueue(run_reference_validation, validation_id, job_timeout=JOB_TIMEOUT)
+def enqueue_reference_validation(validation_id: int, *, low_priority: bool = False) -> str:
+    """Queue an on-demand reference validation. Returns the RQ job id. ``low_priority``
+    routes it to the sample lane (a no-login run's), behind signed-in users' work."""
+    q = queue_low if low_priority else queue
+    job = q.enqueue(run_reference_validation, validation_id, job_timeout=JOB_TIMEOUT)
     return job.id
 
 

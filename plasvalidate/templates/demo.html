@@ -35,13 +35,15 @@
         <button class="btn" type="submit">Run sample data</button>
       </form>
       <a class="btn ghost" href="/demo/reads" download>⬇ Download the example reads (FASTQ)</a>
+      <a class="btn ghost" href="/demo/design" download>⬇ Download the example design (FASTA)</a>
     </div>
     {% if anon_busy %}
     <p class="hint" id="anon-busy" role="status" style="margin:14px 0 0"><strong>{{ anon_busy }}</strong></p>
     {% endif %}
     <p class="hint" style="margin:14px 0 0">The FASTQ above is exactly the input this run
-      assembles, so you can inspect the raw data yourself. To validate your <em>own</em> reads,
-      use the upload below.</p>
+      assembles, so you can inspect the raw data yourself. When the report is ready, choose
+      <strong>Compare to a design</strong> and upload the example design to check the sequence
+      against it. To validate your <em>own</em> reads, use the upload below.</p>
   </div>
   <script>
     function startSampleRun(f){

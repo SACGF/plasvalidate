@@ -948,6 +948,8 @@ def demo_download(kind: str):
 # and read the resulting report, without an account. It is flood-guarded to one active run
 # per client IP and runs at LOWEST priority, so it can never delay a signed-in user's work.
 _SAMPLE_READS = _HERE / "example_data" / "sample" / "barcode01.sample.fastq.gz"
+# The example plasmid's published design, to try "Compare to a design" on the sample run.
+_SAMPLE_DESIGN = _HERE / "example_data" / "sample" / "barcode01.design.fasta"
 _SAMPLE_USER_EMAIL = ANON_OWNER_EMAIL
 
 
@@ -987,6 +989,15 @@ def demo_reads():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "sample reads are not bundled")
     return FileResponse(_SAMPLE_READS, media_type="application/gzip",
                         filename=_SAMPLE_READS.name)
+
+
+@app.get("/demo/design")
+def demo_design():
+    """Download the example plasmid's design, to compare the sample run's result against."""
+    if not _SAMPLE_DESIGN.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "the example design is not bundled")
+    return FileResponse(_SAMPLE_DESIGN, media_type="text/plain",
+                        filename="example_design.fasta")
 
 
 def _anon_run_active(db: Session, stored: str) -> bool:
@@ -2977,9 +2988,17 @@ def ref_validation_list(sample_id: int, request: Request, op=Depends(auth.curren
     )
 
 
-def _ref_report_nav(sample_id: int, alias: str, validation_id: int | None = None) -> str:
-    back = f"/samples/{sample_id}/reference-validation"
-    save = (f'<a href="/samples/{sample_id}/reference-validation/{validation_id}/report.html">Save HTML</a>'
+def _ref_base(sample_id: int, share: str | None) -> str:
+    """Where a sample's reference validations live: the owner's routes, or a no-login
+    sample's share-link routes (``share`` = its public_id)."""
+    return f"/r/{share}/reference-validation" if share else f"/samples/{sample_id}/reference-validation"
+
+
+def _ref_report_nav(sample_id: int, alias: str, validation_id: int | None = None,
+                    share: str | None = None) -> str:
+    base = _ref_base(sample_id, share)
+    back = f"/r/{share}/validate" if share else base
+    save = (f'<a href="{base}/{validation_id}/report.html">Save HTML</a>'
             if validation_id is not None else '')
     return (
         '<div class="pv-rnav">'
@@ -3003,10 +3022,10 @@ _REF_STEPS = ["Locate assembly", "Align to references", "Score & pick best match
 
 
 def _ref_live_shell(sample_id: int, validation_id: int, alias: str, barcode: str,
-                    status_: str, error: str | None) -> str:
+                    status_: str, error: str | None, share: str | None = None) -> str:
     """A live-updating shell shown while a validation runs - a stepper (like the main
     report) that polls status and loads the finished report when it's done."""
-    data_url = f"/samples/{sample_id}/reference-validation/{validation_id}/report-data"
+    data_url = f"{_ref_base(sample_id, share)}/{validation_id}/report-data"
     steps = "".join(f'<div class="rs-step" data-i="{i}"><i class="rs-node"></i>'
                     f'<span class="rs-lbl">{escape(s)}</span></div>'
                     for i, s in enumerate(_REF_STEPS))
@@ -3028,7 +3047,7 @@ h1{{font-size:22px;margin:8px 0 4px}}.sub{{color:#5C6E6B;font-size:13.5px;margin
 .rs-err{{margin-top:16px;background:#F7E7E4;color:#C0392B;border-radius:9px;padding:11px 14px;font-size:13px}}
 .rs-spin{{display:inline-block;width:14px;height:14px;border:2px solid #C7D6D2;border-top-color:#0B6E64;border-radius:50%;animation:spin .8s linear infinite;vertical-align:middle;margin-right:8px}}
 @keyframes spin{{to{{transform:rotate(360deg)}}}}</style></head><body>
-{_ref_report_nav(sample_id, alias)}
+{_ref_report_nav(sample_id, alias, share=share)}
 <div class="wrap"><div class="card">
 <div class="eyebrow">Reference validation</div><h1>{escape(alias)}</h1>
 <p class="sub"><span class="rs-spin" id="rs-spin"></span><span id="rs-status">{escape(status_)}</span> · {escape(barcode)}</p>
@@ -3254,6 +3273,9 @@ def _inject_report_nav(html: str, sample: models.Sample, size: int | None = None
     else:
         actions = (f'<a href="{base}/report.html">Save HTML</a>'
                    f'<a href="{base}/export">Export all</a>')
+        if (public_id and sample.job and sample.job.status == models.JOB_DONE
+                and services.is_anonymous_run(sample.run)):
+            actions = f'<a href="/r/{public_id}/validate">Compare to a design</a>' + actions
     # Share view: a per-report token has no run listing to go "back" to, so drop the back-link
     # entirely. Owner view keeps the dashboard back-link.
     back = '' if public_id else '<a class="pv-back" href="/dashboard">&larr; Back</a>'
@@ -3643,6 +3665,7 @@ def _run_share_rows(run: models.Run) -> list[dict]:
     """One row per sample for the run page: status, verdict, size, and its OWN per-report
     link. Nothing beyond what each report link already exposes."""
     rows = []
+    anonymous = services.is_anonymous_run(run)       # only a no-login run can add a comparison
     for s in sorted(run.samples, key=lambda x: x.barcode):
         j = s.job
         st = j.status if j else models.JOB_PENDING
@@ -3652,6 +3675,8 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             "verdict": (j.verdict or "") if j and st == models.JOB_DONE else "",
             "length": j.length if j and st == models.JOB_DONE else None,
             "report_url": f"/r/{s.public_id}",
+            "compare_url": (f"/r/{s.public_id}/validate"
+                            if anonymous and st == models.JOB_DONE else None),
         })
     return rows
 
@@ -3732,3 +3757,152 @@ def public_download(public_id: str, artifact: str, request: Request,
     :func:`_publicise_html`) resolve - the report + export routes alone would leave them 404."""
     sample = _public_sample_or_404(db, public_id, request)
     return _serve_artifact(sample, artifact)
+
+
+# --------------------------------------------------------------------------- #
+# no-login design comparison
+#
+# Comparing a sample against its design needed an account (a saved reference set and the
+# owner-gated /samples/<id>/validate routes). A NO-LOGIN run's link now offers it: the
+# visitor uploads a design (POST /demo/compare/<public_id>), and the same queued check an
+# account gets runs on the no-login lane; the form and the report are GET routes under /r/. The design is stored as a one-off reference set owned by the no-login account and is
+# deleted with the run (services._purge_refvalidations_for_sample). A signed-in owner's
+# shared report stays read-only: every route here 404s unless the run is a no-login one.
+# --------------------------------------------------------------------------- #
+_ANON_DESIGN_MAX_BYTES = 1 << 20      # a plasmid FASTA is a few kB; GenBank with features ~100 kB
+_ANON_DESIGNS_PER_SAMPLE = 10
+
+
+def _anon_sample_or_404(db: Session, public_id: str, request: Request) -> models.Sample:
+    sample = _public_sample_or_404(db, public_id, request)
+    if not services.is_anonymous_run(sample.run):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return sample
+
+
+def _anon_validation_or_404(db: Session, sample: models.Sample,
+                            validation_id: int) -> models.RefValidation:
+    v = db.get(models.RefValidation, validation_id)
+    if v is None or v.sample_id != sample.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return v
+
+
+def _design_page(request: Request, db: Session, sample: models.Sample, public_id: str,
+                 error: str | None = None, status_code: int = 200):
+    vals = (db.query(models.RefValidation).filter_by(sample_id=sample.id)
+            .order_by(models.RefValidation.created_at.desc()).all())
+    return templates.TemplateResponse(request, "validate_design.html", {
+        "user": None, "sample": sample, "public_id": public_id, "error": error,
+        "done": bool(sample.job and sample.job.status == models.JOB_DONE),
+        "validations": vals, "max_mb": _ANON_DESIGN_MAX_BYTES // 1024**2,
+    }, status_code=status_code)
+
+
+@app.get("/r/{public_id}/validate", response_class=HTMLResponse)
+def public_design_form(public_id: str, request: Request, db: Session = Depends(get_session)):
+    sample = _anon_sample_or_404(db, public_id, request)
+    return _design_page(request, db, sample, public_id)
+
+
+# The upload lives with the other no-login uploads (/demo/...), not under /r/: the share
+# family stays GET-only (tests_web.test_share_links), so no mutation is addressable there.
+@app.post("/demo/compare/{public_id}")
+async def public_design_run(public_id: str, request: Request,
+                            db: Session = Depends(get_session)):
+    sample = _anon_sample_or_404(db, public_id, request)
+
+    def _err(msg: str, code: int):
+        return _design_page(request, db, sample, public_id, msg, code)
+
+    if not (sample.job and sample.job.status == models.JOB_DONE
+            and references_mod.assembly_path(sample) is not None):
+        return _err("This sample hasn't finished, so there is no sequence to compare yet.",
+                    status.HTTP_409_CONFLICT)
+    if _storage_full():
+        return _err("The server is nearly full, so uploads are paused. Try again later.",
+                    status.HTTP_507_INSUFFICIENT_STORAGE)
+    vals = db.query(models.RefValidation).filter_by(sample_id=sample.id).all()
+    if any(v.status in (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING) for v in vals):
+        return _err("A comparison for this sample is still running. Wait for it to finish, "
+                    "then compare again.", status.HTTP_429_TOO_MANY_REQUESTS)
+    if len(vals) >= _ANON_DESIGNS_PER_SAMPLE:
+        return _err(f"This sample has had {len(vals)} comparisons, the most a run without an "
+                    "account can make for one sample.", status.HTTP_429_TOO_MANY_REQUESTS)
+    if not jobs.queue_available():
+        return _err("The job queue is temporarily unavailable. Please try again shortly.",
+                    status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    form = await request.form()
+    f = form.get("full_fasta")
+    if f is None or isinstance(f, str) or not getattr(f, "filename", ""):
+        return _err("Choose a design file (FASTA or GenBank).", status.HTTP_400_BAD_REQUEST)
+    chunks, size = [], 0
+    while True:
+        chunk = await f.read(_UPLOAD_CHUNK)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > _ANON_DESIGN_MAX_BYTES:
+            return _err(f"The design file is over {_ANON_DESIGN_MAX_BYTES // 1024**2} MB. "
+                        "Upload just the plasmid's sequence.",
+                        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+        chunks.append(chunk)
+    text = b"".join(chunks).decode("utf-8", "replace")
+
+    su = _sample_user(db)
+    settings.ensure_user_dirs(su.id)
+    try:
+        rs = references_mod.create_set(db, su.id, f"design-{uuid.uuid4().hex}",
+                                       f"no-login design for sample {sample.id}", text)
+    except ValueError as exc:
+        return _err(f"That file couldn't be read as a design: {exc}", status.HTTP_400_BAD_REQUEST)
+    try:
+        v = references_mod.start_set_validation(db, sample.id, rs.id, low_priority=True)
+    except ValueError as exc:
+        references_mod.delete_set(db, rs.id)
+        return _err(f"The comparison couldn't be started: {exc}",
+                    status.HTTP_503_SERVICE_UNAVAILABLE)
+    return RedirectResponse(f"/r/{public_id}/reference-validation/{v.id}",
+                            status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.get("/r/{public_id}/reference-validation/{validation_id}", response_class=HTMLResponse)
+def public_design_report(public_id: str, validation_id: int, request: Request,
+                         db: Session = Depends(get_session)):
+    sample = _anon_sample_or_404(db, public_id, request)
+    v = _anon_validation_or_404(db, sample, validation_id)
+    alias = sample.alias or sample.barcode
+    if v.status != models.JOB_DONE:
+        return HTMLResponse(_ref_live_shell(sample.id, validation_id, alias, sample.barcode,
+                                            v.status, v.error, share=public_id))
+    html = _ref_report_html(sample, v)
+    nav = ('<meta name="robots" content="noindex, nofollow">'
+           + _ref_report_nav(sample.id, alias, validation_id, share=public_id))
+    return HTMLResponse(html.replace("<body>", "<body>" + nav, 1) if "<body>" in html
+                        else nav + html)
+
+
+@app.get("/r/{public_id}/reference-validation/{validation_id}/report.html",
+         response_class=HTMLResponse)
+def public_design_report_html(public_id: str, validation_id: int, request: Request,
+                              db: Session = Depends(get_session)):
+    sample = _anon_sample_or_404(db, public_id, request)
+    v = _anon_validation_or_404(db, sample, validation_id)
+    if v.status != models.JOB_DONE:
+        raise HTTPException(status.HTTP_409_CONFLICT, "comparison not finished")
+    fn = f"{_safe_filename(sample.alias or sample.barcode)}.reference_validation.html"
+    return HTMLResponse(_ref_report_html(sample, v),
+                        headers={"Content-Disposition": _attachment(fn)})
+
+
+@app.get("/r/{public_id}/reference-validation/{validation_id}/report-data")
+def public_design_report_data(public_id: str, validation_id: int, request: Request,
+                              db: Session = Depends(get_session)):
+    sample = _anon_sample_or_404(db, public_id, request)
+    v = _anon_validation_or_404(db, sample, validation_id)
+    return JSONResponse({
+        "status": v.status, "done": v.status == models.JOB_DONE, "error": v.error,
+        "verdict": v.verdict, "identity": v.identity,
+        "reference": v.reference.name if v.reference else None,
+    })

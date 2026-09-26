@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Compare to a design · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Compare to a design</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/r/{{ public_id }}" style="color:var(--muted)">← Report</a>
+</div>
+<div class="sumbar"><b>{{ sample.alias }}</b> <span class="bc">{{ sample.barcode }}</span></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+
+{% if not done %}
+  <div class="card"><p class="hint" style="margin:0">This sample hasn't finished yet. Once its report
+    is ready you can compare its sequence to your design here.</p></div>
+{% else %}
+<form method="post" action="/demo/compare/{{ public_id }}" enctype="multipart/form-data" class="card">
+  <label style="margin-bottom:16px">Design sequence (FASTA or GenBank)
+    <input type="file" name="full_fasta" required style="margin-top:6px"
+           accept=".fa,.fasta,.fna,.fas,.fsa,.gb,.gbk,.genbank,.txt">
+  </label>
+  <button type="submit">Compare</button>
+  <p class="hint">PlasValidate aligns this sample's sequence to your design, whatever their start
+    positions and strands, and lists every difference: its position, the change, the share of reads
+    carrying each version and the feature it falls in. Any difference FAILs the comparison. Upload the
+    whole plasmid, or just an insert: a sequence under half the plasmid's length is checked as a region.
+    A file holding several designs reports the best match. Up to {{ max_mb }} MB.</p>
+  <p class="hint" style="margin-bottom:0">Your design is kept with this run and deleted with it, after
+    {{ retention_policy.anon_results }}. Anyone with this run's link can see the comparison.</p>
+</form>
+{% endif %}
+
+{% if validations %}
+<div class="card">
+  <table class="tbl">
+    <thead><tr><th>Compared</th><th>Design</th><th>Result</th><th></th></tr></thead>
+    <tbody>
+    {% for v in validations %}
+      <tr>
+        <td class="bc">{{ v.created_at.strftime('%Y-%m-%d %H:%M UTC') if v.created_at else '' }}</td>
+        <td>{{ v.reference.name if v.reference and v.status == 'done' else '' }}</td>
+        <td>{% if v.status == 'done' and v.verdict %}<span class="pl {{ v.verdict|lower }}">{{ v.verdict }}</span>{% else %}{{ v.status }}{% endif %}</td>
+        <td><a href="/r/{{ public_id }}/reference-validation/{{ v.id }}">Open</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}
