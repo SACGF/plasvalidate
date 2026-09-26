@@ -36,7 +36,7 @@
           <td><div class="bc">{{ r.alias }}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
           <td class="st">{{ r.status }}</td>
           <td class="ln">{{ '{:,} bp'.format(r.length) if r.length else '' }}</td>
-          <td><a href="{{ r.report_url }}">Open report</a></td>
+          <td><a href="{{ r.report_url }}">Open report</a>{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Compare to a design</a>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
@@ -67,6 +67,12 @@
       if (!tr) return;
       var st = tr.querySelector('.st'); st.textContent = ''; st.appendChild(pill(r));
       tr.querySelector('.ln').textContent = r.length ? r.length.toLocaleString() + ' bp' : '';
+      var td = tr.lastElementChild;
+      if (r.compare_url && !td.querySelector('.cmp')){
+        var a = document.createElement('a');
+        a.className = 'cmp'; a.href = r.compare_url; a.textContent = 'Compare to a design';
+        td.appendChild(document.createTextNode(' · ')); td.appendChild(a);
+      }
       if (['pending','queued','running'].indexOf(r.status) >= 0) active = true;
     });
     return active;

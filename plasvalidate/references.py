@@ -196,9 +196,11 @@ def delete_set(db: Session, set_id: int) -> None:
 # --------------------------------------------------------------------------- #
 # locate a finished sample's assembly (for the worker)
 # --------------------------------------------------------------------------- #
-def start_set_validation(db: Session, sample_id: int, set_id: int) -> "models.RefValidation":
+def start_set_validation(db: Session, sample_id: int, set_id: int, *,
+                         low_priority: bool = False) -> "models.RefValidation":
     """Queue a validation of a sample against a whole reference SET - the worker scores
-    the assembly against every reference in the set and reports the best match."""
+    the assembly against every reference in the set and reports the best match.
+    ``low_priority`` queues it on the no-login lane."""
     from . import jobs
     rs = db.get(models.ReferenceSet, set_id)
     if rs is None:
@@ -215,7 +217,8 @@ def start_set_validation(db: Session, sample_id: int, set_id: int) -> "models.Re
     db.add(v)
     db.commit()                          # the row must be visible before a worker can pop the job
     try:
-        v.rq_id = jobs.enqueue_reference_validation(v.id)
+        v.rq_id = (jobs.enqueue_reference_validation(v.id, low_priority=True) if low_priority
+                   else jobs.enqueue_reference_validation(v.id))
     except Exception as exc:
         # Broker blip between queue_available() above and enqueue raises (a redis
         # ConnectionError, not a ValueError). Drop the row rather than leaving it stuck

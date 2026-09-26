@@ -27,7 +27,8 @@ the reads and the assemblies genuinely disagree on the size, the report says so
 (`size conflict`) rather than presenting a confident wrong sequence.
 
 Use it at **[plasvalidate.com](https://plasvalidate.com)**. See an
-[example report](https://plasvalidate.com/demo) without an account.
+[example report](https://plasvalidate.com/demo), run your own reads, and compare a finished
+sample against its design, all without an account.
 
 ---
 

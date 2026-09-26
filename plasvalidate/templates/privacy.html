@@ -17,7 +17,7 @@
   <div class="card">
     <ul class="gbul">
       <li><b>Your reads and results.</b> The FASTQ files you upload, and anything you add to a run (a sample
-        sheet, expected sizes, configurations and, with an account, reference sequences), together with the
+        sheet, expected sizes, configurations, and design sequences you compare a sample against), together with the
         sequences, annotations and reports the pipeline produces from them.</li>
       <li><b>An account, if you make one.</b> Your email address and a hash of your password (never the
         password itself), or the email address from GitHub if you sign in with GitHub, plus the time and
@@ -45,6 +45,7 @@
         and results for {{ retention_policy.results }}.</li>
       <li><b>Without an account:</b> raw reads are kept for {{ retention_policy.anon_input }} after a run
         finishes, and results for {{ retention_policy.anon_results }}.</li>
+      <li>A design you upload to compare a no-login sample against is kept with that run and deleted with it.</li>
       <li>After that, the run and its files are deleted automatically. You can delete your own runs
         sooner from the console.</li>
     </ul>
