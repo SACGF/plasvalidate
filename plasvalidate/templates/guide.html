@@ -34,6 +34,11 @@
 
   <h2 class="gh"><span class="gnum">2</span> The workflow</h2>
   <div class="card">
+    <p style="margin:0 0 12px"><b>Without an account</b>, <b>Upload &amp; validate</b> on the
+      <a href="/demo">Demo</a> page does all of this in one step: choose your folder or files, and every
+      sample runs with the Default configuration and a size predicted from its reads. Your run's link
+      lists each sample and opens its report when it is ready. Expected sizes, your own configurations and
+      comparing against a design need an account, and follow the steps below.</p>
     <ol class="gsteps">
       <li><b>Upload.</b> On <a href="/runs/new">New run</a>, choose your <code>fastq_pass</code> folder.
         Each <code>barcodeNN</code> sub-folder becomes one sample, and a flat folder of FASTQs is treated
@@ -107,9 +112,17 @@
       <li><b>Reads reach target depth (WARN).</b> The sample does not hold enough reads to draw the target depth
         for each replicate assembly. The report also shows the sample's own depth over all passing reads.</li>
       <li><b>Consensus depth (FAIL).</b> Too few reads aligned to the final consensus to support it at the
-        target depth.</li>
+        minimum consensus depth (60x unless a configuration sets another).</li>
       <li><b>Consensus agreement (FAIL).</b> At more than 10% of positions, fewer than 70% of the reads agree
         with the consensus base (both thresholds can be changed in a configuration).</li>
+      <li><b>Homopolymer length uncertain (WARN).</b> In a run of 6 or more of the same base, the reads
+        disagree about its length: another length has at least 0.7 times the reads of the length in the
+        sequence. Nanopore reads often miscount long runs, especially reads basecalled with a
+        <code>hac</code> model, so check these bases if they matter. Basecalling with <code>sup</code> gives
+        fewer of them. Each one is listed in the report.</li>
+      <li><b>Checks switched off (WARN).</b> The configuration turned off the mixed-clone or structural
+        check, so the sample was not tested for a second plasmid, a mixed clone or circularity by the
+        reads. The verdict says which checks were off.</li>
       <li><b>Read diversity (WARN).</b> The replicate assemblies reused largely the same reads, so they are less
         independent than they look.</li>
       <li><b>Genes annotated (WARN).</b> A plasmid was assembled but pLannotate recognised none of its features.
