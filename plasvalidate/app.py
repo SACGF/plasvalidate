@@ -947,7 +947,6 @@ def demo_download(kind: str):
 # pipeline (unlike /demo/report, which is pre-generated) so a visitor can watch a live run
 # and read the resulting report, without an account. It is flood-guarded to one active run
 # per client IP and runs at LOWEST priority, so it can never delay a signed-in user's work.
-# Uploading your OWN reads still requires an account (every /runs* route is auth-gated).
 _SAMPLE_READS = _HERE / "example_data" / "sample" / "barcode01.sample.fastq.gz"
 _SAMPLE_USER_EMAIL = ANON_OWNER_EMAIL
 

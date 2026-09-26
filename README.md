@@ -73,9 +73,11 @@ are all produced together, with no intermediate files to move between tools.
 
 Two cooperating Python packages:
 
-- **`validation_engine`** is the analysis pipeline. A pure-Python orchestration layer that
-  drives established bioinformatics tools as subprocesses. It deliberately does not
-  reimplement algorithms the field has already solved.
+- **`validation_engine`** is the analysis pipeline. Its own methods decide the answer:
+  size prediction from the read lengths, size-anchored reconciliation of independent
+  assemblies, read-anchored refinement at repeats and seams, the mixed-clone test on
+  co-segregating reads, and the QC verdict. Established tools (miniasm, Flye, Medaka,
+  pLannotate, minimap2) do the steps the field has already solved, run as subprocesses.
 - **`plasvalidate`** is the web portal that runs the engine as a multi-user service:
   uploads, a job queue, a live console, per-user results and report delivery.
 
@@ -262,10 +264,17 @@ matches the design on more plasmids than the size-guided EPI2ME:
 
 | 384 clones, 4 flow cells | Exact to the design | Time per flow cell (96 clones) |
 |---|---|---|
-| PlasValidate (reads only) | **372/384** | **6.9 min** |
-| EPI2ME (given the size) | 345/384 | 82 min |
+| PlasValidate (reads only) | **372/384** | **6.5 min** |
+| EPI2ME, published configuration (given the size) | 348/384 | 84 min |
 
-Per clone, PlasValidate is exact on every clone EPI2ME gets exactly right, and on 27 more.
+Per clone, PlasValidate is exact on every clone EPI2ME gets exactly right, and on 24 more.
+EPI2ME's published outputs for these reads, as released by Nanopore, reproduce 345; its current
+default workflow (Flye in place of Canu) reproduces 292.
+On the same reads basecalled with the faster `hac` model, PlasValidate reproduces 343 designs
+and EPI2ME's published outputs 332, a comparable result. PlasValidate polishes `hac` reads with
+Medaka's `hac` model, picked from the read headers, and warns where the reads don't settle a
+homopolymer's length. For the most exact sequences, basecall with `sup`.
+
 Every sample got a sequence: the read-guided consensus was needed for one clone (barcode75, a
 plasmid built from two identical 2,325 bp copies) and the Flye fallback for one run of it.
 
@@ -289,15 +298,16 @@ barcode69 (a 10 bp deletion) and barcode30 (a 3 bp deletion); for 69 and 30 the 
 majority is the design. Every other sample passes, except barcode68, which carries barcode69's
 deletion at 16-20% and warns on the one flow cell where it reaches 20%.
 
-Times are wall-clock on one 8-core (16-thread) Xeon w3-2435 running 12 barcodes at a time.
-EPI2ME's is its Canu workflow run on the same machine with the same 12 workers, on FBC24981
-(87/96 there; its published outputs, scored above, give 86/96 on that flow cell). Each
+Times are wall-clock on one 8-core (16-thread) Xeon w3-2435 with 12 CPUs per run, nothing else
+running: PlasValidate took 25.9 minutes for all 384 (three timed runs, within 1 second of each
+other). EPI2ME is its published configuration (Canu, M13 primers, expected sizes) rerun on the
+same machine with the same 12 CPUs on all four flow cells: 85, 86, 89 and 88 of 96, 5.6 hours
+in all. Each
 PlasValidate barcode is its own job, so a sample's report is ready when that sample is, not
 when the run is.
 
-An older 3-subsample setting saved little with miniasm, because the default usually stops
-after 4: it took 7.2 minutes per flow cell and reproduced 368 designs, so PlasValidate ships one
-configuration. Results are reproducible: all 96 barcodes came out byte-identical across the
+An older 3-subsample setting saved little time with miniasm, because the default usually stops
+after 4, and reproduced fewer designs, so PlasValidate ships one configuration. Results are reproducible: all 96 barcodes came out byte-identical across the
 four flow cells.
 
 To reproduce, with the dataset laid out as Oxford Nanopore publishes it (see
@@ -319,15 +329,13 @@ results are not distributed with this repository.
 | | PlasValidate | EPI2ME wf-clone-validation | Plasmidsaurus | Autocycler |
 |---|---|---|---|---|
 | Verdict without a reference | yes (intrinsic) | no (needs reference and thresholds) | no (delivers sequence) | n/a (assembler) |
-| Reconcile | size-anchored, no operator size needed | Trycycler (human-guided) | single path | compacted DBG |
+| Reconcile | size-anchored, no operator size needed | Trycycler, automated (given the size) | single path | compacted DBG |
 | Rotation | to origin, reference-free | not applicable | to origin | overlap-trim |
 | Mixed-clone verdict | yes (read co-segregation, second plasmid) | no | flags only | no |
 | Report | HTML, per-base support | standard | standard | none |
 | Assembly | miniasm × N subsamples, adaptive, Flye fallback | Flye × 3 (or Canu) | miniasm sketch → Flye | multi-assembler consensus |
 
-These are all good tools, and several are more accurate on raw assembly than PlasValidate
-is: the field's accuracy frontier is ensemble assembly plus move-table polishing, which it
-does not yet match. What none of them offer is the whole path from a folder of reads to a
+These are all good tools, and each does its own job well. What none of them offer is the whole path from a folder of reads to a
 finished, shareable answer without the user assembling that path themselves. The automated
 mixed-clone and structural verdict is the one analysis gap not otherwise filled.
 
