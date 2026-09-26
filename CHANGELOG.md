@@ -6,7 +6,8 @@ The first release. Everything below is measured on the public `plasmid_2025.04` 
 (4 flow cells, 96 barcodes each, 384 clones, sup basecalls) unless stated otherwise. "Correct" means the
 assembly reproduces the design sequence exactly: same length, no substitutions, no indels, no
 missing or extra bases, judged circularly so rotation and strand don't matter. The numbers come
-from commit 79cec33; the 1.0 release differs from it only in documentation and the demo report.
+from commit 79cec33; the 1.0 release leaves the analysis engine as it was there, and differs only
+in the web portal, the documentation and the demo report.
 
 **PlasValidate 1.0 reproduces 372 of the 384 designs exactly; EPI2ME's published
 configuration, rerun on the same machine, reproduces 348** (its published outputs, 345). It
