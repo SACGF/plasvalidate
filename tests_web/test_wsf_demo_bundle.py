@@ -55,6 +55,17 @@ class DemoBundleTest(PortalTest):
         self.assertNotIn("3/3 agreement", details)
         self.assertNotIn("(fallback)", self.data["assembler"])
 
+    def test_baked_report_is_built_from_the_current_template(self):
+        # a report change (wording, the research-use line) must be followed by a rebuild
+        from plasvalidate import reporting
+        html = (EXAMPLE / "demo_report.html").read_text(encoding="utf-8")
+        self.assertTrue(reporting.build_static(self.data) == html,
+                        "rebuild: python scripts/build_demo_report.py")
+
+    def test_baked_report_says_research_use_only(self):
+        html = (EXAMPLE / "demo_report.html").read_text(encoding="utf-8")
+        self.assertIn("For research use only", html)
+
     def test_every_deliverable_link_resolves(self):
         files = self.data["deliverables"]["files"]
         self.assertEqual(sorted(f["ext"] for f in files), ["CSV", "FASTA", "GBK", "HTML"])
