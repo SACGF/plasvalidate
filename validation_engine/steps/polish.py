@@ -951,7 +951,7 @@ def polish_barcode(
 def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polisher,
                        polished_length, note, *, threads, medaka_cmd, max_overlap, timeout,
                        max_depth):
-    """Experiment branch: polish hac reads with the bacterial model too, and combine the two by
+    """Polish hac reads with the bacterial model too, and combine the two by
     the full strand rule (steps/strand_hybrid). The combined sequence replaces *output*; the
     bacterial polish is kept in _bacterial/ for provenance. If the second pass fails, the hac
     polish stands. Returns (polisher, polished_length, note)."""

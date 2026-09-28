@@ -137,7 +137,7 @@ def _long_insertion_sites(L, counts, dels, inserts, long_n, long_segs,
     return sites
 
 
-# V3 read choice (experiment): whole-plasmid reads first, in a fixed pseudo-random order, to
+# V3 read choice: whole-plasmid reads first, in a fixed pseudo-random order, to
 # about this many x of aligned bases on EACH strand. S4 then re-calls every homopolymer of at
 # least _HP_RUN from the strand whose per-read run lengths are most concentrated.
 _V3_STRAND_X = 600.0

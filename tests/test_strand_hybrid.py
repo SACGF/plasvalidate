@@ -1,4 +1,4 @@
-"""hac reads: combine the hac-model and bacterial-model polishes by strand (experiment branch).
+"""hac reads: combine the hac-model and bacterial-model polishes by strand.
 
 On hac reads each Medaka model gets different clones right: the hac model long C/G runs less
 often, the bacterial model the Dam/Dcm sites (barcode50). The full strand rule takes, at each

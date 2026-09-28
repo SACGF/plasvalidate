@@ -1,4 +1,4 @@
-"""V3 refine: which reads, and the cleaner strand at a homopolymer (experiment, not in 1.0).
+"""V3 refine: which reads, and the cleaner strand at a homopolymer (S4, off by default).
 
 Refine took the first ~1000x of reads in the file, which is whatever order the basecaller wrote
 them, and pooled both strands' votes. On the benchmark that decided knife-edge homopolymers by
@@ -96,6 +96,25 @@ class TestCallsFollowTheEdit(unittest.TestCase):
 
 @requires_mappy
 class TestRefineV3(unittest.TestCase):
+    def test_each_strand_is_filled_to_its_share_and_no_further(self):
+        # 300 forward and 60 reverse whole-plasmid reads; at 20x per strand V3 takes ~20 of
+        # each and stops, not the first 40 forward reads or all 360
+        truth = _plain(3000, 11)
+        d = Path(tempfile.mkdtemp())
+        (d / "bc.fasta").write_text(f">bc\n{truth}\n")
+        rng = random.Random(12)
+        with open(d / "bc.fastq", "w") as fh:
+            for i in range(360):
+                k = rng.randrange(len(truth))
+                r = truth[k:] + truth[:k]
+                if i >= 300:
+                    r = _rc(r)
+                fh.write(f"@r{i}\n{r}\n+\n{'I' * len(r)}\n")
+        res = refine.refine_barcode("bc", d / "bc.fasta", d / "bc.fastq", d / "out",
+                                    selection="v3", strand_x=20.0)
+        self.assertGreaterEqual(res.reads_used, 38)
+        self.assertLessEqual(res.reads_used, 44)
+
     def test_refine_keeps_a_run_the_reverse_strand_under_reads(self):
         t = TestCleanerStrand()
         truth = t._plasmid(9)
