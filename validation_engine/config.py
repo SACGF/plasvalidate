@@ -247,11 +247,12 @@ class PipelineConfig:
     # signal is never clipped, and it is the benchmark-locked value. This bounds refine runtime
     # on high-read barcodes. 0 (or negative) = no cap (infinite).
     refine_max_coverage: float = 1000.0
-    # Experiment branch (exp-v3-refine): which reads refine takes and how homopolymers are
-    # called. 'v3' = whole-plasmid reads first in a fixed pseudo-random order, ~refine_strand_x
-    # of aligned bases per strand (refine_max_coverage is then unused); 'file' = 1.0's
-    # first-reads-in-the-file to the cap. refine_s4 re-calls each homopolymer from the cleaner
-    # strand.
+    # Which reads refine takes. 'v3' = whole-plasmid reads first, in a fixed pseudo-random order
+    # (a hash of the read ID), ~refine_strand_x of aligned bases per strand (refine_max_coverage
+    # is then unused); 'file' = the first reads in the file up to refine_max_coverage, as before.
+    # On the benchmark it changes no sup result and takes read order out of knife-edge calls.
+    # refine_s4 re-calls each homopolymer from the cleaner strand; it lost clones at scale, so
+    # it is off.
     refine_selection: str = "v3"
     refine_strand_x: float = 600.0
     # S4 lost clones at scale (hac working half: -7; sup barcode91 on two flow cells): off.

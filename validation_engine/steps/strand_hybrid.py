@@ -1,4 +1,4 @@
-"""Combine two Medaka polishes of hac reads by strand (experiment branch, exp-v3-refine).
+"""Combine two Medaka polishes of hac reads by strand.
 
 On hac reads the hac model and the bacterial methylation model each get clones right the other
 misses: the hac model long C/G runs less often, the bacterial model the Dam/Dcm sites. Where the
