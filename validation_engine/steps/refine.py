@@ -15,7 +15,9 @@ molecule, drawn as the consensus-agreement diagram in the report.
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -135,6 +137,111 @@ def _long_insertion_sites(L, counts, dels, inserts, long_n, long_segs,
     return sites
 
 
+# V3 read choice (experiment): whole-plasmid reads first, in a fixed pseudo-random order, to
+# about this many x of aligned bases on EACH strand. S4 then re-calls every homopolymer of at
+# least _HP_RUN from the strand whose per-read run lengths are most concentrated.
+_V3_STRAND_X = 600.0
+_HP_RUN = 4
+_S4_MIN_READS = 20
+
+
+def _v3_order(records, L, *, key, length):
+    """*records* in V3 order: whole-plasmid reads (0.9-1.1x the draft) first, then the rest,
+    each group ordered by a hash of the read ID, so the choice is the same whatever order the
+    basecaller wrote the reads in, and not a corner of the run."""
+    h = lambda r: hashlib.md5(key(r).encode()).hexdigest()
+    ordered = sorted(records, key=h)
+    whole = [r for r in ordered if 0.9 * L <= length(r) <= 1.1 * L]
+    rest = [r for r in ordered if not 0.9 * L <= length(r) <= 1.1 * L]
+    return whole + rest
+
+
+def _s4_cleaner_strand(cons: str, reads: list[str], flank: int = 8,
+                       min_reads: int = _S4_MIN_READS):
+    """Re-call each homopolymer run of *cons* from the cleaner strand.
+
+    A read's run length is counted between exact copies of the run's flanks, on whichever
+    strand the flanks match (one unique flank pins the site; they widen to 12 and 16 bp when
+    8 isn't unique). The strand with the higher share at its most common length decides, if it
+    has at least *min_reads*. Nanopore miscounts some runs far worse read one way than the
+    other, so pooling lets the smeared strand drag the call (FBC24981 barcode24, A9: 68% of
+    forward reads right, 4% of reverse) and requiring both strands lets it veto a needed fix
+    (FBC27807 barcode20, G8 -> G9). Returns (new_cons, [(start, old_len, new_len, share)])."""
+    L = len(cons)
+    runs, i = [], 0
+    while i < L:
+        j = i
+        while j + 1 < L and cons[j + 1] == cons[i]:
+            j += 1
+        if j - i + 1 >= _HP_RUN and i >= 16 and j + 1 + 16 <= L:
+            runs.append((i, j + 1))
+        i = j + 1
+    rc = str.maketrans("ACGT", "TGCA")
+    rcs = [r[::-1].translate(rc) for r in reads]
+    doubled = cons + cons
+    new, edits = {}, []
+    for st, en in runs:
+        b = cons[st]
+        for f in (flank, 12, 16):
+            left, right = cons[st - f:st], cons[en:en + f]
+            if doubled.count(left) == 2 or doubled.count(right) == 2:
+                break
+        else:
+            continue
+        pat = re.compile(re.escape(left) + "(" + b + "{1,40})" + re.escape(right))
+        dist = [Counter(), Counter()]
+        for fw, rv in zip(reads, rcs):
+            m = pat.search(fw)
+            if m:
+                dist[0][len(m.group(1))] += 1
+                continue
+            m = pat.search(rv)
+            if m:
+                dist[1][len(m.group(1))] += 1
+        best = None
+        for d in dist:
+            n = sum(d.values())
+            if n < min_reads:
+                continue
+            ln, c = d.most_common(1)[0]
+            if best is None or c / n > best[1]:
+                best = (ln, c / n)
+        if best and best[0] != en - st:
+            new[st] = (en, b * best[0])
+            edits.append((st, en - st, best[0], round(best[1], 3)))
+    if not new:
+        return cons, edits
+    out, i = [], 0
+    for st in sorted(new):
+        en, rep = new[st]
+        out.append(cons[i:st])
+        out.append(rep)
+        i = en
+    out.append(cons[i:])
+    return "".join(out), edits
+
+
+def _shift_calls(calls, edits):
+    """Refine's per-base rows re-keyed to the sequence after S4's run-length edits: rows after
+    an edited run move by its length change, a shortened run's dropped bases lose their rows,
+    and bases S4 added have none (polish's guard then leaves Medaka alone there)."""
+    if not edits:
+        return calls
+    ed = sorted(edits)
+    out = []
+    for pos, depth, ag in calls:
+        shift, drop = 0, False
+        for st, old, new, _ in ed:
+            if pos >= st + old:
+                shift += new - old
+            elif pos >= st + new:          # inside a run that got shorter, past its new end
+                drop = True
+                break
+        if not drop:
+            out.append((pos + shift, depth, ag))
+    return out
+
+
 def refine_barcode(
     barcode: str,
     draft_fasta: Path,
@@ -156,6 +263,9 @@ def refine_barcode(
     use_all_reads: bool = True,
     max_coverage: float = 1000.0,
     poa=None,
+    selection: str = "file",
+    strand_x: float = _V3_STRAND_X,
+    s4: bool = False,
 ) -> RefineResult:
     """Realign the full-length-window reads to *draft_fasta*, majority-call with indels so
     the consensus can grow/shrink, re-trim the circular seam, and emit the agreement track.
@@ -203,7 +313,21 @@ def refine_barcode(
     # disables the cap (infinite). Reads are taken in file order until the depth budget is spent.
     covered_bp = 0
     cap_bp = max_coverage * L if (max_coverage and max_coverage > 0) else None
-    for rec in iter_records(reads_path):
+    # selection='v3': whole-plasmid reads first in a fixed pseudo-random order, each strand
+    # filled to ~strand_x of aligned bases (a read whose strand is full is skipped), no overall
+    # cap. 'file' (1.0): reads in file order until the cap.
+    v3 = selection == "v3"
+    if v3:
+        source = _v3_order(list(iter_records(reads_path)), L,
+                           key=lambda rec: rec.header[1:].split()[0] if rec.header else "",
+                           length=lambda rec: rec.length)
+        cap_bp = None
+        strand_cap = strand_x * L
+    else:
+        source = iter_records(reads_path)
+    strand_bp = [0, 0]
+    used_seqs: list[str] = []
+    for rec in source:
         if not use_all_reads and not (lo <= rec.length <= hi):
             continue
         reads_in_window += 1
@@ -219,6 +343,15 @@ def refine_barcode(
         if picked is None:
             continue
         best, q, r, qi = picked
+        if v3:
+            si = 0 if best.strand == 1 else 1
+            if strand_bp[si] >= strand_cap:
+                if strand_bp[1 - si] >= strand_cap:
+                    break
+                continue
+            strand_bp[si] += best.q_en - best.q_st
+        if s4:
+            used_seqs.append(q0)
         qb = np.frombuffer(q.encode("ascii", "replace"), dtype=np.uint8)
         reads_used += 1
         covered_bp += best.q_en - best.q_st
@@ -323,6 +456,12 @@ def refine_barcode(
 
     out_path = out_dir / f"{barcode}.fasta"
     seq = "".join(refined)
+    if s4:
+        seq, s4_edits = _s4_cleaner_strand(seq, used_seqs)
+        calls = _shift_calls(calls, s4_edits)
+        for st, old, new, share in s4_edits:
+            log.info("%s: S4 re-called the run at %d from %d to %d (cleaner strand %.0f%%)",
+                     barcode, st + 1, old, new, 100 * share)
     with open(out_path, "w", encoding="utf-8") as fh:
         fh.write(f"{header}\n")
         for i in range(0, len(seq), 60):
