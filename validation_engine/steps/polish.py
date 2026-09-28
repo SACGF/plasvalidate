@@ -884,6 +884,7 @@ def polish_barcode(
     timeout: int = 0,
     max_depth: float = 0.0,
     progress: "BarcodeProgress | None" = None,
+    hac_hybrid: bool = False,
 ) -> PolishResult:
     """Polish one barcode's draft with Medaka.
 
@@ -934,12 +935,53 @@ def polish_barcode(
             log.debug("%s: freed %.0f MB of Medaka working files", barcode, freed / 1024**2)
     if hac:
         polisher = f"hac model, matched to the reads ({polisher})"
+    if hac and hac_hybrid and status == "ok" and output is not None:
+        polisher, polished_length, note = _hac_strand_hybrid(
+            barcode, Path(draft_path), Path(reads_path), out_dir, Path(output), polisher,
+            polished_length, note, threads=threads, medaka_cmd=medaka_cmd,
+            max_overlap=max_overlap, timeout=timeout, max_depth=max_depth)
 
     elapsed = time.perf_counter() - start
     if progress is not None:
         progress.finish()
     return PolishResult(barcode, output, polished_length, status, elapsed,
                         trimmed_overlap, note, model=polisher, reads_sampled=reads_sampled)
+
+
+def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polisher,
+                       polished_length, note, *, threads, medaka_cmd, max_overlap, timeout,
+                       max_depth):
+    """Experiment branch: polish hac reads with the bacterial model too, and combine the two by
+    the full strand rule (steps/strand_hybrid). The combined sequence replaces *output*; the
+    bacterial polish is kept in _bacterial/ for provenance. If the second pass fails, the hac
+    polish stands. Returns (polisher, polished_length, note)."""
+    from . import strand_hybrid
+    out_b = out_dir / "_bacterial"
+    out_b.mkdir(parents=True, exist_ok=True)
+    work_b = out_b / barcode
+    try:
+        out_path_b, _, status_b, _, _, _, _ = _polish(
+            barcode, draft_path, reads_path, out_b, work_b, model=_BACTERIAL_MODEL,
+            threads=threads, medaka_cmd=medaka_cmd, max_overlap=max_overlap, bacteria=False,
+            timeout=timeout, max_depth=max_depth)
+    finally:
+        for suffix in (_SAMPLE_SUFFIX, _SPLIT_SUFFIX):
+            transient = out_b / f"{barcode}{suffix}"
+            if transient != Path(reads_path):
+                transient.unlink(missing_ok=True)
+        _prune_work_dir(work_b)
+    if status_b != "ok" or out_path_b is None:
+        log.warning("%s: bacterial pass for the strand hybrid failed (%s); keeping the hac "
+                    "polish", barcode, status_b)
+        return polisher, polished_length, note
+    (name, a), = _read_fasta(output)
+    (_, b), = _read_fasta(Path(out_path_b))
+    seq, stats = strand_hybrid.combine(a, b, reads_path)
+    _write_fasta(output, [(name, seq)])
+    msg = (f"hac + bacterial models, strand rule: {stats['switched']} of {stats['blocks']} "
+           f"differences from the bacterial model")
+    log.info("%s: %s", barcode, msg)
+    return (f"{polisher}; {msg}", len(seq), f"{note}; {msg}" if note else msg)
 
 
 def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, work_dir: Path, *,
@@ -1056,12 +1098,12 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
 
 def _polish_worker(task) -> PolishResult:
     (barcode, draft_path, reads_path, out_dir, model, threads,
-     medaka_cmd, max_overlap, bacteria, timeout, max_depth) = task
+     medaka_cmd, max_overlap, bacteria, timeout, max_depth, hac_hybrid) = task
     return polish_barcode(
         barcode, draft_path, reads_path, out_dir,
         model=model, threads=threads, medaka_cmd=medaka_cmd,
         max_overlap=max_overlap, bacteria=bacteria, timeout=timeout,
-        max_depth=max_depth, progress=None,
+        max_depth=max_depth, progress=None, hac_hybrid=hac_hybrid,
     )
 
 
@@ -1090,6 +1132,7 @@ def run(
     timeout: int = 0,
     max_depth: float = 0.0,
     progress: "BarcodeProgress | None" = None,
+    hac_hybrid: bool = False,
 ) -> list[PolishResult]:
     """Polish every consensus FASTA in *drafts_dir* using reads from *reads_dir*."""
     drafts_dir = Path(drafts_dir)
@@ -1110,17 +1153,18 @@ def run(
 
     tasks = [
         (draft.stem, draft, _find_reads(reads_dir, draft.stem), output_dir,
-         model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth)
+         model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth, hac_hybrid)
         for draft in drafts
     ]
 
     results: list[PolishResult] = []
     if processes == 1:
-        for bc, draft, reads, od, mdl, th, mcmd, mov, bact, tmo, mdep in tasks:
+        for bc, draft, reads, od, mdl, th, mcmd, mov, bact, tmo, mdep, hyb in tasks:
             results.append(
                 polish_barcode(bc, draft, reads, od, model=mdl, threads=th,
                                medaka_cmd=mcmd, max_overlap=mov, bacteria=bact,
-                               timeout=tmo, max_depth=mdep, progress=progress)
+                               timeout=tmo, max_depth=mdep, progress=progress,
+                               hac_hybrid=hyb)
             )
     else:
         with mp.Pool(processes=processes) as pool:
