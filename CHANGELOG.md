@@ -122,6 +122,14 @@ Checks that used to pass a wrong answer:
   or more positions were a WARN. A mixed colony shouldn't be used, so it FAILs, as a second,
   different plasmid does. A second version at only one or two positions stays a WARN: that
   evidence rests on single positions, and a minority near the 20% line can flip between runs.
+- **A miscall on one strand is not a mixed clone.** In E. coli-grown plasmids reads of one
+  strand can misread a methylated motif about half the time while the other strand reads it
+  right. With several such motifs every read of that strand carries every "difference", which
+  is the pattern the mixed-clone test looks for. A position now counts only if the other base
+  reaches 10% of the reads on each strand that has the depth to judge it (a strand with too
+  few reads doesn't vote). A made-up plasmid with a GATC miscall on the forward reads at six
+  sites was a mixed clone and is now a single clone; a real second version, on both strands,
+  still FAILs. No verdict changes over the 384 hac clones or a set of 24 dilute Tn5 libraries.
 - **Most reads disagreeing with the sequence now FAILs.** Where more than half the reads carry
   another base or lack bases the sequence has, outside homopolymers and Dam or Dcm sites, the
   consensus has not followed the reads, so the sequence is likely wrong there. It was reported
@@ -358,6 +366,12 @@ stops after 4 subsamples.
 - **Reads folders from real machines work.** macOS `._` files are skipped, FASTQ and gzip are
   recognised in any case, a truncated gzip keeps its complete reads (named in
   `salvaged_chunks.tsv`) instead of failing the barcode, and a folder of BAM or FASTA says so.
+- **The report states what the reads are made of.** The Sequencing summary and
+  `qc_summary.tsv` give the plasmid purity (the share of plasmid-length reads the delivered
+  sequence explains end to end) and the share of non-plasmid reads (reads that barely align to
+  it: host DNA, debris, other molecules). They are informative only and change no verdict. On
+  the 384 hac clones the median purity is 99.4% (barcode11, a mixture, 33-50%) and the median
+  non-plasmid share 1.6%; on a set of dilute Tn5 libraries it is 16.7%.
 - **The help describes the whole pipeline**: all 15 stages, and what `--start` reuses.
 - **A batch run's QC uses each barcode's own settings.** The QC settings (the coverage a
   consensus must reach, the size window and so on) are saved in each barcode's folder, but QC

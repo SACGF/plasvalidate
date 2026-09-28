@@ -65,6 +65,10 @@
       <li><b>Plasmid map and features.</b> The circular map alongside the annotation table from pLannotate.</li>
       <li><b>Base-support viewer.</b> A Sanger-style, per-base view of how the reads support the consensus,
         with zoom and a marker that tracks onto the map.</li>
+      <li><b>Sequencing summary.</b> The reads behind the sample: how many passed the filter, their quality and length, the yield, the predicted size, and what they
+        are made of. <i>Plasmid purity</i> is the share of plasmid-length reads the delivered sequence explains end
+        to end; <i>non-plasmid reads</i> is the share of all reads that barely align to it, such as host DNA or
+        debris. Both are for information and don't change the verdict.</li>
       <li><b>Multiple sizes.</b> If no expected size was given and the reads suggest several plasmid sizes,
         each is assembled and the strongest is shown, with the alternatives listed.</li>
       <li><b>Methods and provenance.</b> The footer states how this sample was processed: the assembler, how many

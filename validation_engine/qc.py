@@ -110,6 +110,10 @@ class QCRecord:
     het_label: str = ""                    # e.g. "mixed (~70% : 30%)"
     second_species_share: float | None = None  # plasmid reads from another molecule (0..1)
     reads_informative: int | None = None   # plasmid-length reads that share was measured on
+    # What the reads are made of (informative only, no verdict): from the mixed-clone pass.
+    reads_explained: int | None = None     # plasmid-length reads explained end to end
+    reads_seen: int | None = None          # every read that pass looked at
+    reads_nonplasmid: int | None = None    # reads that barely align to the plasmid at all
     het_undetermined: bool = False         # the mixed-clone check had no reads at all
     het_variable: int = 0                  # positions that vary, which the check phases
     het_phased: int = 0                    # reads it phased across them
@@ -119,6 +123,20 @@ class QCRecord:
     reasons: list = field(default_factory=list)
     failures: list = field(default_factory=list)   # hard-fail reasons only
     warnings: list = field(default_factory=list)   # soft-warn reasons only
+
+    @property
+    def plasmid_purity(self) -> float | None:
+        """Share of plasmid-length reads the delivered sequence explains end to end."""
+        if not self.reads_informative or self.reads_explained is None:
+            return None
+        return round(self.reads_explained / self.reads_informative, 4)
+
+    @property
+    def nonplasmid_share(self) -> float | None:
+        """Share of the reads looked at that barely align to the plasmid (host DNA, debris)."""
+        if not self.reads_seen or self.reads_nonplasmid is None:
+            return None
+        return round(self.reads_nonplasmid / self.reads_seen, 4)
 
     @property
     def size_ratio(self) -> float | None:
@@ -907,6 +925,9 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.disagree_sites = [s.label() for s in sites if s.most_reads_disagree()]
         rec.second_species_share = _to_float(het.get("second_species_share"))
         rec.reads_informative = _to_int(het.get("reads_informative"))
+        rec.reads_explained = _to_int(het.get("reads_explained"))
+        rec.reads_seen = _to_int(het.get("reads_seen"))
+        rec.reads_nonplasmid = _to_int(het.get("reads_nonplasmid"))
         rec.het_undetermined = het.get("verdict") == "undetermined"
         rec.het_variable = _to_int(het.get("n_variable")) or 0
         rec.het_phased = _to_int(het.get("reads_phased")) or 0
@@ -932,6 +953,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 _COLUMNS = [
     "barcode", "alias", "expected_size", "verdict", "length", "circular",
     "coverage", "features", "ref_identity", "ref_variants", "reasons",
+    "plasmid_purity", "non_plasmid_reads",
 ]
 
 
@@ -948,4 +970,6 @@ def write_tsv(path: Path, records: list[QCRecord]) -> None:
                 f"{r.ref_identity:.3f}" if r.ref_identity is not None else "",
                 r.ref_variants if r.ref_variants is not None else "",
                 "; ".join(r.reasons),
+                f"{r.plasmid_purity:.3f}" if r.plasmid_purity is not None else "",
+                f"{r.nonplasmid_share:.3f}" if r.nonplasmid_share is not None else "",
             ]) + "\n")

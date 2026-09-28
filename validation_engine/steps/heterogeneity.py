@@ -51,6 +51,10 @@ class HetParams:
     min_depth: int = 5           # a variable position needs at least this many reads
     minor_lo: float = 0.20       # candidate second-species SNP: alt fraction in [lo, hi]
     minor_hi: float = 0.50
+    # ... and on EACH strand with min_depth reads, at least this share: a strand-linked miscall
+    # at methylated motifs (one strand wrong about half the time, the other right) pools into
+    # the band and co-segregates by strand, which read as a second clone.
+    min_strand_frac: float = 0.10
     min_variable: int = 3        # need this many co-segregating positions to call mixed
     min_covered: int = HET_MIN_SITES   # a read must cover this many variable positions to be phased
     coseg: float = 0.80          # a minority-haplotype read carries alt at >= this fraction of them
@@ -86,6 +90,8 @@ class HetResult:
     reads_informative: int = 0           # reads >= informative_frac x the plasmid length
     reads_explained: int = 0             # of those, explained end to end by the sequence
     foreign_coherent: int = 0            # foreign reads (in the sample) overlapping other foreign reads
+    reads_seen: int = 0                  # every read the pass looked at (any length)
+    reads_nonplasmid: int = 0            # of those, reads that barely align to this plasmid at all
 
     @property
     def label(self) -> str:
@@ -95,9 +101,11 @@ class HetResult:
         return f"mixed (~{maj * 100:.0f}% : {self.minority_fraction * 100:.0f}%)"
 
 
-def find_variable_positions(counts, consensus: str, p: HetParams):
+def find_variable_positions(counts, consensus: str, p: HetParams, strand_counts=None):
     """Positions where a consistent alternate base is held by a ``minor_lo``..``minor_hi``
-    minority of >= ``min_depth`` reads. Returns ``[(pos, alt_base), ...]``."""
+    minority of >= ``min_depth`` reads. With *strand_counts* (per position, ``[forward,
+    reverse]`` base counts) the alternate must also reach ``min_strand_frac`` on each strand
+    that has ``min_depth`` reads (a strand below that abstains). Returns ``[(pos, alt_base)]``."""
     out = []
     for pos, c in enumerate(counts):
         depth = sum(c.values())
@@ -109,8 +117,13 @@ def find_variable_positions(counts, consensus: str, p: HetParams):
             continue
         alt_base, alt_n = max(alts, key=lambda x: x[1])
         frac = alt_n / depth
-        if p.minor_lo <= frac <= p.minor_hi:
-            out.append((pos, alt_base))
+        if not p.minor_lo <= frac <= p.minor_hi:
+            continue
+        if strand_counts is not None:
+            judged = [sc for sc in strand_counts[pos] if sum(sc.values()) >= p.min_depth]
+            if any(sc[alt_base] / sum(sc.values()) < p.min_strand_frac for sc in judged):
+                continue                  # one strand doesn't carry it: a strand artefact
+        out.append((pos, alt_base))
     return out
 
 
@@ -137,7 +150,7 @@ def _phase(variable, reads, p: HetParams, L: int | None = None):
 
 
 def classify(barcode: str, consensus: str, counts, reads, p: HetParams,
-             n_peaks: int = 1) -> HetResult:
+             n_peaks: int = 1, strand_counts=None) -> HetResult:
     """Pure heterogeneity verdict from the per-position base counts + per-read mismatch data.
 
     ``counts``: list of ``{base: n}`` per consensus position. ``reads``: list of
@@ -148,7 +161,7 @@ def classify(barcode: str, consensus: str, counts, reads, p: HetParams,
         # explicitly rather than defaulting to a clean 'homogeneous' verdict - a silent
         # false-clean that would pass an unvalidated barcode off as a single clone.
         return HetResult(barcode, verdict="undetermined", n_peaks=n_peaks, status="no_reads")
-    variable = find_variable_positions(counts, consensus, p)
+    variable = find_variable_positions(counts, consensus, p, strand_counts)
     res = HetResult(barcode, n_variable=len(variable), n_peaks=n_peaks)
     if len(variable) < p.min_variable:
         return res                                   # too few coordinated positions -> clean
@@ -240,11 +253,13 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
     L = len(consensus)
     aligner = mappy.Aligner(seq=consensus + consensus, preset="map-ont")
     if not aligner:
-        return [], [], 0, 0, [], 0
+        return [], [], 0, 0, [], 0, [], 0, 0
     buf = mappy.ThreadBuffer()
     counts = [Counter() for _ in range(L)]
+    strand_counts = [[Counter(), Counter()] for _ in range(L)]
     reads: list = []
     explained = informative = foreign_seen = 0
+    seen = nonplasmid = 0
     foreign: list[str] = []
     covered_bp = 0
     cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
@@ -252,6 +267,10 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
         q0 = rec.seq.upper()
         qlen = len(q0) or 1
         hits = list(aligner.map(q0, buf=buf))
+        seen += 1
+        # a read of any length that barely aligns to the plasmid is not this plasmid
+        if max((h.q_en - h.q_st for h in hits), default=0) < p.foreign_max_span * qlen:
+            nonplasmid += 1
 
         if qlen >= p.informative_frac * L:
             informative += 1
@@ -271,6 +290,7 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
                            min_identity=p.min_identity, min_read_frac=p.min_read_frac)
         if picked is not None:
             best, q, r, qi = picked
+            si = 0 if best.strand == 1 else 1
             mm: dict = {}
             r_start = r
             span_cap = min(sum(ln for ln, op in best.cigar if op in (0, 2, 3)), L)
@@ -283,6 +303,7 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
                         b = q[qi + i]
                         if b in _BASES:
                             counts[pos][b] += 1
+                            strand_counts[pos][si][b] += 1
                             if b != consensus[pos]:
                                 mm[pos] = b
                     r += length
@@ -298,7 +319,8 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
             break
         if informative >= p.max_informative:
             break
-    return counts, reads, explained, informative, foreign, foreign_seen
+    return (counts, reads, explained, informative, foreign, foreign_seen, strand_counts,
+            seen, nonplasmid)
 
 
 def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: Path,
@@ -315,15 +337,17 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     if L == 0:
         return HetResult(barcode, status="no_seq")
 
-    counts, reads, explained, informative, foreign, foreign_seen = _pileup(
-        consensus, Path(reads_path), p)
-    res = classify(barcode, consensus, counts, reads, p, n_peaks=n_peaks)
+    (counts, reads, explained, informative, foreign, foreign_seen, strand_counts,
+     seen, nonplasmid) = _pileup(consensus, Path(reads_path), p)
+    res = classify(barcode, consensus, counts, reads, p, n_peaks=n_peaks,
+                   strand_counts=strand_counts)
     coherent = _coherent_count(foreign, p)
     # the overlap test ran on a bounded sample of the foreign reads: scale it to all of them
     coherent_est = coherent / len(foreign) * foreign_seen if foreign else 0.0
     res.reads_informative = informative
     res.reads_explained = explained
     res.foreign_coherent = coherent
+    res.reads_seen, res.reads_nonplasmid = seen, nonplasmid
     res.second_species_share = (round(coherent_est / (explained + coherent_est), 4)
                                 if (explained + coherent_est) else 0.0)
     return res
@@ -333,12 +357,12 @@ def write_summary(path: Path, results: list[HetResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tverdict\tminority_fraction\tpurity\tn_variable\treads_phased\t"
                  "n_peaks\tstatus\tsecond_species_share\treads_informative\treads_explained\t"
-                 "foreign_coherent\n")
+                 "foreign_coherent\treads_seen\treads_nonplasmid\n")
         for r in results:
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.minority_fraction}\t{r.purity}\t"
                      f"{r.n_variable}\t{r.reads_phased}\t{r.n_peaks}\t{r.status}\t"
                      f"{r.second_species_share}\t{r.reads_informative}\t{r.reads_explained}\t"
-                     f"{r.foreign_coherent}\n")
+                     f"{r.foreign_coherent}\t{r.reads_seen}\t{r.reads_nonplasmid}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *, params: HetParams | None = None,
