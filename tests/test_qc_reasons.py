@@ -73,6 +73,9 @@ class TestUnprocessedBarcodes(unittest.TestCase):
         # a fragment-heavy library lands here too: say what that usually means
         self.assertTrue(any("over-fragmented or very dilute" in r for r in rec.reasons),
                         rec.reasons)
+        # and what to do: given the size, such a library can still assemble (a dilute Tn5
+        # library of a 15.6 kb plasmid came out exact from 6 full-length reads once sized)
+        self.assertTrue(any("give the expected size" in r for r in rec.reasons), rec.reasons)
 
 
 def _assembled_run(extra_variant_status: str | None = None) -> Path:
