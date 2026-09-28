@@ -271,9 +271,10 @@ matches the design on more plasmids than the size-guided EPI2ME:
 Per clone, PlasValidate is exact on every clone EPI2ME gets exactly right, and on 24 more.
 EPI2ME's published outputs for these reads, as released by Nanopore, reproduce 345; its current
 default workflow (Flye in place of Canu) reproduces 292.
-On the same reads basecalled with the faster `hac` model, PlasValidate reproduces 343 designs
-and EPI2ME's published outputs 332, a comparable result. PlasValidate polishes `hac` reads with
-Medaka's `hac` model, picked from the read headers, and warns where the reads don't settle a
+On the same reads basecalled with the faster `hac` model, PlasValidate reproduces 352 designs
+and EPI2ME's published outputs 332. PlasValidate recognises `hac` reads from their headers,
+polishes them with both Medaka's `hac` model and its bacterial model, and where the two differ
+lets the reads decide, strand by strand. It also warns where the reads don't settle a
 homopolymer's length. For the most exact sequences, basecall with `sup`.
 
 Every sample got a sequence: the read-guided consensus was needed for one clone (barcode75, a
@@ -301,7 +302,8 @@ deletion at 16-20% and warns on the one flow cell where it reaches 20%.
 
 Times are wall-clock on one 8-core (16-thread) Xeon w3-2435 with 12 CPUs per run, nothing else
 running: PlasValidate took 25.9 minutes for all 384 (three timed runs, within 1 second of each
-other). EPI2ME is its published configuration (Canu, M13 primers, expected sizes) rerun on the
+other; the released read choice in refine adds about 3%, 26.7 minutes in one timed run).
+EPI2ME is its published configuration (Canu, M13 primers, expected sizes) rerun on the
 same machine with the same 12 CPUs on all four flow cells: 85, 86, 89 and 88 of 96, 5.6 hours
 in all. Each
 PlasValidate barcode is its own job, so a sample's report is ready when that sample is, not

@@ -5,10 +5,12 @@
 The first release. Everything below is measured on the public `plasmid_2025.04` dataset
 (4 flow cells, 96 barcodes each, 384 clones, sup basecalls) unless stated otherwise. "Correct" means the
 assembly reproduces the design sequence exactly: same length, no substitutions, no indels, no
-missing or extra bases, judged circularly so rotation and strand don't matter. The numbers come
-from commit 79cec33. The one engine change after it is the rescue for a plasmid behind a heavy
-fragment shoulder (below), which changes no prediction on the benchmark; the rest is the web
-portal, the documentation and the demo report.
+missing or extra bases, judged circularly so rotation and strand don't matter. The sup numbers
+and times come from commit 79cec33; the release's refine read choice (below) gives the same 372
+sup clones and QC verdicts at about 3% more time (26.7 min in one timed run, against 25.9). The
+hac numbers come from the release engine (0b03ac0: the same code as the release, less wording and
+one test). The rescue for a plasmid behind a heavy fragment shoulder changes no prediction on the
+benchmark.
 
 **PlasValidate 1.0 reproduces 372 of the 384 designs exactly; EPI2ME's published
 configuration, rerun on the same machine, reproduces 348** (its published outputs, 345). It
@@ -227,6 +229,11 @@ Two further recoveries:
   nothing. The size peak is now re-picked by sequence mass in that case (the plasmid always
   dominates the bases), which takes size prediction from 381 to 384 of 384 within 15% of
   design and recovers three clones that previously produced no assembly at all.
+- **Refine takes its reads in a fixed pseudo-random order, not file order.** It took the first
+  ~1,000x in the order the basecaller wrote them, so a knife-edge homopolymer could be decided by
+  which reads came first (FBC27807 barcode20 was right only by that order). It now takes
+  whole-plasmid reads first, ordered by a hash of the read ID, up to ~600x of aligned bases on
+  each strand. On the benchmark it changes no `sup` result or QC verdict.
 - **A plasmid behind a heavy fragment shoulder is found.** Tn5 over-fragmentation (rapid
   barcoding of dilute plasmid) can leave so many short reads that even their
   sequence mass outweighs the plasmid near 1 kb, so the fragment rescue above took the
@@ -245,6 +252,15 @@ On `hac` reads:
   every read set. Reads whose headers say they were basecalled with a `hac` model now get
   Medaka's matching `hac` model; `sup` reads are unchanged. On the `hac` basecalls of the same
   384 clones this takes PlasValidate from 339 to 343 (EPI2ME's published outputs: 332).
+- **`hac` reads are polished with both models and combined by strand.** Each model gets clones
+  the other misses: the hac model long C/G runs, the bacterial model the Dam/Dcm sites. `hac`
+  reads now get a second Medaka pass with the bacterial model, and where the two polishes
+  differ the reads decide, counted per strand: in a homopolymer the bacterial version only if
+  it has more reads on each strand separately, elsewhere the version the weaker strand
+  supports more. This takes the `hac` benchmark from 343 to **352**, with no clone lost. The
+  rule was chosen on half the designs (+6/-0 of 180 clones) and then scored once on the other
+  half (+3/-0 of 204); run end to end, it gained the same 9. Cost: one extra Medaka pass per
+  `hac` barcode (all 384 in 27.7 min on 16 workers). `sup` reads are polished as before.
 - **A homopolymer length the reads don't back is a WARN.** Each run of 6 or more bases is
   measured read by read. When another length has at least 0.7 times the reads of the
   delivered length, and at least 20 reads, the sample warns and names the runs. On `hac`
@@ -476,10 +492,9 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 - **Without a design, a clone whose reads all agree PASSes even if it differs from its
   design.** barcode02 does so on every flow cell. Only validation against the design catches
   it.
-- **`hac` reads leave more wrong sequences than `sup`.** 343 of 384 on `hac`, against 372 on
-  `sup`. Of the 41 wrong, 30 warn, 7 fail and 4 pass (barcode02, where the clone differs from
-  its design). On some `hac` clones the delivered length of a long run depends on which reads
-  were drawn.
+- **`hac` reads leave more wrong sequences than `sup`.** 352 of 384 on `hac`, against 372 on
+  `sup`. Of the 32 wrong, 26 warn, 2 fail and 4 pass (barcode02, where the clone differs from
+  its design).
 - **A second version near 20% of the reads can warn on one run and not the next.** barcode68
   carries barcode69's 10 bp deletion at 16-20% and warns on one flow cell of four.
 - **Mixtures are failed, not separated.** A sample holding a second plasmid FAILs with the
