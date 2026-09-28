@@ -254,7 +254,11 @@ class PipelineConfig:
     # strand.
     refine_selection: str = "v3"
     refine_strand_x: float = 600.0
-    refine_s4: bool = True
+    # S4 lost clones at scale (hac working half: -7; sup barcode91 on two flow cells): off.
+    refine_s4: bool = False
+    # hac reads only: polish with the hac AND the bacterial model and combine them by the full
+    # strand rule (steps/strand_hybrid). sup reads are polished as before.
+    polish_hac_hybrid: bool = True
 
     # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------
     # Detect a two-species prep from CO-SEGREGATING minority SNPs (the same reads carrying an

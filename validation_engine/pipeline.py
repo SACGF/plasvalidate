@@ -544,6 +544,7 @@ def run_barcode(
                         timeout=config.medaka_timeout,
                         max_depth=config.medaka_max_depth,
                         progress=None,
+                        hac_hybrid=config.polish_hac_hybrid,
                     )
 
             # -- reorient (rotate/strand-normalise) -------------------------------
