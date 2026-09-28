@@ -372,6 +372,9 @@ stops after 4 subsamples.
   it: host DNA, debris, other molecules). They are informative only and change no verdict. On
   the 384 hac clones the median purity is 99.4% (barcode11, a mixture, 33-50%) and the median
   non-plasmid share 1.6%; on a set of dilute Tn5 libraries it is 16.7%.
+- **The report says what the data shows, not what to do in the lab.** The mixed-clone FAIL and
+  its banner no longer tell the user to re-streak and pick a single colony. The only advice
+  PlasValidate gives is about running PlasValidate, such as running again with the expected size.
 - **The help describes the whole pipeline**: all 15 stages, and what `--start` reuses.
 - **A batch run's QC uses each barcode's own settings.** The QC settings (the coverage a
   consensus must reach, the size window and so on) are saved in each barcode's folder, but QC

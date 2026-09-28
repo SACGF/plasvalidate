@@ -404,7 +404,7 @@
     var het=D.heterogeneity;
     if(het&&het.mixed){
       html+='<div class="mixbanner"><b>⚠ Mixed clone - two plasmid populations.</b> The reads split into two co-segregating haplotypes ('+esc(het.label||'mixed')+')'+
-        (het.n_variable?(' across '+n(het.n_variable)+' positions'):'')+', so this single consensus <b>averages</b> them and is not a faithful copy of either. Re-streak and pick a single colony.</div>';
+        (het.n_variable?(' across '+n(het.n_variable)+' positions'):'')+', so this single consensus <b>averages</b> them and is not a faithful copy of either.</div>';
     }
     // structural variant - a read subpopulation carries a large deletion/insertion (a
     // recombinant) that the single consensus averaged away.
