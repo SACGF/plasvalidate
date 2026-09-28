@@ -346,6 +346,47 @@ class TestFragmentHeavyRescue(unittest.TestCase):
         predicted, _p, _t, _m = predict_size(hist, min_size=500)
         self.assertAlmostEqual(predicted, 7150, delta=120)
 
+    @staticmethod
+    def _tagmented(extra):
+        """A dilute Tn5 library: Tn5 over-fragmentation leaves a falling shoulder of short
+        reads from 500 bp to ~3.5 kb that outweighs the plasmid even in bases near 1 kb."""
+        h, c = {}, 1500.0
+        for b in range(500, 3600, 100):
+            h[b] = int(c)
+            c *= 0.85
+        h.update(extra)
+        return h
+
+    def test_plasmid_behind_a_fragment_shoulder_is_found(self):
+        # A dilute Tn5 library of a 3,987 bp plasmid (68 full-length reads in 7,924): the mass re-pick
+        # landed on the ~1 kb shoulder and the barcode was refused as below the minimum size
+        hist = self._tagmented({3900: 10, 4000: 50, 4100: 8})
+        predicted, _p, _t, _m = predict_size(hist, min_size=500)
+        self.assertAlmostEqual(predicted, 4000, delta=150)
+
+    def test_a_large_plasmid_with_enough_full_length_reads_is_sized(self):
+        # a 15.6 kb plasmid with ~20 full-length reads behind the shoulder
+        hist = self._tagmented({15500: 14, 15600: 6})
+        predicted, _p, _t, _m = predict_size(hist, min_size=500)
+        self.assertAlmostEqual(predicted, 15550, delta=150)
+
+    def test_a_heavy_shoulder_just_above_1_kb_is_not_the_plasmid(self):
+        # A dilute Tn5 library of a 15.6 kb plasmid: the fragments' mass peaked at ~1 kb, so the
+        # rescue took the shoulder for the plasmid and a 1,158 bp fragment was assembled
+        hist = {600: 600, 700: 520, 800: 470, 900: 440, 1000: 450, 1100: 440, 1200: 330,
+                1300: 200, 1400: 130, 1500: 90, 1600: 60, 1700: 40, 1800: 25, 1900: 15,
+                2000: 8, 15500: 14, 15600: 6}
+        predicted, _p, _t, _m = predict_size(hist, min_size=500)
+        self.assertAlmostEqual(predicted, 15550, delta=150)
+
+    def test_a_handful_of_reads_is_not_a_peak(self):
+        # a few long reads can't be assembled, and taking them for the molecule sends the draw
+        # to the wrong size: the 15.6 kb plasmid at 2.1 fmol has 4 reads at 15.6 kb and 7 in a 7 kb
+        # fragment bump; at 0.5 fmol 3 stray 3.3 kb fragments
+        for extra in ({3300: 3}, {7000: 3, 7100: 4, 15500: 3, 15600: 1}):
+            predicted, _p, _t, _m = predict_size(self._tagmented(extra), min_size=500)
+            self.assertLess(predicted, 1000, extra)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

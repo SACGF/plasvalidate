@@ -103,6 +103,53 @@ def _dense_hist(hist: dict[int, int], min_size: int, bin_size: int):
     return bins, [hist.get(b, 0) for b in bins]
 
 
+# A plasmid-length peak behind a fragment shoulder must stand this far above the mass just
+# below it, and hold at least this many reads, to be taken for the molecule. Fewer reads
+# than this can't be assembled anyway (the draw needs ~24x of plasmid-length reads), and a
+# bump of a few long fragments would send the draw to the wrong size: a 15.6 kb plasmid
+# at 2.1 fmol has 4 reads at its own length and 7 in a 7 kb fragment bump.
+_MASS_PEAK_PROMINENCE = 2.0
+_MASS_PEAK_MIN_READS = 10
+
+
+def _plasmid_mass_peak(bins, counts, bin_size, smooth_window):
+    """The bin of the plasmid in a fragment-heavy library, or None.
+
+    Tn5 over-fragmentation (rapid barcoding of dilute plasmid) leaves a falling
+    shoulder of short reads that can outweigh the plasmid even in BASES near 1 kb, so the
+    heaviest bin at molecule scale is the shoulder, not the molecule: a 3,987 bp plasmid came
+    out as ~1 kb and was refused, though 68 reads spanned it. The molecule is a local peak of
+    mass that stands out from the shoulder below it; take the heaviest such peak at 1 kb or
+    more, backed by enough reads to assemble. None when nothing stands out (the library is
+    fragments, and the barcode is refused as before)."""
+    mass = _moving_average([(b + bin_size / 2) * c for b, c in zip(bins, counts)],
+                           smooth_window)
+    k = max(2, 1000 // bin_size)                          # the ~1 kb of shoulder below
+
+    def stands_out(i):
+        below = sorted(mass[max(0, i - k):max(0, i - 1)])
+        return mass[i] >= _MASS_PEAK_PROMINENCE * (below[len(below) // 2] if below else 0.0)
+
+    def molecule_scale(i):
+        return bins[i] + bin_size // 2 >= _MIN_CREDIBLE_PEAK
+
+    # The heaviest bin, when it is a peak of its own (the case this rescue was built for, and
+    # every low-coverage benchmark barcode it fires on).
+    top = max(range(len(mass)), key=mass.__getitem__)
+    if molecule_scale(top) and stands_out(top):
+        return top
+    # The heaviest bin is fragment shoulder: look past it for the molecule.
+    best = None
+    for i in range(len(bins)):
+        if not molecule_scale(i) or mass[i] <= 0:
+            continue
+        if sum(counts[max(0, i - 1):i + 2]) < _MASS_PEAK_MIN_READS:
+            continue
+        if stands_out(i) and (best is None or mass[i] > mass[best]):
+            best = i
+    return best
+
+
 def predict_size(
     hist: dict[int, int],
     *,
@@ -128,14 +175,11 @@ def predict_size(
     # ~600 bp junk bin than in the plasmid's own bin, predicting ~690 bp - below the size
     # gate, so the barcode was skipped and produced nothing (3 of 384 benchmark clones).
     # Only when the count peak lands below molecule scale, re-pick it by SEQUENCE MASS
-    # (length x reads), where the plasmid always dominates (700 reads x 6.7 kb = 4.7 Mb vs
-    # ~0 for fragments). Gated this way, a healthy or concatemer-heavy library is untouched:
+    # (length x reads). Gated this way, a healthy or concatemer-heavy library is untouched:
     # mass weighting alone would prefer a dimer peak that carries more bases.
     if bins[peak_i] + bin_size // 2 < _MIN_CREDIBLE_PEAK:
-        mass = _moving_average([(b + bin_size / 2) * c for b, c in zip(bins, counts)],
-                               smooth_window)
-        mass_i = max(range(len(mass)), key=mass.__getitem__)
-        if bins[mass_i] + bin_size // 2 >= _MIN_CREDIBLE_PEAK:
+        mass_i = _plasmid_mass_peak(bins, counts, bin_size, smooth_window)
+        if mass_i is not None:
             log.info("read-length peak %d bp is below molecule scale; using the "
                      "sequence-mass peak %d bp instead (fragment-heavy library)",
                      bins[peak_i] + bin_size // 2, bins[mass_i] + bin_size // 2)

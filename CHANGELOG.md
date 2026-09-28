@@ -226,6 +226,15 @@ Two further recoveries:
   nothing. The size peak is now re-picked by sequence mass in that case (the plasmid always
   dominates the bases), which takes size prediction from 381 to 384 of 384 within 15% of
   design and recovers three clones that previously produced no assembly at all.
+- **A plasmid behind a heavy fragment shoulder is found.** Tn5 over-fragmentation (rapid
+  barcoding of dilute plasmid) can leave so many short reads that even their
+  sequence mass outweighs the plasmid near 1 kb, so the fragment rescue above took the
+  shoulder for the molecule: two dilute Tn5 libraries with ~70 full-length reads were refused as
+  below the minimum size, and a third assembled a 1.2 kb fragment (and failed). The rescue now
+  takes the heaviest peak at 1 kb or more that stands out from the reads just below it, with
+  at least 10 reads. No prediction changes on any of the benchmark's 4,222 read-length
+  histograms. A barcode that is still refused now says the library may be over-fragmented or
+  too dilute, not just that it is below the minimum size.
 - **`--max-subsamples 3` really means 3.** It was `max(subsamples, max_subsamples)`, so the
   documented "fast" preset quietly assembled 4.
 

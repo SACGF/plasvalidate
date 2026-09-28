@@ -70,6 +70,9 @@ class TestUnprocessedBarcodes(unittest.TestCase):
         rec = qc.run(d)[0]
         self.assertTrue(any("below the minimum plasmid size" in r for r in rec.reasons),
                         rec.reasons)
+        # a fragment-heavy library lands here too: say what that usually means
+        self.assertTrue(any("over-fragmented or very dilute" in r for r in rec.reasons),
+                        rec.reasons)
 
 
 def _assembled_run(extra_variant_status: str | None = None) -> Path:
