@@ -469,7 +469,9 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             fail.append(f"not assembled: too few reads{size}{cov}")
         elif record.draw_status == "too_small":
             size = f"~{record.predicted_size} bp" if record.predicted_size else "a size"
-            fail.append(f"not assembled: the reads indicate {size}, below the minimum plasmid size")
+            fail.append(f"not assembled: the read lengths peak at {size}, below the minimum "
+                        "plasmid size, and no plasmid-length peak stands out (an "
+                        "over-fragmented or very dilute library can do this)")
         elif record.draw_status == "no_size":
             fail.append("not assembled: no plasmid size could be read from the read lengths")
         else:
