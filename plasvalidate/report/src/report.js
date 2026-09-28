@@ -541,6 +541,10 @@
         row('Mean read length',(rd.mean_len?rd.mean_len.toFixed(0):'-')+' bp')+
         row('Total yield',(rd.yield_mb||'-')+' Mb')+
         row('Predicted plasmid size',rd.predicted?n(rd.predicted)+' bp':'-')+
+        (rd.purity!=null?row('Plasmid purity',(rd.purity*100).toFixed(1)+'% of '+n(rd.purity_n)+' plasmid-length reads are this plasmid',
+          'Plasmid-length reads the delivered sequence explains end to end. A second plasmid, a mixed prep or very noisy reads lower it.'):'')+
+        (rd.nonplasmid!=null?row('Non-plasmid reads',(rd.nonplasmid*100).toFixed(1)+'% of '+n(rd.nonplasmid_n)+' reads checked',
+          'Reads that barely align to this plasmid at all: host chromosome, fragments, other DNA. Informative only; it does not change the verdict.'):'')+
       '</div></div>'):waiting('waiting for read QC','Read QC')]);
     // subsampling - full-length window, coverage, predicted vs expected
     var ss=D.subsampling||{};

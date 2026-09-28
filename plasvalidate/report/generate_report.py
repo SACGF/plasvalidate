@@ -738,6 +738,16 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "expected": approx,
             "hist": _read_hist(run_dir, barcode),
         }
+        # What the reads are made of, from the mixed-clone pass (informative, no verdict).
+        _mk = _tsv_row(run_dir / "14_heterogeneity" / "heterogeneity_summary.tsv", barcode)
+        if _mk:
+            _inf, _exp = _to_int(_mk.get("reads_informative")), _to_int(_mk.get("reads_explained"))
+            _seen, _non = _to_int(_mk.get("reads_seen")), _to_int(_mk.get("reads_nonplasmid"))
+            data["reads"]["purity"] = round(_exp / _inf, 4) if _inf and _exp is not None else None
+            data["reads"]["purity_n"] = _inf
+            data["reads"]["nonplasmid"] = (round(_non / _seen, 4)
+                                           if _seen and _non is not None else None)
+            data["reads"]["nonplasmid_n"] = _seen
     else:
         data["reads"] = {"ready": False}
 
