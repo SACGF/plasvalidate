@@ -247,6 +247,14 @@ class PipelineConfig:
     # signal is never clipped, and it is the benchmark-locked value. This bounds refine runtime
     # on high-read barcodes. 0 (or negative) = no cap (infinite).
     refine_max_coverage: float = 1000.0
+    # Experiment branch (exp-v3-refine): which reads refine takes and how homopolymers are
+    # called. 'v3' = whole-plasmid reads first in a fixed pseudo-random order, ~refine_strand_x
+    # of aligned bases per strand (refine_max_coverage is then unused); 'file' = 1.0's
+    # first-reads-in-the-file to the cap. refine_s4 re-calls each homopolymer from the cleaner
+    # strand.
+    refine_selection: str = "v3"
+    refine_strand_x: float = 600.0
+    refine_s4: bool = True
 
     # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------
     # Detect a two-species prep from CO-SEGREGATING minority SNPs (the same reads carrying an
