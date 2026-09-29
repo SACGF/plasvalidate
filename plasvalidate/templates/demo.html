@@ -65,7 +65,7 @@
     <p class="hint" id="anon-paused" role="status" style="margin:0"><strong>{{ anon_paused }}</strong></p>
     {% else %}
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-      <label style="margin:0">Choose a folder
+      <label style="margin:0">Drag a folder here, or choose one
         <input id="anon-fastq" type="file" webkitdirectory directory multiple style="max-width:100%"></label>
       <label style="margin:0">or choose FASTQ files
         <input id="anon-files" type="file" multiple style="max-width:100%"></label>
@@ -76,22 +76,29 @@
     {% endif %}
     <p class="hint" id="anon-status" style="margin:14px 0 0"></p>
   </div>
+  <script src="/static/dropfiles.js"></script>
   <script>
-  // Whichever picker was used last: a folder, or files chosen one by one (a phone or tablet
-  // has no folder picker).
-  var anonChosen = null;
+  // Whichever was used last: a folder, files chosen one by one (a phone or tablet has no
+  // folder picker), or a folder or files dragged onto the box.
+  var anonChosen = null, anonDropped = null;
   ['anon-fastq', 'anon-files'].forEach(function(id){
     var el = document.getElementById(id);
-    if (el) el.addEventListener('change', function(){ anonChosen = el; });
+    if (el) el.addEventListener('change', function(){ anonChosen = el; anonDropped = null; });
   });
+  var anonPicker = document.getElementById('anon-fastq');
+  if (anonPicker) pvDropZone(anonPicker.closest('.card'), function(files){
+    anonDropped = files; anonChosen = null;
+    document.getElementById('anon-status').textContent = files.length + ' file(s) ready to upload.';
+  });
+  function anonPath(f){ return f.pvPath || f.webkitRelativePath || f.name; }
   function startAnonUpload(){
     var input = anonChosen || document.getElementById('anon-fastq');
     var status = document.getElementById('anon-status');
     var btn = document.getElementById('anon-run-btn');
     // the server skips these too: reads that failed basecalling QC, and macOS "._" twins
     // (Chrome's folder picker includes them), which only used up the upload allowance
-    var files = Array.prototype.slice.call((input && input.files) || []).filter(function(f){
-      var path = f.webkitRelativePath || f.name, parts = path.split('/');
+    var files = (anonDropped || Array.prototype.slice.call((input && input.files) || [])).filter(function(f){
+      var path = anonPath(f), parts = path.split('/');
       return /\.(fastq|fq)(\.gz)?$/i.test(f.name) && !/(^|\/)fastq_fail(\/|$)/i.test(path)
         && parts[parts.length - 1].indexOf('._') !== 0 && parts.slice(0, -1).indexOf('__MACOSX') < 0;
     });
@@ -119,7 +126,7 @@
             while (active < N && i < files.length){
               var f = files[i++]; active++;
               var fd = new FormData();
-              fd.append('relpath', f.webkitRelativePath || f.name);
+              fd.append('relpath', anonPath(f));
               fd.append('file', f, f.name);
               fetch('/demo/upload/' + token + '/file', {method:'POST', body:fd})
                 .then(function(r){ return r.ok ? r.json() : asErr(r); })
