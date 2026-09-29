@@ -266,6 +266,9 @@ class RealQueueTest(unittest.TestCase):
         proc.send_signal(signal.SIGHUP)
         proc.wait(timeout=20)
         self.assertFalse(self.conn.exists("rq:suspended"))
+        # done: stop the 30 s job, or the worker's clean-up waits for it to finish
+        from rq.command import send_stop_job_command
+        send_stop_job_command(self.conn, running.id)
 
 
 if __name__ == "__main__":
