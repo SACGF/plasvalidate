@@ -21,6 +21,8 @@ function pill(r) {
   // Explain a WARN/FAIL at a glance: hover the pill for the reason (e.g. un-polished draft).
   // MIX: the sample's reads include another sample's plasmid from this run (the cross-check)
   var xc = r.second_plasmid ? '<span class="mixflag" title="' + escAttr(r.mix_tip || r.second_plasmid) + '">MIX</span>' : '';
+  // SAME: another sample of the run delivered the same plasmid
+  if (r.same_as) xc += '<span class="sameflag" title="' + escAttr(r.same_as.charAt(0).toUpperCase() + r.same_as.slice(1)) + '">SAME</span>';
   if ((v === 'WARN' || v === 'FAIL') && r.reason)
     return '<span class="pl ' + c + '" title="' + escAttr(r.reason) + '">' + v + ' ⓘ</span>' + xc;
   return '<span class="pl ' + c + '">' + v + '</span>' + xc;
@@ -175,12 +177,18 @@ function applyRows(rows) {
   });
 
   // the cross-contamination card: every mixed sample of the run, live from the poll
-  var mixes = {};
-  rows.forEach(function (r) { (mixes[r.run_id] = mixes[r.run_id] || []); if (r.second_plasmid) mixes[r.run_id].push(r); });
+  var mixes = {}, sames = {};
+  rows.forEach(function (r) {
+    (mixes[r.run_id] = mixes[r.run_id] || []); if (r.second_plasmid) mixes[r.run_id].push(r);
+    (sames[r.run_id] = sames[r.run_id] || []);
+    if (r.same_group && sames[r.run_id].indexOf(r.same_group) < 0) sames[r.run_id].push(r.same_group);
+  });
   Object.keys(mixes).forEach(function (rid) {
     var card = document.getElementById('xmix-' + rid), body = document.getElementById('xmix-rows-' + rid);
     if (!card || !body) return;
-    card.style.display = mixes[rid].length ? '' : 'none';
+    card.style.display = (mixes[rid].length || sames[rid].length) ? '' : 'none';
+    var sb = document.getElementById('xsame-rows-' + rid);
+    if (sb) sb.innerHTML = sames[rid].map(function (g) { return '<div class="xmix-row xsame">' + escAttr(g) + '</div>'; }).join('');
     body.innerHTML = mixes[rid].map(function (r) {
       var who = escAttr(r.alias || r.barcode) + (r.alias && r.alias !== r.barcode ? ' <span class="bc">(' + escAttr(r.barcode) + ')</span>' : '');
       var parts = (r.mix_summary || '').split(' · ');

@@ -30,6 +30,12 @@ unexplained plasmid-length reads (a bounded sample kept by the mixed-clone pass,
   plasmid_2025.04 a clean sample carries ~0.04% of other barcodes' reads; published
   demultiplexing error is 0.39-3.87% (PMID 34431763).
 
+The same pass also compares the delivered plasmids with each other: two samples carry the same
+plasmid when one aligns over its whole length to the other with at most ``SAME_MAX_DIFF_FRAC``
+(0.1%, at least ``SAME_MIN_DIFFS``) differences. barcode11 on FBC27848 came out as barcode21's
+plasmid, 4 bases apart; its reads then counted as its own, so the source check alone could not
+say so. Replicates of one plasmid in several wells are labelled the same way.
+
 Labels only: nothing here changes a verdict.
 """
 
@@ -43,6 +49,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TABLE = "run_crosscheck.tsv"
+SAME_TABLE = "run_same_plasmid.tsv"
+SAME_MAX_DIFF_FRAC = 0.001   # the same plasmid: at most 0.1% of its length different ...
+SAME_MIN_DIFFS = 2           # ... and never fewer than this many bases allowed
 MIX_MIN_SHARE = 0.02   # a mix holds at least 2% of the plasmid-length reads ...
 MIX_MIN_READS = 3      # ... from at least this many reads
 BLEED_TIMES = 3.0
@@ -218,6 +227,58 @@ def describe(src: Source, names: dict[str, str]) -> str:
     return text
 
 
+def same_plasmids(samples: list[Sample]) -> dict[str, list[tuple[str, int]]]:
+    """``{barcode: [(other barcode, differences)]}`` for every sample whose delivered plasmid
+    is another sample's (see the module docstring), nearest first."""
+    import mappy  # lazy - worker env only
+
+    aligner, lengths = _index(samples)
+    if aligner is None:
+        return {}
+    buf = mappy.ThreadBuffer()
+    out: dict[str, list[tuple[str, int]]] = {}
+    for s in samples:
+        if not s.plasmid:
+            continue
+        L = len(s.plasmid)
+        allow = max(SAME_MIN_DIFFS, int(SAME_MAX_DIFF_FRAC * L))
+        best: dict[str, int] = {}
+        for h in aligner.map(s.plasmid, buf=buf):
+            if h.ctg == s.barcode or abs(lengths.get(h.ctg, 0) - L) > allow:
+                continue
+            diffs = h.NM + (L - (h.q_en - h.q_st))       # unaligned ends count as different
+            if diffs <= allow:
+                best[h.ctg] = min(best.get(h.ctg, diffs), diffs)
+        if best:
+            out[s.barcode] = sorted(best.items(), key=lambda x: (x[1], x[0]))
+    return out
+
+
+def describe_same(pairs: list[tuple[str, int]], names: dict[str, str]) -> str:
+    """"same plasmid as barcode21 (4 bases apart)"; "..., identical" when no base differs."""
+    def one(bc, n):
+        alias = names.get(bc)
+        who = f"{bc} ({alias})" if alias and alias != bc else bc
+        if n == 0:
+            return f"{who}, identical"
+        return f"{who} ({n} base{'s' if n != 1 else ''} apart)"
+    return "same plasmid as " + " and ".join(one(bc, n) for bc, n in pairs)
+
+
+def same_groups(same: dict[str, list[tuple[str, int]]]) -> list[tuple[tuple[str, ...], int]]:
+    """The samples sharing a plasmid, joined into groups, with the most bases any pair in the
+    group differs by."""
+    groups: list[tuple[set, int]] = []
+    for bc, pairs in same.items():
+        members, worst = {bc} | {o for o, _ in pairs}, max(n for _, n in pairs)
+        for g in [g for g in groups if g[0] & members]:
+            groups.remove(g)
+            members |= g[0]
+            worst = max(worst, g[1])
+        groups.append((members, worst))
+    return sorted(((tuple(sorted(g)), n) for g, n in groups), key=lambda x: x[0])
+
+
 # --- files ------------------------------------------------------------------------------
 def write_sample(folder: Path, barcode: str, reads: list[str], *, unexplained: int,
                  informative: int) -> None:
@@ -274,6 +335,26 @@ def read_table(path: Path) -> dict[str, list[Source]]:
     return out
 
 
+def write_same_table(path: Path, same: dict[str, list[tuple[str, int]]]) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("barcode\tsame_as\tdifferences\n")
+        for bc in sorted(same):
+            for other, n in same[bc]:
+                fh.write(f"{bc}\t{other}\t{n}\n")
+
+
+def read_same_table(path: Path) -> dict[str, list[tuple[str, int]]]:
+    path = Path(path)
+    if not path.is_file():
+        return {}
+    out: dict[str, list[tuple[str, int]]] = {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for ln in lines[1:]:
+        bc, other, n = ln.split("\t")
+        out.setdefault(bc, []).append((other, int(n)))
+    return out
+
+
 def _final_seq(run_dir: Path, barcode: str) -> str:
     from .reference_support import _final_seq as final
     return final(run_dir, barcode)
@@ -285,6 +366,7 @@ def run(run_dir: Path) -> dict[str, Result]:
     (the mixed-clone check was off) writes nothing."""
     run_dir = Path(run_dir)
     (run_dir / TABLE).unlink(missing_ok=True)       # never leave an earlier run's labels
+    (run_dir / SAME_TABLE).unlink(missing_ok=True)
     root = run_dir / "barcodes"
     samples = []
     for sub in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
@@ -295,4 +377,5 @@ def run(run_dir: Path) -> dict[str, Result]:
         return {}
     results = match(samples)
     write_table(run_dir / TABLE, results)
+    write_same_table(run_dir / SAME_TABLE, same_plasmids(samples))
     return results

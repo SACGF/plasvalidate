@@ -138,6 +138,110 @@ class RunCheckTest(CrosscheckPortalTest):
         self.assertIsNotNone(X.load_sample(out / "support", "barcode09", "A" * 100))
 
 
+class SamePlasmidTest(CrosscheckPortalTest):
+    """A sample whose delivered plasmid is another sample's is labelled, on the run pages."""
+
+    def setUp(self):
+        super().setUp()
+        # sample 3's delivered plasmid becomes sample 1's, 3 bases apart
+        seq = list(PLASMIDS[0])
+        for p in (10, 20, 30):
+            seq[p] = "A" if seq[p] != "A" else "C"
+        d = Path(self.samples[2].job.deliverables_path)
+        (d / f"{self.samples[2].alias}.final.fasta").write_text(f">s3\n{''.join(seq)}\n")
+
+    def test_both_samples_are_labelled_and_grouped(self):
+        jobs.run_crosscheck(self.db, self.run.id)
+        a, c = self._label(self.samples[0]), self._label(self.samples[2])
+        self.assertEqual(a["same_text"], "same plasmid as barcode03 (s3) (3 bases apart)")
+        self.assertEqual(c["same_text"], "same plasmid as barcode01 (s1) (3 bases apart)")
+        self.assertEqual(a["same_group"], c["same_group"])
+        self.assertEqual(a["same_group"], "barcode01 and barcode03 carry the same plasmid "
+                                          "(3 bases apart)")
+        self.assertIsNone(self._label(self.samples[1]).get("same_group"))
+
+    def test_the_run_pages_show_a_same_flag_and_the_group(self):
+        jobs.run_crosscheck(self.db, self.run.id)
+        self.db.expire_all()
+        s0 = self.db.get(models.Sample, self.samples[0].id)
+        row = appmod._job_row(s0)
+        self.assertEqual(row["same_as"], "same plasmid as barcode03 (s3) (3 bases apart)")
+        self.assertEqual(row["same_group"], "barcode01 and barcode03 carry the same plasmid "
+                                            "(3 bases apart)")
+        orig = auth.SHARE_MAX_LOOKUPS
+        auth.SHARE_MAX_LOOKUPS = 0
+        self.addCleanup(lambda: setattr(auth, "SHARE_MAX_LOOKUPS", orig))
+        client = TestClient(appmod.app, follow_redirects=False)
+        self.addCleanup(client.close)
+        html = client.get(f"/r/run/{s0.run.share_id}").text
+        self.assertIn('class="sameflag"', html)
+        self.assertIn("barcode01 and barcode03 carry the same plasmid (3 bases apart)", html)
+        js = (Path(appmod.__file__).parent / "static" / "console.js").read_text()
+        self.assertIn("sameflag", js)
+        self.assertIn("same_group", js)
+
+
+class GroupWordsTest(CrosscheckPortalTest):
+    def test_the_group_line(self):
+        f = jobs._same_group_label
+        self.assertEqual(f(("barcode01", "barcode02"), 1),
+                         "barcode01 and barcode02 carry the same plasmid (1 base apart)")
+        self.assertEqual(f(("barcode01", "barcode02", "barcode03"), 2),
+                         "barcode01, barcode02 and barcode03 carry the same plasmid "
+                         "(up to 2 bases apart)")
+        self.assertEqual(f(("b1", "b2"), 0), "b1 and b2 carry the same plasmid (identical)")
+        self.assertEqual(f(tuple(f"b{i}" for i in range(7)), 0),
+                         "b0, b1, b2, b3 and 3 more carry the same plasmid (identical)")
+
+
+class StaleLabelsTest(CrosscheckPortalTest):
+    """Labels describe the run as it last finished: queueing, clearing or removing a sample
+    wipes them, and they come back once every sample has finished."""
+
+    def setUp(self):
+        super().setUp()
+        jobs.run_crosscheck(self.db, self.run.id)
+
+    def _all_cleared(self):
+        self.db.expire_all()
+        return all(s.crosscheck is None for s in self.db.get(models.Run, self.run.id).samples)
+
+    def test_requeueing_a_sample_wipes_the_runs_labels(self):
+        from plasvalidate import services
+        services.requeue_samples(self.db, self.run.id, [self.samples[1].id])
+        self.assertTrue(self._all_cleared())
+
+    def test_clearing_a_sample_wipes_them(self):
+        from plasvalidate import services
+        services.clear_samples(self.db, self.run.id, [self.samples[1].id])
+        self.assertTrue(self._all_cleared())
+
+    def test_removing_a_sample_wipes_them_and_queues_a_recount(self):
+        from plasvalidate import services
+        queued = []
+        self._patch(jobs, "enqueue_crosscheck", lambda rid: queued.append(rid))
+        services.delete_samples(self.db, self.run.id, [self.samples[1].id])
+        self.assertTrue(self._all_cleared())
+        self.assertEqual(queued, [self.run.id])
+
+    def test_no_recount_while_a_sample_is_unfinished(self):
+        from plasvalidate import services
+        self.samples[2].job.status = models.JOB_RUNNING
+        self.db.commit()
+        queued = []
+        self._patch(jobs, "enqueue_crosscheck", lambda rid: queued.append(rid))
+        services.delete_samples(self.db, self.run.id, [self.samples[1].id])
+        self.assertEqual(queued, [])
+
+    def test_the_recount_job_puts_them_back(self):
+        from plasvalidate import services
+        self._patch(jobs, "enqueue_crosscheck", lambda rid: None)
+        services.delete_samples(self.db, self.run.id, [self.samples[1].id])
+        jobs.run_crosscheck_job(self.run.id)
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.get(models.Sample, self.samples[0].id).crosscheck)
+
+
 class ShowingItTest(CrosscheckPortalTest):
     def setUp(self):
         super().setUp()

@@ -373,7 +373,7 @@ def run_crosscheck(db, run_id: int) -> bool:
         return False
     if any(s.job is None or s.job.status not in _FINISHED for s in run.samples):
         return False
-    loaded = []
+    plasmids, loaded = [], []
     for s in run.samples:
         if s.job.status != models.JOB_DONE or not s.job.deliverables_path:
             continue
@@ -382,14 +382,17 @@ def run_crosscheck(db, run_id: int) -> bool:
         seq = ("".join(ln.strip() for ln in fa.read_text(encoding="utf-8").splitlines()
                        if not ln.startswith(">")).upper() if fa else "")
         smp = crosscheck.load_sample(deliv / "support", s.barcode, seq)
+        plasmids.append((s, smp or crosscheck.Sample(s.barcode, seq, [])))
         if smp is not None:
             loaded.append((s, smp))
-    if not loaded:
+    if not plasmids:
         return False
-    results = crosscheck.match([smp for _, smp in loaded])
+    results = crosscheck.match([smp for _, smp in loaded]) if loaded else {}
+    same = crosscheck.same_plasmids([smp for _, smp in plasmids])
+    group_of = {bc: g for g in crosscheck.same_groups(same) for bc in g[0]}
     names = {s.barcode: s.alias for s in run.samples if s.alias}
-    for s, _ in loaded:
-        r = results[s.barcode]
+    for s, _ in plasmids:
+        r = results.get(s.barcode) or crosscheck.Result(s.barcode)
         mixes = [x for x in r.sources if x.level == "mix"]     # 2% or more (crosscheck.py)
         lines = [{"text": crosscheck.describe(x, names), "level": x.level} for x in mixes]
         flagged = any(k in (s.job.verdict_reason or "") for k in _SECOND_PLASMID_REASONS)
@@ -404,9 +407,41 @@ def run_crosscheck(db, run_id: int) -> bool:
             "mix_share": round(sum(x.share for x in mixes), 4),
             "sources": [{"barcodes": list(x.barcodes), "reads": x.reads, "share": x.share,
                          "level": x.level} for x in r.sources],
-            "reads_checked": r.reads_checked, "bleed_cut": r.bleed_cut})
+            "reads_checked": r.reads_checked, "bleed_cut": r.bleed_cut,
+            "same_text": (crosscheck.describe_same(same[s.barcode], names)
+                          if same.get(s.barcode) else None),
+            "same_group": (_same_group_label(*group_of[s.barcode])
+                           if s.barcode in group_of else None)})
     db.commit()
     return True
+
+
+def _same_group_label(members: tuple, diffs: int) -> str:
+    """"barcode11 and barcode21 carry the same plasmid (5 bases apart)"."""
+    bcs = list(members)
+    who = (", ".join(bcs[:-1]) + " and " + bcs[-1]) if len(bcs) <= 5 else \
+        (", ".join(bcs[:4]) + f" and {len(bcs) - 4} more")
+    if diffs == 0:
+        apart = "identical"
+    else:
+        apart = f"{'up to ' if len(bcs) > 2 else ''}{diffs} base{'s' if diffs != 1 else ''} apart"
+    return f"{who} carry the same plasmid ({apart})"
+
+
+def enqueue_crosscheck(run_id: int) -> str:
+    """Queue the run-level labels on their own (after samples were removed from a finished
+    run, when no sample job will finish to trigger them). Low lane: seconds of work."""
+    return queue_low.enqueue(run_crosscheck_job, run_id, job_timeout=900).id
+
+
+def run_crosscheck_job(run_id: int) -> str:
+    from .db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        return "done" if run_crosscheck(db, run_id) else "skipped"
+    finally:
+        db.close()
 
 
 def _after_sample(db, run_id: int) -> None:
