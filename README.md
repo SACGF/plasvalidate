@@ -209,7 +209,8 @@ The tests are plain `unittest`. Run the portal suite with the repo root as the t
 directory, so every module goes through its throwaway test database:
 
 ```bash
-python -m unittest discover -s tests               # engine
+python scripts/run_tests.py                         # both suites in parallel (16 processes, ~20 s)
+python -m unittest discover -s tests               # engine, one at a time
 python -m unittest discover -s tests_web -t .      # portal (needs the web extra)
 ```
 
