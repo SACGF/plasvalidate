@@ -102,13 +102,17 @@ for(var p=0;p<L;p+=Math.max(500,Math.round(L/6/500)*500)){var a=ang(p),o=pt(140,
 s+='<line x1="'+o[0].toFixed(1)+'" y1="'+o[1].toFixed(1)+'" x2="'+i[0].toFixed(1)+'" y2="'+i[1].toFixed(1)+'" stroke="#C7D6D2" stroke-width="1"/>';
 s+='<text x="'+lp[0].toFixed(1)+'" y="'+lp[1].toFixed(1)+'" class="axis" text-anchor="middle" dominant-baseline="middle">'+(p/1000).toFixed(1)+'k</text>';}
 F.forEach(function(f){if(f.s==null||f.e==null)return;var c=C[tkey(f.t)];var r=f.str>0?139:125;s+=arc(r,f.s,f.e,9,c,'feat-'+f._i);});
+var bx0=0,bx1=400;
 F.forEach(function(f){if(f.s==null||f.e==null)return;var a1=ang(f.s),a2=ang(f.e);if(f.e<f.s)a2+=2*Math.PI;var am=(a1+a2)/2;
 var p0=pt(f.str>0?146:130,am),p1=pt(170,am),tp=pt(178,am),right=Math.cos(am)>=0;
+var tw=String(f.n||'').length*6.2+6;
+if(right)bx1=Math.max(bx1,tp[0]+tw);else bx0=Math.min(bx0,tp[0]-tw);
 s+='<line x1="'+p0[0].toFixed(1)+'" y1="'+p0[1].toFixed(1)+'" x2="'+p1[0].toFixed(1)+'" y2="'+p1[1].toFixed(1)+'" stroke="#B9C8C4" stroke-width="1"/>';
 s+='<text id="flbl-'+f._i+'" x="'+tp[0].toFixed(1)+'" y="'+tp[1].toFixed(1)+'" text-anchor="'+(right?'start':'end')+'" dominant-baseline="middle" font-size="10.5" font-family="'+FONT+'" fill="#20302E" font-weight="500">'+esc(f.n)+'</text>';});
 s+='<text x="200" y="194" text-anchor="middle" font-size="15" font-weight="650" fill="#12201E">'+n(L)+' bp</text>';
 s+='<text x="200" y="213" text-anchor="middle" font-size="10.5" fill="#5C6E6B" letter-spacing="0.05em">CIRCULAR</text>';
-return '<svg class="pmap" viewBox="0 0 400 400">'+s+'</svg>';
+var pad=Math.max(-bx0,bx1-400);
+return '<svg class="pmap" viewBox="'+(-pad).toFixed(0)+' 0 '+(400+2*pad).toFixed(0)+' 400">'+s+'</svg>';
 }
 function ftable(m){
 var F=(m.features||[]).slice().filter(function(f){return f.s!=null;}).sort(function(a,b){return a.s-b.s;});
