@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}PlasValidate · plasmid sequence validation from nanopore reads{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>Check a plasmid's sequence from its nanopore reads</h1>
+  <p class="lead">Upload the reads from an Oxford Nanopore run. PlasValidate assembles each plasmid,
+    checks the result against the reads, and gives you the sequence, an annotated map and a clear
+    PASS, WARN or FAIL with the reason. No reference, no expected size and no account needed.</p>
+  <div class="hero-cta">
+    <a class="btn big" href="/demo#upload">Validate your reads</a>
+    <a class="btn ghost big" href="/demo#sample">Run the example</a>
+    <a class="btn ghost big" href="/demo/report">See an example report</a>
+  </div>
+  <p class="hint">No account needed. <a href="/login">Sign in</a> or
+    <a href="/register">create a free account</a> to keep runs longer, save configurations and
+    compare against your designs.</p>
+</section>
+
+<section class="hero-stats">
+  <div class="hstat"><div class="hnum">372 <small>of 384</small></div>
+    <div class="htxt">designs reproduced exactly on Oxford Nanopore's public plasmid_2025.04
+      benchmark. EPI2ME's published configuration, rerun on the same machine: 348.</div></div>
+  <div class="hstat"><div class="hnum">26 <small>min</small></div>
+    <div class="htxt">for all four flow cells, 384 plasmids, on 12 CPUs. EPI2ME took 5.6 hours.</div></div>
+  <div class="hstat"><div class="hnum">12 <small>misses</small></div>
+    <div class="htxt">all three clones that differ from their published design by one base. Every
+      clone whose design is right came out exact.</div></div>
+</section>
+
+<section class="hero-feats">
+  <div class="hfeat"><b>The sequence and a map</b>
+    <p>Polished, rotated to start at the origin of replication and annotated, as FASTA, GenBank and an
+      interactive plasmid map.</p></div>
+  <div class="hfeat"><b>A verdict with its reasons</b>
+    <p>Every check is shown against its threshold, so you can see why a sample passed, warned or
+      failed.</p></div>
+  <div class="hfeat"><b>Read support for every base</b>
+    <p>A Sanger-style view of how the reads back each position of the sequence, linked to the map.</p></div>
+  <div class="hfeat"><b>Mixtures caught</b>
+    <p>A mixed clone, a second plasmid in the prep, and which other sample of the run it came from.</p></div>
+</section>
+{% endblock %}

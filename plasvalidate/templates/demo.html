@@ -25,7 +25,7 @@
   </div>
 
   {% if sample_available %}
-  <div class="card">
+  <div class="card" id="sample">
     <p style="margin:0 0 14px"><strong>Run it yourself, no account.</strong> Assemble a real
       Oxford Nanopore plasmid through the live pipeline in one click. The run is queued at the
       lowest priority so it never delays other users; a live progress page opens straight away
@@ -54,7 +54,7 @@
   </script>
   {% endif %}
 
-  <div class="card">
+  <div class="card" id="upload">
     <p style="margin:0 0 14px"><strong>Validate your own reads, no account.</strong> Upload a
       folder of Oxford Nanopore FASTQ files (the <span class="mono">fastq_pass</span> folder, or
       a single barcode) and PlasValidate assembles them through the live pipeline at the lowest
