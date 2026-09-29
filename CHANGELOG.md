@@ -499,7 +499,9 @@ stops after 4 subsamples.
   "Max consensus coverage" says it only applies to the older read choice, and the three
   settings all called "read consensus" have distinct names. The settings sit under headings
   (reads and sampling, assembly, consensus, polishing, read checks, orientation), and the
-  built-in default shows On/Off and readable choices.
+  built-in default shows On/Off and readable choices. Saving a configuration from the page
+  failed: the Report section drew the base-support depth limit, a number, as an on/off switch,
+  so the browser sent "on" and the save was refused. It is a number field again.
 - **A fastq_pass folder can be dragged onto the upload box**, on Register a run and on the
   no-login upload. The box looked like a drop zone but took no drop.
 - **The cookie notice closes.** Its inline style overrode the attribute that hid it, so it

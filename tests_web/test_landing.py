@@ -28,7 +28,7 @@ class LandingTest(PortalTest):
     def test_a_visitor_gets_the_landing_page_not_a_login_wall(self):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
-        self.assertIn('class="hero"', r.text)
+        self.assertIn('class="land"', r.text)
 
     def test_it_links_straight_to_the_upload_the_example_and_sign_in(self):
         html = self.client.get("/").text

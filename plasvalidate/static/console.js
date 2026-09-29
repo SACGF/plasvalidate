@@ -188,13 +188,14 @@ function applyRows(rows) {
     if (!card || !body) return;
     card.style.display = (mixes[rid].length || sames[rid].length) ? '' : 'none';
     var sb = document.getElementById('xsame-rows-' + rid);
-    if (sb) sb.innerHTML = sames[rid].map(function (g) { return '<div class="xmix-row xsame">' + escAttr(g) + '</div>'; }).join('');
+    if (sb) sb.innerHTML = (sames[rid].length ? '<div class="xmix-sub">Same plasmid in more than one sample</div>' : '') +
+      sames[rid].map(function (g) { return '<div class="xmix-row xsame">' + escAttr(g) + '</div>'; }).join('');
     body.innerHTML = mixes[rid].map(function (r) {
       var who = escAttr(r.alias || r.barcode) + (r.alias && r.alias !== r.barcode ? ' <span class="bc">(' + escAttr(r.barcode) + ')</span>' : '');
       var parts = (r.mix_summary || '').split(' · ');
       return '<div class="xmix-row"><a href="/samples/' + r.sample_id + '/report" target="_blank">' + who +
         '</a> contains <span class="xtip" data-tip="' + escAttr(r.mix_tip) + '" tabindex="0">' + escAttr(parts[0]) +
-        '</span> <span class="bc">· ' + escAttr(parts[1] || '') + '</span></div>';
+        '</span> <span class="xmix-tail">· ' + escAttr(parts[1] || '') + '</span></div>';
     }).join('');
   });
 

@@ -93,3 +93,39 @@ class PageTest(PortalTest):
         m = re.search(r'<select name="refine_selection">(.*?)</select>', html, re.S).group(1)
         self.assertIn('<option value="file" selected>First reads in the file</option>', m)
         self.assertIn('<option value="v3" >Whole-plasmid reads first, both strands</option>', m)
+
+
+class SaveAsRenderedTest(PageTest):
+    """Saving the form exactly as the page renders it works. The Report section drew every
+    setting as an on/off switch, including the number "Base-support depth limit", so a browser
+    sent "on" for it and every save failed: "expected a number, got 'on'"."""
+
+    def _as_browser(self, html):
+        form = html[html.index('<form method="post" action="/configurations"'):]
+        form = form[:form.index("</form>")]
+        data = {}
+        for tag in re.findall(r"<input[^>]*>", form):
+            name = re.search(r'name="([^"]+)"', tag)
+            if not name:
+                continue
+            if 'type="checkbox"' in tag:
+                if "checked" in tag:
+                    data[name.group(1)] = "on"
+            else:
+                val = re.search(r'value="([^"]*)"', tag)
+                data[name.group(1)] = val.group(1) if val else ""
+        for sel in re.finditer(r'<select name="([^"]+)">(.*?)</select>', form, re.S):
+            opt = re.search(r'<option value="([^"]*)"[^>]*selected', sel.group(2))
+            data[sel.group(1)] = opt.group(1) if opt else ""
+        return data
+
+    def test_the_depth_limit_is_a_number_field(self):
+        html = self.client.get("/configurations/new").text
+        self.assertNotRegex(html, r'<input type="checkbox" name="support_max_depth"')
+        self.assertRegex(html, r'<input name="support_max_depth"')
+
+    def test_a_new_configuration_saves_as_rendered(self):
+        data = self._as_browser(self.client.get("/configurations/new").text)
+        data["name"] = "mine"
+        r = self.client.post("/configurations", data=data)
+        self.assertEqual(r.status_code, 302, r.text[:300])
