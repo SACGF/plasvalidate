@@ -30,6 +30,22 @@ def build_static(data: dict) -> str:
     return _gr.build_html(data)
 
 
+def with_crosscheck(html: str, crosscheck: str | None) -> str:
+    """Add a sample's run-level second-plasmid labels (``Sample.crosscheck`` JSON) to its
+    baked report, which report.js draws. The check runs after the report was baked (it waits
+    for the whole run), so it is added as the report is served, downloaded or exported."""
+    if not crosscheck:
+        return html
+    import json
+    label = json.loads(crosscheck)
+    if not label.get("lines"):
+        return html                                   # checked, nothing to say
+    script = "<script>window.PV_CROSSCHECK=%s;</script>" % _gr._json_for_script(label)
+    if "<head>" in html:
+        return html.replace("<head>", "<head>" + script, 1)
+    return script + html
+
+
 # deliverable ext -> the portal download-artifact key (see app.py _ARTIFACTS)
 _ARTIFACT_KEY = {"FASTA": "fasta", "GBK": "gbk", "CSV": "csv", "HTML": "map", "VCF": "vcf"}
 

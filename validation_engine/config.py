@@ -271,6 +271,8 @@ class PipelineConfig:
                                             # never below HET_MIN_SITES (see there)
     het_minor_lo: float = 0.20      # a variable position's alternate base holds lo..hi of the reads
     het_minor_hi: float = 0.50
+    # split the non-plasmid read share into E. coli (the bundled K-12 genome) and other DNA
+    ecoli_split: bool = True
     # The support pileup (base-support viewer / Sanger chromatogram) is DIAGNOSTIC, so it uses
     # looser thresholds than the consensus gate above — more reads are included and read
     # disagreements are visible (the consensus itself still uses the stricter align_* values).
@@ -358,6 +360,7 @@ class PipelineConfig:
         "medaka_bacteria": lambda a: not getattr(a, "no_bacteria", False),
         "refine_use_all_reads": lambda a: not getattr(a, "no_all_reads", False),
         "het_enabled": lambda a: not getattr(a, "no_heterogeneity", False),
+        "ecoli_split": lambda a: not getattr(a, "no_ecoli_split", False),
         "structural_enabled": lambda a: not getattr(a, "no_structural", False),
         "canonical_rotation": lambda a: not getattr(a, "no_canonical_rotation", False),
         "repolish": lambda a: bool(getattr(a, "repolish", False))

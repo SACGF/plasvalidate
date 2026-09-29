@@ -57,3 +57,7 @@ dump.rdb
 # The directory must be re-included first: `!dir/**` re-includes contents, not the dir.
 !plasvalidate/example_data/
 !plasvalidate/example_data/**
+
+# Keep the bundled E. coli K-12 genome (the data/ rule above is for the portal's data folder).
+!validation_engine/data/
+!validation_engine/data/**

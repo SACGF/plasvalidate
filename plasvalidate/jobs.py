@@ -296,9 +296,11 @@ def _keep_support(subtree: Path, barcode: str, deliv: Path) -> None:
     download: an export zips only the files at the top). The scratch subtree is reaped after
     the run, and a reference validation afterwards needs these to say how many reads carry
     each version of a difference."""
-    src = subtree / "13_support"
-    for name in _SUPPORT_KEPT:
-        f = src / f"{barcode}.{name}"
+    kept = [subtree / "13_support" / f"{barcode}.{name}" for name in _SUPPORT_KEPT]
+    # and the unexplained plasmid-length reads, for the run-level source check
+    kept += [subtree / "14_heterogeneity" / f"{barcode}.unexplained.{ext}"
+             for ext in ("fasta.gz", "json")]
+    for f in kept:
         if f.is_file():
             (deliv / "support").mkdir(parents=True, exist_ok=True)
             shutil.copyfile(f, deliv / "support" / f.name)
@@ -336,6 +338,86 @@ def _support_for(sample: "models.Sample", assembly_path: Path):
             shutil.copyfile(csvs[0], Path(tmp) / f"{sample.barcode}_pLann.csv")
             features = load_features(Path(tmp), sample.barcode)
     return rows, runs, features
+
+
+_FINISHED = (models.JOB_DONE, models.JOB_ERROR)
+_SECOND_PLASMID_REASONS = ("not a single plasmid", "possible second plasmid")
+
+
+def _short_source(src, names: dict, *, full: bool = False) -> str:
+    """"barcode24 (pUC-GFP) 31%", or for a group of near-identical plasmids "one of 4
+    near-identical (barcode39, barcode64, barcode67 or barcode68) 71%" (*full*: every member)."""
+    from validation_engine.crosscheck import group_name
+    if len(src.barcodes) == 1:
+        bc = src.barcodes[0]
+        who = f"{bc} ({names[bc]})" if names.get(bc) and names[bc] != bc else bc
+    elif len(src.barcodes) <= 4:
+        who = group_name(src.barcodes) + (" (too alike for the reads to tell apart)"
+                                          if full else "")
+    else:
+        members = ", ".join(src.barcodes) if full else group_name(src.barcodes)
+        who = f"one of {len(src.barcodes)} near-identical ({members})"
+    return f"{who} {src.share * 100:.0f}%"
+
+
+def run_crosscheck(db, run_id: int) -> bool:
+    """Once every sample of the run has finished, name where each sample's second plasmid
+    comes from among the run's other plasmids (validation_engine.crosscheck) and store the
+    labels on each sample. Returns whether it ran. Idempotent: two samples finishing together
+    may both run it, with the same result."""
+    from validation_engine import crosscheck
+
+    db.expire_all()
+    run = db.get(models.Run, run_id)
+    if run is None or not run.crosscheck or not run.samples:
+        return False
+    if any(s.job is None or s.job.status not in _FINISHED for s in run.samples):
+        return False
+    loaded = []
+    for s in run.samples:
+        if s.job.status != models.JOB_DONE or not s.job.deliverables_path:
+            continue
+        deliv = Path(s.job.deliverables_path)
+        fa = next(iter(sorted(deliv.glob("*.final.fasta"))), None)
+        seq = ("".join(ln.strip() for ln in fa.read_text(encoding="utf-8").splitlines()
+                       if not ln.startswith(">")).upper() if fa else "")
+        smp = crosscheck.load_sample(deliv / "support", s.barcode, seq)
+        if smp is not None:
+            loaded.append((s, smp))
+    if not loaded:
+        return False
+    results = crosscheck.match([smp for _, smp in loaded])
+    names = {s.barcode: s.alias for s in run.samples if s.alias}
+    for s, _ in loaded:
+        r = results[s.barcode]
+        mixes = [x for x in r.sources if x.level == "mix"]     # 2% or more (crosscheck.py)
+        lines = [{"text": crosscheck.describe(x, names), "level": x.level} for x in mixes]
+        flagged = any(k in (s.job.verdict_reason or "") for k in _SECOND_PLASMID_REASONS)
+        if flagged and not mixes:
+            lines.append({"text": "The second plasmid doesn't match any other sample in this "
+                                  "run", "level": "none"})
+        s.crosscheck = json.dumps({
+            "lines": lines,
+            "second_plasmid": ", ".join(_short_source(x, names) for x in mixes) or None,
+            "mixes": [{"name": _short_source(x, names, full=True), "share": x.share}
+                      for x in mixes],
+            "mix_share": round(sum(x.share for x in mixes), 4),
+            "sources": [{"barcodes": list(x.barcodes), "reads": x.reads, "share": x.share,
+                         "level": x.level} for x in r.sources],
+            "reads_checked": r.reads_checked, "bleed_cut": r.bleed_cut})
+    db.commit()
+    return True
+
+
+def _after_sample(db, run_id: int) -> None:
+    """A sample has finished: the run-level checks that wait for the whole run. Best-effort,
+    never fails the (finished) sample."""
+    try:
+        run_crosscheck(db, run_id)
+    except Exception:
+        db.rollback()
+        log.warning("second-plasmid source check for run %s failed (non-fatal)", run_id,
+                    exc_info=True)
 
 
 def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | None) -> Path:
@@ -1121,6 +1203,7 @@ def run_sample_job(sample_id: int) -> str:
         job.deliverables_path = str(deliv)
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()
+        _after_sample(db, run.id)
 
         # Report is ready. Raw input is RETAINED (for ~24h, so the sample can be requeued /
         # re-run with a new size or config without re-uploading), but compressed now that the
@@ -1155,6 +1238,7 @@ def run_sample_job(sample_id: int) -> str:
             except Exception:
                 log.warning("partial report for %s failed (non-fatal)", sample_id)
             db.commit()
+            _after_sample(db, sample.run_id)
         log.exception("job failed for sample %s", sample_id)
         # The partial report is now baked to persistent disk, so the intermediate tree is
         # no longer needed even on failure. Storage is tight - reap it rather than leaving

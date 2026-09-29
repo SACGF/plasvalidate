@@ -113,9 +113,10 @@ Stages worth knowing about:
   Mis-assemblies err short, so proximity to the read-length prediction outranks raw vote
   count. With no anchors available it falls back to the best-supported cluster, which is
   what makes a size-free verdict possible.
-- **Read-anchored refine** (`steps/refine.py`) realigns every full-length read to the
-  draft and majority-calls with indels, allowing the consensus to grow or shrink to what
-  the reads support before Medaka runs.
+- **Read-anchored refine** (`steps/refine.py`) realigns a subsample of the reads to the
+  draft, whole-plasmid reads first, in a fixed random order (a hash of the read ID), about
+  600x from each strand by default (`refine_strand_x`), and majority-calls with indels, allowing the consensus to grow or
+  shrink to what the reads support before Medaka runs.
 - **Mixed-clone detection** (`steps/heterogeneity.py`) identifies variable positions, then
   tests whether the same reads carry the alternate base across many of them. Random
   basecalling error scatters; a genuine second version co-segregates, and the sample fails. A
@@ -126,6 +127,12 @@ Stages worth knowing about:
   fails. A second version at only one or two positions, which this test can't see, is flagged
   from the base-support pileup (`split_sites.py`). Where more than half the reads disagree with
   the delivered sequence instead, the sequence is likely wrong there, and the sample fails.
+- **Cross-check** (`crosscheck.py`) runs once every barcode of a run has finished: each
+  sample's unexplained plasmid-length reads are matched against every delivered plasmid in the
+  run, and a sample holding 2% or more of another sample's plasmid is named as a mix
+  (`run_crosscheck.tsv`, the `second_plasmid_source` QC column, and the portal's run page).
+  Labels only; `--no-crosscheck` turns it off. The same pass splits the non-plasmid reads into
+  E. coli (the bundled K-12 genome) and other DNA; `--no-ecoli-split` turns that off.
 - **One configuration.** PlasValidate ships a single default, called Default in the portal: up
   to 12 subsamples per barcode, assembled once a barcode has 24x of plasmid-length reads. An
   A/B of every setting found nothing worth a second preset: at full depth nothing beat the

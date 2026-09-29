@@ -20,6 +20,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import crosscheck
 from .config import HET_MIN_SITES
 from .reference_support import describe_differences, summarise
 from .reference_validation import reference_reasons
@@ -114,6 +115,11 @@ class QCRecord:
     reads_explained: int | None = None     # plasmid-length reads explained end to end
     reads_seen: int | None = None          # every read that pass looked at
     reads_nonplasmid: int | None = None    # reads that barely align to the plasmid at all
+    reads_ecoli: int | None = None         # of those, E. coli (K-12 genome; None: no split)
+    # Where the unexplained reads come from among the run's other plasmids (crosscheck.py;
+    # labels only): every source, and those above the run's bleed level for the reasons.
+    second_plasmid_source: str | None = None
+    second_plasmid_above: str = ""
     het_undetermined: bool = False         # the mixed-clone check had no reads at all
     het_variable: int = 0                  # positions that vary, which the check phases
     het_phased: int = 0                    # reads it phased across them
@@ -130,6 +136,13 @@ class QCRecord:
         if not self.reads_informative or self.reads_explained is None:
             return None
         return round(self.reads_explained / self.reads_informative, 4)
+
+    @property
+    def ecoli_share(self) -> float | None:
+        """Share of the reads looked at that are E. coli (part of the non-plasmid share)."""
+        if not self.reads_seen or self.reads_ecoli is None:
+            return None
+        return round(self.reads_ecoli / self.reads_seen, 4)
 
     @property
     def nonplasmid_share(self) -> float | None:
@@ -442,6 +455,11 @@ def _second_species_called(share: float, n: int) -> bool:
     return _lower_bound(round(share * n), n) > SECOND_SPECIES_FAIL
 
 
+def _source_note(record: QCRecord) -> str:
+    """The run's other plasmids the second plasmid matches, for its reason (or "")."""
+    return f"; {record.second_plasmid_above}" if record.second_plasmid_above else ""
+
+
 def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRecord:
     """Fill in ``verdict`` + ``reasons`` from the record's metrics."""
     t = thresholds or QCThresholds()
@@ -652,14 +670,14 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         share = record.second_species_share
         fail.append(f"not a single plasmid: about {share * 100:.0f}% of the plasmid-length reads "
                     f"come from a different molecule that this sequence does not explain, so "
-                    f"the sample is a mixture")
+                    f"the sample is a mixture" + _source_note(record))
     elif (record.second_species_share is not None
           and record.second_species_share > SECOND_SPECIES_FAIL
           and (record.reads_informative or 0) >= MIN_CALL_READS):
         # above the line, but too few reads to be sure of it: say so rather than pass
         warn.append(f"possible second plasmid: about {record.second_species_share * 100:.0f}% "
                     f"of {record.reads_informative} plasmid-length reads come from a different "
-                    f"molecule, too few reads to be sure")
+                    f"molecule, too few reads to be sure" + _source_note(record))
 
     # Mixed clone: two versions of the plasmid whose differences line up in the same reads at
     # 3 or more positions, so the consensus averages them. A mixed colony shouldn't be used,
@@ -779,6 +797,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     heterogeneity = _read_tsv(run_dir / "14_heterogeneity" / "heterogeneity_summary.tsv")
     support_sum = _read_tsv(run_dir / "13_support" / "support_summary.tsv")
     structural = _read_tsv(run_dir / "15_structural" / "structural_summary.tsv")
+    cross = crosscheck.read_table(run_dir / crosscheck.TABLE)
     thresholds = QCThresholds.from_file(run_dir / "qc_config.json")
 
     # Every barcode this run touched: reached subsampling or polish, or stopped on an error
@@ -927,6 +946,13 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.reads_explained = _to_int(het.get("reads_explained"))
         rec.reads_seen = _to_int(het.get("reads_seen"))
         rec.reads_nonplasmid = _to_int(het.get("reads_nonplasmid"))
+        rec.reads_ecoli = _to_int(het.get("reads_ecoli"))
+        srcs = cross.get(bc) or []
+        if srcs:
+            names = {b: a for b, a in alias_of.items() if a}
+            rec.second_plasmid_source = "; ".join(crosscheck.describe(x, names) for x in srcs)
+            rec.second_plasmid_above = "; ".join(crosscheck.describe(x, names)
+                                                 for x in srcs if x.level == "mix")
         rec.het_undetermined = het.get("verdict") == "undetermined"
         rec.het_variable = _to_int(het.get("n_variable")) or 0
         rec.het_phased = _to_int(het.get("reads_phased")) or 0
@@ -952,7 +978,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 _COLUMNS = [
     "barcode", "alias", "expected_size", "verdict", "length", "circular",
     "coverage", "features", "ref_identity", "ref_variants", "reasons",
-    "plasmid_purity", "non_plasmid_reads",
+    "plasmid_purity", "non_plasmid_reads", "ecoli_reads", "second_plasmid_source",
 ]
 
 
@@ -971,4 +997,6 @@ def write_tsv(path: Path, records: list[QCRecord]) -> None:
                 "; ".join(r.reasons),
                 f"{r.plasmid_purity:.3f}" if r.plasmid_purity is not None else "",
                 f"{r.nonplasmid_share:.3f}" if r.nonplasmid_share is not None else "",
+                f"{r.ecoli_share:.3f}" if r.ecoli_share is not None else "",
+                r.second_plasmid_source or "",
             ]) + "\n")

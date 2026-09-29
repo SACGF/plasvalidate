@@ -134,6 +134,10 @@ class Run(Base):
     # on submit is it queued and shown. (Raw input is deleted once a run finishes - a re-run
     # means re-uploading - so all configuration happens on the pre-submit configure screen.)
     submitted: Mapped[bool] = mapped_column(default=False, index=True)
+    # Once every sample has finished, look for where a sample's second plasmid comes from
+    # among the run's other plasmids (validation_engine.crosscheck). Set on the configure
+    # screen; labels only.
+    crosscheck: Mapped[bool] = mapped_column(default=True)
     # Archive bookkeeping: a requeue snapshots the run into a read-only copy first.
     # ``is_archived`` marks the frozen copy; ``archived_of`` points back at the live run
     # it was snapshotted from; ``archived_at`` stamps when.
@@ -194,6 +198,9 @@ class Sample(Base):
     configuration_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("configuration.id"), default=None
     )
+    # The run-level second-plasmid source check for this sample, as JSON (jobs.run_crosscheck):
+    # NULL until the whole run has finished (or with the check off).
+    crosscheck: Mapped[Optional[str]] = mapped_column(Text, default=None)
 
     run: Mapped["Run"] = relationship(back_populates="samples")
     client: Mapped[Optional["Client"]] = relationship(back_populates="samples")

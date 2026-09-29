@@ -317,6 +317,36 @@ i.info::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 
 i.info::before{content:"";position:absolute;left:50%;top:calc(100% + 3px);transform:translateX(-50%) rotate(45deg);
   width:9px;height:9px;background:var(--ink);opacity:0;visibility:hidden;transition:opacity .12s ease;z-index:60}
 i.info:hover::after,i.info:hover::before{opacity:1;visibility:visible}
+/* a tip near the right edge opens leftwards so it stays on screen */
+i.info.tip-left::after{left:auto;right:-6px;transform:none}
+
+/* MIX flag beside a verdict, and the run's cross-contamination card (the cross-check) */
+.mixflag{display:inline-flex;align-items:center;margin-left:6px;padding:2px 7px;border-radius:999px;
+  font-size:10px;font-weight:700;letter-spacing:.06em;color:#7A4FB0;background:#F1EAF8;
+  border:1px solid #7A4FB033;cursor:help;vertical-align:middle}
+.xmix{margin:10px 0 12px;padding:12px 16px;border:1px solid #7A4FB033;border-radius:10px;background:#FAF7FD;font-size:13px}
+.xmix-h{display:flex;align-items:center;gap:2px;margin-bottom:6px;color:#5B3A88}
+.xmix-row{padding:3px 0;line-height:1.5}
+.xmix-row a{font-weight:600}
+/* "2 other plasmids": hover (or focus) lists each */
+.xtip{position:relative;font-weight:700;color:#5B3A88;border-bottom:1px dotted #7A4FB0;cursor:help}
+.xtip::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 8px);width:max-content;max-width:420px;
+  white-space:pre-line;background:var(--ink);color:#fff;font-size:11.5px;font-weight:400;line-height:1.5;
+  padding:8px 11px;border-radius:8px;box-shadow:0 8px 24px -8px #0b201c80;opacity:0;visibility:hidden;
+  transition:opacity .12s ease;z-index:60;pointer-events:none}
+.xtip:hover::after,.xtip:focus::after{opacity:1;visibility:visible}
+
+/* configure screen: cross-check switch */
+.xswitch{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:550;
+  color:var(--ink);cursor:pointer;user-select:none;white-space:nowrap}
+.xswitch input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.xswitch .xtrack{position:relative;width:34px;height:20px;border-radius:999px;background:var(--line-strong,#C7D6D2);
+  transition:background .15s ease;flex-shrink:0}
+.xswitch .xtrack::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+  background:#fff;box-shadow:0 1px 3px #0b201c40;transition:transform .15s ease}
+.xswitch input:checked+.xtrack{background:var(--accent)}
+.xswitch input:checked+.xtrack::after{transform:translateX(14px)}
+.xswitch input:focus-visible+.xtrack{outline:2px solid var(--accent);outline-offset:2px}
 
 /* =========================================================================
    Auth pages (login + register) - shared hero split

@@ -1,8 +1,9 @@
 # Third-party notices
 
 PlasValidate is licensed under CC BY-NC 4.0 (see [LICENSE](LICENSE)). The components below
-are **not** covered by that licence and keep their own terms. None of them is copied into
-this repository or its packages: each is installed separately (by pip, or by conda from
+are **not** covered by that licence and keep their own terms. Apart from the reference genome
+and example data listed at the end, none of them is copied into this repository or its
+packages: each is installed separately (by pip, or by conda from
 `environment.yml`) and remains subject to its own licence. Versions are the ones the 1.0
 benchmark was run with; licences are as declared by each package's own metadata.
 
@@ -76,3 +77,11 @@ a bundled environment or container image, so review each tool's licence before d
 `plasvalidate/example_data/` contains reads and a generated report for `barcode01` of the
 public ONT `plasmid_2025.04` dataset, published by Oxford Nanopore Technologies at
 <https://epi2me.nanoporetech.com/plasmid_2025.04/>.
+
+## Bundled reference genome
+
+`validation_engine/data/ecoli_k12_mg1655.fasta.gz` is the complete genome of *Escherichia coli*
+str. K-12 substr. MG1655, NCBI RefSeq NC_000913.3 (4,641,652 bp), downloaded from NCBI
+unchanged except for line wrapping and gzip. It is used to say how much of a sample's
+non-plasmid DNA is E. coli. NCBI places no restriction on the use or distribution of sequence
+records in its databases (<https://www.ncbi.nlm.nih.gov/home/about/policies/>).

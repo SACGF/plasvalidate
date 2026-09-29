@@ -10,6 +10,7 @@
 {%- elif st == 'running' -%}<span class="pl run"><span class="sp-ring"></span>Running</span>
 {%- elif st == 'error' -%}<span class="pl fail err-pill" title="click for the error" data-err="{{ job.error or '' }}">Error ⓘ</span>
 {%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}"{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} title="{{ job.verdict_reason }}"{% endif %}>{{ job.verdict or 'Done' }}{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} ⓘ{% endif %}</span>
+{%- if second_plasmid(job.sample) -%}<span class="mixflag" title="{{ mix_tip(job.sample) }}">MIX</span>{%- endif -%}
 {%- endif -%}
 {% endmacro %}
 
@@ -99,6 +100,7 @@
       <button class="ghost" formaction="/runs/{{ run.id }}/bulk-config" name="all" value="1" title="Apply this config to every sample">Apply config to all</button>
       <span class="sp"></span>
       <button class="ghost danger" formaction="/runs/{{ run.id }}/delete-samples" onclick="return confirm('Remove the selected samples from this run?')" title="Remove the selected samples">Remove selected</button>
+      <label class="xswitch"><input type="checkbox" name="crosscheck" value="1" checked><span class="xtrack" aria-hidden="true"></span>Cross-check samples<i class="info tip-left" onclick="event.preventDefault()" data-tip="When every sample has finished, the reads each sample's plasmid doesn't explain are matched against the other plasmids in this run. A match is named in that sample's report and on the run page, for example: 31% of the plasmid-length reads match barcode24's plasmid. It never changes a verdict." aria-label="What cross-check does">i</i></label>
       <button class="btn" formaction="/runs/{{ run.id }}/submit" data-submit title="Queue every sample and start processing">Submit to queue →</button>
       {% else %}
       <span class="sp"></span>
@@ -107,6 +109,19 @@
       {% endif %}
     </div>
     {% endif %}
+    {#- cross-contamination: samples carrying another sample's plasmid (the run-level cross-check);
+        console.js keeps it live -#}
+    {%- set mixed = [] -%}
+    {%- for s in run.samples if s.crosscheck and second_plasmid(s) -%}{%- set _ = mixed.append(s) -%}{%- endfor -%}
+    <div class="xmix" id="xmix-{{ run.id }}"{% if not mixed %} style="display:none"{% endif %}>
+      <div class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></div>
+      <div class="xmix-rows" id="xmix-rows-{{ run.id }}">
+      {%- for s in mixed %}
+        {%- set parts = mix_summary(s).split(' · ') %}
+        <div class="xmix-row"><a href="/samples/{{ s.id }}/report" target="_blank">{{ s.alias }}{% if s.alias != s.barcode %} <span class="bc">({{ s.barcode }})</span>{% endif %}</a> contains <span class="xtip" data-tip="{{ mix_tip(s) }}" tabindex="0">{{ parts[0] }}</span> <span class="bc">· {{ parts[1] }}</span></div>
+      {%- endfor %}
+      </div>
+    </div>
     <table class="tbl">
       <thead><tr>
         {% if not readonly %}<th style="width:30px"></th>{% endif %}<th class="sortable" data-sort="text">Sample</th><th>Config</th>

@@ -135,7 +135,8 @@ def _ensure_columns() -> None:
                 ("refine_subs", "INTEGER"), ("refine_inserted_bp", "INTEGER"),
                 ("refine_deleted_bp", "INTEGER"), ("queued_at", ts)],
         "sample": [("configuration_id", "INTEGER"),
-                   ("public_id", "VARCHAR(64)")],   # per-report share token (backfilled + uniqued below)
+                   ("public_id", "VARCHAR(64)"),    # per-report share token (backfilled + uniqued below)
+                   ("crosscheck", "TEXT")],         # the run-level second-plasmid source labels
         "user": [("is_superuser", "BOOLEAN DEFAULT FALSE"), ("banned", "BOOLEAN DEFAULT FALSE"),
                  ("last_login", ts), ("last_ip", "VARCHAR(64)"),
                  # Social-login identity (nullable): provider name + its stable subject id.
@@ -152,6 +153,7 @@ def _ensure_columns() -> None:
             ("archived_at", ts),
             ("owner_id", "INTEGER"),
             ("submitted", "BOOLEAN DEFAULT TRUE"),   # any pre-existing run counts as submitted
+            ("crosscheck", "BOOLEAN DEFAULT TRUE"),
         ],
         "ref_validation": [
             ("set_id", "INTEGER"),

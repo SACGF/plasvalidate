@@ -1,0 +1,298 @@
+"""Where a second plasmid comes from: the other plasmids of the same run.
+
+Every barcode is judged alone, so a sample holding a second plasmid could only be told "a
+different molecule". This run-level pass, once every barcode has finished, maps each sample's
+unexplained plasmid-length reads (a bounded sample kept by the mixed-clone pass, see
+``heterogeneity``) against every delivered plasmid in the run and names the ones they match.
+
+- A read counts for a plasmid when >= ``span`` of the read aligns to it at >= ``identity``
+  (the plasmid is doubled, so a read across its origin or a dimer read still aligns whole). A
+  read of a larger plasmid that carries a smaller one aligns over only part of itself, so it
+  doesn't count for the smaller one (barcode26's ~8.5 kb second plasmid matched two smaller
+  plasmids of the run). The read need not cover the whole plasmid: in a fragmented library
+  most reads are pieces (barcode66's were 1.6-5 kb pieces of a 6.8 kb plasmid).
+- Among the plasmids a read counts for, the one with the most matching bases wins, and those
+  within ``tie`` of the best are named together. A read whose best match includes its own
+  plasmid is not a source, and neither is a read matching nothing. Overlapping ties are merged
+  into one group: barcode66's reads matched four near-identical plasmids (barcodes 39, 64, 67
+  and 68, a few bases apart), sometimes two of them equally, sometimes three, and in the same
+  local run 12 designs (barcodes 01-16) were too alike for any read to tell apart.
+- A source's share is of the sample's plasmid-length reads: matched reads over reads checked,
+  scaled by the unexplained share.
+- Within a group, a plasmid is ruled out when at least ``MIX_MIN_READS`` reads, and 10% of the
+  group's, fit other members but not it: of barcode66's 77 reads, 36 fit all four, but 31 fit
+  only barcode64 or barcode67, so it is named "barcode64 or barcode67" (they differ by 179 bp
+  that one read crossed).
+- A **mix** is a source holding at least ``MIX_MIN_SHARE`` (2%) of the plasmid-length reads, at
+  least ``MIX_MIN_READS`` reads, and above the run's bleed level (the median over the run's
+  samples of the share matching other plasmids, times 3; with fewer than ``MIN_SAMPLES``
+  samples, nothing). Smaller sources are kept in the table as "low", not flagged. On
+  plasmid_2025.04 a clean sample carries ~0.04% of other barcodes' reads; published
+  demultiplexing error is 0.39-3.87% (PMID 34431763).
+
+Labels only: nothing here changes a verdict.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import statistics
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+TABLE = "run_crosscheck.tsv"
+MIX_MIN_SHARE = 0.02   # a mix holds at least 2% of the plasmid-length reads ...
+MIX_MIN_READS = 3      # ... from at least this many reads
+BLEED_TIMES = 3.0
+MIN_SAMPLES = 5
+MIN_READS = 2          # listed in the table at all: a single read is not a source
+
+
+@dataclass
+class Sample:
+    barcode: str
+    plasmid: str                  # the delivered sequence ("" if none)
+    reads: list[str]              # a bounded sample of its unexplained plasmid-length reads
+    unexplained: int = 0          # all of its unexplained plasmid-length reads
+    informative: int = 0          # all of its plasmid-length reads
+
+
+@dataclass
+class Source:
+    barcodes: tuple[str, ...]     # one plasmid, or a group of near-identical ones
+    reads: int                    # reads in the checked sample
+    share: float                  # of the sample's plasmid-length reads
+    level: str                    # "mix" | "low"
+
+
+@dataclass
+class Result:
+    barcode: str
+    sources: list[Source] = field(default_factory=list)
+    reads_checked: int = 0
+    other_share: float = 0.0      # all reads matching other plasmids in the run
+    bleed_cut: float = 0.0        # the run's bleed level
+
+
+def bleed_cut(other_shares: list[float]) -> float:
+    """3x the run's median share of reads matching other plasmids (0 with too few samples)."""
+    if len(other_shares) < MIN_SAMPLES:
+        return 0.0
+    return BLEED_TIMES * statistics.median(other_shares)
+
+
+def level(share: float, reads: int, cut: float) -> str:
+    return ("mix" if share >= MIX_MIN_SHARE and reads >= MIX_MIN_READS and share > cut
+            else "low")
+
+
+def _narrow(members: set, ties: list[tuple[tuple, int]]) -> tuple[str, ...]:
+    """The members of a group the reads leave standing: one is ruled out when at least
+    MIX_MIN_READS reads, and 10% of the group's, fit other members but not it (barcode66: 31
+    reads fit barcode64 or barcode67 only, ruling out barcode39 and barcode68)."""
+    total = sum(n for _, n in ties)
+    keep = [m for m in members
+            if sum(n for bcs, n in ties if m not in bcs) < max(MIX_MIN_READS, 0.1 * total)]
+    return tuple(sorted(keep or members))
+
+
+def _groups(tally: dict[tuple, int]) -> dict[tuple, int]:
+    """Merge tie sets that share a plasmid into one group, summing their reads, and name the
+    group by the members its reads don't rule out."""
+    groups: list[tuple[set, list]] = []
+    for bcs, n in tally.items():
+        merged, ties = set(bcs), [(bcs, n)]
+        for g in [g for g in groups if g[0] & merged]:
+            groups.remove(g)
+            merged |= g[0]
+            ties += g[1]
+        groups.append((merged, ties))
+    out: dict[tuple, int] = {}
+    for members, ties in groups:
+        key = _narrow(members, ties)
+        out[key] = out.get(key, 0) + sum(n for _, n in ties)
+    return out
+
+
+def _index(samples: list[Sample]):
+    import mappy  # lazy - worker env only
+
+    targets = [s for s in samples if s.plasmid]
+    if not targets:
+        return None, {}
+    with tempfile.NamedTemporaryFile("w", suffix=".fa", delete=False) as fh:
+        for s in targets:
+            fh.write(f">{s.barcode}\n{s.plasmid}{s.plasmid}\n")      # doubled, for the circle
+        path = fh.name
+    try:
+        aligner = mappy.Aligner(path, preset="map-ont", best_n=max(10, len(targets)))
+    finally:
+        Path(path).unlink(missing_ok=True)
+    return (aligner if aligner else None), {s.barcode: len(s.plasmid) for s in targets}
+
+
+def _best(aligner, lengths, read: str, *, span: float, identity: float, tie: float, buf):
+    """The plasmids *read* matches best (a tuple, sorted), or () for none."""
+    best: dict[str, int] = {}
+    for h in aligner.map(read, buf=buf):
+        L = lengths.get(h.ctg)
+        if L is None:
+            continue
+        if (h.q_en - h.q_st) < span * len(read) or h.mlen < identity * h.blen:
+            continue
+        best[h.ctg] = max(best.get(h.ctg, 0), h.mlen)
+    if not best:
+        return ()
+    top = max(best.values())
+    return tuple(sorted(bc for bc, m in best.items() if m >= (1.0 - tie) * top))
+
+
+def match(samples: list[Sample], *, span: float = 0.8, identity: float = 0.8,
+          tie: float = 0.01) -> dict[str, Result]:
+    """``{barcode: Result}`` for every sample, naming the run's plasmids its unexplained reads
+    match (see the module docstring)."""
+    import mappy  # lazy - worker env only
+
+    aligner, lengths = _index(samples)
+    counts: dict[str, dict[tuple, int]] = {}
+    results: dict[str, Result] = {}
+    for s in samples:
+        res = results[s.barcode] = Result(s.barcode, reads_checked=len(s.reads))
+        tally: dict[tuple, int] = {}
+        if aligner is not None and s.reads and s.informative:
+            buf = mappy.ThreadBuffer()
+            for r in s.reads:
+                hit = _best(aligner, lengths, r, span=span, identity=identity, tie=tie, buf=buf)
+                if hit and s.barcode not in hit:
+                    tally[hit] = tally.get(hit, 0) + 1
+        counts[s.barcode] = _groups(tally)
+        scale = (s.unexplained / s.informative / len(s.reads)) if (s.reads and s.informative) \
+            else 0.0
+        res.other_share = round(sum(tally.values()) * scale, 6)
+
+    cut = bleed_cut([results[s.barcode].other_share for s in samples if s.informative])
+    for s in samples:
+        res = results[s.barcode]
+        res.bleed_cut = cut
+        scale = (s.unexplained / s.informative / len(s.reads)) if (s.reads and s.informative) \
+            else 0.0
+        res.sources = sorted(
+            (Source(bcs, n, round(n * scale, 6), level(n * scale, n, cut))
+             for bcs, n in counts[s.barcode].items() if n >= MIN_READS),
+            key=lambda src: (-src.reads, src.barcodes))
+    return results
+
+
+def _name(bc: str, names: dict[str, str]) -> str:
+    alias = names.get(bc)
+    return f"{bc}'s plasmid ({alias})" if alias and alias != bc else f"{bc}'s plasmid"
+
+
+def group_name(barcodes: tuple[str, ...], limit: int = 4) -> str:
+    """"barcode24", "barcode21 or barcode09", or "barcode39, barcode64, barcode67 or barcode68";
+    past *limit*, "barcode01, barcode03, barcode04 and 9 more"."""
+    bcs = list(barcodes)
+    if len(bcs) == 1:
+        return bcs[0]
+    if len(bcs) > limit:
+        return ", ".join(bcs[:3]) + f" and {len(bcs) - 3} more"
+    return ", ".join(bcs[:-1]) + " or " + bcs[-1]
+
+
+def describe(src: Source, names: dict[str, str]) -> str:
+    """One plain sentence: what the reads match. No advice."""
+    pct = f"{src.share * 100:.1f}%"
+    if len(src.barcodes) == 1:
+        what = _name(src.barcodes[0], names)
+    elif len(src.barcodes) <= 4:
+        what = (f"the plasmid of {group_name(src.barcodes)}, too alike for the reads to "
+                "tell apart")
+    else:
+        what = (f"one of {len(src.barcodes)} near-identical plasmids ("
+                + group_name(src.barcodes) + ")")
+    text = f"{pct} of the plasmid-length reads match {what} in this run"
+    if src.level == "low":
+        text += f", below the {MIX_MIN_SHARE * 100:.0f}% a mix needs"
+    return text
+
+
+# --- files ------------------------------------------------------------------------------
+def write_sample(folder: Path, barcode: str, reads: list[str], *, unexplained: int,
+                 informative: int) -> None:
+    """Keep a sample's unexplained reads for the run pass: ``<bc>.unexplained.fasta.gz`` and
+    ``<bc>.unexplained.json`` (the counts)."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    with gzip.open(folder / f"{barcode}.unexplained.fasta.gz", "wt", compresslevel=6) as fh:
+        for i, r in enumerate(reads):
+            fh.write(f">u{i}\n{r}\n")
+    (folder / f"{barcode}.unexplained.json").write_text(
+        json.dumps({"unexplained": unexplained, "informative": informative}),
+        encoding="utf-8")
+
+
+def load_sample(folder: Path, barcode: str, plasmid: str) -> Sample | None:
+    folder = Path(folder)
+    meta = folder / f"{barcode}.unexplained.json"
+    fa = folder / f"{barcode}.unexplained.fasta.gz"
+    if not (meta.is_file() and fa.is_file()):
+        return None
+    counts = json.loads(meta.read_text(encoding="utf-8"))
+    with gzip.open(fa, "rt") as fh:
+        reads = [ln.strip() for ln in fh if ln.strip() and not ln.startswith(">")]
+    return Sample(barcode, plasmid, reads, unexplained=int(counts.get("unexplained", 0)),
+                  informative=int(counts.get("informative", 0)))
+
+
+def write_table(path: Path, results: dict[str, Result]) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("barcode\tsource\treads_checked\treads_matched\tshare\tlevel\tbleed_cut\n")
+        for bc in sorted(results):
+            r = results[bc]
+            for s in r.sources or [None]:
+                fh.write(f"{bc}\t{','.join(s.barcodes) if s else ''}\t{r.reads_checked}\t"
+                         f"{s.reads if s else 0}\t{s.share if s else 0}\t"
+                         f"{s.level if s else ''}\t{r.bleed_cut}\n")
+
+
+def read_table(path: Path) -> dict[str, list[Source]]:
+    """``{barcode: [Source]}`` from a run's table ({} when there is none)."""
+    path = Path(path)
+    if not path.is_file():
+        return {}
+    out: dict[str, list[Source]] = {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    head = lines[0].split("\t") if lines else []
+    for ln in lines[1:]:
+        row = dict(zip(head, ln.split("\t")))
+        srcs = out.setdefault(row["barcode"], [])
+        if row.get("source"):
+            srcs.append(Source(tuple(row["source"].split(",")), int(row["reads_matched"]),
+                               float(row["share"]), row["level"]))
+    return out
+
+
+def _final_seq(run_dir: Path, barcode: str) -> str:
+    from .reference_support import _final_seq as final
+    return final(run_dir, barcode)
+
+
+def run(run_dir: Path) -> dict[str, Result]:
+    """The run-level pass for a command-line run: every barcode subtree's kept reads against
+    every delivered plasmid; writes ``<run>/run_crosscheck.tsv``. A run with no kept reads
+    (the mixed-clone check was off) writes nothing."""
+    run_dir = Path(run_dir)
+    (run_dir / TABLE).unlink(missing_ok=True)       # never leave an earlier run's labels
+    root = run_dir / "barcodes"
+    samples = []
+    for sub in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
+        s = load_sample(sub / "14_heterogeneity", sub.name, _final_seq(run_dir, sub.name))
+        if s is not None:
+            samples.append(s)
+    if not samples:
+        return {}
+    results = match(samples)
+    write_table(run_dir / TABLE, results)
+    return results
