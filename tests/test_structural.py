@@ -11,7 +11,9 @@ Run:  python -m unittest tests.test_structural -v
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
+from tests._support import requires_mappy
 from validation_engine.steps.structural import (
     StructuralParams, classify_structural, _read_signatures,
 )
@@ -85,6 +87,100 @@ class TestSignatureExtraction(unittest.TestCase):
         uncapped = _read_signatures(dimer, r_start=0, L=L, min_sv_len=50)   # no cap
         self.assertEqual(len([s for s in capped if s[0] == "DEL"]), 1)      # one pass
         self.assertEqual(len([s for s in uncapped if s[0] == "DEL"]), 2)    # the bug: doubled
+
+
+class TestFragmentedGaps(unittest.TestCase):
+    """In noisy reads the aligner breaks a large deletion into several smaller gaps with a few
+    matching bases between them ("bases 2,250-2,334 missing; 2,341-2,345; 2,351-2,369 and 9
+    more"). Counted piece by piece the pieces never cluster, so a 500 bp deletion carried by
+    30% of molecules was missed. Gaps separated by short matches now make one event, sized by
+    how much shorter the read is than the reference across them."""
+
+    def test_a_deletion_broken_into_pieces_is_one_event(self):
+        cigar = [(1000, 0), (240, 2), (6, 0), (3, 1), (250, 2), (8, 0), (2, 2), (1000, 0)]
+        sigs = _read_signatures(cigar, r_start=0, L=10000, min_sv_len=50)
+        self.assertEqual(sigs, [("DEL", 1000, 489)])     # reference 506 consumed, read 17: 489
+
+    def test_pieces_below_the_length_on_their_own_add_up(self):
+        cigar = [(1000, 0), (40, 2), (5, 0), (40, 2), (1000, 0)]
+        self.assertEqual(_read_signatures(cigar, r_start=0, L=10000, min_sv_len=50),
+                         [("DEL", 1000, 80)])
+
+    def test_gaps_far_apart_stay_separate(self):
+        cigar = [(1000, 0), (300, 2), (200, 0), (300, 2), (1000, 0)]
+        sigs = _read_signatures(cigar, r_start=0, L=10000, min_sv_len=50)
+        self.assertEqual(sigs, [("DEL", 1000, 300), ("DEL", 1500, 300)])
+
+    def test_an_insertion_and_a_deletion_that_cancel_are_no_event(self):
+        cigar = [(1000, 0), (60, 1), (4, 0), (60, 2), (1000, 0)]
+        self.assertEqual(_read_signatures(cigar, r_start=0, L=10000, min_sv_len=50), [])
+
+    def test_scattered_small_noise_is_not_added_up(self):
+        # a noisy stretch of 1-2 bp slips a few bases apart: no single piece is a real gap
+        cigar = [(1000, 0)] + [(2, 2), (4, 0)] * 40 + [(1000, 0)]
+        self.assertEqual(_read_signatures(cigar, r_start=0, L=10000, min_sv_len=50), [])
+
+    def test_a_broken_insertion_is_one_event(self):
+        cigar = [(1000, 0), (150, 1), (3, 0), (160, 1), (1000, 0)]
+        self.assertEqual(_read_signatures(cigar, r_start=0, L=10000, min_sv_len=50),
+                         [("INS", 1000, 310)])
+
+
+class TestShareOfSpanningReads(unittest.TestCase):
+    """A subpopulation's share is of the reads that span the event, not of every read: partial
+    reads that never reach the site diluted a 500 bp deletion in 30% of molecules to 12% of
+    all reads, under the 15% line (F3, barcode88)."""
+
+    def test_the_share_counts_only_reads_that_span_the_event(self):
+        L = 5213
+        sigs = [("DEL", 2200, 500)] * 38
+        spans = [(1500, 4000)] * 120 + [(3500, 5000)] * 207     # 120 reach the site, 207 don't
+        old = classify_structural(sigs, n_reads=327, p=P)
+        new = classify_structural(sigs, n_reads=327, p=P, spans=spans, L=L)
+        self.assertEqual(old.verdict, "clean")                  # 38 / 327 = 12%
+        self.assertEqual(new.verdict, "structural_variant")     # 38 / 120 = 32%
+        self.assertAlmostEqual(new.top.fraction, 0.317, places=3)
+
+    def test_a_span_across_the_origin_counts(self):
+        L = 5000
+        sigs = [("DEL", 100, 300)] * 10
+        spans = [(4500, 5000 + 1200)] * 30                       # runs over the origin
+        res = classify_structural(sigs, n_reads=30, p=P, spans=spans, L=L)
+        self.assertAlmostEqual(res.top.fraction, 10 / 30, places=3)
+
+    def test_reads_that_stop_short_of_the_far_flank_dont_count(self):
+        L = 6000
+        sigs = [("DEL", 2000, 500)] * 5
+        spans = [(1000, 4000)] * 20 + [(1000, 2550)] * 80       # 80 end inside the deletion
+        res = classify_structural(sigs, n_reads=100, p=P, spans=spans, L=L)
+        self.assertAlmostEqual(res.top.fraction, 5 / 20, places=3)
+
+
+@requires_mappy
+class TestAnalyzeUsesSpanningReads(unittest.TestCase):
+    def test_a_subpopulation_is_measured_over_the_reads_that_reach_it(self):
+        import random
+        import tempfile
+        from validation_engine.steps.structural import analyze_barcode
+        rng = random.Random(4)
+        plasmid = "".join(rng.choice("ACGT") for _ in range(5000))
+        deleted = plasmid[:2000] + plasmid[2500:]
+        reads = []
+        for i in range(60):                               # whole reads, rotated
+            src = deleted if i < 18 else plasmid
+            k = rng.randrange(len(src))
+            reads.append(src[k:] + src[:k])
+        for i in range(100):                              # short reads far from the site
+            k = rng.randrange(3200, 3900)
+            reads.append(plasmid[k:k + 1000])
+        d = Path(tempfile.mkdtemp())
+        (d / "bc.fasta").write_text(f">bc\n{plasmid}\n")
+        with open(d / "bc.fastq", "w") as fh:
+            for i, r in enumerate(reads):
+                fh.write(f"@r{i}\n{r}\n+\n{'I' * len(r)}\n")
+        res = analyze_barcode("bc", d / "bc.fasta", d / "bc.fastq", d / "out")
+        self.assertEqual(res.verdict, "structural_variant")          # 18 / 60, not 18 / 160
+        self.assertAlmostEqual(res.top.fraction, 0.3, delta=0.02)
 
 
 class TestQcWiring(unittest.TestCase):
