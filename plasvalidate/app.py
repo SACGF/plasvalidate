@@ -646,10 +646,11 @@ def api_resources(op=Depends(auth.require_superuser)) -> dict:
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request, user=Depends(auth.optional_user)):
-    # Anonymous visitors land on the no-login Demo page (sample run + own-reads upload + the
-    # licence notice), never a login wall -- NAR web servers must not require signing in.
+    # Anonymous visitors get the landing page (what PlasValidate is, the headline numbers, and
+    # one click to the no-login upload or the example), never a login wall -- NAR web servers
+    # must not require signing in. Signed-in users go to their console.
     if user is None:
-        return RedirectResponse("/demo", status_code=302)
+        return templates.TemplateResponse(request, "landing.html", {"user": None})
     return RedirectResponse("/dashboard", status_code=302)
 
 

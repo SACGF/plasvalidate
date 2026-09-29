@@ -1,0 +1,57 @@
+"""The front page says what PlasValidate is and gets a visitor to their reads in one click.
+
+`/` sent visitors straight to the demo page, which opened with the example report and never
+said what the tool does or how well. It now shows a short landing page: what it does, the
+headline benchmark numbers, and buttons for the no-login upload, the example and sign-in.
+No login wall (NAR web servers must not require one); signed-in users still go to their
+console.
+
+Run:  python -m unittest tests_web.test_landing -v
+"""
+
+from __future__ import annotations
+
+import tests_web  # noqa: F401  (first: the throwaway test environment before plasvalidate loads)
+
+from fastapi.testclient import TestClient
+from tests_web.harness import PortalTest
+
+from plasvalidate import app as webapp, auth, models
+
+
+class LandingTest(PortalTest):
+    def setUp(self):
+        super().setUp()
+        self.client = TestClient(webapp.app, follow_redirects=False)
+        self.addCleanup(self.client.close)
+
+    def test_a_visitor_gets_the_landing_page_not_a_login_wall(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('class="hero"', r.text)
+
+    def test_it_links_straight_to_the_upload_the_example_and_sign_in(self):
+        html = self.client.get("/").text
+        for href in ('href="/demo#upload"', 'href="/demo/report"', 'href="/demo#sample"',
+                     'href="/login"'):
+            self.assertIn(href, html)
+
+    def test_the_demo_page_has_the_anchors(self):
+        html = self.client.get("/demo").text
+        self.assertIn('id="upload"', html)
+        self.assertIn('id="sample"', html)
+
+    def test_it_states_the_headline_numbers(self):
+        html = self.client.get("/").text
+        self.assertIn("372", html)
+        self.assertIn("384", html)
+        self.assertIn("348", html)
+
+    def test_a_signed_in_user_still_goes_to_the_console(self):
+        user = models.User(email="land@t.test", password_hash="x")
+        self.db.add(user)
+        self.db.commit()
+        webapp.app.dependency_overrides[auth.optional_user] = lambda: user
+        self.addCleanup(webapp.app.dependency_overrides.clear)
+        r = self.client.get("/")
+        self.assertEqual((r.status_code, r.headers["location"]), (302, "/dashboard"))
