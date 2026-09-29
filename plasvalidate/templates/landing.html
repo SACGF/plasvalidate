@@ -56,7 +56,7 @@
 <main class="lp-main">
   <section class="lp-values">
     <article class="lp-card">
-      <div class="lp-card-h">More accurate than existing workflows</div>
+      <div class="lp-card-h">More designs exactly right</div>
       <div class="lp-big">372<small> / 384</small></div>
       <div class="lp-bars">
         <div class="lp-bar"><span class="lp-bar-name">PlasValidate</span>
@@ -66,36 +66,40 @@
           <span class="lp-bar-track"><span class="lp-bar-fill" style="width:90.6%"></span></span>
           <span class="lp-bar-val">348</span></div>
       </div>
-      <p>plasmid designs reproduced base for base on Oxford Nanopore's public 384-plasmid benchmark.
-        The 12 it misses are three clones whose published design is itself one base off.</p>
+      <p>designs reproduced base for base on Oxford Nanopore's public 384-plasmid dataset, from the
+        reads alone. EPI2ME, given each clone's expected size: 348 (345 in Oxford Nanopore's own
+        published results). The 12 misses are three clones that differ from their published design
+        by one base.</p>
     </article>
 
     <article class="lp-card">
-      <div class="lp-card-h">Way faster</div>
-      <div class="lp-big">13&times;<small> faster</small></div>
+      <div class="lp-card-h">Over 12&times; faster</div>
+      <div class="lp-big">27<small> min</small></div>
       <div class="lp-bars">
         <div class="lp-bar"><span class="lp-bar-name">PlasValidate</span>
-          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:7.7%"></span></span>
-          <span class="lp-bar-val">26 min</span></div>
+          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:7.9%"></span></span>
+          <span class="lp-bar-val">27 min</span></div>
         <div class="lp-bar lp-bar-them"><span class="lp-bar-name">EPI2ME</span>
           <span class="lp-bar-track"><span class="lp-bar-fill" style="width:100%"></span></span>
           <span class="lp-bar-val">5.6 h</span></div>
       </div>
-      <p>for four flow cells and 384 plasmids on the same 12-CPU machine. A single sample is usually
-        done in a minute or two.</p>
+      <p>for all 384 plasmids, four flow cells, on one computer with 12 CPUs and nothing else
+        running. EPI2ME took 5.6 hours on the same 12 CPUs.</p>
     </article>
 
     <article class="lp-card">
-      <div class="lp-card-h">Better per-sample reports</div>
+      <div class="lp-card-h">More in every report</div>
       <ul class="lp-ticks">
-        <li>A verdict, with the reason for every check</li>
-        <li>The reads behind every base, Sanger-style</li>
+        <li>A PASS, WARN or FAIL without a reference</li>
         <li>Mixed clones, second plasmids and which sample they came from</li>
+        <li>The reads behind every base, Sanger-style</li>
         <li>Annotated map, FASTA and GenBank to download</li>
         <li>Shareable by link, readable on a phone</li>
       </ul>
+      <p>The first two are checks EPI2ME's clone-validation report doesn't make.</p>
     </article>
   </section>
+  <p class="lp-how"><a href="/guide#benchmark">How we measured: the dataset, both tools' settings and CPU time &rarr;</a></p>
 
   <section class="lp-preview">
     <div class="lp-preview-text">
@@ -141,8 +145,9 @@
   </section>
 
   <p class="lp-note">Benchmark: Oxford Nanopore's public plasmid_2025.04 dataset (4 flow cells, 384
-    designs, sup basecalls). EPI2ME wf-clone-validation in its published configuration, rerun on the
-    same 12-CPU machine.</p>
+    designs, sup basecalls), with EPI2ME wf-clone-validation in its published configuration on the
+    same computer; <a href="/guide#benchmark">full method</a>. EPI2ME and Oxford Nanopore Technologies
+    are trademarks of Oxford Nanopore Technologies plc; PlasValidate is not affiliated with it.</p>
 </main>
 
 <footer class="lp-foot">

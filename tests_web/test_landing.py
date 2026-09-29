@@ -46,9 +46,25 @@ class LandingTest(PortalTest):
         self.assertIn("372", html)
         self.assertIn("384", html)
         self.assertIn("348", html)
-        self.assertIn("13&times;", html)
         self.assertIn("5.6 h", html)
         self.assertNotIn("12 <small>misses", html)
+
+    def test_every_comparison_says_how_it_was_measured(self):
+        html = " ".join(self.client.get("/").text.split())      # ignore line breaks
+        self.assertIn("from the reads alone", html)
+        self.assertIn("given each clone's expected size", html)
+        self.assertIn("345", html)                     # ONT's own published EPI2ME result
+        self.assertIn("same 12 CPUs", html)
+        self.assertIn('href="/guide#benchmark"', html)
+        self.assertIn("trademarks of Oxford Nanopore Technologies", html)
+        self.assertNotIn("minute or two", html)        # not measured
+        self.assertNotIn("13&times;", html)            # 336 / 26.7 = 12.6: "over 12x"
+
+    def test_the_guide_has_the_full_method(self):
+        html = " ".join(self.client.get("/guide").text.split())
+        self.assertIn('id="benchmark"', html)
+        for fact in ("4.8", "16.7", "348", "345", "352", "332", "byte-identical"):
+            self.assertIn(fact, html, fact)
 
     def test_it_keeps_the_licence_and_research_use_notice(self):
         html = self.client.get("/").text
