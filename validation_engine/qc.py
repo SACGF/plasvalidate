@@ -588,8 +588,15 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
                     "not checked against full-length reads")
 
     if record.size_conflict:
-        warn.append("size conflict - the replicate assemblies did not agree with the size the "
-                    "reads indicate; check the length before using this sequence")
+        if record.expected_size and record.expected_size > 0:
+            warn.append(f"size conflict: the replicate assemblies did not settle on the expected "
+                        f"size ({record.expected_size:,} bp), so this sequence's length is "
+                        f"uncertain")
+        else:
+            reads = f" (~{record.predicted_size:,} bp)" if record.predicted_size else ""
+            warn.append(f"size conflict: the replicate assemblies did not settle on the size the "
+                        f"reads indicate{reads}, so this sequence's length is uncertain; giving "
+                        f"the expected size anchors the assembly to it")
 
     # No annotated features on an assembly that WAS produced: pLannotate recognised nothing it
     # knows, which a synthetic or unusual backbone can do while the assembly is right, so it is

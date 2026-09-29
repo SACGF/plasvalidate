@@ -113,7 +113,9 @@
         or the assembly collapsed a long repeat and doubled it. Supplying the design as a reference tells the
         two apart. A plasmid designed with a long repeat whose copies differ is not flagged.</li>
       <li><b>Size conflict (WARN).</b> The replicate assemblies did not settle on a length that matches the size
-        the reads indicate. Check the length before using the sequence.</li>
+        the reads indicate (or the expected size, if you gave one), so the sequence's length is uncertain. The
+        report gives the size the reads point to. If you didn't give an expected size, running again with it
+        anchors the assembly to that size.</li>
       <li><b>Size checks.</b> <b>Size within expected</b> (FAIL outside the expected-size window) and
         <b>Read length supports size</b> (WARN or FAIL when the read lengths disagree with the expected size)
         apply only when you gave an expected size. <b>Size matches read prediction</b> is a WARN when the
