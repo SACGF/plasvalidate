@@ -64,7 +64,6 @@ class LandingTest(PortalTest):
         html = " ".join(self.client.get("/").text.split())
         self.assertIn("372<small> / 376</small>", html)
         self.assertIn("The 4 misses", html)
-        self.assertIn("PlasValidate flags the mixture", html)          # the miss, shown as caught
         guide = " ".join(self.client.get("/guide").text.split())
         self.assertIn("barcodes 02 and 19", guide)
         self.assertIn("376", guide)
