@@ -361,6 +361,7 @@ class PipelineConfig:
         "refine_use_all_reads": lambda a: not getattr(a, "no_all_reads", False),
         "het_enabled": lambda a: not getattr(a, "no_heterogeneity", False),
         "ecoli_split": lambda a: not getattr(a, "no_ecoli_split", False),
+        "polish_hac_hybrid": lambda a: not getattr(a, "no_hac_hybrid", False),
         "structural_enabled": lambda a: not getattr(a, "no_structural", False),
         "canonical_rotation": lambda a: not getattr(a, "no_canonical_rotation", False),
         "repolish": lambda a: bool(getattr(a, "repolish", False))

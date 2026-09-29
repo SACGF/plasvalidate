@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-from dataclasses import dataclass, fields as dc_fields
+from dataclasses import dataclass, fields as dc_fields, replace
 from typing import Any, Callable
 
 from sqlalchemy.exc import IntegrityError
@@ -60,6 +60,7 @@ PORTAL_LIMITS: dict[str, tuple] = {
     "flye_timeout": (60, 1800),
     "medaka_timeout": (60, 600),
     "medaka_max_depth": (50.0, 1000.0),
+    "refine_strand_x": (50.0, 1200.0),
 }
 
 
@@ -73,10 +74,20 @@ class Field:
     cast: Callable[[str], Any] | None = None
     section: str = "Pipeline"    # "Pipeline" (data knobs) | "QC" (verdict thresholds)
     minimum: float | None = None  # lowest value the engine can use (the form refuses less)
+    group: str = ""              # heading within the Pipeline section (see GROUPS)
+    choice_labels: tuple = ()    # ((value, words shown), ...) for a "choice"
+
+    def label_of(self, value) -> str:
+        """How a value reads on the page: On/Off, a choice's words, or the value."""
+        if self.kind == "bool":
+            return "On" if value else "Off"
+        return dict(self.choice_labels).get(value, value if value is not None else "-")
 
 
-# Config screen sections, in display order.
+# Config screen sections, in display order, and the headings within Pipeline.
 SECTIONS = ["Report", "Pipeline", "QC"]
+GROUPS = ["Reads and sampling", "Assembly", "Consensus", "Polishing", "Read checks",
+          "Orientation"]
 
 
 # The curated knobs a configuration may override. ``key`` matches a
@@ -119,16 +130,16 @@ FIELDS: list[Field] = [
           "size the reads show: Flye, miniasm or (where installed) Canu; 'none' disables the "
           "fallback. It fires only on failure, so the common path is unchanged.",
           choices=("flye", "miniasm", "canu", "none")),
-    Field("read_consensus_enabled", "Read-guided consensus", "bool",
+    Field("read_consensus_enabled", "Read-guided draft (when assembly fails)", "bool",
           "Build the draft from the full-length reads themselves (an abPOA consensus of the "
           "oriented reads; refine and Medaka then finish it and the size check re-tests it). "
           "Used when the assemblers can't produce an on-size contig, and when the replicate "
           "assemblies show a long repeat collapsed to one copy. An off-size result stays a "
           "size conflict, so it never ships a collapsed length. On by default."),
-    Field("read_consensus_min_reads", "Read-consensus min full-length reads", "int",
+    Field("read_consensus_min_reads", "Read-guided draft: min full-length reads", "int",
           "Minimum full-length reads required before the read-guided consensus is attempted "
           "(default 10)."),
-    Field("read_consensus_min_fraction", "Read-consensus min full-length fraction", "float",
+    Field("read_consensus_min_fraction", "Read-guided draft: min full-length fraction", "float",
           "The full-length reads must also be at least this fraction of all reads (default "
           "0.15) before the read-guided consensus is attempted."),
     Field("target_coverage", "Target coverage (×)", "float",
@@ -156,12 +167,21 @@ FIELDS: list[Field] = [
           "When two-pass sketch is on, re-depth the pool draw to this fold-coverage of the "
           "sketch length before assembly (default 100)."),
     Field("medaka_model", "Medaka model", "str",
-          "Polishing model; 'auto' lets Medaka choose."),
+          "Polishing model used only when methylation-aware polishing is off; 'auto' lets "
+          "Medaka choose from the read headers."),
     Field("medaka_bacteria", "Methylation-aware polishing", "bool",
-          "Polish with Medaka's bacterial methylation model, which fixes systematic "
-          "Dam/Dcm-context miscalls and single-base homopolymer indels plain models leave in. "
-          "On by default (benchmark-confirmed, zero regressions); overrides the Medaka model "
-          "above. Needs Medaka >= 2.0."),
+          "PlasValidate reads the basecalling model from the read headers. sup reads (and reads "
+          "whose headers don't name one) are polished with Medaka's bacterial methylation "
+          "model, which fixes Dam/Dcm-context miscalls and single-base homopolymer errors plain "
+          "models leave in. hac reads are polished with their own hac model (see the hac "
+          "setting below). On by default; overrides the Medaka model above. Needs Medaka "
+          ">= 2.0."),
+    Field("polish_hac_hybrid", "hac reads: also polish with the bacterial model", "bool",
+          "For hac reads only: polish with the matching hac model and also with the bacterial "
+          "methylation model, and combine the two strand by strand (a homopolymer length "
+          "changes only when reads of both strands back the change). On the 384 hac benchmark "
+          "clones it raised exact sequences from 343 to 352 with none lost, at about twice the "
+          "polishing time for hac samples. sup reads are unaffected. On by default."),
     Field("medaka_max_depth", "Medaka depth limit (×)", "float",
           "Hand Medaka an even sample of about this fold-depth of the draft (default 400) "
           "instead of every read. A plasmid run is thousands of × deep and the polished "
@@ -179,7 +199,7 @@ FIELDS: list[Field] = [
           "server."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
           "Skip barcodes whose predicted size is below this."),
-    Field("refine_min_agreement", "Read-consensus agreement floor", "float",
+    Field("refine_min_agreement", "Consensus agreement floor", "float",
           "A consensus base 'agrees' when at least this fraction of the covering reads "
           "support it (0–1). Drives the read-anchored consensus + the agreement diagram."),
     Field("align_min_mapq", "Read alignment min MAPQ", "int",
@@ -192,13 +212,26 @@ FIELDS: list[Field] = [
     Field("align_min_read_frac", "Read alignment min read fraction", "float",
           "Min fraction of the read that must align for it to count toward the consensus "
           "(0–1). The consensus depth and agreement checks are measured on these reads."),
-    Field("refine_use_all_reads", "Use all reads for consensus", "bool",
-          "Pile up ALL reads, not just the 0.8–1.5× full-length window. The consensus depth "
-          "and agreement checks are measured on these reads."),
-    Field("refine_max_coverage", "Max consensus coverage (×)", "float",
-          "Cap the read-anchored consensus at this fold-coverage of the draft (default 1000). "
-          "Realigning every read is slow and past a few hundred × the consensus is unchanged, "
-          "so this bounds runtime on high-read samples. 0 = no cap (use all reads)."),
+    Field("refine_selection", "Consensus read choice", "choice",
+          "Which reads the read-anchored consensus realigns. Whole-plasmid reads first (the "
+          "default): reads 0.9-1.1× the draft length come first, in a fixed random order (a "
+          "hash of each read's name), filled to the reads-per-strand figure on each strand, so "
+          "the result doesn't depend on the order the basecaller wrote the reads. First reads "
+          "in the file: the reads in file order, up to the max consensus coverage, as before "
+          "1.0.", choices=("v3", "file"),
+          choice_labels=(("v3", "Whole-plasmid reads first, both strands"),
+                         ("file", "First reads in the file"))),
+    Field("refine_strand_x", "Consensus reads per strand (×)", "float",
+          "With whole-plasmid reads first: how many × of aligned bases the consensus takes from "
+          "each strand (default 600, so about 1,200× in all). More costs time without changing "
+          "any benchmark result; fewer makes close homopolymer calls less stable. Between 50 "
+          "and 1,200 on this server."),
+    Field("refine_use_all_reads", "Consensus: reads of any length", "bool",
+          "Let the consensus use reads of any length, not only those 0.8-1.5× the plasmid. The "
+          "consensus depth and agreement checks are measured on these reads. On by default."),
+    Field("refine_max_coverage", "Max consensus coverage, first-reads choice (×)", "float",
+          "Only used when the consensus read choice is 'First reads in the file': cap the "
+          "consensus at this fold-coverage of the draft (default 1000). 0 = no cap."),
     Field("het_enabled", "Mixed-clone detection", "bool",
           "Fail a prep holding two versions of the plasmid (co-segregating minority SNPs) "
           "instead of averaging them into one confident-but-wrong consensus, and fail a sample "
@@ -220,6 +253,10 @@ FIELDS: list[Field] = [
     Field("structural_min_fraction", "Structural-variant min fraction", "float",
           "A structural variant must be carried by at least this fraction of reads to be called "
           "(default 0.15)."),
+    Field("ecoli_split", "E. coli share of non-plasmid reads", "bool",
+          "Split the report's non-plasmid reads into E. coli (mapped to the bundled K-12 MG1655 "
+          "genome) and other DNA. Informative only: it never changes a verdict. On by "
+          "default."),
     Field("support_min_identity", "Read-check min identity", "float",
           "Reads less alike than this (0–1) are left out of the base-support viewer and of the "
           "read checks: most reads disagree, mixed clone and structural variant. Default 0.7, "
@@ -262,6 +299,30 @@ FIELDS: list[Field] = [
     # that align to the consensus must reach the minimum consensus depth above. A low
     # aligned fraction is fine; too little depth from the aligned reads is the failure.
 ]
+# The heading each Pipeline setting sits under, then the list in section and heading order
+# (within a heading, the order above).
+_GROUP_OF = {
+    **dict.fromkeys(("min_quality", "target_coverage", "subsamples", "max_subsamples",
+                     "length_bias", "min_plasmid_size"), "Reads and sampling"),
+    **dict.fromkeys(("assembler", "fallback_assembler", "reconcile_tolerance",
+                     "size_anchor_tol", "hard_retry", "two_pass_sketch",
+                     "sketch_redepth_coverage", "read_consensus_enabled",
+                     "read_consensus_min_reads", "read_consensus_min_fraction",
+                     "flye_timeout", "flye_max_gb"), "Assembly"),
+    **dict.fromkeys(("refine_selection", "refine_strand_x", "refine_max_coverage",
+                     "refine_use_all_reads", "refine_min_agreement", "align_min_mapq",
+                     "align_min_identity", "align_min_read_frac"), "Consensus"),
+    **dict.fromkeys(("medaka_bacteria", "polish_hac_hybrid", "medaka_model",
+                     "medaka_max_depth", "repolish"), "Polishing"),
+    **dict.fromkeys(("het_enabled", "het_purity", "het_min_variable", "structural_enabled",
+                     "structural_min_fraction", "support_min_identity",
+                     "support_min_read_frac", "ecoli_split"), "Read checks"),
+    "canonical_rotation": "Orientation",
+}
+FIELDS = [replace(f, group=_GROUP_OF.get(f.key, "")) if f.section == "Pipeline" else f
+          for f in FIELDS]
+FIELDS.sort(key=lambda f: (SECTIONS.index(f.section),
+                           GROUPS.index(f.group) if f.group in GROUPS else -1))
 FIELDS_BY_KEY = {f.key: f for f in FIELDS}
 
 # keys that are real PipelineConfig dataclass fields (merge target)

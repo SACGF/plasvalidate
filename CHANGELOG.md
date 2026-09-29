@@ -488,6 +488,14 @@ stops after 4 subsamples.
   A SAME flag marks a sample whose plasmid another sample also delivered, and the card lists
   each such group. The labels describe the run as it last finished: queueing, clearing or
   removing a sample clears them, and they come back once every sample has finished.
+- **The configuration page offers what 1.0 runs with.** The consensus read choice and its
+  reads per strand (the report's "about 600x each"), the hac second polish and the E. coli
+  split can now be set, from the page and the command line (`--refine-selection`,
+  `--refine-strand-x`, `--no-hac-hybrid`). The help says how hac and sup reads are polished,
+  "Max consensus coverage" says it only applies to the older read choice, and the three
+  settings all called "read consensus" have distinct names. The settings sit under headings
+  (reads and sampling, assembly, consensus, polishing, read checks, orientation), and the
+  built-in default shows On/Off and readable choices.
 - **A fastq_pass folder can be dragged onto the upload box**, on Register a run and on the
   no-login upload. The box looked like a drop zone but took no drop.
 - **The cookie notice closes.** Its inline style overrode the attribute that hid it, so it
