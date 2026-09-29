@@ -231,3 +231,23 @@ class TestFromArgsFailure(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestRefineAndPolishFlags(unittest.TestCase):
+    """The command line offers what the portal's configuration page does: the refine read
+    choice, reads per strand and the hac second polish."""
+
+    def test_the_flags_reach_the_config(self):
+        from validation_engine import cli
+        args = cli.build_parser().parse_args(
+            ["auto", "reads", "-o", "out", "--refine-selection", "file",
+             "--refine-strand-x", "300", "--no-hac-hybrid"])
+        cfg = PipelineConfig.from_args(args)
+        self.assertEqual((cfg.refine_selection, cfg.refine_strand_x, cfg.polish_hac_hybrid),
+                         ("file", 300.0, False))
+
+    def test_the_defaults_are_the_engines(self):
+        from validation_engine import cli
+        cfg = PipelineConfig.from_args(cli.build_parser().parse_args(["auto", "r", "-o", "o"]))
+        self.assertEqual((cfg.refine_selection, cfg.refine_strand_x, cfg.polish_hac_hybrid),
+                         ("v3", 600.0, True))

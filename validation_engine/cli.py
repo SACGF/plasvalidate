@@ -267,6 +267,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     polish_opt = argparse.ArgumentParser(add_help=False)
     polish_opt.add_argument(
+        "--no-hac-hybrid", action="store_true",
+        help="hac reads: polish with the hac model only, not also with the bacterial model "
+             "combined strand by strand (on by default; sup reads are unaffected).",
+    )
+    polish_opt.add_argument(
         "--medaka-model", default=PipelineConfig.medaka_model, metavar="MODEL",
         help="Medaka model (default: %(default)s, matching "
              "basecaller dna_r10.4.1_e8.2_400bps_sup@v5.0.0). Change for other "
@@ -440,11 +445,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     refine_opt = argparse.ArgumentParser(add_help=False)
     refine_opt.add_argument(
+        "--refine-selection", choices=("v3", "file"), default=PipelineConfig.refine_selection,
+        help="which reads the read-anchored consensus realigns: v3 = whole-plasmid reads "
+             "first, in a fixed random order, up to --refine-strand-x per strand; file = the "
+             "first reads in the file up to --refine-max-coverage, as before 1.0 "
+             "(default: %(default)s).",
+    )
+    refine_opt.add_argument(
+        "--refine-strand-x", type=float, default=PipelineConfig.refine_strand_x, metavar="X",
+        help="with --refine-selection v3: fold-coverage of aligned bases the consensus takes "
+             "from each strand (default: %(default)s).",
+    )
+    refine_opt.add_argument(
         "--refine-max-coverage", type=float, default=PipelineConfig.refine_max_coverage, metavar="X",
-        help="cap the read-anchored consensus (refine) pileup at this fold-coverage of the "
-             "draft (default: %(default)s). Realigning every read is the slow part and past a few "
-             "hundred x the consensus doesn't change, so this bounds refine runtime on "
-             "high-read barcodes. 0 (or negative) = no cap (use all reads).",
+        help="with --refine-selection file: cap the read-anchored consensus (refine) pileup "
+             "at this fold-coverage of the draft (default: %(default)s). 0 (or negative) = no "
+             "cap (use all reads).",
     )
     refine_opt.add_argument(
         "--support-max-depth", type=float, default=PipelineConfig.support_max_depth, metavar="X",

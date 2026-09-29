@@ -14,7 +14,7 @@
     {% set offered = available_choices(f) %}
     <label class="cfgf"><span>{{ f.label }}{{ info(f.help) }}</span>
       <select name="{{ f.key }}"><option value="">default</option>
-      {% for c in offered %}<option value="{{ c }}" {{ 'selected' if val == c else '' }}>{{ c }}</option>{% endfor %}
+      {% for c in offered %}<option value="{{ c }}" {{ 'selected' if val == c else '' }}>{{ f.label_of(c) }}</option>{% endfor %}
       {% if val and val not in offered %}<option value="{{ val }}" selected>{{ val }} (not available on this server)</option>{% endif %}
       </select></label>
   {% else %}
@@ -52,13 +52,17 @@
         </div>
         {% else %}
         <div class="cfggrid">
-          {% if sec == 'Pipeline' %}
-          <label class="cfgf">
-            <span>Default approx size (bp){{ info("Expected plasmid size for samples with none of their own - anchors reconcile instead of the read-length prediction.") }}</span>
-            <input name="default_approx_size" value="{{ approx if approx else '' }}"
-                   placeholder="predict" inputmode="numeric"></label>
-          {% endif %}
-          {% for f in secfields %}{{ field_input(f, ov) }}{% endfor %}
+          {% for f in secfields %}
+            {% if f.group and loop.changed(f.group) %}<div class="cfgsub">{{ f.group }}</div>
+              {% if loop.first %}
+              <label class="cfgf">
+                <span>Default approx size (bp){{ info("Expected plasmid size for samples with none of their own - anchors reconcile instead of the read-length prediction.") }}</span>
+                <input name="default_approx_size" value="{{ approx if approx else '' }}"
+                       placeholder="predict" inputmode="numeric"></label>
+              {% endif %}
+            {% endif %}
+            {{ field_input(f, ov) }}
+          {% endfor %}
         </div>
         {% endif %}
       {% endif %}
@@ -85,8 +89,9 @@
         <div class="cfgsec">{{ sec }}</div>
         <div class="cfggrid">
           {% for f in secfields %}
+            {% if f.group and loop.changed(f.group) %}<div class="cfgsub">{{ f.group }}</div>{% endif %}
             <div class="cfgf"><span>{{ f.label }}</span>
-              <div class="mono" style="padding:6px 0;color:var(--muted)">{{ vals.get(f.key) if vals.get(f.key) is not none else '-' }}</div></div>
+              <div class="mono" style="padding:6px 0;color:var(--muted)">{{ f.label_of(vals.get(f.key)) }}</div></div>
           {% endfor %}
         </div>
       {% endif %}
