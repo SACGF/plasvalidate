@@ -118,6 +118,13 @@ Checks that used to pass a wrong answer:
   barcode67"), after ruling out any that enough reads contradict. QC names the source in the
   second-plasmid reason and a `second_plasmid_source` column; it changes no verdict.
   `--no-crosscheck` turns it off.
+- **A sample whose sequence is another sample's plasmid says so.** The same pass compares the
+  delivered plasmids: two samples carry the same plasmid when one aligns over its whole length
+  to the other with at most 0.1% of its bases different. On FBC27848 barcode11's sequence is
+  barcode21's plasmid, 5 bases apart; its reads counted as its own, so the source check could
+  not show it. The other three flow cells have no such pair; a dilute Tn5 set's replicate wells come
+  out as four groups of identical plasmids. QC column `same_plasmid_as`, table
+  `run_same_plasmid.tsv`; labels only.
  On a two-plasmid
   mixture the longest circle is often the minority: a 60:40 mix of barcodes 20 and 37 came out
   as barcode37's exact design with a PASS, and barcode26's miniasm runs picked its low-level
@@ -478,6 +485,9 @@ stops after 4 subsamples.
   card above the table lists each such sample: "barcode11 contains 2 other plasmids · 48% of
   its plasmid-length reads", with each plasmid on hover. Both run pages show it, live. The
   configure screen has a switch to turn the check off for a run; a no-login run always has it.
+  A SAME flag marks a sample whose plasmid another sample also delivered, and the card lists
+  each such group. The labels describe the run as it last finished: queueing, clearing or
+  removing a sample clears them, and they come back once every sample has finished.
 - **A fastq_pass folder can be dragged onto the upload box**, on Register a run and on the
   no-login upload. The box looked like a drop zone but took no drop.
 - **The cookie notice closes.** Its inline style overrode the attribute that hid it, so it
@@ -545,10 +555,9 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   barcode11 on one flow cell). A second plasmid below 10% of the plasmid-length reads is not
   a FAIL: barcode26 carries one at 6.5-8.6%, which matches no other sample of the run.
 - **The cross-check only knows the run's own plasmids.** A second plasmid from outside the run
-  is not named, and when the sequence delivered for a sample *is* another sample's plasmid
-  (barcode11 on FBC27848 is barcode21's, four bases apart), those reads count as its own. After
-  a sample is requeued or removed, the other samples keep their labels until the run finishes
-  again.
+  is not named. When the sequence delivered for a sample is another sample's plasmid, the
+  sample is labelled as the same plasmid, but the reads of that plasmid still count as its own,
+  so its share as a second plasmid is not given.
 - **A homopolymer beside a methylation site depends on the draft.** barcode90 has a run of six
   Gs running into a GATC (Dam) site. The reads' support there depends on the draft they are
   aligned to, and Medaka's answer on that draft: the default is exact on all four flow cells,

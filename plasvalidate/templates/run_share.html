@@ -28,13 +28,17 @@
   {% endif %}
 
   {%- set mixed = rows|selectattr('second_plasmid')|list %}
-  <div class="card xmix" id="xmix"{% if not mixed %} style="display:none"{% endif %}>
+  {%- set groups = rows|selectattr('same_group')|map(attribute='same_group')|unique|list %}
+  <div class="card xmix" id="xmix"{% if not mixed and not groups %} style="display:none"{% endif %}>
     <div class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></div>
     <div class="xmix-rows" id="xmix-rows">
     {%- for r in mixed %}
       {%- set parts = r.mix_summary.split(' · ') %}
       <div class="xmix-row"><a href="{{ r.report_url }}">{{ r.alias }}{% if r.alias != r.barcode %} <span class="bc">({{ r.barcode }})</span>{% endif %}</a> contains <span class="xtip" data-tip="{{ r.mix_tip }}" tabindex="0">{{ parts[0] }}</span> <span class="bc">· {{ parts[1] }}</span></div>
     {%- endfor %}
+    </div>
+    <div class="xmix-rows" id="xsame-rows">
+    {%- for g in groups %}<div class="xmix-row xsame">{{ g }}</div>{%- endfor %}
     </div>
   </div>
   <div class="card">
@@ -44,7 +48,7 @@
       {% for r in rows %}
         <tr data-barcode="{{ r.barcode }}">
           <td><div class="bc">{{ r.alias }}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
-          <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}</td>
+          <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}{% if r.same_as %}<span class="sameflag" title="{{ r.same_as[:1]|upper }}{{ r.same_as[1:] }}">SAME</span>{% endif %}</td>
           <td class="ln">{{ '{:,} bp'.format(r.length) if r.length else '' }}</td>
           <td><a href="{{ r.report_url }}">Open report</a>{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Compare to a design</a>{% endif %}</td>
         </tr>
@@ -75,7 +79,14 @@
     var card = document.getElementById('xmix'), body = document.getElementById('xmix-rows');
     if (!card || !body) return;
     var mixed = rows.filter(function(r){ return r.second_plasmid; });
-    card.style.display = mixed.length ? '' : 'none';
+    var groups = [];
+    rows.forEach(function(r){ if (r.same_group && groups.indexOf(r.same_group) < 0) groups.push(r.same_group); });
+    card.style.display = (mixed.length || groups.length) ? '' : 'none';
+    var sb = document.getElementById('xsame-rows');
+    if (sb){
+      sb.textContent = '';
+      groups.forEach(function(g){ var d = document.createElement('div'); d.className = 'xmix-row xsame'; d.textContent = g; sb.appendChild(d); });
+    }
     body.textContent = '';
     mixed.forEach(function(r){
       var row = document.createElement('div'); row.className = 'xmix-row';
@@ -99,6 +110,12 @@
         var xc = document.createElement('span');
         xc.className = 'mixflag'; xc.textContent = 'MIX'; xc.title = r.mix_tip || r.second_plasmid;
         st.appendChild(xc);
+      }
+      if (r.same_as){
+        var sf = document.createElement('span');
+        sf.className = 'sameflag'; sf.textContent = 'SAME';
+        sf.title = r.same_as.charAt(0).toUpperCase() + r.same_as.slice(1);
+        st.appendChild(sf);
       }
       tr.querySelector('.ln').textContent = r.length ? r.length.toLocaleString() + ' bp' : '';
       var td = tr.lastElementChild;

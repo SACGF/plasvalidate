@@ -120,6 +120,7 @@ class QCRecord:
     # labels only): every source, and those above the run's bleed level for the reasons.
     second_plasmid_source: str | None = None
     second_plasmid_above: str = ""
+    same_plasmid_as: str | None = None     # another sample of the run delivered the same plasmid
     het_undetermined: bool = False         # the mixed-clone check had no reads at all
     het_variable: int = 0                  # positions that vary, which the check phases
     het_phased: int = 0                    # reads it phased across them
@@ -805,6 +806,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     support_sum = _read_tsv(run_dir / "13_support" / "support_summary.tsv")
     structural = _read_tsv(run_dir / "15_structural" / "structural_summary.tsv")
     cross = crosscheck.read_table(run_dir / crosscheck.TABLE)
+    same = crosscheck.read_same_table(run_dir / crosscheck.SAME_TABLE)
     thresholds = QCThresholds.from_file(run_dir / "qc_config.json")
 
     # Every barcode this run touched: reached subsampling or polish, or stopped on an error
@@ -954,6 +956,9 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.reads_seen = _to_int(het.get("reads_seen"))
         rec.reads_nonplasmid = _to_int(het.get("reads_nonplasmid"))
         rec.reads_ecoli = _to_int(het.get("reads_ecoli"))
+        if same.get(bc):
+            rec.same_plasmid_as = crosscheck.describe_same(
+                same[bc], {b: a for b, a in alias_of.items() if a})
         srcs = cross.get(bc) or []
         if srcs:
             names = {b: a for b, a in alias_of.items() if a}
@@ -986,6 +991,7 @@ _COLUMNS = [
     "barcode", "alias", "expected_size", "verdict", "length", "circular",
     "coverage", "features", "ref_identity", "ref_variants", "reasons",
     "plasmid_purity", "non_plasmid_reads", "ecoli_reads", "second_plasmid_source",
+    "same_plasmid_as",
 ]
 
 
@@ -1006,4 +1012,5 @@ def write_tsv(path: Path, records: list[QCRecord]) -> None:
                 f"{r.nonplasmid_share:.3f}" if r.nonplasmid_share is not None else "",
                 f"{r.ecoli_share:.3f}" if r.ecoli_share is not None else "",
                 r.second_plasmid_source or "",
+                r.same_plasmid_as or "",
             ]) + "\n")

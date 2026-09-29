@@ -94,6 +94,8 @@ templates.env.globals.update(
     second_plasmid=lambda sample: _second_plasmid(sample),
     mix_tip=lambda sample: _mix_tip(sample),
     mix_summary=lambda sample: _mix_summary(sample),
+    same_as=lambda sample: _same_as(sample),
+    same_group=lambda sample: _same_group(sample),
 )
 
 # --- "Sign in with GitHub" OAuth ------------------------------------------------------- #
@@ -426,6 +428,8 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         "second_plasmid": _second_plasmid(sample),
         "mix_tip": _mix_tip(sample),
         "mix_summary": _mix_summary(sample),
+        "same_as": _same_as(sample),
+        "same_group": _same_group(sample),
     }
 
 
@@ -468,6 +472,17 @@ def _mix_tip(sample: models.Sample) -> str | None:
     cross-contamination card show on hover."""
     mixes = _crosscheck_label(sample).get("mixes") or []
     return "\n".join(m["name"] for m in mixes) or None
+
+
+def _same_as(sample: models.Sample) -> str | None:
+    """"same plasmid as barcode21 (4 bases apart)": another sample of the run delivered the
+    same plasmid (jobs.run_crosscheck), or None."""
+    return _crosscheck_label(sample).get("same_text")
+
+
+def _same_group(sample: models.Sample) -> str | None:
+    """The line for the run's card: "barcode11 and barcode21 carry the same plasmid (...)"."""
+    return _crosscheck_label(sample).get("same_group")
 
 
 def _mix_summary(sample: models.Sample) -> str | None:
@@ -3746,6 +3761,8 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             "second_plasmid": _second_plasmid(s),
             "mix_tip": _mix_tip(s),
             "mix_summary": _mix_summary(s),
+            "same_as": _same_as(s),
+            "same_group": _same_group(s),
         })
     return rows
 

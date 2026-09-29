@@ -334,7 +334,9 @@ def _launch(db: Session, run_id: int, samples, *, force: bool, low_priority: boo
         queued.append((s.id, job))
 
     if queued:
-        db.get(models.Run, run_id).status = "running"
+        run = db.get(models.Run, run_id)
+        run.status = "running"
+        _forget_crosscheck(run)      # the run's labels come back when every sample has finished
     db.commit()                      # status + rq_id + queued_at all visible before enqueue
     for i, (sid, job) in enumerate(queued):
         try:
@@ -349,6 +351,28 @@ def _launch(db: Session, run_id: int, samples, *, force: bool, low_priority: boo
             db.commit()
             raise
     return len(queued)
+
+
+def _forget_crosscheck(run: "models.Run | None") -> None:
+    """Drop the run-level labels (second-plasmid sources, same plasmid): they describe the
+    run as it last finished, and a sample is about to change or has gone."""
+    for s in (run.samples if run is not None else []):
+        s.crosscheck = None
+
+
+def _recount_if_finished(db: Session, run_id: int) -> None:
+    """After samples were removed, no job will finish to bring the labels back: queue them
+    now if every remaining sample has finished."""
+    run = db.get(models.Run, run_id)
+    if run is None or not run.crosscheck or not run.samples:
+        return
+    if all(s.job is not None and s.job.status in (models.JOB_DONE, models.JOB_ERROR)
+           for s in run.samples):
+        try:
+            jobs.enqueue_crosscheck(run_id)
+        except Exception:
+            log.warning("could not queue the run-level labels for run %s", run_id,
+                        exc_info=True)
 
 
 def run_samples(db: Session, run_id: int, sample_ids: list[int] | None = None,
@@ -701,6 +725,10 @@ def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
         db.refresh(run)
         if not run.samples:
             delete_run(db, run_id)
+        else:
+            _forget_crosscheck(run)
+            db.commit()
+            _recount_if_finished(db, run_id)
     return n
 
 
@@ -726,6 +754,7 @@ def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
         _purge_refvalidations_for_sample(db, s, owner_id)
         _remove_output_dirs(owner_id, run_id, s.barcode)
         n += 1
+    _forget_crosscheck(run)
     db.commit()
     return n
 

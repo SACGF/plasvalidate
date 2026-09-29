@@ -197,6 +197,59 @@ class TestTheMixedClonePassKeepsTheReads(unittest.TestCase):
         self.assertEqual((s.unexplained, len(s.reads)), (40, 10))
 
 
+def _rc(s: str) -> str:
+    return s[::-1].translate(str.maketrans("ACGT", "TGCA"))
+
+
+def _edit(s: str, positions) -> str:
+    out = list(s)
+    for p in positions:
+        out[p] = "A" if out[p] != "A" else "C"
+    return "".join(out)
+
+
+@requires_mappy
+class TestSamePlasmid(unittest.TestCase):
+    """The sequence delivered for one sample is another sample's plasmid: barcode11 on FBC27848
+    came out as barcode21's plasmid, 4 bases apart, so its reads counted as its own."""
+
+    def _samples(self, **plasmids):
+        return [X.Sample(bc, seq, [], 0, 100) for bc, seq in plasmids.items()]
+
+    def test_the_same_plasmid_a_few_bases_apart_is_found_whatever_its_rotation_or_strand(self):
+        a2 = _edit(A, (100, 2000, 3000, 4000))
+        a2 = _rc(a2[1234:] + a2[:1234])
+        got = X.same_plasmids(self._samples(barcode11=A, barcode21=a2, barcode05=B))
+        self.assertEqual(got, {"barcode11": [("barcode21", 4)], "barcode21": [("barcode11", 4)]})
+
+    def test_different_plasmids_or_a_part_of_one_are_not_the_same(self):
+        part = A[:4500]                                  # 500 bp missing
+        many = _edit(A, range(0, 5000, 50))              # 100 differences, 2%
+        self.assertEqual(X.same_plasmids(self._samples(barcode01=A, barcode02=part)), {})
+        self.assertEqual(X.same_plasmids(self._samples(barcode01=A, barcode03=many)), {})
+
+    def test_a_stretch_the_alignment_clips_off_still_counts_as_different(self):
+        clipped = _plain(80, 41) + A[80:]                 # same length, first 80 bases unrelated
+        self.assertEqual(X.same_plasmids(self._samples(barcode01=A, barcode02=clipped)), {})
+
+    def test_identical_plasmids_are_zero_apart(self):
+        got = X.same_plasmids(self._samples(barcode01=A, barcode02=A))
+        self.assertEqual(got["barcode01"], [("barcode02", 0)])
+
+    def test_the_words(self):
+        self.assertEqual(X.describe_same([("barcode21", 4)], {}),
+                         "same plasmid as barcode21 (4 bases apart)")
+        self.assertEqual(X.describe_same([("barcode02", 0)], {"barcode02": "pUC"}),
+                         "same plasmid as barcode02 (pUC), identical")
+        self.assertEqual(X.describe_same([("barcode02", 1), ("barcode03", 2)], {}),
+                         "same plasmid as barcode02 (1 base apart) and barcode03 (2 bases apart)")
+
+    def test_groups_join_samples_that_share_a_plasmid(self):
+        same = {"b1": [("b2", 1), ("b3", 2)], "b2": [("b1", 1)], "b3": [("b1", 2)],
+                "b7": [("b8", 0)], "b8": [("b7", 0)]}
+        self.assertEqual(X.same_groups(same), [(("b1", "b2", "b3"), 2), (("b7", "b8"), 0)])
+
+
 def _cli_run(test) -> Path:
     """A published auto run with three barcodes; barcode01 carries barcode02's reads."""
     d = temp_dir(test)
@@ -277,6 +330,24 @@ class TestRunLevel(unittest.TestCase):
         self.assertTrue((d / X.TABLE).exists())
         cli._crosscheck(d, enabled=False)                 # and an old table goes
         self.assertFalse((d / X.TABLE).exists())
+
+    def test_the_run_pass_names_a_sample_whose_plasmid_is_anothers(self):
+        d = _cli_run(self)
+        a2 = _edit(A, (10, 20, 30))
+        (d / "barcodes" / "barcode03" / "09_polish" / "barcode03.fasta").write_text(
+            f">barcode03\n{a2}\n")
+        X.run(d)
+        rec = {r.barcode: r for r in qc.run(d)}
+        self.assertEqual(rec["barcode01"].same_plasmid_as,
+                         "same plasmid as barcode03 (3 bases apart)")
+        self.assertEqual(rec["barcode03"].same_plasmid_as,
+                         "same plasmid as barcode01 (3 bases apart)")
+        self.assertIsNone(rec["barcode02"].same_plasmid_as)
+        out = temp_dir(self) / "qc.tsv"
+        qc.write_tsv(out, list(rec.values()))
+        head, *rows = out.read_text().splitlines()
+        col = head.split("\t").index("same_plasmid_as")
+        self.assertEqual(rows[0].split("\t")[col], "same plasmid as barcode03 (3 bases apart)")
 
     def test_no_table_means_no_label(self):
         rec = {r.barcode: r for r in qc.run(_cli_run(self))}["barcode01"]

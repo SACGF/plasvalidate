@@ -11,6 +11,7 @@
 {%- elif st == 'error' -%}<span class="pl fail err-pill" title="click for the error" data-err="{{ job.error or '' }}">Error ⓘ</span>
 {%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}"{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} title="{{ job.verdict_reason }}"{% endif %}>{{ job.verdict or 'Done' }}{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} ⓘ{% endif %}</span>
 {%- if second_plasmid(job.sample) -%}<span class="mixflag" title="{{ mix_tip(job.sample) }}">MIX</span>{%- endif -%}
+{%- if same_as(job.sample) -%}<span class="sameflag" title="{{ same_as(job.sample)[:1]|upper }}{{ same_as(job.sample)[1:] }}">SAME</span>{%- endif -%}
 {%- endif -%}
 {% endmacro %}
 
@@ -111,15 +112,19 @@
     {% endif %}
     {#- cross-contamination: samples carrying another sample's plasmid (the run-level cross-check);
         console.js keeps it live -#}
-    {%- set mixed = [] -%}
+    {%- set mixed = [] -%}{%- set groups = [] -%}
     {%- for s in run.samples if s.crosscheck and second_plasmid(s) -%}{%- set _ = mixed.append(s) -%}{%- endfor -%}
-    <div class="xmix" id="xmix-{{ run.id }}"{% if not mixed %} style="display:none"{% endif %}>
+    {%- for s in run.samples if s.crosscheck and same_group(s) and same_group(s) not in groups -%}{%- set _ = groups.append(same_group(s)) -%}{%- endfor -%}
+    <div class="xmix" id="xmix-{{ run.id }}"{% if not mixed and not groups %} style="display:none"{% endif %}>
       <div class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></div>
       <div class="xmix-rows" id="xmix-rows-{{ run.id }}">
       {%- for s in mixed %}
         {%- set parts = mix_summary(s).split(' · ') %}
         <div class="xmix-row"><a href="/samples/{{ s.id }}/report" target="_blank">{{ s.alias }}{% if s.alias != s.barcode %} <span class="bc">({{ s.barcode }})</span>{% endif %}</a> contains <span class="xtip" data-tip="{{ mix_tip(s) }}" tabindex="0">{{ parts[0] }}</span> <span class="bc">· {{ parts[1] }}</span></div>
       {%- endfor %}
+      </div>
+      <div class="xmix-rows" id="xsame-rows-{{ run.id }}">
+      {%- for g in groups %}<div class="xmix-row xsame">{{ g }}</div>{%- endfor %}
       </div>
     </div>
     <table class="tbl">
