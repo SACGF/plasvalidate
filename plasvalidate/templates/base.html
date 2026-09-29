@@ -38,13 +38,13 @@
     <span>·</span><a href="/privacy" style="color:inherit">Privacy</a>
     <span>·</span><span>For research use only</span>
   </footer>
-  <div id="cookie-consent" class="card" hidden style="position:fixed;left:16px;right:16px;bottom:16px;max-width:720px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;z-index:1000;font-size:13px">
+  <div id="cookie-consent" class="card" style="position:fixed;left:16px;right:16px;bottom:16px;max-width:720px;margin:0 auto;display:none;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;z-index:1000;font-size:13px">
     <span style="flex:1;min-width:240px;margin:0">This site uses a single essential cookie to keep you signed in, and only if you choose to sign in. No tracking or third-party cookies are ever set.</span>
     <button type="button" class="btn" onclick="dismissCookieConsent()">OK</button>
   </div>
   <script>
-    (function(){ try{ if(!localStorage.getItem('pv-cookie-ack')){ document.getElementById('cookie-consent').hidden = false; } }catch(e){} })();
-    function dismissCookieConsent(){ try{ localStorage.setItem('pv-cookie-ack','1'); }catch(e){} var el=document.getElementById('cookie-consent'); if(el) el.hidden = true; }
+    (function(){ try{ if(!localStorage.getItem('pv-cookie-ack')){ document.getElementById('cookie-consent').style.display='flex'; } }catch(e){} })();
+    function dismissCookieConsent(){ try{ localStorage.setItem('pv-cookie-ack','1'); }catch(e){} var el=document.getElementById('cookie-consent'); if(el) el.style.display='none'; }
   </script>
   {% block script %}{% endblock %}
 </body>

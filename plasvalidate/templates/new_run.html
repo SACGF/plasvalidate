@@ -15,8 +15,8 @@
     <input id="run-name" placeholder="e.g. 2026-04-14 clone batch">
   </label>
 
-  <div class="up-drop">
-    <div><b>fastq_pass folder</b></div>
+  <div class="up-drop" id="up-drop">
+    <div><b>fastq_pass folder</b> <span class="hint">(drag it here, or choose it)</span></div>
     <input id="fastq-folder" type="file" webkitdirectory directory multiple>
     <div class="hint" style="margin-top:8px">or choose FASTQ files: files
       whose names carry a barcode, as MinKNOW names them, go to that barcode; the rest are one sample.</div>
@@ -64,6 +64,7 @@
 {% endblock %}
 
 {% block script %}
+<script src="/static/dropfiles.js"></script>
 <script>
 (function () {
   var FASTQ = /\.(fastq|fq)(\.gz)?$/i,
@@ -103,15 +104,19 @@
   function showErr(msg) { errEl.textContent = msg; errEl.style.display = 'block'; }
   function clearErr() { errEl.style.display = 'none'; }
 
-  function onPicked(input) {
-    picked = Array.prototype.slice.call(input.files).filter(function (f) {
-      var path = f.webkitRelativePath || f.name;
+  // where a file sits in what was chosen: the folder picker's webkitRelativePath, or the
+  // path dropfiles.js records for a dragged folder
+  function pathOf(f) { return f.pvPath || f.webkitRelativePath || f.name; }
+  function onPicked(input) { onFiles(Array.prototype.slice.call(input.files)); }
+  function onFiles(files) {
+    picked = files.filter(function (f) {
+      var path = pathOf(f);
       return FASTQ.test(f.name) && !FAIL.test(path) && !isMacMetadata(path);
     });
     var bcs = {}, bytes = 0;
     picked.forEach(function (f) {
       bytes += f.size;
-      bcs[barcodeOf(f.webkitRelativePath || f.name) || 'barcode01'] = 1;   // flat folder → single barcode
+      bcs[barcodeOf(pathOf(f)) || 'barcode01'] = 1;   // flat folder → single barcode
     });
     var nbc = Object.keys(bcs).length;
     if (!picked.length) {
@@ -128,10 +133,11 @@
   folder.addEventListener('change', function () { onPicked(folder); });
   var filesInput = document.getElementById('fastq-files');
   filesInput.addEventListener('change', function () { onPicked(filesInput); });
+  pvDropZone(document.getElementById('up-drop'), onFiles);
 
   function uploadOne(token, file) {
     var fd = new FormData();
-    fd.append('relpath', file.webkitRelativePath || file.name);
+    fd.append('relpath', pathOf(file));
     fd.append('file', file, file.name);
     return fetch('/runs/upload/' + token + '/file', { method: 'POST', body: fd })
       .then(function (r) {

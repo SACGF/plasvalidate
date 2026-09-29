@@ -244,6 +244,7 @@ tr:hover .editbtn{opacity:.65}
 /* folder-upload (new run) */
 .up-drop{border:1.5px dashed #C7D6D2;border-radius:12px;padding:22px;text-align:center;background:#fbfdfc;margin-bottom:6px}
 .up-drop input[type=file]{width:auto;margin-top:8px}
+.up-drop.dragover,.card.dragover{border-color:#0B6E64;background:#E4EEEC}
 .up-list{margin:10px 0 0;max-height:190px;overflow:auto;font-size:12.5px;color:var(--muted);
   font-family:ui-monospace,Consolas,monospace}
 .up-bar{height:9px;border-radius:6px;background:var(--soft);overflow:hidden;margin:14px 0 6px}
