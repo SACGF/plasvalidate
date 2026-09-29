@@ -332,6 +332,8 @@ i.info.tip-left::after{left:auto;right:-6px;transform:none}
 .xmix-row{padding:3px 0;line-height:1.5}
 .xmix-row a{font-weight:600}
 .xmix-row.xsame{color:var(--muted)}
+.xmix-tail{color:var(--muted)}
+.xmix-sub{margin:10px 0 2px;font-size:12px;font-weight:600;color:#5B3A88}
 .sameflag{display:inline-flex;align-items:center;margin-left:6px;padding:2px 7px;border-radius:999px;
   font-size:10px;font-weight:700;letter-spacing:.06em;color:#2A7DAE;background:#E8F2F8;
   border:1px solid #2A7DAE33;cursor:help;vertical-align:middle}
@@ -343,22 +345,23 @@ i.info.tip-left::after{left:auto;right:-6px;transform:none}
   transition:opacity .12s ease;z-index:60;pointer-events:none}
 .xtip:hover::after,.xtip:focus::after{opacity:1;visibility:visible}
 
-/* landing page */
-.hero{max-width:820px;margin:36px auto 8px;text-align:center}
-.hero h1{font-size:34px;line-height:1.15;margin:0 0 14px;letter-spacing:-.01em}
-.hero .lead{font-size:16.5px;line-height:1.55;color:var(--ink);margin:0 auto 22px;max-width:680px}
-.hero-cta{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-bottom:12px}
-.btn.big{padding:11px 20px;font-size:14.5px}
-.hero-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;max-width:960px;margin:34px auto 0}
+/* landing page (its own prefix: .hero is the sign-in pages' split panel) */
+.land{max-width:820px;margin:36px auto 8px;text-align:center}
+.land h1{font-size:34px;line-height:1.15;margin:0 0 14px;letter-spacing:-.01em;color:var(--ink)}
+.land .lead{font-size:16.5px;line-height:1.55;color:var(--ink);margin:0 auto 22px;max-width:680px}
+.land-cta{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-bottom:12px}
+.land-cta .btn{padding:11px 20px;font-size:14.5px}
+.land-stats,.land-feats{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;
+  max-width:960px;margin:34px auto 0}
+.land-feats{margin-top:14px}
 .hstat{border:1px solid var(--line);border-radius:12px;padding:16px 18px;background:#fff}
 .hnum{font-size:28px;font-weight:700;color:var(--accent);line-height:1.1;margin-bottom:6px}
 .hnum small{font-size:14px;font-weight:600;color:var(--muted)}
 .htxt{font-size:13px;line-height:1.5;color:var(--muted)}
-.hero-feats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;max-width:960px;margin:18px auto 0}
 .hfeat{padding:14px 16px;border-radius:12px;background:var(--soft)}
-.hfeat b{font-size:14px}
+.hfeat b{font-size:14px;color:var(--ink)}
 .hfeat p{margin:6px 0 0;font-size:13px;line-height:1.5;color:var(--ink)}
-@media(max-width:600px){.hero h1{font-size:26px}.hero{margin-top:18px}}
+@media(max-width:600px){.land h1{font-size:26px}.land{margin-top:18px}}
 
 /* configure screen: cross-check switch */
 .xswitch{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:550;

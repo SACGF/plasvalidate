@@ -42,7 +42,7 @@
         <div class="cfgsec">{{ sec }}{% if sec == 'QC' %} <span class="hint" style="font-weight:400">- pass / warn / fail thresholds</span>{% elif sec == 'Report' %} <span class="hint" style="font-weight:400">- what this run's report includes; off = hidden and its stage skipped where nothing else needs it</span>{% endif %}</div>
         {% if sec == 'Report' %}
         <div class="report-toggles">
-          {% for f in secfields %}
+          {% for f in secfields if f.kind == 'bool' %}
           <label class="rt-row">
             <span class="rt-txt"><span class="rt-name">{{ f.label }}</span><span class="rt-help">{{ f.help }}</span></span>
             <input type="checkbox" name="{{ f.key }}" {{ 'checked' if ov.get(f.key, True) else '' }}>
@@ -50,6 +50,10 @@
           </label>
           {% endfor %}
         </div>
+        {#- a number in the Report section (the base-support depth limit) is a number field:
+            drawn as a switch it sent "on" and every save failed -#}
+        {% set rnums = secfields | rejectattr('kind', 'equalto', 'bool') | list %}
+        {% if rnums %}<div class="cfggrid" style="margin-top:12px">{% for f in rnums %}{{ field_input(f, ov) }}{% endfor %}</div>{% endif %}
         {% else %}
         <div class="cfggrid">
           {% for f in secfields %}

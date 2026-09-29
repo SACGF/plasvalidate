@@ -120,10 +120,11 @@
       <div class="xmix-rows" id="xmix-rows-{{ run.id }}">
       {%- for s in mixed %}
         {%- set parts = mix_summary(s).split(' · ') %}
-        <div class="xmix-row"><a href="/samples/{{ s.id }}/report" target="_blank">{{ s.alias }}{% if s.alias != s.barcode %} <span class="bc">({{ s.barcode }})</span>{% endif %}</a> contains <span class="xtip" data-tip="{{ mix_tip(s) }}" tabindex="0">{{ parts[0] }}</span> <span class="bc">· {{ parts[1] }}</span></div>
+        <div class="xmix-row"><a href="/samples/{{ s.id }}/report" target="_blank">{{ s.alias }}{% if s.alias != s.barcode %} <span class="bc">({{ s.barcode }})</span>{% endif %}</a> contains <span class="xtip" data-tip="{{ mix_tip(s) }}" tabindex="0">{{ parts[0] }}</span> <span class="xmix-tail">· {{ parts[1] }}</span></div>
       {%- endfor %}
       </div>
       <div class="xmix-rows" id="xsame-rows-{{ run.id }}">
+      {%- if groups %}<div class="xmix-sub">Same plasmid in more than one sample</div>{% endif %}
       {%- for g in groups %}<div class="xmix-row xsame">{{ g }}</div>{%- endfor %}
       </div>
     </div>

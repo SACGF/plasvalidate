@@ -34,10 +34,11 @@
     <div class="xmix-rows" id="xmix-rows">
     {%- for r in mixed %}
       {%- set parts = r.mix_summary.split(' · ') %}
-      <div class="xmix-row"><a href="{{ r.report_url }}">{{ r.alias }}{% if r.alias != r.barcode %} <span class="bc">({{ r.barcode }})</span>{% endif %}</a> contains <span class="xtip" data-tip="{{ r.mix_tip }}" tabindex="0">{{ parts[0] }}</span> <span class="bc">· {{ parts[1] }}</span></div>
+      <div class="xmix-row"><a href="{{ r.report_url }}">{{ r.alias }}{% if r.alias != r.barcode %} <span class="bc">({{ r.barcode }})</span>{% endif %}</a> contains <span class="xtip" data-tip="{{ r.mix_tip }}" tabindex="0">{{ parts[0] }}</span> <span class="xmix-tail">· {{ parts[1] }}</span></div>
     {%- endfor %}
     </div>
     <div class="xmix-rows" id="xsame-rows">
+    {%- if groups %}<div class="xmix-sub">Same plasmid in more than one sample</div>{% endif %}
     {%- for g in groups %}<div class="xmix-row xsame">{{ g }}</div>{%- endfor %}
     </div>
   </div>
@@ -85,6 +86,7 @@
     var sb = document.getElementById('xsame-rows');
     if (sb){
       sb.textContent = '';
+      if (groups.length){ var h = document.createElement('div'); h.className = 'xmix-sub'; h.textContent = 'Same plasmid in more than one sample'; sb.appendChild(h); }
       groups.forEach(function(g){ var d = document.createElement('div'); d.className = 'xmix-row xsame'; d.textContent = g; sb.appendChild(d); });
     }
     body.textContent = '';
@@ -95,7 +97,7 @@
       var parts = (r.mix_summary || '').split(' · ');
       var b = document.createElement('span'); b.className = 'xtip'; b.tabIndex = 0;
       b.setAttribute('data-tip', r.mix_tip || ''); b.textContent = parts[0];
-      var tail = document.createElement('span'); tail.className = 'bc'; tail.textContent = ' · ' + (parts[1] || '');
+      var tail = document.createElement('span'); tail.className = 'xmix-tail'; tail.textContent = ' · ' + (parts[1] || '');
       row.appendChild(a); row.appendChild(document.createTextNode(' contains ')); row.appendChild(b); row.appendChild(tail);
       body.appendChild(row);
     });
