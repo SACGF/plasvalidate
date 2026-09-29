@@ -214,7 +214,8 @@
         differs more than CPU time because the two tools use the CPUs differently.</li>
       <li><b>The 4 misses</b> are barcode51 on all four flow cells: a mixture in which about 70% of the reads carry a
         one-base variant and 30% the design. PlasValidate delivers the majority version and warns that the sample holds
-        both, naming the position; EPI2ME's sequence is byte-identical to PlasValidate's.</li>
+        both, naming the position and the share of reads, on every flow cell. EPI2ME delivers the same sequence,
+        byte-identical, with no flag.</li>
       <li><b>hac basecalls</b> of the same run: 352 of 376 exact, against 332 in Oxford Nanopore's published EPI2ME
         results for them.</li>
     </ul>
