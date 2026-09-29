@@ -406,6 +406,13 @@
       html+='<div class="mixbanner"><b>⚠ Mixed clone - two plasmid populations.</b> The reads split into two co-segregating haplotypes ('+esc(het.label||'mixed')+')'+
         (het.n_variable?(' across '+n(het.n_variable)+' positions'):'')+', so this single consensus <b>averages</b> them and is not a faithful copy of either.</div>';
     }
+    // where a second plasmid comes from among the run's other plasmids: the portal adds it
+    // (window.PV_CROSSCHECK) once the whole run has finished, after this report was baked
+    var xc=D.crosscheck||window.PV_CROSSCHECK;
+    if(xc&&xc.lines&&xc.lines.length){
+      html+='<div class="infobanner"><b>Other plasmids in this run.</b> '+
+        xc.lines.map(function(l){return esc(l.text);}).join('. ')+'.</div>';
+    }
     // structural variant - a read subpopulation carries a large deletion/insertion (a
     // recombinant) that the single consensus averaged away.
     var svv=D.structural;
@@ -543,8 +550,9 @@
         row('Predicted plasmid size',rd.predicted?n(rd.predicted)+' bp':'-')+
         (rd.purity!=null?row('Plasmid purity',(rd.purity*100).toFixed(1)+'% of '+n(rd.purity_n)+' plasmid-length reads are this plasmid',
           'Plasmid-length reads the delivered sequence explains end to end. A second plasmid, a mixed prep or very noisy reads lower it.'):'')+
-        (rd.nonplasmid!=null?row('Non-plasmid reads',(rd.nonplasmid*100).toFixed(1)+'% of '+n(rd.nonplasmid_n)+' reads checked',
-          'Reads that barely align to this plasmid at all: host chromosome, fragments, other DNA. Informative only; it does not change the verdict.'):'')+
+        (rd.nonplasmid!=null?row('Non-plasmid reads',(rd.nonplasmid*100).toFixed(1)+'% of '+n(rd.nonplasmid_n)+' reads checked'+
+          (rd.ecoli!=null?' (E. coli '+(rd.ecoli*100).toFixed(1)+'%, other '+(Math.max(0,rd.nonplasmid-rd.ecoli)*100).toFixed(1)+'%)':''),
+          'Reads that barely align to this plasmid at all: host chromosome, fragments, other DNA. E. coli is measured against the K-12 MG1655 genome. Informative only; it does not change the verdict.'):'')+
       '</div></div>'):waiting('waiting for read QC','Read QC')]);
     // subsampling - full-length window, coverage, predicted vs expected
     var ss=D.subsampling||{};
@@ -581,7 +589,14 @@
     var grew=(rf.draft_length!=null&&rf.length!=null)?(rf.length-rf.draft_length):null;
     var lenStr=(rf.draft_length!=null?n(rf.draft_length):'-')+' → '+(rf.length!=null?n(rf.length):'-')+' bp'+
       (grew!=null&&grew!==0?' <span style="color:'+(grew>0?'var(--accent-ink)':'var(--warn)')+'">('+(grew>0?'grew '+n(grew):'shrank '+n(-grew))+' bp)</span>':'');
-    if(SEC.assembly) secs.push(['Read-anchored consensus','the reconciled draft realigned against every full-length read, majority-called with indels (can grow/shrink) - then handed to Medaka polishing', rf.ready?
+    // which reads refine realigned, from the run's own settings (older runs didn't record them)
+    var P=D.params||{};
+    var rfReads=(P.refine_selection==='v3'&&P.refine_strand_x)?
+        'a subsample of whole-plasmid reads from both strands (about '+n(Math.round(P.refine_strand_x))+'x each, in a fixed random order)':
+      (P.refine_selection==='file'&&P.refine_max_coverage)?
+        'the first reads in the file, up to about '+n(Math.round(P.refine_max_coverage))+'x':
+        'a subsample of the reads';
+    if(SEC.assembly) secs.push(['Read-anchored consensus','the reconciled draft realigned against '+rfReads+', majority-called with indels (can grow/shrink) - then handed to Medaka polishing', rf.ready?
       ('<div class="grid2">'+agreementSVG(rf)+'<div class="rows">'+
         row('Consensus length',lenStr)+
         row('Reads realigned',n(rf.reads_used)+' of '+n(rf.reads_in_window)+' in window')+

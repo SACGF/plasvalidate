@@ -68,7 +68,7 @@
       <li><b>Sequencing summary.</b> The reads behind the sample: how many passed the filter, their quality and length, the yield, the predicted size, and what they
         are made of. <i>Plasmid purity</i> is the share of plasmid-length reads the delivered sequence explains end
         to end; <i>non-plasmid reads</i> is the share of all reads that barely align to it, such as host DNA or
-        debris. Both are for information and don't change the verdict.</li>
+        debris, with the part that is E. coli given separately. Both are for information and don't change the verdict.</li>
       <li><b>Multiple sizes.</b> If no expected size was given and the reads suggest several plasmid sizes,
         each is assembled and the strongest is shown, with the alternatives listed.</li>
       <li><b>Methods and provenance.</b> The footer states how this sample was processed: the assembler, how many
@@ -85,7 +85,14 @@
     <ul class="gbul">
       <li><b>Not a single plasmid (FAIL).</b> Fewer than about 90% of the full-length reads match the delivered
         sequence, so the sample holds more than one plasmid, for example a second clone or a contaminant.
-        The report gives the share of reads that match.</li>
+        The report gives the share of reads that match. When the other plasmid is another sample of the same
+        run, the run page says which (see MIX below).</li>
+      <li><b>MIX (label, not a verdict).</b> Beside a sample's verdict on the run page. Once every sample of the
+        run has finished, PlasValidate checks the reads each sample's plasmid doesn't explain against the other
+        plasmids in the run. A sample holding 2% or more of another sample's plasmid is flagged, and the
+        Cross-contamination card above the table lists each one, for example "barcode11 contains 2 other plasmids";
+        hover to see which. Plasmids too alike for the reads to tell apart are named together. You can turn the
+        check off on the run's configure screen.</li>
       <li><b>Mixed clone (FAIL).</b> The reads split into two populations that differ at several of the same
         positions, so the consensus averages two closely related plasmids and is a faithful copy of neither.</li>
       <li><b>Possible second version (WARN).</b> Shown in the single-clone row. At a position where nanopore reads

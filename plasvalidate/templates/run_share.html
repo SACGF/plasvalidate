@@ -27,6 +27,16 @@
   </div>
   {% endif %}
 
+  {%- set mixed = rows|selectattr('second_plasmid')|list %}
+  <div class="card xmix" id="xmix"{% if not mixed %} style="display:none"{% endif %}>
+    <div class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></div>
+    <div class="xmix-rows" id="xmix-rows">
+    {%- for r in mixed %}
+      {%- set parts = r.mix_summary.split(' · ') %}
+      <div class="xmix-row"><a href="{{ r.report_url }}">{{ r.alias }}{% if r.alias != r.barcode %} <span class="bc">({{ r.barcode }})</span>{% endif %}</a> contains <span class="xtip" data-tip="{{ r.mix_tip }}" tabindex="0">{{ parts[0] }}</span> <span class="bc">· {{ parts[1] }}</span></div>
+    {%- endfor %}
+    </div>
+  </div>
   <div class="card">
     <table class="tbl" id="run-share-table">
       <thead><tr><th>Sample</th><th>Status</th><th style="text-align:right">Recovered size</th><th></th></tr></thead>
@@ -34,7 +44,7 @@
       {% for r in rows %}
         <tr data-barcode="{{ r.barcode }}">
           <td><div class="bc">{{ r.alias }}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
-          <td class="st">{{ r.status }}</td>
+          <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}</td>
           <td class="ln">{{ '{:,} bp'.format(r.length) if r.length else '' }}</td>
           <td><a href="{{ r.report_url }}">Open report</a>{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Compare to a design</a>{% endif %}</td>
         </tr>
@@ -60,12 +70,36 @@
     }
     return span;
   }
+  // the cross-contamination card, live from the poll
+  function paintMixes(rows){
+    var card = document.getElementById('xmix'), body = document.getElementById('xmix-rows');
+    if (!card || !body) return;
+    var mixed = rows.filter(function(r){ return r.second_plasmid; });
+    card.style.display = mixed.length ? '' : 'none';
+    body.textContent = '';
+    mixed.forEach(function(r){
+      var row = document.createElement('div'); row.className = 'xmix-row';
+      var a = document.createElement('a'); a.href = r.report_url;
+      a.textContent = r.alias + (r.alias !== r.barcode ? ' (' + r.barcode + ')' : '');
+      var parts = (r.mix_summary || '').split(' · ');
+      var b = document.createElement('span'); b.className = 'xtip'; b.tabIndex = 0;
+      b.setAttribute('data-tip', r.mix_tip || ''); b.textContent = parts[0];
+      var tail = document.createElement('span'); tail.className = 'bc'; tail.textContent = ' · ' + (parts[1] || '');
+      row.appendChild(a); row.appendChild(document.createTextNode(' contains ')); row.appendChild(b); row.appendChild(tail);
+      body.appendChild(row);
+    });
+  }
   function paint(rows){
     var active = false;
     rows.forEach(function(r){
       var tr = document.querySelector('tr[data-barcode="' + CSS.escape(r.barcode) + '"]');
       if (!tr) return;
       var st = tr.querySelector('.st'); st.textContent = ''; st.appendChild(pill(r));
+      if (r.second_plasmid){
+        var xc = document.createElement('span');
+        xc.className = 'mixflag'; xc.textContent = 'MIX'; xc.title = r.mix_tip || r.second_plasmid;
+        st.appendChild(xc);
+      }
       tr.querySelector('.ln').textContent = r.length ? r.length.toLocaleString() + ' bp' : '';
       var td = tr.lastElementChild;
       if (r.compare_url && !td.querySelector('.cmp')){
@@ -75,14 +109,15 @@
       }
       if (['pending','queued','running'].indexOf(r.status) >= 0) active = true;
     });
+    paintMixes(rows);
     return active;
   }
   var initial = {{ rows|tojson }};
-  var active = paint(initial);
+  var active = paint(initial) || {{ 'true' if waiting else 'false' }};
   function poll(){
     fetch('/r/run/{{ share_id }}/status', {cache:'no-store'})
       .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(d){ if (d && paint(d.samples)) setTimeout(poll, 5000); })
+      .then(function(d){ if (d && (paint(d.samples) || d.waiting)) setTimeout(poll, 5000); })
       .catch(function(){ setTimeout(poll, 15000); });
   }
   if (active) setTimeout(poll, 5000);

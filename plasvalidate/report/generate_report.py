@@ -748,6 +748,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             data["reads"]["nonplasmid"] = (round(_non / _seen, 4)
                                            if _seen and _non is not None else None)
             data["reads"]["nonplasmid_n"] = _seen
+            _eco = _to_int(_mk.get("reads_ecoli"))
+            data["reads"]["ecoli"] = round(_eco / _seen, 4) if _seen and _eco is not None else None
     else:
         data["reads"] = {"ready": False}
 
@@ -1154,6 +1156,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         # assemblies attempted (the read-guided consensus is not an assembly replicate)
         "n_subsamples": reps["attempted"],
         "has_reference": bool(has_ref),
+        # which reads refine realigned, for its section subtitle
+        "refine_selection": _cfg.get("refine_selection"),
+        "refine_strand_x": _cfg.get("refine_strand_x"),
+        "refine_max_coverage": _cfg.get("refine_max_coverage"),
     }
     _reo = _tsv_row(run_dir / "10_reorient" / "reorient_summary.tsv", barcode)
     _ann = _tsv_row(run_dir / "11_annotate" / "annotation_summary.tsv", barcode)

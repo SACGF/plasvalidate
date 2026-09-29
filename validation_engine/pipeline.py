@@ -250,6 +250,10 @@ def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
         "target_coverage": config.target_coverage,   # consensus-depth floor for QC
         "min_quality": config.min_quality,            # read-quality floor (for the report methods)
         "refine_min_agreement": config.refine_min_agreement,
+        # which reads refine realigned (the report's section subtitle states them)
+        "refine_selection": config.refine_selection,
+        "refine_strand_x": config.refine_strand_x,
+        "refine_max_coverage": config.refine_max_coverage,
         "qc_disable_tandem_fail": config.qc_disable_tandem_fail,
         "qc_min_consensus_depth": config.qc_min_consensus_depth,
         "qc_settings": {k: getattr(config, k) for k in QC_SETTINGS},   # for the report's note
@@ -657,6 +661,7 @@ def run_barcode(
                         min_mapq=config.align_min_mapq,
                         min_identity=config.support_min_identity,
                         min_read_frac=config.support_min_read_frac,
+                        **({} if config.ecoli_split else {"ecoli_fasta": None}),
                     )
                     peaks: dict = {}
                     try:                              # multimodality = independent corroboration

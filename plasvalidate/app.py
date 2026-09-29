@@ -90,6 +90,10 @@ templates.env.globals.update(
         "anon_input": _fmt_hours(ANON_INPUT_RETENTION_HOURS),
         "anon_results": f"{ANON_RETENTION_DAYS} days",
     },
+    # the run-level second-plasmid source, under a sample's verdict (defined below)
+    second_plasmid=lambda sample: _second_plasmid(sample),
+    mix_tip=lambda sample: _mix_tip(sample),
+    mix_summary=lambda sample: _mix_summary(sample),
 )
 
 # --- "Sign in with GitHub" OAuth ------------------------------------------------------- #
@@ -419,7 +423,62 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         # so computing them per sample made the console poll quadratic in run size.
         "expires": expiry[0] if expiry else _run_expiry_iso(sample.run),
         "input_expires": expiry[1] if expiry else _input_expiry_iso(sample.run),
+        "second_plasmid": _second_plasmid(sample),
+        "mix_tip": _mix_tip(sample),
+        "mix_summary": _mix_summary(sample),
     }
+
+
+def _crosscheck_pending(run: models.Run) -> bool:
+    """Every sample has finished but the run-level source check hasn't stored its labels yet
+    (it runs just after the last sample, for up to about a minute): the run page keeps
+    polling a little longer so they appear without a reload."""
+    jobs_ = [s.job for s in run.samples]
+    if not run.crosscheck or not jobs_ or any(
+            j is None or j.status not in (models.JOB_DONE, models.JOB_ERROR) for j in jobs_):
+        return False
+    if not any(s.job.status == models.JOB_DONE and not s.crosscheck for s in run.samples):
+        return False
+    last = max((j.finished_at for j in jobs_ if j.finished_at), default=None)
+    if last is None:
+        return False
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=dt.timezone.utc)
+    return (dt.datetime.now(dt.timezone.utc) - last).total_seconds() < 300
+
+
+def _crosscheck_label(sample: models.Sample) -> dict:
+    if not sample.crosscheck:
+        return {}
+    try:
+        return json.loads(sample.crosscheck) or {}
+    except ValueError:
+        return {}
+
+
+def _second_plasmid(sample: models.Sample) -> str | None:
+    """The run's other plasmids this sample's reads include above the bleed level, short
+    ("barcode24 (pUC-GFP) 31%"), for the run pages' MIX flag and cross-contamination card
+    (jobs.run_crosscheck), or None."""
+    return _crosscheck_label(sample).get("second_plasmid")
+
+
+def _mix_tip(sample: models.Sample) -> str | None:
+    """Each plasmid of the run this sample contains, one per line: what the MIX flag and the
+    cross-contamination card show on hover."""
+    mixes = _crosscheck_label(sample).get("mixes") or []
+    return "\n".join(m["name"] for m in mixes) or None
+
+
+def _mix_summary(sample: models.Sample) -> str | None:
+    """"2 other plasmids · 49% of its plasmid-length reads" for the card, or None."""
+    label = _crosscheck_label(sample)
+    mixes = label.get("mixes") or []
+    if not mixes:
+        return None
+    n = len(mixes)
+    return (f"{n} other plasmid{'s' if n != 1 else ''} · "
+            f"{label.get('mix_share', 0) * 100:.0f}% of its plasmid-length reads")
 
 
 def _run_avg_duration(db: Session, run_id: int) -> float | None:
@@ -2171,11 +2230,14 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db:
 
 @app.post("/runs/{run_id}/submit")
 def submit_run_route(run_id: int, request: Request, op=Depends(auth.current_user),
-                     return_to: str = Form(""), db: Session = Depends(get_session)):
+                     return_to: str = Form(""), crosscheck: str = Form(""),
+                     db: Session = Depends(get_session)):
     """Submit a draft run from the configure screen: mark submitted + queue all samples."""
     run = _owned_run(db, run_id, op)
     if run.submitted:
         return RedirectResponse(f"/runs/{run_id}", status_code=302)
+    run.crosscheck = bool(crosscheck)     # the configure screen's checkbox (unticked: not sent)
+    db.commit()
     try:
         n = services.submit_run(db, run_id)
     except ValueError as exc:
@@ -3315,7 +3377,8 @@ def _static_report_html(sample: models.Sample) -> str:
     if job and job.status == models.JOB_DONE and ddir:
         baked = ddir / "report.html"
         if baked.exists():
-            return baked.read_text(encoding="utf-8")
+            return reporting.with_crosscheck(baked.read_text(encoding="utf-8"),
+                                             sample.crosscheck)
     sheet = Path(sample.run.sample_sheet_path) if sample.run.sample_sheet_path else None
     subtree = Path(job.subtree_path) if (job and job.subtree_path) else None
     if subtree and subtree.exists():
@@ -3339,6 +3402,7 @@ def _render_report(sample: models.Sample, *, public_id: str | None = None) -> HT
     ddir = _deliverables_dir(sample)
     if job.status in (models.JOB_DONE, models.JOB_ERROR) and ddir and (ddir / "report.html").exists():
         html = (ddir / "report.html").read_text(encoding="utf-8")
+        html = reporting.with_crosscheck(html, sample.crosscheck)
         html = _publicise_html(html, sample.id, public_id)
     else:
         # Queued or running (or a finished job whose bake is missing): serve the live-polling
@@ -3395,7 +3459,9 @@ def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str) -> Non
     old writestr(report.html)+write(deliverables) pairing exactly."""
     ddir = _deliverables_dir(sample)
     baked = (ddir / "report.html") if ddir else None
-    if baked is not None and baked.is_file():
+    if baked is not None and baked.is_file() and sample.crosscheck:
+        zs.add(_static_report_html(sample).encode("utf-8"), f"{folder}/report.html")
+    elif baked is not None and baked.is_file():
         # Stream it like every other member: add(bytes) holds the whole file in memory until
         # the response is written, and a 96-barcode run export is ~27 MB of report HTML.
         zs.add_path(baked, f"{folder}/report.html")
@@ -3677,6 +3743,9 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             "report_url": f"/r/{s.public_id}",
             "compare_url": (f"/r/{s.public_id}/validate"
                             if anonymous and st == models.JOB_DONE else None),
+            "second_plasmid": _second_plasmid(s),
+            "mix_tip": _mix_tip(s),
+            "mix_summary": _mix_summary(s),
         })
     return rows
 
@@ -3699,6 +3768,7 @@ def public_run(share_id: str, request: Request, db: Session = Depends(get_sessio
         "anonymous": services.is_anonymous_run(run),
         "active": any(r["status"] in (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
                       for r in rows),
+        "waiting": _crosscheck_pending(run),
     })
 
 
@@ -3706,7 +3776,7 @@ def public_run(share_id: str, request: Request, db: Session = Depends(get_sessio
 def public_run_status(share_id: str, request: Request, db: Session = Depends(get_session)):
     """JSON for the run page's live poll."""
     run = _public_run_or_404(db, share_id, request)
-    return JSONResponse({"samples": _run_share_rows(run)})
+    return JSONResponse({"samples": _run_share_rows(run), "waiting": _crosscheck_pending(run)})
 
 
 @app.get("/r/{public_id}", response_class=HTMLResponse)

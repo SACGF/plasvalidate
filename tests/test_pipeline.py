@@ -189,6 +189,8 @@ class TestWriteQcConfig(_TmpCase):
         self.assertEqual(payload["qc_size_window_hi"], 1.5)
         self.assertEqual(payload["min_quality"], 9.0)
         self.assertEqual(payload["refine_min_agreement"], 0.7)
+        # which reads refine took, for the report's section subtitle
+        self.assertEqual((payload["refine_selection"], payload["refine_strand_x"]), ("v3", 600.0))
         self.assertIs(payload["report_read_qc"], True)
         # every setting that changes QC, for the report's non-default note
         self.assertEqual(payload["qc_settings"]["target_coverage"], 42.0)
@@ -205,6 +207,9 @@ class TestWriteQcConfig(_TmpCase):
                 "target_coverage",
                 "min_quality",
                 "refine_min_agreement",
+                "refine_selection",
+                "refine_strand_x",
+                "refine_max_coverage",
                 "qc_disable_tandem_fail",
                 "qc_min_consensus_depth",
                 "qc_settings",

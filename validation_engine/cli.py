@@ -33,6 +33,7 @@ from .steps import deconcat as deconcat_step
 from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
+from . import crosscheck as crosscheck_mod
 from . import benchmark as benchmark_mod
 from . import export as export_mod
 from . import qc as qc_mod
@@ -461,6 +462,11 @@ def build_parser() -> argparse.ArgumentParser:
              "them into one confident-but-wrong consensus.",
     )
     het_opt.add_argument(
+        "--no-ecoli-split", action="store_true",
+        help="don't split the non-plasmid reads into E. coli (the bundled K-12 MG1655 genome) "
+             "and other DNA (on by default; informative only).",
+    )
+    het_opt.add_argument(
         "--het-purity", type=float, default=PipelineConfig.het_purity, metavar="F",
         help="flag a sample 'mixed' when the majority-species purity drops below this fraction "
              "(default: %(default)s = a >=10%% second population).",
@@ -882,6 +888,12 @@ def build_parser() -> argparse.ArgumentParser:
     auto.add_argument(
         "--include-unclassified", action="store_true",
         help="also process the 'unclassified' barcode",
+    )
+    auto.add_argument(
+        "--no-crosscheck", action="store_true",
+        help="don't look for where a second plasmid comes from among the run's other plasmids "
+             "(on by default; needs the mixed-clone check). It only labels, and changes no "
+             "verdict.",
     )
     auto.set_defaults(func=cmd_auto)
 
@@ -1598,6 +1610,20 @@ def _report_reference_problems(out: Path) -> None:
         print(f"warning: {bc}: {why}; it was NOT checked against a reference")
 
 
+def _crosscheck(out: Path, *, enabled: bool) -> None:
+    """The run-level source check (crosscheck.py), before QC reads its table."""
+    if not enabled:
+        (out / crosscheck_mod.TABLE).unlink(missing_ok=True)
+        return
+    print("\n== crosscheck ==")
+    results = crosscheck_mod.run(out)
+    named = sorted(bc for bc, r in results.items()
+                   if any(s.level == "mix" for s in r.sources))
+    print(f"checked {len(results)} barcode(s) against the run's plasmids; "
+          + (f"second plasmid from this run in: {_preview(named)}" if named
+             else "no sample carries another sample's plasmid (2% or more)"))
+
+
 def cmd_auto(args: argparse.Namespace) -> int:
     start = time.perf_counter()
     out = args.output
@@ -1663,6 +1689,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     pipeline_mod.publish(out)
     if args.references is not None:
         _report_reference_problems(out)
+    _crosscheck(out, enabled=config.het_enabled and not args.no_crosscheck)
 
     errored = [r.barcode for r in results if r.status == "error"]
     produced = sum(1 for r in results if r.produced)

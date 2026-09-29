@@ -105,7 +105,20 @@ Checks that used to pass a wrong answer:
   single plasmid". Over all 768 benchmark runs exactly the 16 barcode11 and barcode17 runs
   fail (29-81%); the highest clean clone is barcode26 at 6.5-8.6%, a real ~8.5 kb second
   plasmid below the line.
-- **The contig most reads support is carried forward, not the longest.** On a two-plasmid
+- **Where a second plasmid comes from is named, when it is another sample of the run.** Once
+  every barcode has finished, each sample's unexplained plasmid-length reads are matched
+  against every delivered plasmid in the run. On all four flow cells barcode17's second plasmid
+  is barcode24's (28-31% of its plasmid-length reads) and barcode11's are barcode09's (18-20%)
+  and barcode21's (31-33%, on the three flow cells where barcode11's own sequence is right); a
+  clean sample carries about 0.04% of other samples' reads. A
+  source is called a mix at 2% or more of the plasmid-length reads, from at least 3 reads;
+  smaller ones are listed in `run_crosscheck.tsv` only. A read counts for a plasmid when most
+  of the read aligns to it, so a larger plasmid carrying a smaller one isn't taken for it, and
+  plasmids too alike for the reads to tell apart are named together ("barcode64 or
+  barcode67"), after ruling out any that enough reads contradict. QC names the source in the
+  second-plasmid reason and a `second_plasmid_source` column; it changes no verdict.
+  `--no-crosscheck` turns it off.
+ On a two-plasmid
   mixture the longest circle is often the minority: a 60:40 mix of barcodes 20 and 37 came out
   as barcode37's exact design with a PASS, and barcode26's miniasm runs picked its low-level
   ~8 kb second plasmid (depth 6-9) over the 7,221 bp plasmid (depth ~47) in three
@@ -369,7 +382,9 @@ stops after 4 subsamples.
 - **The report states what the reads are made of.** The Sequencing summary and
   `qc_summary.tsv` give the plasmid purity (the share of plasmid-length reads the delivered
   sequence explains end to end) and the share of non-plasmid reads (reads that barely align to
-  it: host DNA, debris, other molecules). They are informative only and change no verdict. On
+  it: host DNA, debris, other molecules), split into E. coli (mapped to the bundled K-12
+  MG1655 genome, NC_000913.3) and other DNA (`--no-ecoli-split` turns the split off). They are
+  informative only and change no verdict. On
   the 384 hac clones the median purity is 99.4% (barcode11, a mixture, 33-50%) and the median
   non-plasmid share 1.6%; on a set of dilute Tn5 libraries it is 16.7%.
 - **The report says what the data shows, not what to do in the lab.** The mixed-clone FAIL and
@@ -458,6 +473,16 @@ stops after 4 subsamples.
   finishing without it. The /demo report is rebuilt from the current pipeline, with a script
   to rebuild it.
 
+- **Cross-contamination on the run page.** When a sample's reads include another sample's
+  plasmid (the cross-check above), a MIX flag sits beside its verdict and a Cross-contamination
+  card above the table lists each such sample: "barcode11 contains 2 other plasmids · 48% of
+  its plasmid-length reads", with each plasmid on hover. Both run pages show it, live. The
+  configure screen has a switch to turn the check off for a run; a no-login run always has it.
+- **A fastq_pass folder can be dragged onto the upload box**, on Register a run and on the
+  no-login upload. The box looked like a drop zone but took no drop.
+- **The cookie notice closes.** Its inline style overrode the attribute that hid it, so it
+  showed on every page and OK did nothing visible.
+
 ### Packaging and testing
 
 - CI installs the real dependencies and runs both suites on Python 3.10-3.12. numpy is
@@ -518,7 +543,12 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   majority plasmid as its sequence. The second plasmid is not assembled, and which molecule is
   delivered can change between runs (the old 3-subsample setting shipped a different one for
   barcode11 on one flow cell). A second plasmid below 10% of the plasmid-length reads is not
-  reported at all: barcode26 carries one at 6.5-8.6%.
+  a FAIL: barcode26 carries one at 6.5-8.6%, which matches no other sample of the run.
+- **The cross-check only knows the run's own plasmids.** A second plasmid from outside the run
+  is not named, and when the sequence delivered for a sample *is* another sample's plasmid
+  (barcode11 on FBC27848 is barcode21's, four bases apart), those reads count as its own. After
+  a sample is requeued or removed, the other samples keep their labels until the run finishes
+  again.
 - **A homopolymer beside a methylation site depends on the draft.** barcode90 has a run of six
   Gs running into a GATC (Dam) site. The reads' support there depends on the draft they are
   aligned to, and Medaka's answer on that draft: the default is exact on all four flow cells,
