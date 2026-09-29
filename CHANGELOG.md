@@ -13,7 +13,9 @@ one test). The rescue for a plasmid behind a heavy fragment shoulder changes no 
 benchmark.
 
 **PlasValidate 1.0 reproduces 372 of the 384 designs exactly; EPI2ME's published
-configuration, rerun on the same machine, reproduces 348** (its published outputs, 345). It
+configuration, rerun on the same machine, reproduces 348** (its published outputs, 345). Leaving
+out the two clones whose DNA differs from their published design (barcodes 02 and 19, 8 samples,
+which no tool can reproduce), that is 372 of 376 against 348. It
 takes 25.9 minutes for all four flow cells with 12 CPUs, where EPI2ME takes 5.6 hours. The 12
 it misses are three clones that differ from their published design by one base, where its
 sequence is byte-identical to EPI2ME's: it reproduces every clone whose design is right, and

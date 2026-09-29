@@ -201,19 +201,21 @@
         barcodes, 384 clones, each with its published design, basecalled with the sup model.</li>
       <li><b>Correct.</b> A sequence counts only if it is identical to the design: same length, no substitutions, no
         insertions or deletions, compared around the circle so rotation and strand don't matter.</li>
-      <li><b>PlasValidate 1.0,</b> given only the reads: 372 of 384 designs exact. All four flow cells took 25.9
+      <li><b>Scored on 376.</b> Two clones, barcodes 02 and 19, are left out on all four flow cells (8 samples): every
+        read carries a base their published design doesn't, so the DNA sequenced is not the design and no tool can
+        reproduce it. Neither tool does. Everything else counts, including the mixed prep below.</li>
+      <li><b>PlasValidate 1.0,</b> given only the reads: 372 of 376 exact (372 of all 384). All four flow cells took 25.9
         minutes and 4.8 CPU-hours on the benchmarked commit (three runs within a second of each other), and 26.7
         minutes and 5.0 CPU-hours with the release's read choice, which gives the same 372.</li>
       <li><b>EPI2ME wf-clone-validation,</b> in Oxford Nanopore's published configuration (Canu) and given every
-        clone's expected size: 348 of 384 exact when we reran it, 345 in Oxford Nanopore's own published results. It
+        clone's expected size: 348 of 376 exact when we reran it, 345 in Oxford Nanopore's own published results. It
         took 5.6 hours and 16.7 CPU-hours.</li>
       <li><b>Same machine.</b> Both ran on the same computer with the same 12 CPUs and nothing else running. Wall time
         differs more than CPU time because the two tools use the CPUs differently.</li>
-      <li><b>The 12 misses</b> are three clones (barcodes 02, 19 and 51, on all four flow cells) that differ from their
-        published design by one base. PlasValidate's sequence is byte-identical to EPI2ME's for all 12. For 02 and 19
-        every read agrees, so the clone itself differs; barcode51 is a mixture of the two versions, which
-        PlasValidate reports.</li>
-      <li><b>hac basecalls</b> of the same run: 352 of 384 exact, against 332 in Oxford Nanopore's published EPI2ME
+      <li><b>The 4 misses</b> are barcode51 on all four flow cells: a mixture in which about 70% of the reads carry a
+        one-base variant and 30% the design. PlasValidate delivers the majority version and warns that the sample holds
+        both, naming the position; EPI2ME's sequence is byte-identical to PlasValidate's.</li>
+      <li><b>hac basecalls</b> of the same run: 352 of 376 exact, against 332 in Oxford Nanopore's published EPI2ME
         results for them.</li>
     </ul>
     <p style="margin:12px 0 0">The scripts that reproduce this are in the
