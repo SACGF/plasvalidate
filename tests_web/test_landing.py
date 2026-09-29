@@ -60,6 +60,15 @@ class LandingTest(PortalTest):
         self.assertNotIn("minute or two", html)        # not measured
         self.assertNotIn("13&times;", html)            # 336 / 26.7 = 12.6: "over 12x"
 
+    def test_the_score_excludes_only_the_two_clones_whose_dna_differs(self):
+        html = " ".join(self.client.get("/").text.split())
+        self.assertIn("372<small> / 376</small>", html)
+        self.assertIn("The 4 misses", html)
+        guide = " ".join(self.client.get("/guide").text.split())
+        self.assertIn("barcodes 02 and 19", guide)
+        self.assertIn("376", guide)
+        self.assertIn("372 of all 384", guide)
+
     def test_the_guide_has_the_full_method(self):
         html = " ".join(self.client.get("/guide").text.split())
         self.assertIn('id="benchmark"', html)
