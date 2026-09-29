@@ -72,5 +72,5 @@ namespaces = false
 # Non-.py files the portal needs at runtime; without this a non-editable install
 # ships only modules and the templates/assets/bundled example are dropped.
 [tool.setuptools.package-data]
-plasvalidate = ["templates/*.html", "static/*", "example_data/**/*", "report/report_template.html"]
+plasvalidate = ["templates/*.html", "static/*", "static/landing/*", "example_data/**/*", "report/report_template.html"]
 validation_engine = ["data/*.fasta.gz"]

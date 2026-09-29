@@ -28,7 +28,7 @@ class LandingTest(PortalTest):
     def test_a_visitor_gets_the_landing_page_not_a_login_wall(self):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
-        self.assertIn('class="land"', r.text)
+        self.assertIn('class="lp-hero"', r.text)
 
     def test_it_links_straight_to_the_upload_the_example_and_sign_in(self):
         html = self.client.get("/").text
@@ -46,6 +46,18 @@ class LandingTest(PortalTest):
         self.assertIn("372", html)
         self.assertIn("384", html)
         self.assertIn("348", html)
+        self.assertIn("13&times;", html)
+        self.assertIn("5.6 h", html)
+        self.assertNotIn("12 <small>misses", html)
+
+    def test_it_keeps_the_licence_and_research_use_notice(self):
+        html = self.client.get("/").text
+        self.assertIn("creativecommons.org/licenses/by-nc/4.0", html)
+        self.assertIn("For research use only", html)
+
+    def test_its_images_are_served(self):
+        for name in ("report-head.png", "report-support.png", "report-checks.png"):
+            self.assertEqual(self.client.get(f"/static/landing/{name}").status_code, 200, name)
 
     def test_a_signed_in_user_still_goes_to_the_console(self):
         user = models.User(email="land@t.test", password_hash="x")
