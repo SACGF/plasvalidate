@@ -1,42 +1,157 @@
-{% extends "base.html" %}
-{% block title %}PlasValidate · plasmid sequence validation from nanopore reads{% endblock %}
-{% block content %}
-<section class="land">
-  <h1>Check a plasmid's sequence from its nanopore reads</h1>
-  <p class="lead">Upload the reads from an Oxford Nanopore run. PlasValidate assembles each plasmid,
-    checks the result against the reads, and gives you the sequence, an annotated map and a clear
-    PASS, WARN or FAIL with the reason. No reference, no expected size and no account needed.</p>
-  <div class="land-cta">
-    <a class="btn" href="/demo#upload">Validate your reads</a>
-    <a class="btn ghost" href="/demo#sample">Run the example</a>
-    <a class="btn ghost" href="/demo/report">See an example report</a>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PlasValidate · plasmid validation from nanopore reads</title>
+  <meta name="description" content="Upload Oxford Nanopore reads and get a validated plasmid sequence, an annotated map and a clear PASS, WARN or FAIL. No reference, expected size or account needed.">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="lp-body">
+
+<header class="lp-hero">
+  <nav class="lp-nav">
+    <a class="lp-brand" href="/"><span class="dot"></span> PlasValidate</a>
+    <span class="lp-sp"></span>
+    <a href="/guide">Guide</a>
+    <a href="/contact">Contact</a>
+    <a class="lp-signin" href="/login">Sign in</a>
+  </nav>
+
+  <div class="lp-hero-grid">
+    <div class="lp-hero-text">
+      <div class="lp-eyebrow">For Oxford Nanopore plasmid sequencing</div>
+      <h1>Validated plasmid sequences from your nanopore reads, in minutes.</h1>
+      <p class="lp-sub">Upload a basecalled run. PlasValidate assembles every plasmid, checks each base
+        against the reads and gives you the sequence with a clear PASS, WARN or FAIL, and the reason.
+        No reference, expected size or account needed.</p>
+      <div class="lp-cta">
+        <a class="lp-btn lp-btn-main" href="/demo#upload">Validate your reads &rarr;</a>
+        <a class="lp-btn lp-btn-line" href="/demo/report">See an example report</a>
+      </div>
+      <p class="lp-trust">Free for research use &middot; No account needed &middot; Your reads are
+        deleted after {{ retention_policy.anon_input }} &middot; <a href="/demo#sample">or run the example in one click</a></p>
+    </div>
+
+    <svg class="lp-art" viewBox="0 0 400 400" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <circle cx="200" cy="200" r="172" stroke="#ffffff1f" stroke-width="1"/>
+      <circle cx="200" cy="200" r="116" stroke="#ffffff3a" stroke-width="7" stroke-dasharray="1.5 10" fill="none"/>
+      <circle cx="200" cy="200" r="140" stroke="#ffffff33" stroke-width="10" fill="none"/>
+      <circle cx="200" cy="200" r="140" pathLength="100" stroke="#9FE1CB" stroke-width="16"
+              stroke-linecap="round" stroke-dasharray="20 80" fill="none" transform="rotate(-92 200 200)"/>
+      <circle cx="200" cy="200" r="140" pathLength="100" stroke="#FAC775" stroke-width="16"
+              stroke-linecap="round" stroke-dasharray="12 88" fill="none" transform="rotate(6 200 200)"/>
+      <circle cx="200" cy="200" r="140" pathLength="100" stroke="#F0997B" stroke-width="16"
+              stroke-linecap="round" stroke-dasharray="15 85" fill="none" transform="rotate(122 200 200)"/>
+      <circle cx="200" cy="200" r="140" pathLength="100" stroke="#ffffffcc" stroke-width="16"
+              stroke-linecap="round" stroke-dasharray="7 93" fill="none" transform="rotate(214 200 200)"/>
+      <circle cx="200" cy="200" r="47" fill="#ffffff" fill-opacity="0.12"/>
+      <circle cx="200" cy="200" r="47" stroke="#ffffff66" stroke-width="1.5"/>
+      <path d="M181 200 l13 13 l25 -28" stroke="#fff" stroke-width="6.5"
+            stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </svg>
   </div>
-  <p class="hint">No account needed. <a href="/login">Sign in</a> or
-    <a href="/register">create a free account</a> to keep runs longer, save configurations and
-    compare against your designs.</p>
-</section>
+</header>
 
-<section class="land-stats">
-  <div class="hstat"><div class="hnum">372 <small>of 384</small></div>
-    <div class="htxt">designs reproduced exactly on Oxford Nanopore's public plasmid_2025.04
-      benchmark. EPI2ME's published configuration, rerun on the same machine: 348.</div></div>
-  <div class="hstat"><div class="hnum">26 <small>min</small></div>
-    <div class="htxt">for all four flow cells, 384 plasmids, on 12 CPUs. EPI2ME took 5.6 hours.</div></div>
-  <div class="hstat"><div class="hnum">12 <small>misses</small></div>
-    <div class="htxt">all three clones that differ from their published design by one base. Every
-      clone whose design is right came out exact.</div></div>
-</section>
+<main class="lp-main">
+  <section class="lp-values">
+    <article class="lp-card">
+      <div class="lp-card-h">More accurate than existing workflows</div>
+      <div class="lp-big">372<small> / 384</small></div>
+      <div class="lp-bars">
+        <div class="lp-bar"><span class="lp-bar-name">PlasValidate</span>
+          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:96.9%"></span></span>
+          <span class="lp-bar-val">372</span></div>
+        <div class="lp-bar lp-bar-them"><span class="lp-bar-name">EPI2ME</span>
+          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:90.6%"></span></span>
+          <span class="lp-bar-val">348</span></div>
+      </div>
+      <p>plasmid designs reproduced base for base on Oxford Nanopore's public 384-plasmid benchmark.
+        The 12 it misses are three clones whose published design is itself one base off.</p>
+    </article>
 
-<section class="land-feats">
-  <div class="hfeat"><b>The sequence and a map</b>
-    <p>Polished, rotated to start at the origin of replication and annotated, as FASTA, GenBank and an
-      interactive plasmid map.</p></div>
-  <div class="hfeat"><b>A verdict with its reasons</b>
-    <p>Every check is shown against its threshold, so you can see why a sample passed, warned or
-      failed.</p></div>
-  <div class="hfeat"><b>Read support for every base</b>
-    <p>A Sanger-style view of how the reads back each position of the sequence, linked to the map.</p></div>
-  <div class="hfeat"><b>Mixtures caught</b>
-    <p>A mixed clone, a second plasmid in the prep, and which other sample of the run it came from.</p></div>
-</section>
-{% endblock %}
+    <article class="lp-card">
+      <div class="lp-card-h">Way faster</div>
+      <div class="lp-big">13&times;<small> faster</small></div>
+      <div class="lp-bars">
+        <div class="lp-bar"><span class="lp-bar-name">PlasValidate</span>
+          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:7.7%"></span></span>
+          <span class="lp-bar-val">26 min</span></div>
+        <div class="lp-bar lp-bar-them"><span class="lp-bar-name">EPI2ME</span>
+          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:100%"></span></span>
+          <span class="lp-bar-val">5.6 h</span></div>
+      </div>
+      <p>for four flow cells and 384 plasmids on the same 12-CPU machine. A single sample is usually
+        done in a minute or two.</p>
+    </article>
+
+    <article class="lp-card">
+      <div class="lp-card-h">Better per-sample reports</div>
+      <ul class="lp-ticks">
+        <li>A verdict, with the reason for every check</li>
+        <li>The reads behind every base, Sanger-style</li>
+        <li>Mixed clones, second plasmids and which sample they came from</li>
+        <li>Annotated map, FASTA and GenBank to download</li>
+        <li>Shareable by link, readable on a phone</li>
+      </ul>
+    </article>
+  </section>
+
+  <section class="lp-preview">
+    <div class="lp-preview-text">
+      <h2>A report you can act on</h2>
+      <p>Every plasmid gets its own report. It opens with the verdict and why, then shows the annotated
+        map, a Sanger-style view of the reads behind every base, and the checks that catch a mixed or
+        contaminated prep, each against its threshold.</p>
+      <p>No command line, no installation: it runs on our server and opens in any browser.</p>
+      <a class="lp-link" href="/demo/report">Open the example report &rarr;</a>
+    </div>
+    <div class="lp-shot">
+      <div class="lp-frame">
+        <div class="lp-frame-bar"><i></i><i></i><i></i></div>
+        <img src="/static/landing/report-head.png" alt="Report header: barcode01, a 6,361 bp circular plasmid, PASS, 15 of 15 QC checks" width="1280" height="212">
+        <img src="/static/landing/report-support.png" alt="Base-support viewer: the reads behind each base, drawn like a Sanger trace" width="1280" height="300">
+      </div>
+      <img class="lp-float" src="/static/landing/report-checks.png" alt="QC checklist: every check with its value" width="1280" height="420">
+    </div>
+  </section>
+
+  <section class="lp-steps">
+    <h2>How it works</h2>
+    <div class="lp-step-grid">
+      <div class="lp-step"><span class="lp-num">1</span><b>Drop your fastq_pass folder</b>
+        <p>Drag it onto the upload box, or pick it. Every barcode becomes a sample; a sample sheet is
+          optional.</p></div>
+      <div class="lp-step"><span class="lp-num">2</span><b>PlasValidate does the rest</b>
+        <p>Size from the reads, assembly, a read-guided consensus, Medaka polishing, annotation and 15
+          quality checks.</p></div>
+      <div class="lp-step"><span class="lp-num">3</span><b>Open, share and download</b>
+        <p>Each report opens as soon as it's ready, at its own link. Download the FASTA, GenBank and
+          map.</p></div>
+    </div>
+  </section>
+
+  <section class="lp-close">
+    <h2>Try it on your own reads</h2>
+    <p>No account and nothing to install.</p>
+    <div class="lp-cta">
+      <a class="lp-btn lp-btn-main" href="/demo#upload">Validate your reads &rarr;</a>
+      <a class="lp-btn lp-btn-line" href="/demo#sample">Run the example</a>
+    </div>
+  </section>
+
+  <p class="lp-note">Benchmark: Oxford Nanopore's public plasmid_2025.04 dataset (4 flow cells, 384
+    designs, sup basecalls). EPI2ME wf-clone-validation in its published configuration, rerun on the
+    same 12-CPU machine.</p>
+</main>
+
+<footer class="lp-foot">
+  <span>PlasValidate</span><span>&middot;</span>
+  <a href="https://creativecommons.org/licenses/by-nc/4.0/" rel="license noopener" target="_blank">Licensed under CC BY-NC 4.0</a>
+  <span>&middot;</span><a href="https://github.com/SACGF/plasvalidate" rel="noopener" target="_blank">Source code</a>
+  <span>&middot;</span><a href="/guide">Guide</a>
+  <span>&middot;</span><a href="/privacy">Privacy</a>
+  <span>&middot;</span><span>For research use only</span>
+</footer>
+</body>
+</html>

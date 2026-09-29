@@ -488,10 +488,11 @@ stops after 4 subsamples.
   A SAME flag marks a sample whose plasmid another sample also delivered, and the card lists
   each such group. The labels describe the run as it last finished: queueing, clearing or
   removing a sample clears them, and they come back once every sample has finished.
-- **A front page.** `/` now says what PlasValidate does, gives the headline benchmark numbers,
-  and links in one click to the no-login upload, the example run, the example report and
-  sign-in. It sent visitors straight to the demo page. Signed-in users still land on their
-  console.
+- **A front page.** `/` sent visitors straight to the demo page. It now opens on a landing page
+  in the sign-in page's style: what PlasValidate does, one click to the no-login upload or the
+  example, three cards (more accurate than EPI2ME, 372 against 348 of 384 designs; about 13x
+  faster, 26 min against 5.6 h; what each report gives you), a preview of a real report, and
+  how it works in three steps. Signed-in users still land on their console.
 - **The configuration page offers what 1.0 runs with.** The consensus read choice and its
   reads per strand (the report's "about 600x each"), the hac second polish and the E. coli
   split can now be set, from the page and the command line (`--refine-selection`,
