@@ -398,7 +398,9 @@ i.info.tip-left::after{left:auto;right:-6px;transform:none}
 .lp-ticks li::before{content:"\2713";position:absolute;left:0;top:0;width:20px;height:20px;border-radius:6px;
   background:var(--soft);color:var(--accent);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
 
-.lp-preview{margin:84px 0 0;text-align:center}
+.lp-how{margin:16px 0 0;text-align:center;font-size:13.5px}
+.lp-how a{font-weight:600}
+.lp-preview{margin:72px 0 0;text-align:center}
 .lp-preview-text{max-width:720px;margin:0 auto 30px}
 .lp-preview h2,.lp-steps h2,.lp-close h2{font-size:30px;line-height:1.15;letter-spacing:-.015em;margin:0 0 14px;color:var(--ink)}
 .lp-preview-text p{font-size:15.5px;line-height:1.65;color:var(--muted);margin:0 0 14px}

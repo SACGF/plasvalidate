@@ -490,9 +490,12 @@ stops after 4 subsamples.
   removing a sample clears them, and they come back once every sample has finished.
 - **A front page.** `/` sent visitors straight to the demo page. It now opens on a landing page
   in the sign-in page's style: what PlasValidate does, one click to the no-login upload or the
-  example, three cards (more accurate than EPI2ME, 372 against 348 of 384 designs; about 13x
-  faster, 26 min against 5.6 h; what each report gives you), a preview of a real report, and
-  how it works in three steps. Signed-in users still land on their console.
+  example, three cards (372 of 384 designs exact from the reads alone, against 348 for EPI2ME
+  given each expected size and 345 in Oxford Nanopore's published results; 27 min against 5.6 h
+  on the same 12 CPUs; what each report adds), a preview of a real report, and how it works in
+  three steps. Each comparison links to a new Guide section, "How we measured", with the
+  dataset, both tools' settings, wall and CPU time, what the misses are, and the hac figures.
+  Signed-in users still land on their console.
 - **The configuration page offers what 1.0 runs with.** The consensus read choice and its
   reads per strand (the report's "about 600x each"), the hac second polish and the E. coli
   split can now be set, from the page and the command line (`--refine-selection`,

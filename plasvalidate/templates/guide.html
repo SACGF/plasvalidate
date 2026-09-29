@@ -192,6 +192,36 @@
       include, then assign it to samples on the configure screen.</p>
   </div>
 
+  <h2 class="gh" id="benchmark"><span class="gnum">7</span> How we measured</h2>
+  <div class="card">
+    <p style="margin:0 0 12px">The figures on the front page come from one benchmark, run the same way for both
+      tools.</p>
+    <ul class="gbul">
+      <li><b>Data.</b> Oxford Nanopore's public <span class="mono">plasmid_2025.04</span> release: four flow cells of 96
+        barcodes, 384 clones, each with its published design, basecalled with the sup model.</li>
+      <li><b>Correct.</b> A sequence counts only if it is identical to the design: same length, no substitutions, no
+        insertions or deletions, compared around the circle so rotation and strand don't matter.</li>
+      <li><b>PlasValidate 1.0,</b> given only the reads: 372 of 384 designs exact. All four flow cells took 25.9
+        minutes and 4.8 CPU-hours on the benchmarked commit (three runs within a second of each other), and 26.7
+        minutes and 5.0 CPU-hours with the release's read choice, which gives the same 372.</li>
+      <li><b>EPI2ME wf-clone-validation,</b> in Oxford Nanopore's published configuration (Canu) and given every
+        clone's expected size: 348 of 384 exact when we reran it, 345 in Oxford Nanopore's own published results. It
+        took 5.6 hours and 16.7 CPU-hours.</li>
+      <li><b>Same machine.</b> Both ran on the same computer with the same 12 CPUs and nothing else running. Wall time
+        differs more than CPU time because the two tools use the CPUs differently.</li>
+      <li><b>The 12 misses</b> are three clones (barcodes 02, 19 and 51, on all four flow cells) that differ from their
+        published design by one base. PlasValidate's sequence is byte-identical to EPI2ME's for all 12. For 02 and 19
+        every read agrees, so the clone itself differs; barcode51 is a mixture of the two versions, which
+        PlasValidate reports.</li>
+      <li><b>hac basecalls</b> of the same run: 352 of 384 exact, against 332 in Oxford Nanopore's published EPI2ME
+        results for them.</li>
+    </ul>
+    <p style="margin:12px 0 0">The scripts that reproduce this are in the
+      <a href="https://github.com/SACGF/plasvalidate" rel="noopener" target="_blank">source code</a>
+      (<span class="mono">scripts/benchmark</span>). EPI2ME and Oxford Nanopore Technologies are trademarks of Oxford
+      Nanopore Technologies plc; PlasValidate is not affiliated with it.</p>
+  </div>
+
   <h2 class="gh"><span class="gnum help">?</span> Need help?</h2>
   <div class="card">
     <p style="margin:0">Questions, feedback, or a plasmid that did not validate as you expected? Get in
