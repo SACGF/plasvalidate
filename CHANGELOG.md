@@ -490,6 +490,9 @@ stops after 4 subsamples.
   A SAME flag marks a sample whose plasmid another sample also delivered, and the card lists
   each such group. The labels describe the run as it last finished: queueing, clearing or
   removing a sample clears them, and they come back once every sample has finished.
+- **Long feature names fit on the plasmid map.** Labels on the left of the map ran off its
+  edge: the demo report's "AmpR promoter" showed as "romoter". The map now widens to fit its
+  longest label, keeping the circle centred.
 - **A front page.** `/` sent visitors straight to the demo page. It now opens on a landing page
   in the sign-in page's style: what PlasValidate does, one click to the no-login upload or the
   example, three cards (372 of 384 designs exact from the reads alone, against 348 for EPI2ME
