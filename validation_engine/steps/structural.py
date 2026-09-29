@@ -87,12 +87,28 @@ class StructuralResult:
         return t.label() if t else "no structural variants"
 
 
-def classify_structural(signatures, n_reads: int, p: StructuralParams) -> StructuralResult:
+SPAN_FLANK = 100     # a read counts towards an event's share when it spans it and this far beyond
+
+
+def _spanning(spans, L: int, a: int, b: int) -> int:
+    """How many read spans ``(start, end)`` (start in [0, L), end up to 2L on the doubled
+    sequence) cover [a, b] on the circle."""
+    a0 = a % L
+    b0 = a0 + (b - a)
+    return sum(1 for s, e in spans
+               if (s <= a0 and b0 <= e) or (s <= a0 + L and b0 + L <= e))
+
+
+def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
+                        spans=None, L: int | None = None) -> StructuralResult:
     """Pure structural verdict from per-read SV signatures.
 
     ``signatures``: list of ``(kind, pos, length)`` large-indel events, one per (read, event).
     Clusters them by kind + nearby position + similar length, then calls any cluster with
-    enough support. No mappy: unit-testable directly."""
+    enough support. With *spans* (each read's covered stretch) and *L*, a cluster's share is
+    of the reads that span it and SPAN_FLANK either side; without them, of all *n_reads*.
+    Partial reads that never reach the site diluted a 500 bp deletion in 30% of molecules to
+    12% (F3). No mappy: unit-testable directly."""
     res = StructuralResult("")
     if n_reads < p.min_depth:
         # Too few reads to judge: report 'undetermined', not a clean bill of health that
@@ -122,7 +138,12 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams) -> Struct
     events: list[StructuralEvent] = []
     for cl in clusters:
         count = len(cl["members"])
-        frac = count / n_reads if n_reads else 0.0
+        if spans is not None and L:
+            end = cl["pos"] + (cl["len"] if cl["kind"] == "DEL" else 0)
+            denom = max(count, _spanning(spans, L, cl["pos"] - SPAN_FLANK, end + SPAN_FLANK))
+        else:
+            denom = n_reads
+        frac = count / denom if denom else 0.0
         if count >= p.min_support and frac >= p.min_fraction:
             mpos = round(sum(m[0] for m in cl["members"]) / count)
             mlen = round(sum(m[1] for m in cl["members"]) / count)
@@ -145,28 +166,55 @@ def _load_single_fasta(path: Path) -> str:
     return "".join(seq).upper()
 
 
+# In noisy reads the aligner breaks a large indel into several gaps a few matching bases apart.
+# Gaps separated by at most MERGE_MATCH matched bases are one event, sized by how much shorter
+# (or longer) the read is than the reference across them, provided one piece is at least
+# MIN_PIECE bases (so a noisy stretch of 1-2 bp slips isn't added up into an event).
+MERGE_MATCH = 20
+MIN_PIECE = 20
+
+
 def _read_signatures(cigar, r_start: int, L: int, min_sv_len: int, span_cap: int | None = None):
     """Extract large-indel signatures ``(kind, pos, length)`` from one read's CIGAR walk
     against the (doubled) recovered sequence. Positions are taken modulo *L* so a variant at
-    the circular seam is not split.
+    the circular seam is not split. Gaps a few matching bases apart are one event (see
+    MERGE_MATCH): a 500 bp deletion in 30% of molecules came out as a dozen pieces and was
+    missed.
 
     ``span_cap`` bounds the reference bases consumed to one pass over the circle: a
     tandem-dimer read spans ~2L and would otherwise contribute each event TWICE (once per
     copy), inflating the SV support fraction. ``None`` = no cap (single-read unit tests)."""
     sigs = []
     r = r_start
+    run = None          # [start, reference consumed, read consumed, largest piece]; a short
+                        # match inside a run adds to both sides equally, so it isn't counted
+
+    def close():
+        if run is not None and run[3] >= MIN_PIECE:
+            net = run[1] - run[2]
+            if net >= min_sv_len:
+                sigs.append(("DEL", run[0] % L, net))
+            elif -net >= min_sv_len:
+                sigs.append(("INS", run[0] % L, -net))
+
     for length, op in cigar:
         if span_cap is not None and (r - r_start) >= span_cap:
             break              # one pass over the circle; drop the dimer's redundant copy
         if op == 0:            # M
+            if run is None or length > MERGE_MATCH:
+                close()
+                run = None
             r += length
-        elif op == 1:          # I - read has extra bases (insertion in the molecule)
-            if length >= min_sv_len:
-                sigs.append(("INS", r % L, length))
-        elif op in (2, 3):     # D/N - read is missing bases (deletion in the molecule)
-            if length >= min_sv_len:
-                sigs.append(("DEL", r % L, length))
-            r += length
+        elif op in (1, 2, 3):  # I (read has extra bases) / D, N (read is missing bases)
+            if run is None:
+                run = [r, 0, 0, 0]
+            run[3] = max(run[3], length)
+            if op == 1:
+                run[2] += length
+            else:
+                run[1] += length
+                r += length
+    close()
     return sigs
 
 
@@ -208,6 +256,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         return StructuralResult(barcode, status="no_reads")
 
     signatures: list = []
+    spans: list = []
     n_reads = 0
     covered_bp = 0
     # A read aligned across position L of the doubled sequence runs from its end straight into
@@ -232,6 +281,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         n_reads += 1
         ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))   # M/D/N consume reference
         span_cap = min(ref_span, L)
+        spans.append((best.r_st % L, best.r_st % L + span_cap))
         sigs = _read_signatures(best.cigar, best.r_st, L, p.min_sv_len, span_cap)
         signatures.extend(sigs)
         # a whole turn in one piece: the read runs across every copy of a k-copy sequence
@@ -244,7 +294,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         if cap_bp is not None and covered_bp >= cap_bp:
             break
 
-    res = classify_structural(signatures, n_reads, p)
+    res = classify_structural(signatures, n_reads, p, spans=spans, L=L)
     res.barcode = barcode
     if n_reads == 0:
         res.status = "no_reads"

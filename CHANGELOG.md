@@ -132,6 +132,13 @@ Checks that used to pass a wrong answer:
   as barcode37's exact design with a PASS, and barcode26's miniasm runs picked its low-level
   ~8 kb second plasmid (depth 6-9) over the 7,221 bp plasmid (depth ~47) in three
   subsamples. The primary contig is now the deepest.
+- **A deletion carried by part of the molecules is found.** In the limits-of-detection
+  mixtures a 500 bp deletion in 30% of the molecules was never called a structural variant, for
+  two reasons: the aligner breaks a large gap in a noisy read into several smaller ones a few
+  bases apart, and the share was measured over every read, including partial reads that never
+  reach the site (30% came out as 12%). Gaps a few matching bases apart now count as one event,
+  and the share is of the reads that span the event. The 30% deletion is now called (23% of
+  spanning reads); no structural variant is called on any of the 384 hac benchmark clones.
 - **A second version at one or two positions now WARNs.** The mixed-clone check needs 3
   co-segregating positions, so barcode51 (70% a single-base variant, 30% its design), barcode69
   (a 10 bp deletion in 30% of reads) and barcode30 (a 3 bp deletion in 28%) PASSed, although
