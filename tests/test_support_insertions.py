@@ -118,3 +118,36 @@ class TestInsertionCounts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@requires_mappy
+class TestLargeInsertionAtAMethylationSite(unittest.TestCase):
+    """The pileup tells a large insertion from a small one, so a 9-base disagreement at a GATC
+    (limits-of-detection mixtures: the one wrong sequence that passed) is reported while a
+    1-base slip there, what methylation does to reads, stays exempt."""
+
+    def _run(self, extra: str, share_tenths: int):
+        from validation_engine.fastq import FastqRecord, open_text, write_record
+        from validation_engine.steps import support
+
+        base = _plain(3000, seed=11).replace("GATC", "GTTC")
+        pos = 1500
+        seq = base[:pos - 2] + "GATC" + base[pos + 2:]          # GATC at 1498-1501
+        d = temp_dir(self)
+        (d / "final.fasta").write_text(f">bc\n{seq}\n")
+        with open_text(d / "reads.fastq", "wt") as fh:
+            for i in range(100):
+                read = seq[:pos] + extra + seq[pos:] if i % 10 < share_tenths else seq
+                rot = 200 + (i * 97) % 1000
+                read = read[rot:] + read[:rot]
+                write_record(fh, FastqRecord(f"@r{i}", read, "+", "I" * len(read)))
+        return support.pileup_barcode("bc", d / "final.fasta", d / "reads.fastq", d / "out",
+                                      min_mapq=0)
+
+    def test_nine_extra_bases_in_half_the_reads_are_reported(self):
+        res = self._run("TGACCGTAA", 5)
+        self.assertEqual([(s.alt, round(s.fraction, 1)) for s in res.split_sites], [("+", 0.5)])
+
+    def test_one_extra_base_there_stays_exempt(self):
+        res = self._run("T", 5)
+        self.assertEqual(res.split_sites, [])

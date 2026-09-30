@@ -21,6 +21,11 @@ A site where more than ``MOST_READS`` of the reads carry the other base is not a
 version: the consensus is meant to follow the reads, so the sequence is wrong there (barcode34
 at 100x kept 27 bases that 89-91% of its reads lack). QC fails those and warns about the rest.
 
+A methylation site exempts only what methylation does to reads: a single-base miscall, or a
+1-2 base slip. An insertion or deletion of ``BIG_INDEL`` bases or more at one counts: in the
+limits-of-detection mixtures a 50:50 mix of a design and its 10 bp deletion came out as a 9 bp
+deletion (neither version) that forms a GATC, and the skipped site let the wrong sequence pass.
+
 Pure Python, so QC can read the sites without the pileup's dependencies.
 """
 
@@ -32,6 +37,7 @@ SPLIT_MIN_FRACTION = 0.20       # the mixed-clone check's lower bound too (het_m
 SPLIT_MIN_DEPTH = 20            # fewer reads can't give a share worth reporting
 MOST_READS = 0.5                # above this share the reads disagree with the sequence
 HOMOPOLYMER_MIN = 4
+BIG_INDEL = 3                   # at a methylation site, indels this long or longer still count
 _METHYLATION_MOTIFS = ("GATC", "CCAGG", "CCTGG")    # Dam; Dcm (CCWGG). All palindromic.
 
 
@@ -79,12 +85,15 @@ def _run_length(seq: str, i: int) -> int:
     return n
 
 
-def error_prone(seq: str, i: int) -> bool:
-    """True where nanopore reads miscall on their own: in or beside a homopolymer of
-    ``HOMOPOLYMER_MIN`` or more, or inside a Dam or Dcm methylation site."""
+def _homopolymer_prone(seq: str, i: int) -> bool:
+    """In or beside a homopolymer of ``HOMOPOLYMER_MIN`` or more."""
     length = len(seq)
-    if any(_run_length(seq, (i + d) % length) >= HOMOPOLYMER_MIN for d in (-1, 0, 1)):
-        return True
+    return any(_run_length(seq, (i + d) % length) >= HOMOPOLYMER_MIN for d in (-1, 0, 1))
+
+
+def _methylation_site(seq: str, i: int) -> bool:
+    """Inside a Dam or Dcm methylation site."""
+    length = len(seq)
     for motif in _METHYLATION_MOTIFS:
         m = len(motif)
         for s in range(i - m + 1, i + 1):
@@ -93,23 +102,38 @@ def error_prone(seq: str, i: int) -> bool:
     return False
 
 
-def split_sites(seq: str, counts, dels, ins=None, *, min_fraction: float = SPLIT_MIN_FRACTION,
+def error_prone(seq: str, i: int) -> bool:
+    """True where nanopore reads miscall on their own: in or beside a homopolymer of
+    ``HOMOPOLYMER_MIN`` or more, or inside a Dam or Dcm methylation site."""
+    return _homopolymer_prone(seq, i) or _methylation_site(seq, i)
+
+
+def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *,
+                min_fraction: float = SPLIT_MIN_FRACTION,
                 min_depth: int = SPLIT_MIN_DEPTH) -> list[SplitSite]:
     """Positions of *seq* where at least *min_fraction* of the reads carry another base or a
     deletion, or extra bases after it, outside error-prone contexts. *counts* holds each
-    position's [A, C, G, T] read counts, *dels* its deletions and *ins* the reads with
-    extra bases after it (alt "+"). An insertion sits between two bases, so the context of
-    both counts."""
+    position's [A, C, G, T] read counts, *dels* its deletions, *ins* the reads with extra
+    bases after it (alt "+") and *big_ins* those whose extra bases number BIG_INDEL or more.
+    An insertion sits between two bases, so the context of both counts. A methylation site
+    exempts substitutions and indels under BIG_INDEL bases only (see the module docstring);
+    without *big_ins* an insertion there stays exempt, as before."""
     sites: list[SplitSite] = []
+    methylated: list[bool] = []       # per site: does it touch a methylation site
     length = len(seq)
     for i, (a, c, g, t) in enumerate(counts):
         if ins is not None and seq[i] in "ACGT":
             depth = a + c + g + t + int(dels[i])
             share = int(ins[i]) / depth if depth else 0.0
-            if (depth >= min_depth and share >= min_fraction and not error_prone(seq, i)
-                    and not error_prone(seq, (i + 1) % length)):
+            j = (i + 1) % length
+            at_meth = _methylation_site(seq, i) or _methylation_site(seq, j)
+            big = (int(big_ins[i]) / depth if (big_ins is not None and depth) else 0.0)
+            if (depth >= min_depth and share >= min_fraction
+                    and not _homopolymer_prone(seq, i) and not _homopolymer_prone(seq, j)
+                    and (not at_meth or big >= min_fraction)):
                 # the share itself is the disagreement, kept to 4 decimals as below
                 sites.append(SplitSite(i, i, seq[i], "+", round(share, 3), round(share, 4)))
+                methylated.append(False)
         ref = seq[i]
         if ref not in "ACGT":
             continue
@@ -121,8 +145,11 @@ def split_sites(seq: str, counts, dels, ins=None, *, min_fraction: float = SPLIT
         alt, n = max((call for call in calls if call[0] != ref), key=lambda call: call[1])
         fraction = n / depth
         disagree = 1 - dict(calls)[ref] / depth
-        if (fraction < min_fraction and disagree <= MOST_READS) or error_prone(seq, i):
+        if (fraction < min_fraction and disagree <= MOST_READS) or _homopolymer_prone(seq, i):
             continue
+        meth = _methylation_site(seq, i)
+        if meth and alt != "-":
+            continue                  # a single-base miscall at a methylation site
         last = next((s for s in reversed(sites) if s.alt != "+"), None)
         # 4 decimals: at the 2,000-read cap, 1,001 disagreeing is 0.5005, which 3 rounded to
         # 0.5 and so to a possible second version rather than most reads disagreeing
@@ -135,9 +162,14 @@ def split_sites(seq: str, counts, dels, ins=None, *, min_fraction: float = SPLIT
             last.ref += ref
             last.fraction = min(last.fraction, round(fraction, 3))
             last.disagree = min(last.disagree, round(disagree, 4))
+            k = next(k for k in range(len(sites) - 1, -1, -1) if sites[k] is last)
+            methylated[k] = methylated[k] or meth
         else:
             sites.append(SplitSite(i, i, ref, alt, round(fraction, 3), round(disagree, 4)))
-    return sites
+            methylated.append(meth)
+    # a deletion touching a methylation site counts only at BIG_INDEL bases or more
+    return [s for s, m in zip(sites, methylated)
+            if not (m and s.alt == "-" and s.end - s.start + 1 < BIG_INDEL)]
 
 
 def encode_sites(sites: list[SplitSite]) -> str:

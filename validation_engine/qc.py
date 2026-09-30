@@ -643,8 +643,8 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         shown = "; ".join(record.disagree_sites[:3])
         more = (f" and {len(record.disagree_sites) - 3} more"
                 if len(record.disagree_sites) > 3 else "")
-        fail.append(f"most reads disagree with the sequence ({shown}{more}), outside any "
-                    f"homopolymer or methylation site, so the sequence is likely wrong there")
+        fail.append(f"most reads disagree with the sequence ({shown}{more}), where nanopore "
+                    f"reads don't go wrong on their own, so the sequence is likely wrong there")
 
     # Polish failed but the un-polished draft was delivered: a loud WARN — the sequence is
     # the pre-Medaka read-anchored consensus, not final-polished quality (Feature 02).
@@ -700,8 +700,8 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     elif record.split_sites:
         shown = "; ".join(record.split_sites[:3])
         more = f" and {len(record.split_sites) - 3} more" if len(record.split_sites) > 3 else ""
-        warn.append(f"possible second version of the plasmid ({shown}{more}), outside any "
-                    f"homopolymer or methylation site: the sample may hold two versions that "
+        warn.append(f"possible second version of the plasmid ({shown}{more}), where nanopore "
+                    f"reads don't go wrong on their own: the sample may hold two versions that "
                     f"differ there, such as a mutagenesis clone and its parent")
 
     # A mixture check that had too few reads to decide is not a clean result: say so rather

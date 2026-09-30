@@ -175,6 +175,64 @@ class TestFindingSites(unittest.TestCase):
         self.assertEqual(support.decode_sites(""), [])
 
 
+class TestMethylationSitesExemptOnlySmallEvents(unittest.TestCase):
+    """Dam and Dcm sites are skipped because nanopore reads miscall single bases there. A
+    larger indel at one is not a methylation artefact: in the limits-of-detection mixtures a
+    50:50 mix of a design and its 10 bp deletion came out as a 9 bp deletion (neither version)
+    that forms a GATC, and every read check skipped it, so the wrong sequence passed. At a
+    methylation site a substitution or a 1-2 bp indel stays exempt; 3 bases or more count."""
+
+    def setUp(self):
+        base = _plain(400)
+        self.seq = base[:198] + "GATC" + base[202:]           # GATC at 198-201
+        self.counts, self.dels = _counts(self.seq)
+
+    def _ins(self, pos, share, depth=100):
+        ins = [0] * len(self.seq)
+        ins[pos] = round(depth * share)
+        return ins
+
+    def test_a_substitution_there_stays_exempt(self):
+        _substitute(self.counts, 200, "T", "C", 0.3)
+        self.assertEqual(support.split_sites(self.seq, self.counts, self.dels), [])
+
+    def test_a_one_base_deletion_there_stays_exempt(self):
+        _delete(self.counts, self.dels, 199, "A", 0.3)
+        self.assertEqual(support.split_sites(self.seq, self.counts, self.dels), [])
+
+    def test_a_small_insertion_there_stays_exempt(self):
+        ins = self._ins(199, 0.5)
+        big = [0] * len(self.seq)                             # none of them 3 bases or more
+        self.assertEqual(support.split_sites(self.seq, self.counts, self.dels, ins, big), [])
+
+    def test_a_large_insertion_there_is_reported(self):
+        ins = self._ins(199, 0.5)
+        sites = support.split_sites(self.seq, self.counts, self.dels, ins, ins)
+        self.assertEqual([(s.start, s.alt, s.fraction) for s in sites], [(199, "+", 0.5)])
+
+    def test_a_deletion_of_three_bases_or_more_across_it_is_reported(self):
+        for pos in range(197, 202):                           # 5 bases through the GATC
+            _delete(self.counts, self.dels, pos, self.seq[pos], 0.3)
+        sites = support.split_sites(self.seq, self.counts, self.dels)
+        self.assertEqual([(s.start, s.end, s.alt) for s in sites], [(197, 201, "-")])
+
+    def test_a_two_base_deletion_there_stays_exempt(self):
+        for pos in (199, 200):
+            _delete(self.counts, self.dels, pos, self.seq[pos], 0.3)
+        self.assertEqual(support.split_sites(self.seq, self.counts, self.dels), [])
+
+    def test_a_small_deletion_running_into_the_site_stays_exempt(self):
+        # starts just before the GATC (197) and ends inside it (198): still a 2-base slip there
+        for pos in (197, 198):
+            _delete(self.counts, self.dels, pos, self.seq[pos], 0.3)
+        self.assertEqual(support.split_sites(self.seq, self.counts, self.dels), [])
+
+    def test_without_insertion_sizes_the_old_rule_holds(self):
+        # an older caller passes no sizes: an insertion at a methylation site stays exempt
+        self.assertEqual(support.split_sites(self.seq, self.counts, self.dels,
+                                             self._ins(199, 0.5)), [])
+
+
 class TestQcWarns(unittest.TestCase):
     def _record(self, **kw):
         base = dict(barcode="bc", assembled=True, length=5000, expected_size=5000,
@@ -258,7 +316,7 @@ class TestMostReadsDisagree(unittest.TestCase):
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(rec.failures, [
             "most reads disagree with the sequence (bases 978-983 missing in 89% of reads), "
-            "outside any homopolymer or methylation site, so the sequence is likely wrong "
+            "where nanopore reads don't go wrong on their own, so the sequence is likely wrong "
             "there"])
         self.assertEqual(rec.warnings, [])
 

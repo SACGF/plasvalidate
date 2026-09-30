@@ -166,6 +166,15 @@ Checks that used to pass a wrong answer:
   out with 27 extra bases in a repeat that 89-91% of the reads lack; it now FAILs, and the
   report names the bases in the consensus agreement row. No full-depth benchmark run has such
   a site.
+- **A large insertion or deletion at a methylation site is no longer excused.** Dam and Dcm
+  sites were left out of the second-version and most-reads-disagree checks altogether, because
+  reads miscall a base or slip one or two bases there. But an event that happens to fall on a
+  GATC was excused too, whatever its size: in the limits-of-detection mixtures, a 10 bp
+  deletion in half the molecules sat on a GATC, and the wrong sequence PASSed (1 of 4,050
+  runs). Only single-base miscalls and one- or two-base slips are excused at a methylation site
+  now; an insertion or deletion of 3 bases or more there is reported like anywhere else. That
+  mixture now FAILs: 54% of its reads carry the 10 bases the sequence lacks. The
+  sites found on the 384 hac benchmark clones are unchanged.
 - **A difference from the reference FAILs, and the report says what it is.** Given a design,
   a difference was a WARN reading "1 variant(s) vs reference", with the detail only in the VCF.
   Any difference now FAILs, and the report lists each: its position on the plasmid, the change,
