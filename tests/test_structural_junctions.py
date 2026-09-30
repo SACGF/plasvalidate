@@ -276,3 +276,29 @@ class TestReadsThatJumpAStretch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestReportRow(unittest.TestCase):
+    """The report's checklist row matches the verdict: red when the event is clear."""
+
+    def _row(self, confident: str):
+        from plasvalidate.report import generate_report as gr
+        from tests.test_qc_reasons import _assembled_run, _write
+        d = _assembled_run()
+        _write(d / "15_structural" / "structural_summary.tsv",
+               "barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
+               "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\ttop_confident\n"
+               f"barcode01\tstructural_variant\t1\tDEL\t2000\t2500\t0.3\tok\t50\t100\tyes\t1\t20"
+               f"\t{confident}\n")
+        data = gr.extract(d, "barcode01")
+        return next(i for i in data["checks"]["items"] if i[0] == "No structural variants")
+
+    def test_a_clear_event_is_red_and_says_both_strands(self):
+        row = self._row("yes")
+        self.assertEqual(row[2], "fail")
+        self.assertIn("both strands", row[1])
+
+    def test_otherwise_amber(self):
+        row = self._row("no")
+        self.assertEqual(row[2], "warn")
+        self.assertNotIn("both strands", row[1])

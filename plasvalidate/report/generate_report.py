@@ -638,8 +638,11 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     _sv_kind = ((sv.get("top_kind") if sv else "") or "").lower()
     _sv_len = _to_int(sv.get("top_len")) if sv else None
     _sv_pos = _to_int(sv.get("top_pos")) if sv else None
+    # clear enough to fail on: 20%+ of spanning reads, 10+ reads, both strands (structural.py)
+    _sv_confident = _sv_detected and sv.get("top_confident") == "yes"
     data["structural"] = {
         "detected": _sv_detected,
+        "confident": _sv_confident,
         "kind": _sv_kind, "length": _sv_len, "pos": _sv_pos,
         "fraction": _sv_frac,
         "n_events": _to_int(sv.get("n_events")) if sv else None,
@@ -1018,14 +1021,16 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                           f"{len(_hp)} not backed by the reads" if _hp
                           else "every run of 6 or more backed by the reads",
                           "warn" if _hp else "pass"])
-        # No structural variants - WARN (amber) when a read subpopulation carries a large indel.
+        # No structural variants - FAIL (red) when a read subpopulation clearly carries a large
+        # indel, on both strands; WARN (amber) when it does less clearly.
         if sv:
             items.append([
                 "No structural variants",
                 ((data["structural"]["label"] +
-                  (f" in ~{_sv_frac * 100:.0f}% of reads" if _sv_frac else ""))
+                  (f" in ~{_sv_frac * 100:.0f}% of reads" if _sv_frac else "")
+                  + (", on both strands" if _sv_confident else ""))
                  if _sv_detected else "no large indels in a read subpopulation"),
-                "warn" if _sv_detected else "pass",
+                "fail" if _sv_confident else ("warn" if _sv_detected else "pass"),
             ])
         # Consensus polishing - WARN (amber) when Medaka failed and we shipped the un-polished
         # read-anchored draft instead (fail-loud); pass (green) when Medaka polished normally.
