@@ -54,6 +54,8 @@
     border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.mixbanner b{color:var(--warn)}
   .svbanner{margin:0;padding:16px 34px;background:var(--warn-soft);color:#8a5a00;
     border-bottom:1px solid #b7791f44;font-size:13px;line-height:1.55}.svbanner b{color:var(--warn)}
+  .svbanner.fail{background:var(--fail-soft);color:var(--fail-strong,#8f2318);border-bottom-color:#c0392b33}
+  .svbanner.fail b{color:var(--fail)}
   .infobanner{margin:0;padding:16px 34px;background:var(--accent-soft);color:var(--accent-ink);
     border-bottom:1px solid #0b6e6433;font-size:13px;line-height:1.55}.infobanner b{color:var(--accent-ink)}
   .tan-rerun{margin-left:6px;border:1px solid var(--warn);background:var(--warn);color:#fff;border-radius:7px;
