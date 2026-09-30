@@ -100,7 +100,7 @@
       <li><b>Mixed clone (FAIL).</b> The reads split into two populations that differ at several of the same
         positions, so the consensus averages two closely related plasmids and is a faithful copy of neither.</li>
       <li><b>Possible second version (WARN).</b> Shown in the single-clone row. At a position where nanopore reads
-        don't usually go wrong (not in a homopolymer or a methylation site), 20% to 50% of the reads carry a
+        don't usually go wrong (not in a homopolymer, and not a one- or two-base slip at a methylation site), 20% to 50% of the reads carry a
         different base or miss a few bases. The sample may hold two versions of the plasmid that differ there,
         such as a mutagenesis clone and its parent. The report names each position and the share of reads.</li>
       <li><b>Most reads disagree (FAIL).</b> Shown in the consensus agreement row. At a position where nanopore

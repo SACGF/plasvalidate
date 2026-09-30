@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from ..fastq import even_sample, find_barcode_files, iter_records, read_totals
-from ..split_sites import SplitSite, decode_sites, encode_sites, split_sites  # noqa: F401
+from ..split_sites import BIG_INDEL, SplitSite, decode_sites, encode_sites, split_sites  # noqa: F401
 from ._align import best_alignment
 
 log = logging.getLogger(__name__)
@@ -97,7 +97,8 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
     (dominant) alignment work in parallel."""
     counts = np.zeros((L, 4), dtype=np.int64)       # A/C/G/T matches per final position
     dels = np.zeros(L, dtype=np.int64)
-    ins = np.zeros(L, dtype=np.int64)               # reads with extra bases after it
+    # reads with extra bases after it: [any, BIG_INDEL or more] (split_sites reads both)
+    ins = np.zeros((L, 2), dtype=np.int64)
     runs = [Counter() for _ in spans]
     # each span's two flanking bases, at both copies of the doubled reference, sorted, so a
     # match block finds the flanks it covers by bisection
@@ -149,7 +150,9 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
                 qi += length
             elif op == 1:                           # I: read has extra bases (no final slot):
                 if r > r_start:                     # counted after the base before them
-                    ins[(r - 1) % L] += 1
+                    ins[(r - 1) % L, 0] += 1
+                    if length >= BIG_INDEL:
+                        ins[(r - 1) % L, 1] += 1
                 qi += length
             elif op in (2, 3):                      # D/N: read skips these final bases
                 take = min(length, span_cap - (r - r_start))
@@ -265,7 +268,8 @@ def pileup_barcode(
 
     counts = np.zeros((L, 4), dtype=np.int64)       # A/C/G/T matches per final position
     dels = np.zeros(L, dtype=np.int64)              # reads deleting each final position
-    ins = np.zeros(L, dtype=np.int64)               # reads with extra bases after it
+    # reads with extra bases after it: [any, BIG_INDEL or more] (split_sites reads both)
+    ins = np.zeros((L, 2), dtype=np.int64)
     spans = list(spans or [])
     homopolymers = _homopolymer_spans(seq)
     measured = spans + [(lo, hi) for lo, hi, _ in homopolymers]
@@ -321,7 +325,7 @@ def pileup_barcode(
                 covered += 1
                 depth_sum += depth
             fh.write(f"{pos}\t{seq[pos]}\t{depth}\t{a}\t{c}\t{g}\t{t}\t{md[pos]}"
-                     f"\t{int(ins[pos])}\n")
+                     f"\t{int(ins[pos, 0])}\n")
 
     if spans:
         with open(out_dir / f"{barcode}.{RUNS_SUFFIX}", "w", encoding="utf-8") as fh:
@@ -340,7 +344,8 @@ def pileup_barcode(
         round(depth_sum / covered, 1) if covered else 0.0,
         status="ok" if reads_used else "no_reads", output=out_path,
         reads_sampled=reads_sampled, max_depth=max_depth or 0.0,
-        split_sites=split_sites(seq, rows, dels.tolist(), ins.tolist()) if reads_used else [],
+        split_sites=(split_sites(seq, rows, dels.tolist(), ins[:, 0].tolist(), ins[:, 1].tolist())
+                     if reads_used else []),
     )
 
 

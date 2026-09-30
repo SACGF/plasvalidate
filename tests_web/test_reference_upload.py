@@ -31,6 +31,14 @@ class ReferenceUploadCapTest(PortalTest):
         self.db.commit()
         webapp.app.dependency_overrides[auth.current_user] = lambda: self.owner
         self.addCleanup(webapp.app.dependency_overrides.clear)
+        # Pin an empty disk, so these tests measure the per-set cap and quota rather than the
+        # test host's real filesystem, which above 90% full pauses every upload with 507.
+        import shutil
+        Usage = type("Usage", (), {})
+        du = Usage(); du.total, du.used, du.free = 10 ** 12, 0, 10 ** 12
+        orig_du = shutil.disk_usage
+        shutil.disk_usage = lambda _p: du
+        self.addCleanup(setattr, shutil, "disk_usage", orig_du)
 
     def _sets(self):
         self.db.expire_all()
