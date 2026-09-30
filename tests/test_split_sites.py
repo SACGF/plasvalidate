@@ -410,3 +410,102 @@ class TestMostReadsDisagree(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBothStrands(unittest.TestCase):
+    """A second version is in the molecules, so reads of both strands carry it. hac reads miscall
+    some positions on one strand only: on the 384 hac benchmark clones every false "second
+    version" had 40-60% of one strand's reads against 0-4% of the other's, while barcodes 30, 51
+    and 69 carry theirs at the same share on both. A site now needs the other version in 10% of
+    the reads of each strand with 20 reads or more (the mixed-clone check's rule)."""
+
+    def setUp(self):
+        self.seq = _plain(400)
+        self.ref = self.seq[200]
+        self.alt = next(b for b in "ACGT" if b != self.ref)
+
+    def _strand(self, share, kind="sub"):
+        counts, dels = _counts(self.seq, 50)
+        ins = [0] * len(self.seq)
+        if kind == "sub":
+            _substitute(counts, 200, self.ref, self.alt, share, 50)
+        elif kind == "del":
+            _delete(counts, dels, 200, self.ref, share, 50)
+        else:
+            ins[200] = round(50 * share)
+        return counts, dels, ins
+
+    def _sites(self, fwd, rev, kind="sub"):
+        f, r = self._strand(fwd, kind), self._strand(rev, kind)
+        counts = [[x + y for x, y in zip(a, b)] for a, b in zip(f[0], r[0])]
+        dels = [x + y for x, y in zip(f[1], r[1])]
+        ins = [x + y for x, y in zip(f[2], r[2])]
+        return support.split_sites(self.seq, counts, dels, ins, [0] * len(self.seq),
+                                   strands=(f, r))
+
+    def test_a_substitution_on_one_strand_is_not_a_second_version(self):
+        self.assertEqual(self._sites(0.5, 0.02), [])
+
+    def test_a_substitution_on_both_strands_is(self):
+        (site,) = self._sites(0.3, 0.28)
+        self.assertEqual((site.start, site.alt), (200, self.alt))
+
+    def test_a_deletion_on_one_strand_is_not(self):
+        self.assertEqual(self._sites(0.04, 0.6, "del"), [])
+
+    def test_a_deletion_on_both_strands_is(self):
+        (site,) = self._sites(0.3, 0.3, "del")
+        self.assertEqual(site.alt, "-")
+
+    def test_an_insertion_on_one_strand_is_not(self):
+        self.assertEqual(self._sites(0.5, 0.0, "ins"), [])
+
+    def test_an_insertion_on_both_strands_is(self):
+        (site,) = self._sites(0.3, 0.3, "ins")
+        self.assertEqual(site.alt, "+")
+
+    def test_the_line_is_ten_percent_of_a_strand(self):
+        self.assertEqual(len(self._sites(0.36, 0.10)), 1)
+        self.assertEqual(self._sites(0.36, 0.08), [])
+
+    def test_a_strand_with_too_few_reads_does_not_vote(self):
+        f = self._strand(0.4)
+        counts, dels = _counts(self.seq, 10)            # 10 reverse reads, none carrying it
+        r = (counts, dels, [0] * len(self.seq))
+        tot = [[x + y for x, y in zip(a, b)] for a, b in zip(f[0], r[0])]
+        sites = support.split_sites(self.seq, tot, [x + y for x, y in zip(f[1], r[1])],
+                                    strands=(f, r))
+        self.assertEqual([s.start for s in sites], [200])
+
+    def test_most_reads_disagreeing_on_one_strand_only_is_not_a_wrong_sequence(self):
+        # 100% of forward reads and none of the reverse: 50%+ overall, but a strand artefact
+        self.assertEqual(self._sites(1.0, 0.04), [])
+
+    def test_a_wrong_base_on_both_strands_still_fails(self):
+        (site,) = self._sites(0.9, 0.85)
+        self.assertTrue(site.most_reads_disagree())
+
+    def test_most_reads_disagreeing_without_one_other_base_counts_every_other_call(self):
+        # no single other base reaches 20%, but 60% of each strand lacks the delivered base: the
+        # sequence is wrong there, though the most common other base is on one strand only
+        idx = {b: i for i, b in enumerate("ACGT")}
+        ref = self.seq[200]
+        a1, a2, a3 = [b for b in "ACGT" if b != ref]
+        strands = []
+        for x1, x2, x3, d in ((17, 5, 19, 19), (17, 31, 6, 6)):
+            counts, dels = _counts(self.seq)
+            counts[200] = [0, 0, 0, 0]
+            counts[200][idx[ref]], counts[200][idx[a1]] = 40, x1
+            counts[200][idx[a2]], counts[200][idx[a3]] = x2, x3
+            dels[200] = d
+            strands.append((counts, dels, [0] * len(self.seq)))
+        (f, r) = strands
+        tot = [[x + y for x, y in zip(a, b)] for a, b in zip(f[0], r[0])]
+        (site,) = support.split_sites(self.seq, tot, [x + y for x, y in zip(f[1], r[1])],
+                                      strands=(f, r))
+        self.assertTrue(site.most_reads_disagree())
+
+    def test_without_strand_counts_the_old_rule_holds(self):
+        counts, dels = _counts(self.seq)
+        _substitute(counts, 200, self.ref, self.alt, 0.3)
+        self.assertEqual(len(support.split_sites(self.seq, counts, dels)), 1)

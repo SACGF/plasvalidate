@@ -126,6 +126,7 @@ class QCRecord:
     het_phased: int = 0                    # reads it phased across them
     structural: bool = False               # a subpopulation structural variant was detected
     structural_label: str = ""             # e.g. "del ~1200 bp near 3400 bp (~22% of reads)"
+    structural_confident: bool = False     # 20%+ of spanning reads, 10+ reads, both strands
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
     reasons: list = field(default_factory=list)
     failures: list = field(default_factory=list)   # hard-fail reasons only
@@ -737,8 +738,13 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
                     "off in this run's settings")
 
     # Structural variant: a subpopulation of reads carries a large deletion/insertion the
-    # consensus averaged away (a recombinant). Loud WARN with the breakpoint + fraction.
-    if record.structural:
+    # consensus averaged away (a recombinant, or a shorter plasmid sharing the backbone). It
+    # FAILs when the data are clear (structural.CONFIDENT_FRACTION), and WARNs otherwise.
+    if record.structural and record.structural_confident:
+        fail.append(f"structural variant - a read subpopulation carries "
+                    f"{record.structural_label or 'a large indel'} not in the consensus, on "
+                    f"both strands: the sample holds a second molecule")
+    elif record.structural:
         warn.append(f"structural variant - a read subpopulation carries "
                     f"{record.structural_label or 'a large indel'} not in the consensus")
 
@@ -975,6 +981,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 
         sv = structural.get(bc, {})
         rec.structural = sv.get("verdict") == "structural_variant"
+        rec.structural_confident = rec.structural and sv.get("top_confident") == "yes"
         if rec.structural:
             _k = (sv.get("top_kind") or "").lower()
             _len = sv.get("top_len") or "?"

@@ -101,14 +101,18 @@
         positions, so the consensus averages two closely related plasmids and is a faithful copy of neither.</li>
       <li><b>Possible second version (WARN).</b> Shown in the single-clone row. At a position where nanopore reads
         don't usually go wrong (not in a homopolymer, and not a one- or two-base slip at a methylation site), 20% to 50% of the reads carry a
-        different base or miss a few bases. The sample may hold two versions of the plasmid that differ there,
-        such as a mutagenesis clone and its parent. The report names each position and the share of reads.</li>
+        different base or miss a few bases, and so do at least 10% of the reads of each strand. A change on one
+        strand only is a basecalling error, common with <code>hac</code> models, not a second molecule. The
+        sample may hold two versions of the plasmid that differ there, such as a mutagenesis clone and its
+        parent. The report names each position and the share of reads.</li>
       <li><b>Most reads disagree (FAIL).</b> Shown in the consensus agreement row. At a position where nanopore
         reads don't usually go wrong, more than half the reads carry a different base or lack bases the sequence
         has. The sequence should follow the reads, so it is likely wrong there. The report names each position
         and the share of reads.</li>
-      <li><b>Structural variant (WARN).</b> A subpopulation of the reads carries a large deletion or insertion
-        that the consensus does not include, a sign that a recombined or rearranged plasmid is present.</li>
+      <li><b>Structural variant (FAIL or WARN).</b> At least 15% of the reads that reach the site carry a large
+        deletion or insertion that the consensus does not include: a recombined or rearranged plasmid, or a
+        second, shorter plasmid that shares the backbone. It FAILs when the reads make it clear (20% or more of
+        them, at least 10 reads, on both strands) and WARNs otherwise.</li>
       <li><b>Tandem repeat (FAIL).</b> The sequence is two or more copies of one shorter unit and the reads show
         molecules of the unit's size: a concatemer or self-ligation, not a real plasmid of the doubled size.
         The portal re-runs the sample at the unit size and shows that result.</li>

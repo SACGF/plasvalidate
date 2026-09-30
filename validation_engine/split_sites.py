@@ -26,6 +26,15 @@ A methylation site exempts only what methylation does to reads: a single-base mi
 limits-of-detection mixtures a 50:50 mix of a design and its 10 bp deletion came out as a 9 bp
 deletion (neither version) that forms a GATC, and the skipped site let the wrong sequence pass.
 
+A second version is in the molecules, so reads of both strands carry it. hac reads miscall
+some positions on one strand only: on the 384 hac benchmark clones every false site had 40-60%
+of one strand's reads against 0-4% of the other's (in sup reads of the same molecules, 5-20%
+against 0-5%), while barcodes 30, 51 and 69 carry theirs at the same share on both. Given the
+counts of each strand, a site needs the other version in ``STRAND_MIN_FRACTION`` of the reads
+of each strand with ``SPLIT_MIN_DEPTH`` reads or more, as the mixed-clone check does; a strand
+with fewer reads doesn't vote. That clears 33 correct hac clones and leaves every wrong one
+flagged.
+
 Pure Python, so QC can read the sites without the pileup's dependencies.
 """
 
@@ -38,6 +47,7 @@ SPLIT_MIN_DEPTH = 20            # fewer reads can't give a share worth reporting
 MOST_READS = 0.5                # above this share the reads disagree with the sequence
 HOMOPOLYMER_MIN = 4
 BIG_INDEL = 3                   # at a methylation site, indels this long or longer still count
+STRAND_MIN_FRACTION = 0.10      # of each strand's reads (heterogeneity's min_strand_frac)
 _METHYLATION_MOTIFS = ("GATC", "CCAGG", "CCTGG")    # Dam; Dcm (CCWGG). All palindromic.
 
 
@@ -108,7 +118,28 @@ def error_prone(seq: str, i: int) -> bool:
     return _homopolymer_prone(seq, i) or _methylation_site(seq, i)
 
 
-def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *,
+def _on_both_strands(strands, i: int, alt: str, ref: str, min_depth: int,
+                     any_other: bool = False) -> bool:
+    """Whether each strand with *min_depth* reads at *i* carries *alt* ("+" an insertion after
+    it, "-" a deletion) in STRAND_MIN_FRACTION of them. With *any_other*, any call but *ref*
+    counts: a site where most reads disagree without one other base reaching the line."""
+    idx = {"A": 0, "C": 1, "G": 2, "T": 3}
+    for counts, dels, ins in strands:
+        depth = sum(counts[i]) + int(dels[i])
+        if depth < min_depth:
+            continue
+        if alt == "+":
+            n = int(ins[i]) if ins is not None else 0
+        elif any_other:
+            n = depth - counts[i][idx[ref]]
+        else:
+            n = int(dels[i]) if alt == "-" else counts[i][idx[alt]]
+        if n / depth < STRAND_MIN_FRACTION:
+            return False
+    return True
+
+
+def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
                 min_fraction: float = SPLIT_MIN_FRACTION,
                 min_depth: int = SPLIT_MIN_DEPTH) -> list[SplitSite]:
     """Positions of *seq* where at least *min_fraction* of the reads carry another base or a
@@ -117,7 +148,8 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *,
     bases after it (alt "+") and *big_ins* those whose extra bases number BIG_INDEL or more.
     An insertion sits between two bases, so the context of both counts. A methylation site
     exempts substitutions and indels under BIG_INDEL bases only (see the module docstring);
-    without *big_ins* an insertion there stays exempt, as before."""
+    without *big_ins* an insertion there stays exempt, as before. *strands*, the forward and
+    the reverse reads' own ``(counts, dels, ins)``, keeps only sites both strands carry."""
     sites: list[SplitSite] = []
     methylated: list[bool] = []       # per site: does it touch a methylation site
     length = len(seq)
@@ -130,7 +162,8 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *,
             big = (int(big_ins[i]) / depth if (big_ins is not None and depth) else 0.0)
             if (depth >= min_depth and share >= min_fraction
                     and not _homopolymer_prone(seq, i) and not _homopolymer_prone(seq, j)
-                    and (not at_meth or big >= min_fraction)):
+                    and (not at_meth or big >= min_fraction)
+                    and (strands is None or _on_both_strands(strands, i, "+", seq[i], min_depth))):
                 # the share itself is the disagreement, kept to 4 decimals as below
                 sites.append(SplitSite(i, i, seq[i], "+", round(share, 3), round(share, 4)))
                 methylated.append(False)
@@ -150,6 +183,9 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *,
         meth = _methylation_site(seq, i)
         if meth and alt != "-":
             continue                  # a single-base miscall at a methylation site
+        if strands is not None and not _on_both_strands(
+                strands, i, alt, ref, min_depth, any_other=fraction < min_fraction):
+            continue                  # one strand only: a basecalling artefact
         last = next((s for s in reversed(sites) if s.alt != "+"), None)
         # 4 decimals: at the 2,000-read cap, 1,001 disagreeing is 0.5005, which 3 rounded to
         # 0.5 and so to a possible second version rather than most reads disagreeing

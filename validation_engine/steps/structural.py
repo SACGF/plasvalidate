@@ -22,7 +22,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..fastq import find_barcode_files, iter_records
-from ._align import best_alignment
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +57,7 @@ class StructuralEvent:
     length: int      # approximate event size (bp)
     fraction: float  # share of reads supporting it (0..1)
     support: int     # number of reads supporting it
+    confident: bool = False   # clear enough to fail on (see CONFIDENT_FRACTION)
 
     def label(self) -> str:
         return (f"{self.kind.lower()} ~{self.length} bp near {self.pos} bp "
@@ -89,6 +89,19 @@ class StructuralResult:
 
 SPAN_FLANK = 100     # a read counts towards an event's share when it spans it and this far beyond
 
+# An event the data make clear FAILs, the rest WARN: this share of the spanning reads, this
+# many reads, and each strand carrying this share of them (a molecule is read from both strands;
+# a basecalling or alignment artefact often isn't). Signatures without a strand can't be.
+CONFIDENT_FRACTION = 0.20
+CONFIDENT_READS = 10
+CONFIDENT_STRAND_SHARE = 0.20
+
+
+def _confident(frac: float, strands: list) -> bool:
+    if frac < CONFIDENT_FRACTION or len(strands) < CONFIDENT_READS:
+        return False
+    return all(strands.count(x) >= CONFIDENT_STRAND_SHARE * len(strands) for x in "+-")
+
 
 def _spanning(spans, L: int, a: int, b: int) -> int:
     """How many read spans ``(start, end)`` (start in [0, L), end up to 2L on the doubled
@@ -103,7 +116,8 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
                         spans=None, L: int | None = None) -> StructuralResult:
     """Pure structural verdict from per-read SV signatures.
 
-    ``signatures``: list of ``(kind, pos, length)`` large-indel events, one per (read, event).
+    ``signatures``: list of ``(kind, pos, length[, strand])`` large-indel events, one per
+    (read, event); *strand* ("+" or "-") lets an event be confident (CONFIDENT_FRACTION).
     Clusters them by kind + nearby position + similar length, then calls any cluster with
     enough support. With *spans* (each read's covered stretch) and *L*, a cluster's share is
     of the reads that span it and SPAN_FLANK either side; without them, of all *n_reads*.
@@ -120,7 +134,8 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
         return res
 
     clusters: list[dict] = []
-    for kind, pos, length in signatures:
+    for kind, pos, length, *rest in signatures:
+        strand = rest[0] if rest else None
         if length < p.min_sv_len:
             continue
         placed = False
@@ -129,11 +144,12 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
                     and abs(cl["pos"] - pos) <= p.cluster_pos_tol
                     and abs(cl["len"] - length) <= max(p.cluster_len_tol * cl["len"], p.min_sv_len)):
                 cl["members"].append((pos, length))
+                cl["strands"].append(strand)
                 placed = True
                 break
         if not placed:
             clusters.append({"kind": kind, "pos": pos, "len": length,
-                             "members": [(pos, length)]})
+                             "members": [(pos, length)], "strands": [strand]})
 
     events: list[StructuralEvent] = []
     for cl in clusters:
@@ -147,7 +163,8 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
         if count >= p.min_support and frac >= p.min_fraction:
             mpos = round(sum(m[0] for m in cl["members"]) / count)
             mlen = round(sum(m[1] for m in cl["members"]) / count)
-            events.append(StructuralEvent(cl["kind"], mpos, mlen, round(frac, 3), count))
+            events.append(StructuralEvent(cl["kind"], mpos, mlen, round(frac, 3), count,
+                                          _confident(frac, cl["strands"])))
 
     events.sort(key=lambda e: e.fraction, reverse=True)
     res.events = events
@@ -218,6 +235,90 @@ def _read_signatures(cigar, r_start: int, L: int, min_sv_len: int, span_cap: int
     return sigs
 
 
+# A read of a molecule lacking a stretch of the delivered sequence aligns across it in one
+# piece, with one large deletion, or in pieces either side of it (mappy joins gaps up to a few
+# kb in noisy reads and splits larger ones). Both were lost: the one-piece read's deletion
+# counted against its identity, so the identity gate dropped the read, and only a read's
+# longest piece was looked at. Identity is now of the aligned bases, without gaps of
+# min_sv_len or more, and pieces on the same strand are chained: the reference stretch jumped
+# between two consecutive pieces is a deletion signature. A piece needs JUNCTION_MIN_PIECE
+# read bases, and overlaps another in the read by less than JUNCTION_MAX_OVERLAP (the doubled
+# reference gives each piece a copy that overlaps it entirely).
+JUNCTION_MIN_PIECE = 100
+JUNCTION_MAX_OVERLAP = 50
+
+
+def _identity(hit, min_sv_len: int) -> float:
+    """Matching bases over aligned bases, leaving out gaps of *min_sv_len* or more."""
+    big = sum(ln for ln, op in hit.cigar if op in (1, 2, 3) and ln >= min_sv_len)
+    denom = hit.blen - big
+    return hit.mlen / denom if denom > 0 else 0.0
+
+
+def _colinear(hit, qlen: int) -> tuple[int, int]:
+    """The hit's stretch of the read, in the orientation that aligned (a reverse hit's read
+    is reverse complemented), so consecutive pieces run along the reference."""
+    return (hit.q_st, hit.q_en) if hit.strand == 1 else (qlen - hit.q_en, qlen - hit.q_st)
+
+
+def _pick(hits, qlen: int, p: "StructuralParams", L: int):
+    """The read's best piece and the chain of same-strand pieces around it, or None when the
+    read doesn't pass the gate: mapping quality, identity without large gaps, and the chain
+    covering ``min_read_frac`` of the read. Returns ``(best, chain, signatures, span)``:
+    *chain* in reference order, *signatures* the deletions jumped between pieces and each
+    piece's own large gaps (from its cs string where there is one), *span* the stretch of the
+    circle the whole chain covers."""
+    ok = [h for h in hits
+          if h.mapq >= p.min_mapq and _identity(h, p.min_sv_len) >= p.min_identity]
+    if not ok:
+        return None
+    best = max(ok, key=lambda h: h.q_en - h.q_st)
+    chain = [best]
+    for h in sorted(ok, key=lambda h: h.q_en - h.q_st, reverse=True):
+        if h is best or h.strand != best.strand or h.q_en - h.q_st < JUNCTION_MIN_PIECE:
+            continue
+        if all(min(h.q_en, c.q_en) - max(h.q_st, c.q_st) < JUNCTION_MAX_OVERLAP for c in chain):
+            chain.append(h)
+    if sum(h.q_en - h.q_st for h in chain) / qlen < p.min_read_frac:
+        return None
+    chain.sort(key=lambda h: _colinear(h, qlen)[0])
+    sigs = []
+    covered = chain[0].r_en - chain[0].r_st
+    for a, b in zip(chain, chain[1:]):
+        jump = (b.r_st - a.r_en) % L
+        gap = max(0, _colinear(b, qlen)[0] - _colinear(a, qlen)[1])
+        if p.min_sv_len <= jump <= L - p.min_sv_len and jump - gap >= p.min_sv_len:
+            sigs.append(("DEL", a.r_en % L, jump))
+        covered += jump + (b.r_en - b.r_st)
+    for h in chain:
+        cap = min(sum(ln for ln, op in h.cigar if op in (0, 2, 3)), L)
+        ops = cs_ops(h.cs) if getattr(h, "cs", None) else h.cigar
+        sigs += _read_signatures(ops, h.r_st, L, p.min_sv_len, cap)
+    start = chain[0].r_st % L
+    return best, chain, sigs, (start, start + min(covered, L))
+
+
+def cs_ops(cs: str) -> list[tuple[int, int]]:
+    """A hit's cs string as CIGAR-like ``(length, op)``: each run of exact matches and each
+    mismatch its own M (0), extra read bases I (1), missing ones D (2). A CIGAR M runs matches
+    and mismatches together, so where a read's own sequence replaces a stretch (a plasmid
+    sharing the backbone, its insert aligned against the delivered one's as noise) long M
+    blocks broke the run of gaps into pieces under min_sv_len. Split at every mismatch, a
+    block ends a run only at MERGE_MATCH exact matches."""
+    import re
+    out: list[tuple[int, int]] = []
+    for kind, body in re.findall(r"([:*+\-~])([0-9]+|[a-z]+)", cs):
+        if kind == ":":
+            out.append((int(body), 0))
+        elif kind == "*":
+            out.append((1, 0))
+        elif kind == "+":
+            out.append((len(body), 1))
+        elif kind == "-":
+            out.append((len(body), 2))
+    return out
+
+
 def _assembly_join(seq: str, draft: str | None) -> int:
     """Where the assembly's own ends meet on the delivered *seq* (0-based: the base that was
     the draft's first), or 0 (the delivered sequence's own start) when *draft* can't be
@@ -273,17 +374,16 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     for rec in iter_records(reads_path):
         q0 = rec.seq.upper()
         qlen = len(q0) or 1
-        picked = best_alignment(aligner, q0, qlen, min_mapq=p.min_mapq,
-                                min_identity=p.min_identity, min_read_frac=p.min_read_frac)
+        picked = _pick(aligner.map(q0, cs=True), qlen, p, L)
         if picked is None:
             continue
-        best, q, r, qi = picked
+        best, chain, sigs, span = picked
         n_reads += 1
+        strand = "+" if best.strand == 1 else "-"
         ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))   # M/D/N consume reference
         span_cap = min(ref_span, L)
-        spans.append((best.r_st % L, best.r_st % L + span_cap))
-        sigs = _read_signatures(best.cigar, best.r_st, L, p.min_sv_len, span_cap)
-        signatures.extend(sigs)
+        spans.append(span if len(chain) > 1 else (best.r_st % L, best.r_st % L + span_cap))
+        signatures.extend(sig + (strand,) for sig in sigs)
         # a whole turn in one piece: the read runs across every copy of a k-copy sequence
         if ref_span >= FULL_SPAN_FRACTION * L and not sigs:
             full_span += 1
@@ -312,13 +412,14 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
 def write_summary(path: Path, results: list[StructuralResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
-                 "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\n")
+                 "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\ttop_confident\n")
         for r in results:
             t = r.top
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.n_events}\t"
                      f"{t.kind if t else ''}\t{t.pos if t else ''}\t{t.length if t else ''}\t"
                      f"{t.fraction if t else ''}\t{r.status}\t{r.seam_reads}\t{r.mean_depth}\t"
-                     f"{r.circular}\t{r.seam_at or ''}\t{r.full_span_reads}\n")
+                     f"{r.circular}\t{r.seam_at or ''}\t{r.full_span_reads}\t"
+                     f"{('yes' if t.confident else 'no') if t else ''}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,

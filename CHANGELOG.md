@@ -175,6 +175,35 @@ Checks that used to pass a wrong answer:
   now; an insertion or deletion of 3 bases or more there is reported like anywhere else. That
   mixture now FAILs: 54% of its reads carry the 10 bases the sequence lacks. The
   sites found on the 384 hac benchmark clones are unchanged.
+- **A second version must be on both strands.** hac reads miscall some positions on one strand
+  only. Every false "possible second version" on the hac benchmark had 40-60% of one strand's
+  reads against 0-4% of the other's (in sup reads of the same molecules, 5-20% against 0-5%),
+  while barcodes 30, 51 and 69 carry theirs at the same share on both strands, in both
+  basecalls. The pileup now counts each strand apart, and a site needs the other version in 10%
+  of the reads of each strand with 20 reads or more, the mixed-clone check's rule. hac clones
+  with a site went from 65 to 20, and correct hac sequences that warn or fail from 87 of 352
+  (25%) to 54 (15%); no wrong sequence lost its flag. 15 of the 54 are real mixtures (a second
+  version or a second plasmid in the reads), and most of the rest are homopolymer lengths the
+  reads disagree on. On sup the sites are barcodes 30, 51 and 69 on all four flow cells, as
+  before, and nothing else.
+- **A shorter plasmid sharing the backbone, and a deletion of several kb, are found.** A read
+  of a molecule lacking a stretch of the delivered plasmid aligns across it in one piece, with
+  one large deletion, or in two pieces either side of it (mappy joins gaps up to a few kb in
+  noisy reads and splits larger ones). The structural check lost both: a one-piece read's
+  deletion counted against its identity (3,500 matching bases over 6,000 aligned is 58%), so
+  the 80% gate dropped it, and only a read's longest piece was looked at. In the
+  limits-of-detection mixtures a 2.7 kb plasmid sharing 74% of a 5.9 kb one PASSed at 50% when
+  the 5.9 kb one was delivered, because its reads looked like fragments. Identity is now of the
+  aligned bases, without gaps of 50 bp or more; a read's pieces on the same strand are chained,
+  and the stretch jumped between two of them is a deletion; and gaps a few bases apart merge on
+  runs of exact matches rather than CIGAR M blocks, which count mismatches as matches, so a
+  plasmid's own insert aligned against the stretch it replaces no longer splits the event.
+  Over 797 real samples (384 hac, 384 sup, 21 samples from dilute Tn5 libraries, 8 ELP) this finds one event: 60% of
+  ELP p12's reads lack 511 bp of our sequence, which already FAILs as wrong.
+- **A clear structural variant FAILs.** A structural variant was a WARN at any share. It now
+  FAILs when the reads make it clear, 20% or more of the reads that span it, at least 10 reads,
+  and both strands each carrying a fifth of them, as a second plasmid does; below that it stays
+  a WARN.
 - **A difference from the reference FAILs, and the report says what it is.** Given a design,
   a difference was a WARN reading "1 variant(s) vs reference", with the detail only in the VCF.
   Any difference now FAILs, and the report lists each: its position on the plasmid, the change,
@@ -586,6 +615,13 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 - **`hac` reads leave more wrong sequences than `sup`.** 352 of 384 on `hac`, against 372 on
   `sup`. Of the 32 wrong, 26 warn, 2 fail and 4 pass (barcode02, where the clone differs from
   its design).
+- **`hac` reads warn on more correct sequences.** 54 of 352 correct `hac` sequences warn or
+  fail, mostly for homopolymer lengths the reads disagree on; on `sup`, 36 of 372. Judging a
+  run by the strand that reads it cleanly would clear some of them, but on the benchmark it
+  sits too close to clearing a wrong one, so it isn't done.
+- **A one-base `hac` error in a homopolymer is not always flagged.** On FBC27737 barcode91
+  lacks one G of a run of eight, and no check points at that run; the sample warns for other
+  homopolymer lengths.
 - **A second version near 20% of the reads can warn on one run and not the next.** barcode68
   carries barcode69's 10 bp deletion at 16-20% and warns on one flow cell of four.
 - **Mixtures are failed, not separated.** A sample holding a second plasmid FAILs with the

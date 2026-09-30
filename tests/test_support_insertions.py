@@ -151,3 +151,39 @@ class TestLargeInsertionAtAMethylationSite(unittest.TestCase):
     def test_one_extra_base_there_stays_exempt(self):
         res = self._run("T", 5)
         self.assertEqual(res.split_sites, [])
+
+
+@requires_mappy
+class TestSitesNeedBothStrands(unittest.TestCase):
+    """The pileup counts each strand's reads apart, so a change carried by the forward reads
+    only (a hac miscall) isn't a second version, while one carried by both strands is."""
+
+    def _run(self, fwd_share: int, rev_share: int):
+        from validation_engine.fastq import FastqRecord, open_text, write_record
+        from validation_engine.steps import support
+        from mappy import revcomp
+
+        seq = _plain(3000, seed=13)
+        pos = 1500
+        alt = next(b for b in "ACGT" if b not in (seq[pos], seq[pos - 1], seq[pos + 1]))
+        varied = seq[:pos] + alt + seq[pos + 1:]
+        d = temp_dir(self)
+        (d / "final.fasta").write_text(f">bc\n{seq}\n")
+        with open_text(d / "reads.fastq", "wt") as fh:
+            for i in range(120):
+                reverse = i % 2 == 1
+                share = rev_share if reverse else fwd_share
+                read = varied if (i // 2) % 10 < share else seq
+                rot = 200 + (i * 97) % 1000
+                read = read[rot:] + read[:rot]
+                if reverse:
+                    read = revcomp(read)
+                write_record(fh, FastqRecord(f"@r{i}", read, "+", "I" * len(read)))
+        return support.pileup_barcode("bc", d / "final.fasta", d / "reads.fastq", d / "out",
+                                      min_mapq=0)
+
+    def test_a_change_in_half_the_forward_reads_only_is_not_reported(self):
+        self.assertEqual(self._run(5, 0).split_sites, [])
+
+    def test_a_change_in_a_third_of_both_strands_is(self):
+        self.assertEqual([round(s.fraction, 1) for s in self._run(3, 3).split_sites], [0.3])
