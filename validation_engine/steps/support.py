@@ -95,10 +95,12 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
     local arrays, so no locking is needed - the caller merges the locals. ``mappy.map``
     releases the GIL during the C-level alignment, so these threads genuinely run the
     (dominant) alignment work in parallel."""
-    counts = np.zeros((L, 4), dtype=np.int64)       # A/C/G/T matches per final position
-    dels = np.zeros(L, dtype=np.int64)
+    # the first axis is the read's strand (0 forward, 1 reverse): split_sites keeps only what
+    # both strands carry
+    counts = np.zeros((2, L, 4), dtype=np.int64)    # A/C/G/T matches per final position
+    dels = np.zeros((2, L), dtype=np.int64)
     # reads with extra bases after it: [any, BIG_INDEL or more] (split_sites reads both)
-    ins = np.zeros((L, 2), dtype=np.int64)
+    ins = np.zeros((2, L, 2), dtype=np.int64)
     runs = [Counter() for _ in spans]
     # each span's two flanking bases, at both copies of the doubled reference, sorted, so a
     # match block finds the flanks it covers by bisection
@@ -121,6 +123,7 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
             continue
         best, q, r, qi = picked
         reads_used += 1
+        st = 0 if best.strand == 1 else 1
         qb = np.frombuffer(q.encode("ascii", "replace"), dtype=np.uint8)
         # Reference is doubled (seq+seq) for circular wrap, so a tandem-dimer read spans
         # ~2L and would vote twice at every (r % L) position, inflating base support. Cap
@@ -140,7 +143,7 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
                 pos = (np.arange(r, r + take) % L)
                 b = _LUT[qb[qi:qi + take]]
                 ok = b < 4
-                counts[pos[ok], b[ok]] += 1
+                counts[st, pos[ok], b[ok]] += 1
                 if targets:
                     for j in range(bisect_left(tpos, r), bisect_left(tpos, r + take)):
                         t, k, side = targets[j]
@@ -150,13 +153,13 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
                 qi += length
             elif op == 1:                           # I: read has extra bases (no final slot):
                 if r > r_start:                     # counted after the base before them
-                    ins[(r - 1) % L, 0] += 1
+                    ins[st, (r - 1) % L, 0] += 1
                     if length >= BIG_INDEL:
-                        ins[(r - 1) % L, 1] += 1
+                        ins[st, (r - 1) % L, 1] += 1
                 qi += length
             elif op in (2, 3):                      # D/N: read skips these final bases
                 take = min(length, span_cap - (r - r_start))
-                dels[np.arange(r, r + take) % L] += 1
+                dels[st, np.arange(r, r + take) % L] += 1
                 r += length
         for k, (qa, qz) in enumerate(at):
             if qa is not None and qz is not None and qz > qa:
@@ -266,10 +269,11 @@ def pileup_barcode(
                              min_identity=min_identity, min_read_frac=min_read_frac,
                              buf=mappy.ThreadBuffer())
 
-    counts = np.zeros((L, 4), dtype=np.int64)       # A/C/G/T matches per final position
-    dels = np.zeros(L, dtype=np.int64)              # reads deleting each final position
+    # per strand, as _pileup_chunk counts them (0 forward, 1 reverse); summed below
+    counts = np.zeros((2, L, 4), dtype=np.int64)    # A/C/G/T matches per final position
+    dels = np.zeros((2, L), dtype=np.int64)         # reads deleting each final position
     # reads with extra bases after it: [any, BIG_INDEL or more] (split_sites reads both)
-    ins = np.zeros((L, 2), dtype=np.int64)
+    ins = np.zeros((2, L, 2), dtype=np.int64)
     spans = list(spans or [])
     homopolymers = _homopolymer_spans(seq)
     measured = spans + [(lo, hi) for lo, hi, _ in homopolymers]
@@ -313,6 +317,9 @@ def pileup_barcode(
 
     if reads_total is None:                          # uncapped: every read was piled up
         reads_total = reads_sampled
+    strands = tuple((counts[k].tolist(), dels[k].tolist(), ins[k, :, 0].tolist())
+                    for k in (0, 1))
+    counts, dels, ins = counts.sum(axis=0), dels.sum(axis=0), ins.sum(axis=0)
     out_path = out_dir / f"{barcode}.{TRACK_SUFFIX}"
     depth_sum = 0.0
     covered = 0
@@ -344,7 +351,8 @@ def pileup_barcode(
         round(depth_sum / covered, 1) if covered else 0.0,
         status="ok" if reads_used else "no_reads", output=out_path,
         reads_sampled=reads_sampled, max_depth=max_depth or 0.0,
-        split_sites=(split_sites(seq, rows, dels.tolist(), ins[:, 0].tolist(), ins[:, 1].tolist())
+        split_sites=(split_sites(seq, rows, dels.tolist(), ins[:, 0].tolist(), ins[:, 1].tolist(),
+                                 strands=strands)
                      if reads_used else []),
     )
 
