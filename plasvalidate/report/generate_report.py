@@ -997,6 +997,21 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         # Single clone (not mixed) - FAIL (red) when two plasmid populations co-segregate; WARN
         # (amber) when a position splits the reads outside the contexts nanopore gets wrong on
         # its own: two versions differing at 1 or 2 bases, which the co-segregation test can't see.
+        # The mixture checks' own WARNs (too few reads to call or check it) show here in short,
+        # in amber: the row read green "one population" while the verdict warned about it.
+        _mix_warns = []
+        if any(r.startswith("possible second plasmid") for r in warns):
+            _mix_warns.append(f"possible second plasmid in "
+                              f"~{(rec.second_species_share or 0) * 100:.0f}% of "
+                              f"{rec.reads_informative} plasmid-length reads, too few to be sure")
+        if any(r.startswith("could not check for a mixed clone") for r in warns):
+            _mix_warns.append("could not check: no reads aligned to the sequence")
+        if any(r.startswith(f"only {rec.het_phased} reads span") for r in warns):
+            _mix_warns.append(f"only {rec.het_phased} reads span the positions that vary, "
+                              f"too few to tell")
+        if any(r.startswith(f"only {rec.reads_informative} plasmid-length reads") for r in warns):
+            _mix_warns.append(f"only {rec.reads_informative} plasmid-length reads, too few to "
+                              f"check for a second plasmid")
         # also without the mixed-clone check: a split-site WARN needs a row to show on
         if het or getattr(rec, "split_sites", None):
             split = getattr(rec, "split_sites", None) or []
@@ -1008,12 +1023,14 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 _share = _to_float(het.get("second_species_share")) if het else None
                 detail = ("a second plasmid in " + (f"~{_share * 100:.0f}% of" if _share
                                                     else "some of") + " the plasmid-length reads")
-            elif split:
-                detail = "possible second version: " + "; ".join(split[:2])
+            elif split or _mix_warns:
+                detail = "; ".join(([f"possible second version: {'; '.join(split[:2])}"]
+                                    if split else []) + _mix_warns)
             else:
                 detail = "one population"
             items.append(["Single clone (not mixed)", detail,
-                          "fail" if (_het_mixed or _second) else ("warn" if split else "pass")])
+                          "fail" if (_het_mixed or _second)
+                          else ("warn" if (split or _mix_warns) else "pass")])
         # Homopolymer lengths the reads don't back (the QC reason names three; all are listed)
         _hp = getattr(rec, "uncertain_homopolymers", None) or []
         if _hp or support:
