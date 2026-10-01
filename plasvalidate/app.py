@@ -289,6 +289,19 @@ def _startup() -> None:
 _MONITOR_INTERVAL = int(os.environ.get("PLASVALIDATE_MONITOR_INTERVAL", "60"))
 
 
+async def _watchdog_tick() -> None:
+    """One watchdog pass, on the web worker that holds the lock this tick."""
+    if jobs.try_monitor_lock(_MONITOR_INTERVAL - 5):
+        await asyncio.to_thread(jobs.reap_stalled_jobs)
+        # storage hygiene: drop upload sessions abandoned before finalize,
+        # delete runs past the retention window (or abandoned drafts), and age
+        # out pLannotate cache entries.
+        await asyncio.to_thread(services.purge_orphan_uploads)
+        await asyncio.to_thread(services.purge_expired_inputs)
+        await asyncio.to_thread(services.purge_expired_runs)
+        await asyncio.to_thread(services.prune_annotate_cache)
+
+
 @app.on_event("startup")
 async def _start_watchdog() -> None:
     """Periodically reap hung / lost RUNNING jobs. A Redis lock ensures only ONE web
@@ -297,15 +310,7 @@ async def _start_watchdog() -> None:
         while True:
             await asyncio.sleep(_MONITOR_INTERVAL)
             try:
-                if jobs.try_monitor_lock(_MONITOR_INTERVAL - 5):
-                    await asyncio.to_thread(jobs.reap_stalled_jobs)
-                    # storage hygiene: drop upload sessions abandoned before finalize,
-                    # delete runs past the retention window (or abandoned drafts), and age
-                    # out pLannotate cache entries.
-                    await asyncio.to_thread(services.purge_orphan_uploads)
-                    await asyncio.to_thread(services.purge_expired_inputs)
-                    await asyncio.to_thread(services.purge_expired_runs)
-                    await asyncio.to_thread(services.prune_annotate_cache)
+                await _watchdog_tick()
             except Exception:
                 log.exception("watchdog tick failed")
 
