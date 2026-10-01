@@ -93,6 +93,26 @@ different 20 bp junctions, exposed five more:
   start at one end, so the draft is now circular when at least 75% of its reads needed
   rotating (a linear molecule's reads, cut at random, give about half). barcode75 now
   PASSes, exact, on all four flow cells.
+- **The read-guided draft of a tandem-repeat plasmid comes out its real length.** Each read
+  was rotated to the seed read's origin from its first aligned base, which inside a tandem
+  repeat can sit whole repeat units out of phase, and the seam trim (the longest exact
+  start/end overlap up to 300 bp) could cut a whole unit from a correct draft that started
+  inside the array. On the held-out ELP plasmids the drafts came out 3.2 kb long (p12,
+  22,256 bp, 82% repeat) and 1.4 kb long (p10, 11,696 bp), reconcile rejected them, and wrong
+  miniasm contigs were delivered (p12 25,235 bp FAIL, p10 12,176 bp). Each read is now
+  rotated where it aligns to an anchor in the seed's least repetitive stretch, and the draft
+  is built window by window (below), so its windows join end to end and there is no seam to
+  trim. p12's draft is now exactly its design and p10's one base short, which polish fixes.
+  Both are now delivered exactly (22,256 and 11,696 bp), each a WARN for a possible second
+  version (base 22,254 missing in 23% of reads; bases 10,850 and 11,694 missing in 28% and
+  31%). The ELP set motivated this change, so it is no longer held out for this step.
+  On the 36 benchmark and tier samples that reach this fallback (barcode75 sup, hac and
+  x100 on all four flow cells, the x30 and x50 tier barcodes, and barcode75 with Flye first),
+  the delivered sequence and the QC row are byte-identical; barcode75's drafts are now
+  exactly 4,690 bp, where they were 4,691-4,721. ELP p11 (barcode02, a 5x mixture that FAILs)
+  now delivers 1,971 bp instead of 2,005 bp, both wrong for its 19,376 bp design and still
+  FAIL; its reasons gain "circularity not supported by the reads" and lose "only 10 reads
+  span the positions that vary".
 
 Checks that used to pass a wrong answer:
 
@@ -449,6 +469,16 @@ On QC:
   the reads. The order, and so the output, is the same: byte-identical on 6 sup barcodes of
   FBC24981, where peak memory fell from 123-276 MB to 109-115 MB at 0.0-0.4 s more per
   barcode.
+- **The read-guided consensus no longer needs 19 GB.** abPOA reserves its whole matrix
+  (graph nodes x read length) and the band it touches widens with every read, so one POA of
+  60 whole reads grew with the square of the plasmid length: 19.1 GB on ELP p12 (22 kb) and
+  5.9 GB on p10 (11.7 kb), with nothing to stop it on a portal worker (pyabpoa can't turn on
+  abPOA's own seeding, and a memory cap makes abPOA exit and take the worker with it). It
+  now runs on 1 kb windows of the seed read, each read cut where its alignment crosses the
+  window ends, as racon does: 124 MB on p12 and 104 MB on p10. On simulated reads the peak
+  rise is 47 MB at 6 kb and 52 MB at 24 kb, where one whole POA rose by 120 MB at 3 kb and
+  1,014 MB at 12 kb. It also reads the barcode twice (lengths, then the reads nearest the
+  full-length peak) instead of holding every read; the reads chosen are the same.
 - **Rotation costs 0.5 s instead of 5 s, and the second Medaka pass is opt-in.** Polish already
   cuts reads at the draft's origin, so the first pass polishes the seam; on 16 barcodes rotated
   to their origin a second pass changed no base. `--repolish` turns it back on.
