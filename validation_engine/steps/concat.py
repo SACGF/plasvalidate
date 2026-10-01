@@ -19,13 +19,13 @@ import multiprocessing as mp
 import os
 import shutil
 import time
-import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
-from ..fastq import FastqFormatError, is_fastq, is_gz, iter_records, open_text, write_record
+from ..fastq import (ZLIB_ERRORS, FastqFormatError, gzip_open, is_fastq, is_gz, iter_records,
+                     open_text, write_record)
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -47,7 +47,7 @@ _GZIP_LEVEL = 1
 
 # What a damaged chunk raises when read: a truncated or corrupt gzip stream, or FASTQ text
 # that stops mid-record or is not FASTQ at all.
-READ_ERRORS = (FastqFormatError, EOFError, gzip.BadGzipFile, zlib.error, UnicodeDecodeError)
+READ_ERRORS = (FastqFormatError, EOFError, gzip.BadGzipFile, *ZLIB_ERRORS, UnicodeDecodeError)
 
 
 class NoReadsError(ValueError):
@@ -143,11 +143,11 @@ def _append_chunk(chunk: Path, out: IO[bytes], out_compressed: bool) -> None:
             shutil.copyfileobj(fin, out, _BUFSIZE)
     elif in_compressed:
         # gz input, plain output: decompress bytes into the output.
-        with gzip.open(chunk, "rb") as fin:
+        with gzip_open(chunk, "rb") as fin:
             shutil.copyfileobj(fin, out, _BUFSIZE)
     else:
         # plain input, gz output: write this chunk as its own gzip member.
-        gz = gzip.GzipFile(fileobj=out, mode="wb", compresslevel=_GZIP_LEVEL)
+        gz = gzip_open(out, "wb", compresslevel=_GZIP_LEVEL)
         try:
             with open(chunk, "rb") as fin:
                 shutil.copyfileobj(fin, gz, _BUFSIZE)

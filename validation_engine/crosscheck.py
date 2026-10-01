@@ -41,12 +41,13 @@ Labels only: nothing here changes a verdict.
 
 from __future__ import annotations
 
-import gzip
 import json
 import statistics
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .fastq import gzip_open
 
 TABLE = "run_crosscheck.tsv"
 SAME_TABLE = "run_same_plasmid.tsv"
@@ -286,7 +287,7 @@ def write_sample(folder: Path, barcode: str, reads: list[str], *, unexplained: i
     ``<bc>.unexplained.json`` (the counts)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    with gzip.open(folder / f"{barcode}.unexplained.fasta.gz", "wt", compresslevel=6) as fh:
+    with gzip_open(folder / f"{barcode}.unexplained.fasta.gz", "wt", compresslevel=6) as fh:
         for i, r in enumerate(reads):
             fh.write(f">u{i}\n{r}\n")
     (folder / f"{barcode}.unexplained.json").write_text(
@@ -301,7 +302,7 @@ def load_sample(folder: Path, barcode: str, plasmid: str) -> Sample | None:
     if not (meta.is_file() and fa.is_file()):
         return None
     counts = json.loads(meta.read_text(encoding="utf-8"))
-    with gzip.open(fa, "rt") as fh:
+    with gzip_open(fa, "rt") as fh:
         reads = [ln.strip() for ln in fh if ln.strip() and not ln.startswith(">")]
     return Sample(barcode, plasmid, reads, unexplained=int(counts.get("unexplained", 0)),
                   informative=int(counts.get("informative", 0)))

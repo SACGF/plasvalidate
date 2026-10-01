@@ -17,6 +17,7 @@ for the portal) and imported unmodified.
 | mappy (minimap2's Python binding) | 2.31 | MIT | read alignment: host filter, refine, polish, support, reconcile, scorer |
 | numpy | 2.2.6 | BSD-3-Clause | per-base pileup counting in refine and support |
 | pyabpoa (abPOA's Python binding) | 1.5.6 | MIT | read-guided consensus |
+| python-isal (Python binding to Intel's ISA-L) | 1.8.0 (added after the 1.0 benchmark) | PSF-2.0; the ISA-L library under it is BSD-3-Clause | faster gzip reading and writing of read files |
 | FastAPI | 0.139.2 | MIT | portal web framework |
 | Starlette | 1.3.1 | BSD-3-Clause | portal web framework (under FastAPI) |
 | AnyIO | 4.14.2 | MIT | portal upload writes, off the event loop |

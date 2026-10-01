@@ -398,6 +398,16 @@ On QC:
   (`--compress auto`, the default), a barcode that arrives as one plain FASTQ is linked rather
   than copied, and the biggest barcodes start first so none is left running alone at the end.
   Output is byte-identical either way.
+- **Gzip goes through ISA-L.** python-isal writes the same gzip format at level 1 about 2.5
+  times faster than Python's gzip and reads it about 2.6 times faster (409 MB of FASTQ: 6.6 s
+  to 2.6 s to write, 2.2 s to 0.83 s to read), its files are slightly smaller (170 MB against
+  177), and Python's gzip reads them back byte for byte. Every gzip read and write in the
+  engine and portal now goes through one helper in `fastq.py`, which falls back to Python's
+  gzip when python-isal is not installed. ISA-L has levels 0-3, so a level above 3 asks for
+  its best, 3. On three FBC24981 barcodes with gzip intermediates the delivered sequences and
+  QC verdicts are identical, and the stages' CPU (three barcodes summed, mean of 3-4 runs)
+  fell from 11.7 s to 5.9 s for trim and 7.7 s to 3.5 s for subsampling; with each barcode
+  in four plain chunks, concat fell from 7.7 s to 1.5 s.
 - **Giant reads no longer wedge the assembler.** A single 50-200 kb artefact (poly-G, or an
   irregular concatemer) could eat a subsample's coverage budget and hang Flye until its 600 s
   timeout; those timeouts were about a third of all compute. Reads longer than 4x the predicted

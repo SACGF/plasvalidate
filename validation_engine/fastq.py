@@ -2,16 +2,58 @@
 
 ONT FASTQ is strictly 4 lines per record (header / sequence / '+' / quality);
 these helpers assume that layout and do not handle line-wrapped sequences.
-Both plain (``.fastq``) and gzipped (``.fastq.gz``) files are supported.
+Both plain (``.fastq``) and gzipped (``.fastq.gz``) files are supported. Every gzip
+stream in the engine and portal goes through :func:`gzip_open` (or
+:func:`gzip_decompressor`), which uses ISA-L when python-isal is installed.
 """
 
 from __future__ import annotations
 
 import gzip
 import math
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Iterator
+
+
+def _gzip_backend():
+    """(gzip module, zlib module) for every gzip stream the engine and portal open: ISA-L's
+    (python-isal) when it is installed, else the stdlib's. ISA-L writes the same format about
+    2.5x faster at level 1 and reads it about 2.6x faster (409 MB of FASTQ: 6.6 s -> 2.6 s
+    to write, 2.2 s -> 0.83 s to read), and the stdlib reads its files byte for byte."""
+    try:
+        from isal import igzip, isal_zlib
+    except ImportError:
+        return gzip, zlib
+    return igzip, isal_zlib
+
+
+_gzip, _zlib = _gzip_backend()
+
+# What corrupt compressed data raises: zlib.error from the stdlib, ISA-L's own error (which
+# is not a zlib.error) from python-isal. Catch this wherever zlib.error was caught.
+ZLIB_ERRORS: tuple[type[Exception], ...] = tuple(dict.fromkeys((zlib.error, _zlib.error)))
+
+
+def _level(compresslevel: int) -> int:
+    """The backend's level for a stdlib gzip level. ISA-L has levels 0-3 (3 its best), so
+    anything above 3 asks for its best, 3; the stdlib takes the level as given."""
+    return min(compresslevel, 3) if _gzip is not gzip else compresslevel
+
+
+def gzip_open(file, mode: str = "rb", *, compresslevel: int = 1, **kwargs):
+    """``gzip.open`` through the faster backend. *file* is a path or an open binary file
+    (a writer on a file object adds one gzip member and leaves the file open). Levels are
+    the stdlib's (1 fastest, 9 smallest); see :func:`_level` for how ISA-L maps them."""
+    return _gzip.open(file, mode, compresslevel=_level(compresslevel), **kwargs)
+
+
+def gzip_decompressor():
+    """A streaming decompressor for one gzip member (``zlib.decompressobj(31)``), from the
+    same backend; it raises one of :data:`ZLIB_ERRORS` on corrupt data."""
+    return _zlib.decompressobj(31)
+
 
 # Recognised FASTQ file extensions (order matters for the ``.gz`` variants).
 FASTQ_SUFFIXES: tuple[str, ...] = (".fastq.gz", ".fq.gz", ".fastq", ".fq")
@@ -105,7 +147,7 @@ def open_text(path: Path, mode: str = "rt", *, compresslevel: int = 1) -> IO[str
     higher ``compresslevel`` for anything durable.
     """
     if is_gz(path):
-        return gzip.open(path, mode, compresslevel=compresslevel, encoding="utf-8")
+        return gzip_open(path, mode, compresslevel=compresslevel, encoding="utf-8")
     return open(path, mode, encoding="utf-8")
 
 

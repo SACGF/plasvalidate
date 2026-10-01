@@ -152,7 +152,9 @@ Stages worth knowing about:
 External tools driven as subprocesses: **miniasm** and **minipolish** (assembly), **Flye**
 (fallback assembly), **Medaka** (polishing) and **pLannotate** (annotation, and the origin
 each plasmid starts at). **minimap2** (through `mappy`) and **abPOA** (through `pyabpoa`) are
-used as libraries.
+used as libraries. Gzipped read files are read and written through **ISA-L** (`python-isal`,
+about 2.5 times faster than Python's own gzip); without it the pipeline falls back to Python's
+gzip and gives the same results.
 
 ## Running it yourself
 

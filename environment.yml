@@ -48,6 +48,8 @@ dependencies:
   # --- Python libraries ---
   - numpy>=1.21          # per-base pileup counting (refine, support); from conda-forge so it
                          # matches the build medaka's own stack uses
+  - python-isal>=1.8     # ISA-L gzip: reads and writes the read files ~2.5x faster than the
+                         # stdlib (validation_engine/fastq.py falls back to it if missing)
   - pip>=23
   - pip:
       # engine

@@ -1738,10 +1738,10 @@ class _UploadSink:
             raise _UploadRejected(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                                   "upload would exceed your available storage")
         if self._raw is None:
-            import gzip
+            from validation_engine.fastq import gzip_open
             self.dest.parent.mkdir(parents=True, exist_ok=True)
             self._raw = self.dest.open("wb")
-            self._out = (gzip.GzipFile(fileobj=self._raw, mode="wb", compresslevel=1)
+            self._out = (gzip_open(self._raw, "wb", compresslevel=1)
                          if self.compress else self._raw)
         self._out.write(chunk)
         self.written += len(chunk)
@@ -1794,9 +1794,9 @@ class _GzipCheck:
     _STEP = 1 << 20
 
     def __init__(self):
-        import zlib
-        self._zlib = zlib
-        self._d = zlib.decompressobj(31)
+        from validation_engine import fastq      # gzip through ISA-L when it is installed
+        self._fastq = fastq
+        self._d = fastq.gzip_decompressor()
         self._in = 0
         self._out = 0
         self._head = b""
@@ -1808,10 +1808,10 @@ class _GzipCheck:
             if self._d.eof:
                 if not data.strip(b"\x00"):         # zero padding after the last member
                     break
-                self._d = self._zlib.decompressobj(31)
+                self._d = self._fastq.gzip_decompressor()
             try:
                 out = self._d.decompress(data, self._STEP)
-            except self._zlib.error:
+            except self._fastq.ZLIB_ERRORS:
                 raise _UploadRejected(
                     status.HTTP_400_BAD_REQUEST,
                     "not a valid gzip file - it may be corrupt, or not gzip at all")

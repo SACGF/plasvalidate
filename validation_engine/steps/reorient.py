@@ -207,10 +207,10 @@ def _reference_records(path: Path) -> list[tuple[str, str]]:
     """(header, raw sequence) records from a FASTA or GenBank file, gzipped or not. A file
     that can't be read to the end (a truncated or corrupt .gz, a broken GenBank entry) is a
     ReferenceError, like any other unusable reference."""
-    import zlib
+    from ..fastq import ZLIB_ERRORS
     try:
         return _read_reference_records(path)
-    except (EOFError, zlib.error, ValueError, AssertionError) as exc:
+    except (EOFError, *ZLIB_ERRORS, ValueError, AssertionError) as exc:
         if isinstance(exc, ReferenceError):
             raise
         raise ReferenceError(f"{path.name}: cannot be read ({type(exc).__name__}: "
@@ -218,10 +218,10 @@ def _reference_records(path: Path) -> list[tuple[str, str]]:
 
 
 def _read_reference_records(path: Path) -> list[tuple[str, str]]:
-    import gzip
+    from ..fastq import gzip_open
 
     stem_name = path.name[:-3] if path.name.lower().endswith(".gz") else path.name
-    opener = gzip.open if path.name.lower().endswith(".gz") else open
+    opener = gzip_open if path.name.lower().endswith(".gz") else open
     if stem_name.lower().endswith(_GENBANK_SUFFIXES):
         try:
             from Bio import SeqIO
