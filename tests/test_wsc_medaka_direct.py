@@ -56,6 +56,7 @@ if os.environ.get("FAKE_ALIGN_SLEEP"):
 data = sys.stdin.read() if args[args.index("-i") + 1] == "-" else open(args[args.index("-i") + 1]).read()
 with open(args[args.index("-p") + 1] + ".bam", "w") as fh:
     fh.write(data)
+open(args[args.index("-p") + 1] + ".bam.bai", "w").close()
 with open("streamed_reads.fastq", "w") as fh:      # polish prunes the .bam afterwards
     fh.write(data)
 sys.exit(int(os.environ.get("FAKE_ALIGN_RC", "0")))
@@ -69,7 +70,7 @@ sys.exit(main())
 """
 
 FAKE_MEDAKA_MODULE = """
-import json, os, sys, tempfile, time
+import hashlib, json, os, sys, tempfile, time
 """ + _LOG + """
 def control():
     # what the next step does, from a file, so a test can change it without changing the
@@ -84,10 +85,17 @@ def control():
 def main():
     args = sys.argv[1:]
     ctl = control()
+    bam = None
+    if args[0] == "inference":
+        with open(args[1], "rb") as fh:
+            bam = hashlib.md5(fh.read()).hexdigest()
     log(tool="medaka", argv=args, prog=os.path.basename(sys.argv[0]),
         omp=os.environ.get("OMP_NUM_THREADS"), tmp=tempfile.gettempdir(),
-        leak=os.environ.get("FAKE_LEAK"))
+        leak=os.environ.get("FAKE_LEAK"), bam=bam)
     if args[0] == "inference":
+        if ctl.get("fail_model") and ctl["fail_model"] in args[args.index("--model") + 1]:
+            print("ERROR: fake inference failed on this model")
+            sys.exit(3)
         os.environ["FAKE_LEAK"] = "1"                # a step's own change to its environment
         if os.environ.get("FAKE_INFER_SLEEP") or ctl.get("infer_sleep"):
             time.sleep(float(os.environ.get("FAKE_INFER_SLEEP") or ctl["infer_sleep"]))
@@ -116,6 +124,8 @@ def is_rle_encoder(model):
 
 
 def get_alignment_params(model):
+    if os.environ.get("FAKE_BACTERIAL_PARAMS") and "bacterial" in model:
+        return os.environ["FAKE_BACTERIAL_PARAMS"]
     return "ALIGN_PARAMS"
 """.replace("ALIGN_PARAMS\"", ALIGN_PARAMS + "\"")
 
@@ -451,6 +461,64 @@ class DirectMedaka(FakeMedaka, unittest.TestCase):
         time.sleep(0.2)
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
+
+    # -- hac reads: the bacterial model reuses the hac model's alignment ------------------
+
+    HAC = "RG:Z:ce156b_dna_r10.4.1_e8.2_400bps_hac@v5.0.0"
+
+    def _hac(self, out="out"):
+        return self._polish(self._reads(tags=self.HAC), out=out, bacteria=True, hac_hybrid=True)
+
+    def _alignments_left(self):
+        return sorted(str(p.relative_to(self.tmp)) for p in self.tmp.rglob("calls_to_draft*"))
+
+    def test_the_second_hac_model_uses_the_first_models_alignment(self):
+        res = self._hac()
+        self.assertEqual(res.status, "ok")
+        self.assertIn("strand rule", res.model)
+        align, = self._calls("mini_align")                   # aligned once, for both models
+        hac, bacterial = [c for c in self._calls("medaka") if c["argv"][0] == "inference"]
+        model = lambda c: c["argv"][c["argv"].index("--model") + 1]    # noqa: E731
+        self.assertEqual(model(hac), str(self.tmp / "models" / "default.tar.gz"))
+        self.assertEqual(model(bacterial),
+                         str(self.tmp / "models" / f"{P._BACTERIAL_MODEL}.tar.gz"))
+        self.assertEqual(bacterial["argv"][1], "calls_to_draft.bam")
+        self.assertEqual(os.path.realpath(bacterial["cwd"]),
+                         os.path.realpath(self.tmp / "out" / "_bacterial" / "bc"))
+        self.assertIsNotNone(hac["bam"])
+        self.assertEqual(bacterial["bam"], hac["bam"])
+        self.assertEqual(self._alignments_left(), [])       # used, then deleted
+
+    def test_different_alignment_settings_align_again(self):
+        reused = self._hac(out="reused")
+        self.log.unlink()
+        P._RESOLVED.clear()                                 # so the new settings are read
+        with mock.patch.dict(os.environ, {"FAKE_BACTERIAL_PARAMS": "-M 3"}):
+            again = self._hac(out="again")
+        first, second = self._calls("mini_align")
+        self.assertEqual(second["argv"][-2:], ["-M", "3"])
+        self.assertEqual(os.path.realpath(second["cwd"]),
+                         os.path.realpath(self.tmp / "again" / "_bacterial" / "bc"))
+        self.assertEqual((reused.status, again.status), ("ok", "ok"))
+        self.assertEqual((self.tmp / "reused" / "bc.fasta").read_bytes(),
+                         (self.tmp / "again" / "bc.fasta").read_bytes())
+        self.assertEqual(self._alignments_left(), [])
+
+    def test_the_alignment_is_deleted_when_the_second_model_does_not_run(self):
+        self._control(infer_rc=3)                           # the hac model's pass fails
+        res = self._hac()
+        self.assertEqual(res.status, "polish_failed")
+        self.assertEqual(len([c for c in self._calls("medaka") if c["argv"][0] == "inference"]),
+                         1)
+        self.assertEqual(self._alignments_left(), [])
+
+    def test_the_alignment_is_deleted_when_the_second_model_fails(self):
+        self._control(fail_model="bacterial")
+        res = self._hac()
+        self.assertEqual(res.status, "ok")                   # the hac polish stands
+        self.assertNotIn("strand rule", res.model)
+        self.assertEqual(len(self._calls("mini_align")), 1)
+        self.assertEqual(self._alignments_left(), [])
 
 
 class TestHelpers(unittest.TestCase):
