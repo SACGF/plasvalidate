@@ -1019,7 +1019,9 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
 
         sv = structural.get(bc, {})
         rec.structural = sv.get("verdict") == "structural_variant"
-        rec.structural_confident = rec.structural and sv.get("top_confident") == "yes"
+        # any event confident FAILs; a summary from before the column, by its top event
+        rec.structural_confident = rec.structural and sv.get(
+            "any_confident", sv.get("top_confident")) == "yes"
         if rec.structural:
             _k = (sv.get("top_kind") or "").lower()
             _len = sv.get("top_len") or "?"

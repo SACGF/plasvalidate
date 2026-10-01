@@ -188,7 +188,9 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
             events.append(StructuralEvent(cl["kind"], mpos, mlen, round(frac, 3), count,
                                           _confident(frac, cl["strands"])))
 
-    events.sort(key=lambda e: e.fraction, reverse=True)
+    # A confident event first, then by share: QC FAILs on any confident event and names the
+    # top one, so a one-strand artefact at a higher share no longer hides it (a WARN).
+    events.sort(key=lambda e: (e.confident, e.fraction), reverse=True)
     res.events = events
     res.n_events = len(events)
     if events:
@@ -462,14 +464,16 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
 def write_summary(path: Path, results: list[StructuralResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
-                 "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\ttop_confident\n")
+                 "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\ttop_confident\t"
+                 "any_confident\n")
         for r in results:
             t = r.top
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.n_events}\t"
                      f"{t.kind if t else ''}\t{t.pos if t else ''}\t{t.length if t else ''}\t"
                      f"{t.fraction if t else ''}\t{r.status}\t{r.seam_reads}\t{r.mean_depth}\t"
                      f"{r.circular}\t{r.seam_at or ''}\t{r.full_span_reads}\t"
-                     f"{('yes' if t.confident else 'no') if t else ''}\n")
+                     f"{('yes' if t.confident else 'no') if t else ''}\t"
+                     f"{('yes' if any(e.confident for e in r.events) else 'no') if t else ''}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,

@@ -66,13 +66,20 @@ class TestConfidence(unittest.TestCase):
         res = classify_structural([s[:3] for s in _sigs(30, "+-")], n_reads=100, p=P)
         self.assertFalse(res.top.confident)
 
+    def test_a_confident_event_comes_before_a_larger_unconfident_one(self):
+        # a 30% one-strand artefact and a 25% event on both strands
+        sigs = _sigs(30, "+") + [("INS", 4000, 1000, "+-"[i % 2]) for i in range(25)]
+        res = classify_structural(sigs, n_reads=100, p=P)
+        self.assertEqual([(e.kind, e.fraction, e.confident) for e in res.events],
+                         [("INS", 0.25, True), ("DEL", 0.3, False)])
+
 
 class TestQc(unittest.TestCase):
-    def _rec(self, confident: bool):
+    def _rec(self, confident: bool, label: str = "del ~2500 bp near 2000 bp (~30% of reads)"):
         from validation_engine.qc import QCRecord, QCThresholds, evaluate
         rec = QCRecord(barcode="bc", assembled=True, length=5000, circular=True,
                        structural=True, structural_confident=confident,
-                       structural_label="del ~2500 bp near 2000 bp (~30% of reads)")
+                       structural_label=label)
         evaluate(rec, QCThresholds())
         return rec
 
@@ -98,6 +105,63 @@ class TestQc(unittest.TestCase):
             "bc\tstructural_variant\t1\tDEL\t2000\t2500\t0.3\tok\t50\t100\tyes\t1\t20\tyes\n")
         recs = {r.barcode: r for r in qc.run(d)}
         self.assertTrue(recs["bc"].structural_confident)
+
+    def _qc_from(self, res):
+        from validation_engine import qc
+        from validation_engine.steps.structural import write_summary
+        d = Path(tempfile.mkdtemp())
+        (d / "15_structural").mkdir()
+        (d / "09_polish").mkdir()
+        (d / "09_polish" / "polish_summary.tsv").write_text("barcode\tstatus\nbc\tok\n")
+        res.barcode = "bc"
+        write_summary(d / "15_structural" / "structural_summary.tsv", [res])
+        return {r.barcode: r for r in qc.run(d)}["bc"]
+
+    def test_any_confident_event_fails_and_is_named(self):
+        # a 30% one-strand artefact hid a 25% event on both strands: a WARN, not a FAIL
+        sigs = _sigs(30, "+") + [("INS", 4000, 1000, "+-"[i % 2]) for i in range(25)]
+        sv = self._qc_from(classify_structural(sigs, n_reads=100, p=P))
+        rec = self._rec(sv.structural_confident, sv.structural_label)   # an assembled sample
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertTrue(any("ins ~1000 bp near 4000 bp (~25% of the reads that span it)" in r
+                            and "both strands" in r for r in rec.reasons), rec.reasons)
+
+    def test_the_summary_says_whether_any_event_is_confident(self):
+        from validation_engine.steps.structural import write_summary
+        d = Path(tempfile.mkdtemp())
+        res = classify_structural(_sigs(30, "+"), n_reads=100, p=P)
+        res.barcode = "bc"
+        write_summary(d / "s.tsv", [res])
+        header, row = (d / "s.tsv").read_text().splitlines()
+        self.assertEqual(dict(zip(header.split("\t"), row.split("\t")))["any_confident"], "no")
+        self.assertFalse(self._qc_from(res).structural_confident)
+
+    def test_an_older_summary_without_the_column_is_read_by_its_top_event(self):
+        from validation_engine import qc
+        d = Path(tempfile.mkdtemp())
+        (d / "15_structural").mkdir()
+        (d / "09_polish").mkdir()
+        (d / "09_polish" / "polish_summary.tsv").write_text("barcode\tstatus\nbc\tok\n")
+        (d / "15_structural" / "structural_summary.tsv").write_text(
+            "barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
+            "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\ttop_confident\n"
+            "bc\tstructural_variant\t1\tDEL\t2000\t2500\t0.3\tok\t50\t100\tyes\t1\t20\tno\n")
+        rec = {r.barcode: r for r in qc.run(d)}["bc"]
+        self.assertTrue(rec.structural)
+        self.assertFalse(rec.structural_confident)
+
+    def test_qc_reads_the_any_confident_column(self):
+        from validation_engine import qc
+        d = Path(tempfile.mkdtemp())
+        (d / "15_structural").mkdir()
+        (d / "09_polish").mkdir()
+        (d / "09_polish" / "polish_summary.tsv").write_text("barcode\tstatus\nbc\tok\n")
+        (d / "15_structural" / "structural_summary.tsv").write_text(
+            "barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
+            "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\ttop_confident\t"
+            "any_confident\n"
+            "bc\tstructural_variant\t2\tDEL\t2000\t2500\t0.3\tok\t50\t100\tyes\t1\t20\tno\tyes\n")
+        self.assertTrue({r.barcode: r for r in qc.run(d)}["bc"].structural_confident)
 
 
 class TestExactMatchRuns(unittest.TestCase):
