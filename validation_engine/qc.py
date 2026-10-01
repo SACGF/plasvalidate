@@ -111,6 +111,8 @@ class QCRecord:
     het_label: str = ""                    # e.g. "mixed (~70% : 30%)"
     second_species_share: float | None = None  # plasmid reads from another molecule (0..1)
     reads_informative: int | None = None   # plasmid-length reads that share was measured on
+    # most of that share is a smaller molecule's reads (under 0.3x this plasmid's length)
+    second_species_small: bool = False
     # What the reads are made of (informative only, no verdict): from the mixed-clone pass.
     reads_explained: int | None = None     # plasmid-length reads explained end to end
     reads_seen: int | None = None          # every read that pass looked at
@@ -677,9 +679,15 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             and _second_species_called(record.second_species_share,
                                        record.reads_informative or 0)):
         share = record.second_species_share
-        fail.append(f"not a single plasmid: about {share * 100:.0f}% of the plasmid-length reads "
-                    f"come from a different molecule that this sequence does not explain, so "
-                    f"the sample is a mixture" + _source_note(record))
+        if record.second_species_small:
+            fail.append(f"not a single plasmid: about {share * 100:.0f}% of the plasmid reads "
+                        f"come from a different molecule, shorter than this plasmid, that this "
+                        f"sequence does not explain, so the sample is a mixture"
+                        + _source_note(record))
+        else:
+            fail.append(f"not a single plasmid: about {share * 100:.0f}% of the plasmid-length "
+                        f"reads come from a different molecule that this sequence does not "
+                        f"explain, so the sample is a mixture" + _source_note(record))
     elif (record.second_species_share is not None
           and record.second_species_share > SECOND_SPECIES_FAIL
           and (record.reads_informative or 0) >= MIN_CALL_READS):
@@ -962,6 +970,12 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.reads_seen = _to_int(het.get("reads_seen"))
         rec.reads_nonplasmid = _to_int(het.get("reads_nonplasmid"))
         rec.reads_ecoli = _to_int(het.get("reads_ecoli"))
+        # most of the foreign share from shorter reads: a smaller molecule
+        _small = _to_int(het.get("reads_small_foreign")) or 0
+        _explained = _to_int(het.get("reads_explained")) or 0
+        _share = rec.second_species_share or 0.0
+        _foreign = _share / (1 - _share) * _explained if _share < 1 else 0.0
+        rec.second_species_small = _small > 0 and _small >= 0.5 * _foreign
         if same.get(bc):
             rec.same_plasmid_as = crosscheck.describe_same(
                 same[bc], {b: a for b, a in alias_of.items() if a})
