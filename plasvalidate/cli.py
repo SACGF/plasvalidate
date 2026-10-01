@@ -239,9 +239,16 @@ def cmd_worker(args) -> int:
     import redis
     from rq import Queue
 
+    from validation_engine.steps.polish import start_medaka_host
+
     from .config import settings
     # parks while the queue is suspended, so a drain before a redeploy holds idle workers too
     from .queue_drain import ParkingWorker as Worker
+
+    # RQ forks a process per job, so the helper that keeps medaka imported from one barcode
+    # to the next belongs to this worker; its jobs find it through the environment. Started
+    # before anything else, so it inherits no connection.
+    start_medaka_host()
 
     # Use the SAME resolved URL as the web tier (respects REDIS_URL, defaults to the
     # 127.0.0.1 loopback) - don't keep a second hardcoded "localhost" default here.

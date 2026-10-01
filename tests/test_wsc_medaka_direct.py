@@ -69,23 +69,39 @@ sys.exit(main())
 """
 
 FAKE_MEDAKA_MODULE = """
-import json, os, sys, time
+import json, os, sys, tempfile, time
 """ + _LOG + """
+def control():
+    # what the next step does, from a file, so a test can change it without changing the
+    # environment Medaka runs in
+    try:
+        with open(os.environ["FAKE_CTRL"]) as fh:
+            return json.load(fh)
+    except (KeyError, OSError, ValueError):
+        return {}
+
+
 def main():
     args = sys.argv[1:]
+    ctl = control()
     log(tool="medaka", argv=args, prog=os.path.basename(sys.argv[0]),
-        omp=os.environ.get("OMP_NUM_THREADS"))
+        omp=os.environ.get("OMP_NUM_THREADS"), tmp=tempfile.gettempdir(),
+        leak=os.environ.get("FAKE_LEAK"))
     if args[0] == "inference":
-        if os.environ.get("FAKE_INFER_SLEEP"):
-            time.sleep(float(os.environ["FAKE_INFER_SLEEP"]))
-        rc = int(os.environ.get("FAKE_INFER_RC", "0"))
+        os.environ["FAKE_LEAK"] = "1"                # a step's own change to its environment
+        if os.environ.get("FAKE_INFER_SLEEP") or ctl.get("infer_sleep"):
+            time.sleep(float(os.environ.get("FAKE_INFER_SLEEP") or ctl["infer_sleep"]))
+        if ctl.get("infer_exit"):
+            print("ERROR: fake inference died", flush=True)
+            os._exit(ctl["infer_exit"])
+        rc = int(os.environ.get("FAKE_INFER_RC") or ctl.get("infer_rc", 0))
         if rc:
             print("ERROR: fake inference failed")
             sys.exit(rc)
         os.environ["OMP_NUM_THREADS"] = "2"          # as medaka's inference does
         open(args[2], "w").write(open(args[1]).read())
     elif args[0] == "sequence":
-        if os.environ.get("FAKE_SEQ_RAISE"):
+        if os.environ.get("FAKE_SEQ_RAISE") or ctl.get("seq_raise"):
             raise RuntimeError("fake sequence crashed")
         seq = "".join(l.strip() for l in open(args[2]) if not l.startswith(">"))
         open(args[3], "w").write(">bc\\n" + seq + "\\n")
@@ -155,8 +171,11 @@ def _records(text: str):
     return [tuple(lines[i:i + 4]) for i in range(0, len(lines), 4)]
 
 
-@unittest.skipUnless(_HAVE_MAPPY, "needs mappy (minimap2's Python binding)")
-class DirectMedaka(unittest.TestCase):
+class FakeMedaka:
+    """Fake medaka and mini_align on PATH and PYTHONPATH, and a draft to polish."""
+
+    HELPER = "0"        # these tests pin one Medaka process per polish (the helper's: below)
+
     def setUp(self):
         self._t = TemporaryDirectory()
         self.addCleanup(self._t.cleanup)
@@ -176,10 +195,14 @@ class DirectMedaka(unittest.TestCase):
         env = mock.patch.dict(os.environ, {
             "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
             "PYTHONPATH": str(lib.parent),
-            "FAKE_LOG": str(self.log), "FAKE_MODELS": str(self.tmp / "models")})
+            "FAKE_LOG": str(self.log), "FAKE_MODELS": str(self.tmp / "models"),
+            "FAKE_CTRL": str(self.tmp / "control.json"), P._HELPER_ENV: self.HELPER})
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop(P._FORCE_WRAPPER_ENV, None)
+        os.environ.pop(P._HELPER_SOCKET_ENV, None)
+        P._stop_helper()
+        self.addCleanup(P._stop_helper)
         py = mock.patch.object(P, "_script_python", lambda script: sys.executable)
         py.start()
         self.addCleanup(py.stop)
@@ -204,6 +227,12 @@ class DirectMedaka(unittest.TestCase):
         kw.setdefault("max_overlap", 0)
         return P.polish_barcode("bc", self.draft, reads, self.tmp / out, **kw)
 
+    def _control(self, **what):
+        (self.tmp / "control.json").write_text(json.dumps(what))
+
+
+@unittest.skipUnless(_HAVE_MAPPY, "needs mappy (minimap2's Python binding)")
+class DirectMedaka(FakeMedaka, unittest.TestCase):
     # -- what reaches Medaka --------------------------------------------------------------
 
     def test_streams_the_same_reads_the_wrapper_path_writes(self):

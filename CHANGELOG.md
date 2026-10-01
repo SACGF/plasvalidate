@@ -421,6 +421,20 @@ On QC:
   sequences are byte-identical, and polish CPU fell from 10.9 to 7.0 s per sup barcode and
   from 27.8 to 15.2 s per hac barcode (hac is polished twice, with two models). Peak memory
   is unchanged (0.95 GB, Medaka's inference).
+- **Medaka starts once per worker, not once per polish.** That one start-up still imported
+  medaka and torch (about 2.5 CPU-s) for every barcode, twice for hac reads. Each pipeline
+  worker now keeps one helper process with medaka loaded and sends it every polish, with that
+  polish's arguments, environment, temp dir, threads and time budget. It is restarted after a
+  timeout, a crash or a failed step (each surfaces exactly as before), when its environment
+  changes, and every 50 polishes (`PLASVALIDATE_MEDAKA_HELPER_REQUESTS`). In the portal, where
+  RQ forks a process per job, the helper belongs to a small process the RQ worker starts, and
+  jobs ask it over a Unix socket; a job that is killed stops its polish there too.
+  `PLASVALIDATE_MEDAKA_HELPER=0` starts Medaka afresh for each polish. On 10 sup and 10 hac
+  barcodes of FBC24981, 5 per worker, every polished sequence is byte-identical (also through
+  the portal's path, 10 jobs on one helper), and polish CPU fell from 5.7 to 3.3 s per sup
+  barcode and from 11.6 to 6.6 s per hac barcode. The cost is memory held between polishes:
+  the helper is about 0.6 GB resident when it starts and 0.9 GB once it has polished, against
+  a peak of 0.91 GB during a polish (as before).
 - **Refine no longer holds every read.** Its read order (whole-plasmid reads first, by a hash
   of the read ID) was built by loading the whole barcode, about 2 bytes per base: ~2 GB for
   a 1 Gb barcode. It now keeps each read's hash and length, plus the first reads in order up
