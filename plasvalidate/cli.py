@@ -7,7 +7,7 @@
     python -m plasvalidate worker                 # one RQ pipeline worker (manual scaling)
     python -m plasvalidate unblock-login --all    # clear login lockouts (unlock yourself)
 
-``serve`` reads the resource split (all cores → 4 web workers + the rest as pipeline
+``serve`` reads the resource split (all cores → 2 web workers + the rest as pipeline
 workers) and launches that many processes, passing the same split to the children.
 """
 
@@ -21,7 +21,7 @@ import sys
 import time
 
 from . import __version__
-from .resources import plan
+from .resources import DEFAULT_WEB_WORKERS, plan
 
 _MAX_WORKER_RESTARTS_PER_MINUTE = 5
 
@@ -301,7 +301,7 @@ def cmd_resume(args) -> int:
 
 def _add_resource_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cores", type=int, default=None, help="total cores to use (default: all detected)")
-    p.add_argument("--web-workers", type=int, default=None, help="web server workers (default: 4)")
+    p.add_argument("--web-workers", type=int, default=None, help=f"web server workers (default: {DEFAULT_WEB_WORKERS})")
     p.add_argument("--pipeline-workers", type=int, default=None, help="pipeline workers (default: remaining cores)")
     p.add_argument("--pipeline-threads", type=int, default=None, help="tool threads per pipeline worker (default: 1)")
     p.add_argument("--host", default="127.0.0.1")

@@ -237,7 +237,7 @@ defaults.
 | `REDIS_URL` | job-queue broker | `redis://127.0.0.1:6379/0` |
 | `PLASVALIDATE_SECRET_KEY` | session-cookie signing key | generated and persisted per data dir |
 | `PLASVALIDATE_CORES` | total cores to plan against | auto-detected |
-| `PLASVALIDATE_WEB_WORKERS` / `_PIPELINE_WORKERS` / `_PIPELINE_THREADS` | resource split | 4 / remainder / 1 |
+| `PLASVALIDATE_WEB_WORKERS` / `_PIPELINE_WORKERS` / `_PIPELINE_THREADS` | resource split | 2 / remainder / 1 |
 | `PLASVALIDATE_AUTH_BACKEND` | `local` \| `ldap` \| `oauth` | `local` |
 | `PLASVALIDATE_HTTPS_ONLY` | mark the session cookie `Secure` | off |
 | `PLASVALIDATE_BASE_URL` | scheme and host for the GitHub sign-in callback, behind a proxy that rewrites them | from the request |

@@ -22,7 +22,7 @@ User ─▶ NGINX ─▶ FastAPI (gunicorn, N=web_workers)
 ```
 
 The machine's cores are split by `plasvalidate.resources`: **all cores** →
-**`web_workers` (default 4)** + **the rest as pipeline workers** (one tool-thread each
+**`web_workers` (default 2)** + **the rest as pipeline workers** (one tool-thread each
 by default). On a small host this is tuned down via the `PLASVALIDATE_WEB_WORKERS` /
 `_PIPELINE_WORKERS` / `_PIPELINE_THREADS` variables documented in docs/deploy.md.
 
