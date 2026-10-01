@@ -693,6 +693,14 @@ stops after 4 subsamples.
   now store the other samples by barcode and add their names as they are shown. Force-killing
   the last running sample never brought the labels: it now queues them, as removing a sample
   does. An archived copy of a run kept no labels; it now keeps them, and the run's switch.
+- **Four small hardening fixes.** The cross-check labels went into a report ahead of its
+  `<meta charset>`, which could garble the characters of a downloaded report; they now go at
+  the end of the head. An upload whose FASTQ name starts with a dot is refused as it arrives,
+  with the file named and why: the pipeline skips hidden files, so a folder of them failed at
+  the end with an error naming the server's path. An ID too large for the database
+  (`/samples/99999999999999999999/report`) is a 404 like any missing one, not a 500. Every
+  response now carries `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: frame-ancestors 'self'`; nothing in the portal frames a page.
 
 ### Packaging and testing
 

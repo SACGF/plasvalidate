@@ -57,8 +57,21 @@ _HERE = Path(__file__).resolve().parent
 
 # No /docs, /redoc or /openapi.json: nothing in the portal uses them, and on a public server
 # they publish every route and its parameters (and /docs loads Swagger UI from a CDN).
+# The largest ID the database can hold: Postgres INTEGER columns, the narrower of the two
+# databases the portal runs on. A bigger one in a path is a 404 like any missing ID, before
+# the database sees it (SQLite raised OverflowError binding it: a 500).
+_MAX_DB_ID = 2 ** 31 - 1
+
+
+def _ids_in_range(request: Request) -> None:
+    for name, value in request.path_params.items():
+        if name.endswith("id") and str(value).isdigit() and int(value) > _MAX_DB_ID:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+
+
 app = FastAPI(title="PlasValidate", version=__version__,
-              docs_url=None, redoc_url=None, openapi_url=None)
+              docs_url=None, redoc_url=None, openapi_url=None,
+              dependencies=[Depends(_ids_in_range)])
 # 30-day session cookie; combined with a persisted secret_key (see config.py) a login
 # survives both browser restarts and server restarts.
 app.add_middleware(
@@ -171,6 +184,36 @@ class _ShareLinkHardening:
 
 
 app.add_middleware(_ShareLinkHardening)
+
+
+class _SecurityHeaders:
+    """On every response: no MIME sniffing (a download is never run as a script or style),
+    and no framing by another site. Nothing in the portal frames a page (the report draws its
+    plasmid map inline), so frames are allowed from this origin only. Plain ASGI, like
+    _ShareLinkHardening."""
+
+    _HEADERS = [(b"x-content-type-options", b"nosniff"),
+                (b"content-security-policy", b"frame-ancestors 'self'")]
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def with_headers(message):
+            if message["type"] == "http.response.start":
+                drop = {k for k, _v in self._HEADERS}
+                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() not in drop]
+                message = dict(message, headers=headers + self._HEADERS)
+            await send(message)
+
+        await self.app(scope, receive, with_headers)
+
+
+app.add_middleware(_SecurityHeaders)
 
 
 # Request-body ceilings. Every form a route parses with request.form() is read whole, any file
@@ -2104,6 +2147,14 @@ async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResp
         if _is_mac_metadata(relpath) or _is_mac_metadata(filename or ""):
             return None                     # a macOS "._" twin, not reads
         name = _normalised_fastq_name(Path(filename or "reads").name)
+        if name.startswith("."):
+            # the pipeline skips hidden files (fastq.is_fastq), so a folder of them used to
+            # fail at finalize with an error naming the server's path
+            raise _UploadRejected(
+                status.HTTP_400_BAD_REQUEST,
+                f"{name}: its name starts with a dot, which marks a hidden file, and the "
+                "pipeline skips hidden files. Rename it without the leading dot and upload "
+                "it again.")
         placed["name"] = name
         # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
         # flat folder of FASTQs is ONE sample ("barcode01"), which finalize checks.
