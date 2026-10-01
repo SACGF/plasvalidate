@@ -136,6 +136,41 @@ def _run_barcodes(tasks: list, workers: int, fn, on_result) -> None:
                     hand_out(slots[list(slots)[-1]])
 
 
+def _polish_failures(out: Path) -> list[tuple[str, str]]:
+    """``(barcode, note)`` for every barcode whose Medaka polish failed in the run at *out*."""
+    path = Path(out) / "09_polish" / "polish_summary.tsv"
+    if not path.exists():
+        return []
+    header, rows = read_tsv(path)
+    col = {name: i for i, name in enumerate(header)}
+    out_rows = []
+    for row in rows:
+        if len(row) > col.get("status", 99) and row[col["status"]] == "polish_failed":
+            note = row[col["note"]] if "note" in col and len(row) > col["note"] else ""
+            out_rows.append((row[col["barcode"]], note))
+    return out_rows
+
+
+def _report_polish_failures(out: Path) -> int:
+    """Say loudly, at the end of a run, which samples Medaka failed to polish (each FAILs QC);
+    returns how many. Silent when none did."""
+    failed = _polish_failures(out)
+    if not failed:
+        return 0
+    gpu = any(k in note for _, note in failed
+              for k in ("CUDA out of memory", "OutOfMemoryError", "cuDNN", "CUDNN", "cudaError"))
+    bar = "!" * 78
+    print(f"\n{bar}\n!! MEDAKA POLISHING FAILED FOR {len(failed)} SAMPLE(S): each FAILs QC and "
+          f"its delivered\n!! sequence is the un-polished draft.")
+    if gpu:
+        print("!! The GPU ran out of memory (another job was using it). Run again with the GPU "
+              "free,\n!! or hide it from Medaka with CUDA_VISIBLE_DEVICES=''.")
+    for barcode, note in failed:
+        print(f"!!   {barcode}: {note[:120]}")
+    print(bar)
+    return len(failed)
+
+
 def _format_duration(seconds: float) -> str:
     total = int(round(seconds))
     h, rem = divmod(total, 3600)
@@ -1830,6 +1865,9 @@ def cmd_auto(args: argparse.Namespace) -> int:
         print(f"error: {len(errored)} of {n} barcode(s) failed: {', '.join(errored)}",
               file=sys.stderr)
         return 1
+    # a sample delivered un-polished is a failed run too, said at the end where it is seen
+    if _report_polish_failures(out):
+        return 2
     return 0
 
 
