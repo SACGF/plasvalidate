@@ -463,12 +463,21 @@ def _crosscheck_pending(run: models.Run) -> bool:
 
 
 def _crosscheck_label(sample: models.Sample) -> dict:
+    """The sample's run-level labels, naming the other samples as they are called now."""
     if not sample.crosscheck:
         return {}
     try:
-        return json.loads(sample.crosscheck) or {}
+        label = json.loads(sample.crosscheck) or {}
     except ValueError:
         return {}
+    names = {s.barcode: s.alias for s in sample.run.samples if s.alias}
+    return jobs.crosscheck_named(label, names)
+
+
+def _crosscheck_json(sample: models.Sample) -> str | None:
+    """The labels for a served report (reporting.with_crosscheck), or None."""
+    label = _crosscheck_label(sample)
+    return json.dumps(label) if label else None
 
 
 def _second_plasmid(sample: models.Sample) -> str | None:
@@ -3407,7 +3416,7 @@ def _static_report_html(sample: models.Sample) -> str:
         baked = ddir / "report.html"
         if baked.exists():
             return reporting.with_crosscheck(baked.read_text(encoding="utf-8"),
-                                             sample.crosscheck)
+                                             _crosscheck_json(sample))
     sheet = Path(sample.run.sample_sheet_path) if sample.run.sample_sheet_path else None
     subtree = Path(job.subtree_path) if (job and job.subtree_path) else None
     if subtree and subtree.exists():
@@ -3431,7 +3440,7 @@ def _render_report(sample: models.Sample, *, public_id: str | None = None) -> HT
     ddir = _deliverables_dir(sample)
     if job.status in (models.JOB_DONE, models.JOB_ERROR) and ddir and (ddir / "report.html").exists():
         html = (ddir / "report.html").read_text(encoding="utf-8")
-        html = reporting.with_crosscheck(html, sample.crosscheck)
+        html = reporting.with_crosscheck(html, _crosscheck_json(sample))
         html = _publicise_html(html, sample.id, public_id)
     else:
         # Queued or running (or a finished job whose bake is missing): serve the live-polling
