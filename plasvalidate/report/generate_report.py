@@ -1055,14 +1055,37 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             ])
         # Consensus polishing - WARN (amber) when Medaka failed and we shipped the un-polished
         # read-anchored draft instead (fail-loud); pass (green) when Medaka polished normally.
+        # Also WARN when the reads' headers named no basecaller model, so Medaka's default
+        # model polished them (QC says so; the row read green while the banner warned).
         if polish:
             _ps = polish.get("status")
-            items.append([
-                "Consensus polished",
-                (polish.get("note") or "Medaka failed - un-polished draft delivered")
-                if _ps == "polish_failed" else "Medaka-polished consensus",
-                "warn" if _ps == "polish_failed" else "pass",
-            ])
+            if _ps == "polish_failed":
+                _pol = [polish.get("note") or "Medaka failed - un-polished draft delivered",
+                        "warn"]
+            elif any("was applied to R9-chemistry reads" in r for r in warns):
+                _pol = ["Medaka's R10.4.1 bacterial model was applied to R9 reads", "warn"]
+            elif any(r.startswith("polished with Medaka's default model") for r in warns):
+                _pol = ["polished with Medaka's default model: the reads' headers don't name "
+                        "their basecaller model", "warn"]
+            else:
+                _pol = ["Medaka-polished consensus", "pass"]
+            items.append(["Consensus polished", *_pol])
+        # The replicate assemblies did not settle on one size, or most collapsed a long repeat
+        # the read-guided draft did not replace: banner-only WARNs before, so the header read
+        # "WARN · 14/14 QC checks". Shown only when it happens, like the homopolymer row.
+        _settle = []
+        if any(r.startswith("size conflict") for r in warns):
+            _exp = getattr(rec, "expected_size", None)
+            _pred = getattr(rec, "predicted_size", None)
+            _settle.append("the replicate assemblies did not settle on the "
+                           + (f"expected size ({_exp:,} bp)" if _exp and _exp > 0 else
+                              "size the reads indicate"
+                              + (f" (~{_pred:,} bp)" if _pred else "")))
+        if any(r.startswith("most replicate assemblies collapsed a long repeat") for r in warns):
+            _settle.append("most replicate assemblies collapsed a long repeat, and the "
+                           "read-guided consensus did not replace them")
+        if _settle:
+            items.append(["Replicates settle on one size", "; ".join(_settle), "warn"])
         # Assembly length vs the read-length prediction - a soft WARN (yellow), especially when
         # no expected size was given so the prediction isn't authoritative.
         if predicted and length:
@@ -1122,6 +1145,13 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 _match = ["identical", _sev("differs from the reference") if vf.get("coverage_ok")
                           else "fail"]
             items.append(["Matches the reference", *_match])
+        # a reference was supplied but not used: the comparison didn't run, which QC warns
+        elif any(r.startswith("a reference was supplied, but none matched") for r in warns):
+            items.append(["Matches the reference",
+                          "no supplied reference matched this barcode's name or alias", "warn"])
+        elif any(r.startswith("the supplied reference could not be used") for r in warns):
+            items.append(["Matches the reference", "the supplied reference could not be used",
+                          "warn"])
         data["checks"] = {"ready": True, "items": items}
     else:
         data["checks"] = {"ready": False}
