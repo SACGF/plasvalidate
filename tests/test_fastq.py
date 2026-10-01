@@ -1,11 +1,11 @@
-"""Unit tests for validation_engine.fastq (pure-Python FASTQ helpers).
+"""Unit tests for validation_engine.fastq (FASTQ helpers).
 
-Entirely tool-free and needs no bio stack: mean_error_prob / mean_quality /
+Entirely tool-free and needs no bio stack (numpy only): mean_error_prob / mean_quality /
 is_fastq / barcode_name are pure functions exercised directly, while
 iter_records / write_record / open_text / find_barcode_files are driven against
 tiny real FASTQ files (plain and gzipped) written into a TemporaryDirectory and
-read back. gzip is stdlib, so open_text's ``.gz`` branch works with no external
-dependencies.
+read back. gzip falls back to the stdlib without python-isal, so open_text's ``.gz``
+branch works either way.
 
 Run:  python -m unittest tests.test_fastq -v
 """

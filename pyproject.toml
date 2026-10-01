@@ -24,8 +24,9 @@ classifiers = [
 dependencies = [
     "mappy>=2.24",   # minimap2 Python binding: read alignment in host filter, refine,
                      #   polish, support, reconcile and the benchmark scorer
-    "numpy>=1.21",   # per-base pileup counting in refine and support (imported at module
-                     #   level, so the engine can't start without it)
+    "numpy>=1.21",   # per-base pileup counting in refine and support, and each read's mean
+                     #   quality in fastq.py (imported at module level, so the engine can't
+                     #   start without it)
     "pyabpoa>=1.4",  # abPOA POA consensus; imported unguarded by the default-on
                      #   read-guided consensus fallback (steps/read_consensus.py)
     "edlib>=1.3",    # aligns the reference ends minimap2 clips (steps/variants.py); medaka

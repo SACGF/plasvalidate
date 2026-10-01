@@ -1,4 +1,4 @@
-"""Pure-Python FASTQ reading and writing helpers.
+"""FASTQ reading and writing helpers.
 
 ONT FASTQ is strictly 4 lines per record (header / sequence / '+' / quality);
 these helpers assume that layout and do not handle line-wrapped sequences.
@@ -15,6 +15,8 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Iterator
+
+import numpy as np
 
 
 def _gzip_backend():
@@ -62,18 +64,25 @@ FASTQ_SUFFIXES: tuple[str, ...] = (".fastq.gz", ".fq.gz", ".fastq", ".fq")
 _QUAL_OFFSET = 33
 # Precomputed error probability for every possible quality byte, so mean quality
 # is a table lookup + sum rather than a pow() per base.
-_ERROR_PROB: list[float] = [
+_ERROR_PROB = np.array([
     10.0 ** (-(o - _QUAL_OFFSET) / 10.0) if o >= _QUAL_OFFSET else 1.0
     for o in range(256)
-]
+], dtype=np.float64)
 
 
 def mean_error_prob(qual: str) -> float:
-    """Mean per-base error probability for a quality string."""
+    """Mean per-base error probability for a quality string.
+
+    The one place a read's mean error probability (and so its mean quality) is computed,
+    so every step agrees on a read that sits on a threshold. numpy looks up each base's
+    probability and a cumulative sum adds them left to right, the order the pure-Python
+    loop this replaced used, so the result is the same float to the last bit; ``.mean()``
+    and ``.sum()`` add pairwise and differ by about 1e-14. About twice as fast as the loop.
+    """
     if not qual:
         return 1.0
-    data = qual.encode("ascii", "replace")
-    return sum(map(_ERROR_PROB.__getitem__, data)) / len(data)
+    probs = _ERROR_PROB[np.frombuffer(qual.encode("ascii", "replace"), dtype=np.uint8)]
+    return float(probs.cumsum()[-1]) / len(probs)
 
 
 def mean_quality(qual: str) -> float:
