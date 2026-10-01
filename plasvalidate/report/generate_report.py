@@ -445,8 +445,8 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
     else:
         parts.append("No reference sequence was supplied, so the sequence was not compared with "
                      "a design. To compare it base by base, pass one with --references on the "
-                     "command line; in the portal, signed-in users can run a reference "
-                     "validation from the sample's page.")
+                     "command line, or, in the portal, compare it with a design from the "
+                     "sample's run page.")
 
     prov = provenance or {}
     version = prov.get("plasvalidate")

@@ -428,7 +428,9 @@ class ProvenanceTest(unittest.TestCase):
         text = _extract()["methods"]["text"]
         self.assertNotIn("on request", text)
         self.assertIn("--references", text)
-        self.assertIn("signed-in", text)
+        # a no-login sample can be compared with a design too, not only a signed-in one
+        self.assertNotIn("signed-in", text)
+        self.assertIn("compare it with a design from the sample's run page", text)
 
     def test_versions_are_shown_when_recorded(self):
         d = _extract(provenance={"plasvalidate": "1.0.0", "python": "3.10.20",

@@ -62,6 +62,12 @@ class DemoBundleTest(PortalTest):
         self.assertTrue(reporting.build_static(self.data) == html,
                         "rebuild: python scripts/build_demo_report.py")
 
+    def test_baked_report_uses_the_current_methods_wording(self):
+        # the methods text is baked data, not template: a wording change needs a rebuild too
+        text = self.data["methods"]["text"]
+        self.assertNotIn("signed-in users can", text)
+        self.assertIn("compare it with a design from the sample's run page", text)
+
     def test_baked_report_says_research_use_only(self):
         html = (EXAMPLE / "demo_report.html").read_text(encoding="utf-8")
         self.assertIn("For research use only", html)

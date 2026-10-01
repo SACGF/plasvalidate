@@ -668,6 +668,10 @@ stops after 4 subsamples.
   plasmid-length reads to check, that no reads aligned to check for a mixed clone, or that too
   few reads spanned the positions that vary, the checklist row still read green "one
   population". It now turns amber and says which, in short.
+- **The report no longer says only signed-in users can compare to a design.** Its methods
+  text said so on every report without a reference, though a no-login sample has Compare to a
+  design too. It now says to compare it with a design from the sample's run page. The /demo
+  report is rebuilt with the new wording.
 
 ### Packaging and testing
 
