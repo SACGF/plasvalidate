@@ -218,12 +218,15 @@ class TestEvaluateTandem(unittest.TestCase):
              "plasmid duplicated (concatemer / self-ligation), not a unique 5000 bp "
              "plasmid; true size ~2500 bp"])
 
-    def test_disable_tandem_suppresses_the_failure(self):
+    def test_disable_tandem_suppresses_the_failure_but_says_so(self):
+        # switched off it can't FAIL, but like the other switched-off checks it warns
         rec = _rec(length=5000, tandem_copies=2, tandem_unit=2500)
         evaluate(rec, QCThresholds(disable_tandem=True))
-        self.assertEqual(rec.verdict, "PASS")
+        self.assertEqual(rec.verdict, "WARN")
         self.assertEqual(rec.failures, [])
-        self.assertFalse(any("tandem" in r for r in rec.reasons))
+        self.assertEqual([r for r in rec.reasons if "tandem" in r],
+                         ["the tandem-repeat (concatemer and duplicate) check was switched off "
+                          "in this run's settings"])
 
 
 class TestEvaluateFeatures(unittest.TestCase):
