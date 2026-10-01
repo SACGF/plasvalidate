@@ -307,6 +307,13 @@ class BannerOnlyWarningRowTest(unittest.TestCase):
         row = self._warn_row("Matches the reference", ref_status="reference_not_found")
         self.assertEqual(row[1], "no supplied reference matched this barcode's name or alias")
 
+    def test_a_reference_not_found_is_said_in_the_methods(self):
+        d = _extract(ref_status="reference_not_found")
+        self.assertIn("A reference was supplied, but none matched this barcode's name or alias",
+                      d["methods"]["text"])
+        self.assertNotIn("No reference sequence was supplied", d["methods"]["text"])
+        self.assertNotIn("_reference_note", d)
+
     def test_an_unusable_reference_has_a_row(self):
         row = self._warn_row("Matches the reference", ref_status="reference_unusable")
         self.assertEqual(row[1], "the supplied reference could not be used")

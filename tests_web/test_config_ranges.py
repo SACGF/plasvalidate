@@ -90,6 +90,18 @@ class RangeTest(PortalTest):
             with self.assertRaises(ValueError, msg=f"{key}={bad}"):
                 configs.coerce(self.f[key], bad)
 
+    def test_max_subsamples_cannot_be_below_the_batch(self):
+        from plasvalidate import app as webapp
+        from validation_engine.config import PipelineConfig
+        with self.assertRaises(ValueError) as cm:
+            webapp._config_form_values({"subsamples": "6", "max_subsamples": "4"})
+        self.assertIn("Max subsamples", str(cm.exception))
+        # against the default batch when only the cap is set
+        low = PipelineConfig().subsamples - 1
+        with self.assertRaises(ValueError):
+            webapp._config_form_values({"max_subsamples": str(low)})
+        webapp._config_form_values({"subsamples": "4", "max_subsamples": "4"})   # equal is fine
+
     def test_the_message_says_the_range(self):
         with self.assertRaises(ValueError) as cm:
             configs.coerce(self.f["het_purity"], "5")

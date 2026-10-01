@@ -384,7 +384,7 @@ def _replicates(recon: dict | None) -> dict:
 def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assembly_ran: bool,
              polish: dict | None, reorient_status: str, repolished: bool, annotated: bool,
              has_reference: bool, provenance: dict | None, reorient_anchor: str = "",
-             attempted: bool = False) -> dict:
+             attempted: bool = False, reference_note: str = "") -> dict:
     """The methods paragraph and provenance rows, from what the run recorded. Built here, not
     in the page script, so the wording is tested against real summaries."""
     q = cfg.get("min_quality")
@@ -442,6 +442,12 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
                      "above say why).")
     if has_reference:
         parts.append("The sequence was compared with the supplied reference.")
+    elif reference_note == "not_matched":
+        parts.append("A reference was supplied, but none matched this barcode's name or alias, "
+                     "so the sequence was not compared with a design.")
+    elif reference_note == "unusable":
+        parts.append("A reference was supplied but could not be used, so the sequence was not "
+                     "compared with a design.")
     else:
         parts.append("No reference sequence was supplied, so the sequence was not compared with "
                      "a design. To compare it base by base, pass one with --references on the "
@@ -458,7 +464,10 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
                      else f"Medaka · {(polish or {}).get('model') or 'Medaka'}"])
     if annotated:
         rows.append(["Annotation", "pLannotate"])
-    rows.append(["Verification", "reference supplied" if has_reference else "no reference supplied"])
+    rows.append(["Verification", "reference supplied" if has_reference
+                 else {"not_matched": "reference supplied; none matched this barcode",
+                       "unusable": "reference supplied; could not be used"}.get(
+                           reference_note, "no reference supplied")])
     tools = prov.get("tools") or {}
     versions = [f"{name} {ver}" for name, ver in sorted(tools.items()) if ver]
     if prov.get("python"):
@@ -1149,9 +1158,11 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         elif any(r.startswith("a reference was supplied, but none matched") for r in warns):
             items.append(["Matches the reference",
                           "no supplied reference matched this barcode's name or alias", "warn"])
+            data["_reference_note"] = "not_matched"
         elif any(r.startswith("the supplied reference could not be used") for r in warns):
             items.append(["Matches the reference", "the supplied reference could not be used",
                           "warn"])
+            data["_reference_note"] = "unusable"
         data["checks"] = {"ready": True, "items": items}
     else:
         data["checks"] = {"ready": False}
@@ -1228,7 +1239,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         reorient_anchor=(_reo.get("anchor") if _reo else "") or "",
         repolished=(run_dir / "10b_polish" / "polish_summary.tsv").exists(),
         annotated=bool(annotated and _ann and _ann.get("status") == "ok"),
-        has_reference=bool(has_ref), provenance=provenance)
+        has_reference=bool(has_ref), provenance=provenance,
+        reference_note=data.get("_reference_note", ""))
+    data.pop("_reference_note", None)
     return data
 
 
