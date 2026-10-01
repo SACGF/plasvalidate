@@ -1,0 +1,214 @@
+"""The configuration form refuses values that would break a run or switch a check off.
+
+The form checked only that a number was a number: het_purity=5 (no sample could ever be
+pure enough, so every one failed as mixed), structural_min_fraction=1.5 (no structural
+variant could ever be called), subsamples=0 and max_subsamples=-3 (nothing to assemble),
+min_plasmid_size=-1, and a Medaka model of '../../etc/passwd' (Medaka takes any existing
+path as a model file) were all saved. Each numeric setting now has a range, the Medaka model
+comes from the models installed on this server, and a bad value is a 400 naming the setting.
+The consensus read choice and its reads per strand change what the depth and agreement checks
+measure, so a report names them when they are not at their default.
+
+Run:  python -m unittest tests_web.test_config_ranges -v
+"""
+
+from __future__ import annotations
+
+import tests_web  # noqa: F401  (first: the throwaway test environment before plasvalidate loads)
+
+import json
+
+from fastapi.testclient import TestClient
+from tests_web.harness import PortalTest
+
+from plasvalidate import app as webapp, auth, configs, models
+
+BAD = {
+    "het_purity": "5", "structural_min_fraction": "1.5", "subsamples": "0",
+    "max_subsamples": "-3", "min_plasmid_size": "-1", "medaka_model": "../../etc/passwd",
+}
+
+
+class RangeTest(PortalTest):
+    def setUp(self):
+        super().setUp()
+        self.f = configs.FIELDS_BY_KEY
+        self._patch(configs, "installed_medaka_models",
+                    lambda: ("r1041_e82_400bps_hac_v5.0.0", "r1041_e82_400bps_sup_v5.0.0"))
+
+    def test_every_numeric_setting_has_a_range_its_default_sits_in(self):
+        defaults = configs.engine_defaults()
+        for f in configs.FIELDS:
+            if f.kind not in ("int", "float"):
+                continue
+            lo, hi = configs.value_range(f)
+            self.assertIsNotNone(lo, f.key)
+            self.assertIsNotNone(hi, f.key)
+            self.assertTrue(lo <= defaults[f.key] <= hi, (f.key, lo, defaults[f.key], hi))
+            configs.coerce(f, str(defaults[f.key]))          # the default itself saves
+
+    def test_the_reported_bad_values_are_refused(self):
+        for key, bad in BAD.items():
+            with self.assertRaises(ValueError, msg=f"{key}={bad}") as cm:
+                configs.coerce(self.f[key], bad)
+            self.assertIn(self.f[key].label, str(cm.exception))
+            self.assertNotIn("passwd", str(cm.exception))    # never echo a path back
+
+    def test_shares_are_0_to_1(self):
+        shares = [f for f in configs.FIELDS if f.kind == "float"
+                  and configs.value_range(f) == (0.0, 1.0)]
+        self.assertGreaterEqual(len(shares), 12, [f.key for f in shares])
+        for key in ("het_purity", "structural_min_fraction", "support_min_identity",
+                    "refine_min_agreement", "qc_min_agree_columns", "align_min_identity"):
+            f = self.f[key]
+            self.assertEqual(configs.coerce(f, "0"), 0.0)
+            self.assertEqual(configs.coerce(f, "1"), 1.0)
+            for bad in ("-0.01", "1.01"):
+                with self.assertRaises(ValueError, msg=f"{key}={bad}"):
+                    configs.coerce(f, bad)
+
+    def test_counts_are_at_least_1_and_whole(self):
+        for key in ("subsamples", "max_subsamples", "read_consensus_min_reads"):
+            f = self.f[key]
+            self.assertEqual(configs.coerce(f, "1"), 1)
+            for bad in ("0", "-1", "2.5"):
+                with self.assertRaises(ValueError, msg=f"{key}={bad}"):
+                    configs.coerce(f, bad)
+
+    def test_sizes_are_above_0(self):
+        f = self.f["min_plasmid_size"]
+        self.assertEqual(configs.coerce(f, "500"), 500)
+        for bad in ("0", "-1", "100000000"):
+            with self.assertRaises(ValueError, msg=bad):
+                configs.coerce(f, bad)
+
+    def test_upper_bounds_hold(self):
+        for key, bad in (("subsamples", "1000"), ("max_subsamples", "1000"),
+                         ("min_quality", "100"), ("target_coverage", "1000000"),
+                         ("align_min_mapq", "61"), ("qc_size_window_hi", "50"),
+                         ("het_min_variable", "100000")):
+            with self.assertRaises(ValueError, msg=f"{key}={bad}"):
+                configs.coerce(self.f[key], bad)
+
+    def test_the_message_says_the_range(self):
+        with self.assertRaises(ValueError) as cm:
+            configs.coerce(self.f["het_purity"], "5")
+        self.assertEqual(str(cm.exception),
+                         "Mixed-clone purity threshold: must be between 0 and 1.")
+        with self.assertRaises(ValueError) as cm:
+            configs.coerce(self.f["min_plasmid_size"], "-1")
+        self.assertEqual(str(cm.exception),
+                         "Min plasmid size (bp): must be between 1 and 1,000,000.")
+
+    def test_the_medaka_model_is_one_installed_here_or_auto(self):
+        f = self.f["medaka_model"]
+        self.assertEqual(f.kind, "choice")
+        self.assertEqual(configs.available_choices(f),
+                         ("auto", "r1041_e82_400bps_hac_v5.0.0", "r1041_e82_400bps_sup_v5.0.0"))
+        self.assertEqual(configs.coerce(f, "auto"), "auto")
+        self.assertEqual(configs.coerce(f, "r1041_e82_400bps_hac_v5.0.0"),
+                         "r1041_e82_400bps_hac_v5.0.0")
+        for bad in ("../../etc/passwd", "/etc/passwd", "r941_min_hac_g507"):
+            with self.assertRaises(ValueError, msg=bad):
+                configs.coerce(f, bad)
+
+    def test_a_stored_model_not_installed_here_runs_the_default(self):
+        from validation_engine.config import PipelineConfig
+        cfg = models.Configuration(name="x", settings_json=json.dumps(
+            {"medaka_model": "../../etc/passwd"}))
+        pc = configs.merge_pipeline_config(cfg, threads=1)
+        self.assertEqual(pc.medaka_model, PipelineConfig().medaka_model)
+        cfg.settings_json = json.dumps({"medaka_model": "r1041_e82_400bps_hac_v5.0.0"})
+        self.assertEqual(configs.merge_pipeline_config(cfg, threads=1).medaka_model,
+                         "r1041_e82_400bps_hac_v5.0.0")
+
+    def test_the_default_approx_size_is_above_0(self):
+        for bad in ("0", "-5"):
+            with self.assertRaises(ValueError, msg=bad):
+                webapp._config_form_values({"default_approx_size": bad})
+        self.assertEqual(webapp._config_form_values({"default_approx_size": "6000"})[1], 6000)
+
+
+class InstalledModelsTest(PortalTest):
+    def test_only_models_with_files_in_a_store_are_listed(self):
+        import tempfile
+        from pathlib import Path
+        package, home = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (package / "r1041_e82_400bps_hac_v5.0.0_model_pt.tar.gz").write_bytes(b"")
+        (package / "not_a_medaka_model_model_pt.tar.gz").write_bytes(b"")
+        (home / "r1041_e82_400bps_sup_v5.0.0_model_pt.tar.gz").write_bytes(b"")
+        (home / "r1041_e82_400bps_sup_variant_v5.0.0_model_pt.tar.gz").write_bytes(b"")
+        names = ("r941_min_hac_g507", "r1041_e82_400bps_hac_v5.0.0",
+                 "r1041_e82_400bps_sup_v5.0.0", "r1041_e82_400bps_sup_variant_v5.0.0")
+        self._patch(configs, "_medaka_catalogue",
+                    lambda: (names, (str(package), str(home / "missing"), str(home))))
+        self.assertEqual(configs.installed_medaka_models(),
+                         ("r1041_e82_400bps_hac_v5.0.0", "r1041_e82_400bps_sup_v5.0.0"))
+
+    def test_without_medaka_only_the_default_is_offered(self):
+        from validation_engine.config import PipelineConfig
+        self._patch(configs, "_medaka_catalogue", lambda: ((), ()))
+        self.assertEqual(configs.installed_medaka_models(), (PipelineConfig().medaka_model,))
+
+    def test_the_list_is_what_medaka_has_on_disk(self):
+        import shutil
+        if not shutil.which("medaka"):
+            self.skipTest("medaka is not installed in this environment")
+        from validation_engine.config import PipelineConfig
+        got = configs.installed_medaka_models()
+        self.assertIn(PipelineConfig().medaka_model, got)       # the default is installed
+        # and so is the bacterial model every sup polish uses: the list came from Medaka
+        self.assertIn("r1041_e82_400bps_bacterial_methylation", got)
+        self.assertTrue(all("/" not in m for m in got), got)
+
+
+class FormTest(PortalTest):
+    def setUp(self):
+        super().setUp()
+        self.user = models.User(email="cfg@t.test", password_hash="x")
+        self.db.add(self.user)
+        self.db.commit()
+        webapp.app.dependency_overrides[auth.current_user] = lambda: self.user
+        self.addCleanup(webapp.app.dependency_overrides.clear)
+        self.client = TestClient(webapp.app, follow_redirects=False)
+        self.addCleanup(self.client.close)
+
+    def test_each_bad_value_is_a_400_and_is_not_saved(self):
+        cfg = configs.create_config(self.db, self.user.id, "c", {}, None, None)
+        for key, bad in BAD.items():
+            r = self.client.post(f"/configurations/{cfg.id}", data={"name": "c", key: bad})
+            self.assertEqual(r.status_code, 400, (key, bad))
+            self.assertIn(configs.FIELDS_BY_KEY[key].label, r.text)
+            self.db.expire_all()
+            self.assertNotIn(key, configs.overrides_of(self.db.get(models.Configuration,
+                                                                   cfg.id)))
+        r = self.client.post("/configurations", data={"name": "new", "het_purity": "5"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_the_medaka_model_is_a_menu(self):
+        html = self.client.get("/configurations/new").text
+        self.assertIn('<select name="medaka_model">', html)
+
+
+class SettingsNoteTest(PortalTest):
+    """The consensus read choice and reads per strand are QC settings: the report names them."""
+
+    def test_both_are_qc_settings(self):
+        from validation_engine.config import QC_SETTINGS
+        self.assertIn("refine_selection", QC_SETTINGS)
+        self.assertIn("refine_strand_x", QC_SETTINGS)
+
+    def test_the_report_names_them_when_changed(self):
+        import tempfile
+        from pathlib import Path
+        from validation_engine.config import PipelineConfig, QC_SETTINGS
+        from plasvalidate.report import generate_report as gr
+        d = Path(tempfile.mkdtemp())
+        qs = {k: getattr(PipelineConfig(), k) for k in QC_SETTINGS}
+        qs.update(refine_selection="file", refine_strand_x=300.0)
+        (d / "qc_config.json").write_text(json.dumps({"qc_settings": qs}))
+        self.assertEqual(
+            gr._settings_note(d, "barcode01"),
+            "Verdict computed with non-default QC settings: Consensus read choice First reads "
+            "in the file (default Whole-plasmid reads first, both strands); Consensus reads "
+            "per strand (×) 300 (default 600)")

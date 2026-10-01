@@ -2843,9 +2843,12 @@ def _config_form_values(form) -> tuple[dict, int | None]:
         approx = float(approx_raw)
         if not math.isfinite(approx):                # int(float('inf')) OverflowErrors -> 500
             raise ValueError
-        return overrides, int(approx)
     except (ValueError, OverflowError):
         raise ValueError(f"Default approx size must be a whole number of bp, got '{approx_raw}'.")
+    if not 1 <= approx <= 1_000_000:
+        raise ValueError("Default approx size must be between 1 and 1,000,000 bp (leave it "
+                         "blank to predict the size from the reads).")
+    return overrides, int(approx)
 
 
 def _form_prefill(form) -> dict:

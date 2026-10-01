@@ -8,6 +8,7 @@ declared once in ``FIELDS`` and drive both validation here and the form in the U
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import math
@@ -83,6 +84,7 @@ class Field:
     cast: Callable[[str], Any] | None = None
     section: str = "Pipeline"    # "Pipeline" (data knobs) | "QC" (verdict thresholds)
     minimum: float | None = None  # lowest value the engine can use (the form refuses less)
+    maximum: float | None = None  # highest value that makes sense (the form refuses more)
     group: str = ""              # heading within the Pipeline section (see GROUPS)
     choice_labels: tuple = ()    # ((value, words shown), ...) for a "choice"
 
@@ -127,7 +129,8 @@ FIELDS: list[Field] = [
           "(5,000-20,000×) otherwise spend most of this step re-aligning reads that don't change "
           "what is shown. Default 2000; 0 = unlimited (every read). Display only: the read "
           "checks never use fewer than 2,000×, so it never changes the sequence or the "
-          "verdict.", section="Report"),
+          "verdict.", section="Report",
+          minimum=0, maximum=100_000),
     Field("assembler", "Assembler", "choice",
           "Primary assembly backend for each subsample: miniasm (miniasm+minipolish, the "
           "default; on the benchmark it reproduced more clones than Flye in about a quarter of "
@@ -147,25 +150,34 @@ FIELDS: list[Field] = [
           "size conflict, so it never ships a collapsed length. On by default."),
     Field("read_consensus_min_reads", "Read-guided draft: min full-length reads", "int",
           "Minimum full-length reads required before the read-guided consensus is attempted "
-          "(default 10)."),
+          "(default 10).",
+          minimum=1, maximum=100_000),
     Field("read_consensus_min_fraction", "Read-guided draft: min full-length fraction", "float",
           "The full-length reads must also be at least this fraction of all reads (default "
-          "0.15) before the read-guided consensus is attempted."),
+          "0.15) before the read-guided consensus is attempted.",
+          minimum=0, maximum=1),
     Field("target_coverage", "Target coverage (×)", "float",
           "Fold depth each subsample is downsampled to (0 = keep all). The consensus-depth "
-          "FAIL follows it unless the QC 'Minimum consensus depth' is set."),
+          "FAIL follows it unless the QC 'Minimum consensus depth' is set.",
+          minimum=0, maximum=10_000),
     Field("subsamples", "Subsamples per batch", "int",
-          "How many independent subsamples to assemble per adaptive round."),
+          "How many independent subsamples to assemble per adaptive round.",
+          minimum=1, maximum=100),
     Field("max_subsamples", "Max subsamples", "int",
-          "Adaptive cap - stop drawing once this many are assembled."),
+          "Adaptive cap - stop drawing once this many are assembled.",
+          minimum=1, maximum=100),
     Field("min_quality", "Min read quality (Q)", "float",
-          "Reads below this mean quality are filtered before assembly."),
+          "Reads below this mean quality are filtered before assembly.",
+          minimum=0, maximum=50),
     Field("reconcile_tolerance", "Reconcile tolerance", "float",
-          "Relative length tolerance for two subsamples to count as the same size."),
+          "Relative length tolerance for two subsamples to count as the same size.",
+          minimum=0, maximum=1),
     Field("size_anchor_tol", "Size-anchor tolerance", "float",
-          "How close a cluster must be to the expected size to be size-concordant."),
+          "How close a cluster must be to the expected size to be size-concordant.",
+          minimum=0, maximum=1),
     Field("length_bias", "Length bias", "float",
-          "Soft preference for longer reads in the draw (0 = uniform)."),
+          "Soft preference for longer reads in the draw (0 = uniform).",
+          minimum=0, maximum=10),
     Field("hard_retry", "Hard retry on size conflict", "bool",
           "One extra high-coverage attempt when no cluster matches the expected size."),
     Field("two_pass_sketch", "Two-pass sketch re-depth", "bool",
@@ -174,10 +186,12 @@ FIELDS: list[Field] = [
           "coverage, helps repeats). Costs one extra assembly; off by default."),
     Field("sketch_redepth_coverage", "Two-pass re-depth coverage (×)", "float",
           "When two-pass sketch is on, re-depth the pool draw to this fold-coverage of the "
-          "sketch length before assembly (default 100)."),
-    Field("medaka_model", "Medaka model", "str",
+          "sketch length before assembly (default 100).",
+          minimum=1, maximum=10_000),
+    Field("medaka_model", "Medaka model", "choice",
           "Polishing model used only when methylation-aware polishing is off; 'auto' lets "
-          "Medaka choose from the read headers."),
+          "Medaka choose from the read headers. Only the models installed on this server are "
+          "offered."),
     Field("medaka_bacteria", "Methylation-aware polishing", "bool",
           "PlasValidate reads the basecalling model from the read headers. sup reads (and reads "
           "whose headers don't name one) are polished with Medaka's bacterial methylation "
@@ -207,20 +221,25 @@ FIELDS: list[Field] = [
           "treated as no-assembly, like the timeout. Default 16; between 1 and 16 on this "
           "server."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
-          "Skip barcodes whose predicted size is below this."),
+          "Skip barcodes whose predicted size is below this.",
+          minimum=1, maximum=1_000_000),
     Field("refine_min_agreement", "Consensus agreement floor", "float",
           "A consensus base 'agrees' when at least this fraction of the covering reads "
-          "support it (0–1). Drives the read-anchored consensus + the agreement diagram."),
+          "support it (0–1). Drives the read-anchored consensus + the agreement diagram.",
+          minimum=0, maximum=1),
     Field("align_min_mapq", "Read alignment min MAPQ", "int",
           "Min mapping quality for a read to count toward the consensus / support pileup. "
           "0 = keep all (MAPQ is unreliable on the doubled circular reference). The consensus "
-          "depth and agreement checks are measured on these reads."),
+          "depth and agreement checks are measured on these reads.",
+          minimum=0, maximum=60),
     Field("align_min_identity", "Read alignment min identity", "float",
           "Min matched-bases / alignment-length for a read to count toward the consensus "
-          "(0–1). The consensus depth and agreement checks are measured on these reads."),
+          "(0–1). The consensus depth and agreement checks are measured on these reads.",
+          minimum=0, maximum=1),
     Field("align_min_read_frac", "Read alignment min read fraction", "float",
           "Min fraction of the read that must align for it to count toward the consensus "
-          "(0–1). The consensus depth and agreement checks are measured on these reads."),
+          "(0–1). The consensus depth and agreement checks are measured on these reads.",
+          minimum=0, maximum=1),
     Field("refine_selection", "Consensus read choice", "choice",
           "Which reads the read-anchored consensus realigns. Whole-plasmid reads first (the "
           "default): reads 0.9-1.1× the draft length come first, in a fixed random order (a "
@@ -240,7 +259,8 @@ FIELDS: list[Field] = [
           "consensus depth and agreement checks are measured on these reads. On by default."),
     Field("refine_max_coverage", "Max consensus coverage, first-reads choice (×)", "float",
           "Only used when the consensus read choice is 'First reads in the file': cap the "
-          "consensus at this fold-coverage of the draft (default 1000). 0 = no cap."),
+          "consensus at this fold-coverage of the draft (default 1000). 0 = no cap.",
+          minimum=0, maximum=100_000),
     Field("het_enabled", "Mixed-clone detection", "bool",
           "Fail a prep holding two versions of the plasmid (co-segregating minority SNPs) "
           "instead of averaging them into one confident-but-wrong consensus, and fail a sample "
@@ -248,20 +268,22 @@ FIELDS: list[Field] = [
           "plasmid. On by default."),
     Field("het_purity", "Mixed-clone purity threshold", "float",
           "Flag a sample 'mixed' when the majority species' purity drops below this (default 0.90 "
-          "= a second population above ~10%)."),
+          "= a second population above ~10%).",
+          minimum=0, maximum=1),
     Field("het_min_variable", "Mixed-clone min variable sites", "int",
           f"Minimum co-segregating variable positions required to call a sample mixed (default "
           f"and lowest {HET_MIN_SITES}). The check needs reads that cover at least "
           f"{HET_MIN_SITES} such positions to tell two plasmids from basecalling error, so a "
           "mixture of two versions differing at only 1 or 2 bases isn't caught here.",
-          minimum=HET_MIN_SITES),
+          minimum=HET_MIN_SITES, maximum=1_000),
     Field("structural_enabled", "Structural-variant verdict", "bool",
           "Flag large deletions/insertions carried by a subpopulation of reads (a recombinant "
           "the consensus averaged away), reported with an approximate breakpoint and fraction. "
           "On by default."),
     Field("structural_min_fraction", "Structural-variant min fraction", "float",
           "A structural variant must be carried by at least this fraction of reads to be called "
-          "(default 0.15)."),
+          "(default 0.15).",
+          minimum=0, maximum=1),
     Field("ecoli_split", "E. coli share of non-plasmid reads", "bool",
           "Split the report's non-plasmid reads into E. coli (mapped to the bundled K-12 MG1655 "
           "genome) and other DNA. Informative only: it never changes a verdict. On by "
@@ -270,11 +292,13 @@ FIELDS: list[Field] = [
           "Reads less alike than this (0–1) are left out of the base-support viewer and of the "
           "read checks: most reads disagree, mixed clone and structural variant. Default 0.7, "
           "looser than the consensus's own. Lowering it can hide a mixture or structural "
-          "variant."),
+          "variant.",
+          minimum=0, maximum=1),
     Field("support_min_read_frac", "Read-check min read fraction", "float",
           "Reads aligned over less than this fraction of their length (0–1) are left out of "
           "the base-support viewer and the read checks. Default 0.4. Lowering it can hide a "
-          "mixture or structural variant."),
+          "mixture or structural variant.",
+          minimum=0, maximum=1),
     Field("canonical_rotation", "Canonical rotation (reference-free)", "bool",
           "With no reference supplied, rotate each plasmid so its origin of replication starts "
           "at base 1 on the forward strand (or into a fixed sequence-based frame when no origin "
@@ -287,14 +311,18 @@ FIELDS: list[Field] = [
     # -- QC verdict thresholds (QC section) --------------------------------
     Field("qc_predict_size_warn", "Size-vs-prediction WARN", "float",
           "WARN when the assembly length differs from the read-length prediction by more "
-          "than this fraction (e.g. reads predict 1.3 kb, assembly is 10 kb).", section="QC"),
+          "than this fraction (e.g. reads predict 1.3 kb, assembly is 10 kb).", section="QC",
+          minimum=0, maximum=10),
     Field("qc_size_window_lo", "Expected-size window (low ×)", "float",
-          "FAIL when the assembly length is below expected_size × this.", section="QC"),
+          "FAIL when the assembly length is below expected_size × this.", section="QC",
+          minimum=0, maximum=1),
     Field("qc_size_window_hi", "Expected-size window (high ×)", "float",
-          "FAIL when the assembly length is above expected_size × this.", section="QC"),
+          "FAIL when the assembly length is above expected_size × this.", section="QC",
+          minimum=1, maximum=10),
     Field("qc_min_agree_columns", "Min agreeing columns", "float",
           "FAIL when fewer than this fraction of consensus columns clear the agreement "
-          "floor (0–1) - the reads don't broadly support the consensus.", section="QC"),
+          "floor (0–1) - the reads don't broadly support the consensus.", section="QC",
+          minimum=0, maximum=1),
     Field("qc_disable_tandem_fail", "Disable tandem-repeat FAIL", "bool",
           "When on, don't FAIL an assembly made of near-identical copies of one sequence: "
           "neither a concatemer (the reads show whole molecules of the single unit) nor a "
@@ -303,7 +331,7 @@ FIELDS: list[Field] = [
     Field("qc_min_consensus_depth", "Minimum consensus depth (×)", "float",
           "FAIL when fewer reads than this support the consensus (its read-anchored depth). "
           "0 = the target coverage, or 60× when the target is 0 (keep every read).",
-          section="QC", minimum=0.0),
+          section="QC", minimum=0.0, maximum=10_000),
     # Read support is failed on consensus DEPTH, not on an aligned-read fraction: the reads
     # that align to the consensus must reach the minimum consensus depth above. A low
     # aligned fraction is fine; too little depth from the aligned reads is the failure.
@@ -344,12 +372,84 @@ def _pipeline_field_names() -> set[str]:
 _CHOICE_NEEDS = {"canu": "canu"}
 
 
+# Asked in Medaka's own interpreter, as polish asks it to resolve a model (Medaka is a
+# tool of the environment, not a dependency of this package): its model names and the
+# directories it keeps model files in.
+_MEDAKA_CATALOGUE = """
+import json, medaka.options as o
+print(json.dumps([list(o.allowed_models), [str(p) for p in o.model_stores]]))
+"""
+
+
+@functools.lru_cache(maxsize=1)
+def _medaka_catalogue() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(Medaka's model names, its model stores), or two empty tuples without Medaka."""
+    import shutil
+    import subprocess
+    from validation_engine.steps.polish import _script_python
+    medaka = shutil.which("medaka")
+    python = _script_python(medaka) if medaka else None
+    if not python:
+        return (), ()
+    try:
+        out = subprocess.run([python, "-c", _MEDAKA_CATALOGUE], capture_output=True,
+                             text=True, timeout=60, check=True).stdout
+        names, stores = json.loads(out.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        log.warning("could not list Medaka's models; offering only the default")
+        return (), ()
+    return tuple(names), tuple(stores)
+
+
+def installed_medaka_models() -> tuple[str, ...]:
+    """The Medaka consensus models whose files are in one of Medaka's model stores on this
+    server, by Medaka's own list of model names (what ``medaka tools list_models`` offers),
+    less the variant-calling ones. Medaka takes any existing path as a model file, so the
+    form offers only these names. Without Medaka to ask, only the engine's default model."""
+    import os
+    from validation_engine.config import PipelineConfig
+    names, stores = _medaka_catalogue()
+    if not names:
+        return (PipelineConfig().medaka_model,)
+    files: set[str] = set()
+    for store in stores:
+        try:
+            files.update(os.listdir(store))
+        except OSError:
+            continue
+    # a model's file is <name><suffix>, every suffix starting "_model" (_model_pt.tar.gz);
+    # a variant-calling model is for medaka_variant, not the consensus polish
+    return tuple(m for m in names if "_variant" not in m
+                 and any(f.startswith(m + "_model") for f in files))
+
+
+# Choices read from the server at the time they are offered, not fixed in FIELDS.
+_DYNAMIC_CHOICES: dict[str, Callable[[], tuple[str, ...]]] = {
+    "medaka_model": lambda: ("auto", *installed_medaka_models()),
+}
+
+
 def available_choices(field: Field) -> tuple[str, ...]:
     """The choices this server can actually run: an option whose tool isn't installed (Canu)
-    is neither offered nor accepted."""
+    or a Medaka model that isn't is neither offered nor accepted."""
     import shutil
+    if field.key in _DYNAMIC_CHOICES:
+        return _DYNAMIC_CHOICES[field.key]()
     return tuple(c for c in field.choices
                  if c not in _CHOICE_NEEDS or shutil.which(_CHOICE_NEEDS[c]))
+
+
+def value_range(field: Field) -> tuple:
+    """(lowest, highest) a numeric setting may be set to: the server's limits where it has
+    them (PORTAL_LIMITS), else the field's own range."""
+    if field.key in PORTAL_LIMITS:
+        return PORTAL_LIMITS[field.key]
+    return field.minimum, field.maximum
+
+
+def _num(v) -> str:
+    """A bound as the form's message shows it: 1,000,000, 0.5."""
+    return f"{int(v):,}" if float(v).is_integer() else f"{v:g}"
 
 
 def coerce(field: Field, raw: str):
@@ -370,18 +470,18 @@ def coerce(field: Field, raw: str):
         # for float, nan/inf would silently poison the run (e.g. inf coverage / nan window).
         if not math.isfinite(v):
             raise ValueError(f"{field.label}: expected a finite number")
-        if field.minimum is not None and v < field.minimum:
-            raise ValueError(f"{field.label}: must be at least {field.minimum:g}.")
-        if field.key in PORTAL_LIMITS:
-            lo, hi = PORTAL_LIMITS[field.key]
-            if not lo <= v <= hi:
-                raise ValueError(f"{field.label}: must be between {lo:g} and {hi:g} "
-                                 "on this server.")
+        if field.kind == "int" and not v.is_integer():
+            raise ValueError(f"{field.label}: must be a whole number.")
+        lo, hi = value_range(field)
+        where = " on this server" if field.key in PORTAL_LIMITS else ""
+        if not lo <= v <= hi:            # every numeric field has both (test_config_ranges)
+            raise ValueError(f"{field.label}: must be between {_num(lo)} and {_num(hi)}{where}.")
         return int(v) if field.kind == "int" else v
     if field.kind == "choice":
         offered = available_choices(field)
         if raw not in offered:
-            raise ValueError(f"{field.label}: '{raw}' isn't available on this server "
+            # never echo the value back: a model name may be a path
+            raise ValueError(f"{field.label}: that choice isn't available on this server "
                              f"(choose from {', '.join(offered)}).")
     return raw          # str / choice
 
@@ -408,6 +508,11 @@ def merge_pipeline_config(config: "models.Configuration | None", *, threads: int
         for k, v in overrides_of(config).items():
             if k in valid and v is not None:
                 kw[k] = v
+    # A Medaka model saved before the form offered only the installed ones runs the default:
+    # Medaka takes any existing path as a model file.
+    if "medaka_model" in kw and kw["medaka_model"] not in available_choices(
+            FIELDS_BY_KEY["medaka_model"]):
+        del kw["medaka_model"]
     # The safety caps hold whatever a configuration stored, including values saved before
     # the form checked them: a configuration can lower a cap, never lift or disable it.
     for key, (lo, hi) in PORTAL_LIMITS.items():
