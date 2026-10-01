@@ -88,6 +88,14 @@ class StructuralResult:
 
 
 SPAN_FLANK = 100     # a read counts towards an event's share when it spans it and this far beyond
+# ... and for a deletion's ends, this far: a read of the deleted molecule shows the join only
+# with enough of the plasmid either side to align there (each piece JUNCTION_MIN_PIECE bases and
+# more), so full-molecule reads reaching only 100 bp past an end counted against the deletion
+# and its share read low: a 500 bp deletion in 25% of the molecules was caught in 75 of 90
+# limits-of-detection runs. At 300 bp simulated shares match the truth (25% reads 0.25, 30%
+# 0.30-0.31); 400-500 bp read high. Insertions keep SPAN_FLANK (300 there read a 3 kb
+# insertion in 30% at 37%).
+DEL_FLANK = 300
 
 # An event the data make clear FAILs, the rest WARN: this share of the spanning reads, this
 # many reads, and each strand carrying this share of them (a molecule is read from both strands;
@@ -189,8 +197,8 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
                 # counting it whole put a 3.2 kb deletion in 30% at 22-24% with half the
                 # reads partial.
                 end = pos + cl["len"]
-                n_span = (_spanning(spans, L, pos - SPAN_FLANK, pos + SPAN_FLANK)
-                          + _spanning(spans, L, end - SPAN_FLANK, end + SPAN_FLANK)) / 2
+                n_span = (_spanning(spans, L, pos - DEL_FLANK, pos + DEL_FLANK)
+                          + _spanning(spans, L, end - DEL_FLANK, end + DEL_FLANK)) / 2
             else:
                 # A read shows an insertion only when it runs across all of it and on into the
                 # plasmid either side, so the reads of the full molecule count where they span
