@@ -198,6 +198,13 @@ Checks that used to pass a wrong answer:
   clones and was dropped; this one leaves the sites on all 768 benchmark runs unchanged. A site
   that counts only for its large insertions (at a run or a Dam/Dcm site) needs large insertions
   on both strands: 1-base slips on the other strand no longer vote for it.
+- **Reconcile no longer swaps the chosen assembly for one of the other orientation.** The
+  swap counted a replicate assembly as the other orientation whenever the assembler had simply
+  written it on the other strand, which miniasm and Flye do at random, so it fired on 50-75 of
+  380 barcodes per run and sometimes handed back a different assembly. The case it was written
+  for, FBC24981 barcode17, turned out to be a mixed sample, which QC fails anyway. Replaying
+  reconcile on all 380 barcodes of five runs, without the swap the size-given run reproduces
+  372 designs (was 371) and hac 353 (was 352); sup and the Flye-first run are unchanged.
 - **A deletion is judged whole at a methylation site or a run.** A deleted run is reported in
   pieces where its share crosses 50%, and the pieces were each judged too short to count at a
   Dam/Dcm site or beside a homopolymer: a 4 bp deletion over GATC at 51/49/51/49% vanished (in
