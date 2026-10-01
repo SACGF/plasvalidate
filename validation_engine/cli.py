@@ -58,6 +58,84 @@ _START_HELP = (
 )
 
 
+def _barcode_worker(conn, fn) -> None:
+    """A barcode worker: run each task the parent sends, send back its result, until None."""
+    while True:
+        task = conn.recv()
+        if task is None:
+            return
+        t0 = time.perf_counter()
+        try:
+            res = fn(task)
+        except Exception as exc:             # run_barcode catches its own; this is a backstop
+            res = pipeline_mod.BarcodeResult(barcode=task[0], subtree=task[2], status="error",
+                                             error=f"{type(exc).__name__}: {exc}",
+                                             seconds=time.perf_counter() - t0)
+        conn.send(res)
+
+
+def _run_barcodes(tasks: list, workers: int, fn, on_result) -> None:
+    """Run *fn* on every task across *workers* long-lived processes, calling *on_result* with
+    each result as it comes. multiprocessing.Pool never returns a task whose worker was killed
+    (an out-of-memory kill), so the whole run hung on it. Here each worker is handed one task
+    at a time over its own pipe, so the parent knows what a dead worker held: that barcode is
+    recorded as an error, with the marker QC fails it on, and a fresh worker takes the rest.
+    Workers live across barcodes, so per-worker state (a loaded model) is kept."""
+    from multiprocessing.connection import wait
+
+    ctx = mp.get_context()
+    pending = list(tasks)
+    slots: dict = {}                         # sentinel -> [process, conn, task, started]
+
+    def start_worker() -> None:
+        parent, child = ctx.Pipe()
+        proc = ctx.Process(target=_barcode_worker, args=(child, fn), daemon=True)
+        proc.start()
+        child.close()
+        slots[proc.sentinel] = [proc, parent, None, 0.0]
+
+    def hand_out(slot) -> None:
+        if pending:
+            slot[2], slot[3] = pending.pop(0), time.perf_counter()
+            slot[1].send(slot[2])
+        else:
+            slot[2] = None
+            slot[1].send(None)
+
+    for _ in range(min(workers, len(pending))):
+        start_worker()
+    for slot in list(slots.values()):
+        hand_out(slot)
+    while slots:
+        ready = wait([s[1] for s in slots.values()] + list(slots))
+        for key, slot in list(slots.items()):
+            proc, conn, task, started = slot
+            if conn in ready or (key in ready and conn.poll()):
+                try:
+                    res = conn.recv()
+                except EOFError:             # died mid-send: handled as a death below
+                    res = None
+                if res is not None:
+                    on_result(res)
+                    hand_out(slot)
+                    continue
+            if key in ready or not proc.is_alive():
+                del slots[key]
+                conn.close()
+                proc.join()
+                if task is not None:         # it died holding a barcode
+                    error = (f"the worker process was killed (exit {proc.exitcode}), most "
+                             f"likely out of memory")
+                    Path(task[2]).mkdir(parents=True, exist_ok=True)
+                    pipeline_mod._write_error_marker(task[2], error, None)
+                    on_result(pipeline_mod.BarcodeResult(
+                        barcode=task[0], subtree=task[2], status="error", error=error,
+                        seconds=time.perf_counter() - started))
+                if pending:
+                    start_worker()
+                    hand_out(slots[list(slots)[-1]])
+
+
 def _format_duration(seconds: float) -> str:
     total = int(round(seconds))
     h, rem = divmod(total, 3600)
@@ -1715,10 +1793,10 @@ def cmd_auto(args: argparse.Namespace) -> int:
             _report(res)
             results.append(res)
     else:
-        with mp.Pool(processes=workers) as pool:
-            for res in pool.imap_unordered(pipeline_mod._run_barcode_task, tasks):
-                _report(res)
-                results.append(res)
+        def _collect(res) -> None:
+            _report(res)
+            results.append(res)
+        _run_barcodes(tasks, workers, pipeline_mod._run_barcode_task, _collect)
         results.sort(key=lambda r: r.barcode)
 
     # Collect the isolated subtrees into the canonical top-level layout.

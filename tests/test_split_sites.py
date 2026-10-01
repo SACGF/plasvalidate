@@ -505,6 +505,24 @@ class TestBothStrands(unittest.TestCase):
                                       strands=(f, r))
         self.assertTrue(site.most_reads_disagree())
 
+    def test_most_reads_disagreeing_with_a_different_main_base_per_strand_is_kept(self):
+        # forward: 30 X, 20 ref; reverse: 30 Y, 4 X, 16 ref. 60-68% of each strand lacks the
+        # delivered base, but the most common other base differs by strand
+        idx = {b: i for i, b in enumerate("ACGT")}
+        ref = self.seq[200]
+        x, y = [b for b in "ACGT" if b != ref][:2]
+        strands = []
+        for nx, ny, nref in ((30, 0, 20), (4, 30, 16)):
+            counts, dels = _counts(self.seq, 50)
+            counts[200] = [0, 0, 0, 0]
+            counts[200][idx[ref]], counts[200][idx[x]], counts[200][idx[y]] = nref, nx, ny
+            strands.append((counts, dels, [0] * len(self.seq)))
+        f, r = strands
+        tot = [[a + b for a, b in zip(u, v)] for u, v in zip(f[0], r[0])]
+        (site,) = support.split_sites(self.seq, tot, [a + b for a, b in zip(f[1], r[1])],
+                                      strands=(f, r))
+        self.assertTrue(site.most_reads_disagree())
+
     def test_without_strand_counts_the_old_rule_holds(self):
         counts, dels = _counts(self.seq)
         _substitute(counts, 200, self.ref, self.alt, 0.3)
@@ -625,3 +643,114 @@ class TestLargeInsertionStrandVote(unittest.TestCase):
         self.assertEqual(len(support.split_sites(seq, tot, dels, ins,
                                                  [x + y for x, y in zip(f[3], r[3])],
                                                  strands=(f, r))), 1)
+
+
+class TestADeletionIsJudgedWhole(unittest.TestCase):
+    """A deleted run is split where its share crosses 50% (so a 90% deletion isn't reported at
+    a neighbour's 30%), but whether it is long enough to count at a methylation site or a run is
+    decided on the whole run: a 4 bp deletion over GATC at 51/49/51/49% came apart into 1-2 bp
+    pieces that were each excused, and the mixture passed (lost 66-74% of the time at 48-50% in
+    a simulation)."""
+
+    def test_a_4_bp_deletion_over_gatc_straddling_half(self):
+        base = _plain(400)
+        seq = base[:198] + "GATC" + base[202:]
+        counts, dels = _counts(seq)
+        for pos, share in zip(range(198, 202), (0.51, 0.49, 0.51, 0.49)):
+            _delete(counts, dels, pos, seq[pos], share)
+        sites = support.split_sites(seq, counts, dels, [0] * 400, [0] * 400)
+        self.assertEqual(sorted((s.start, s.end) for s in sites),
+                         [(198, 198), (199, 199), (200, 200), (201, 201)])
+
+    def test_a_deletion_reaching_out_of_a_run_straddling_half(self):
+        base = _plain(400)
+        seq = base[:200] + "AAAA" + base[204:]
+        counts, dels = _counts(seq)
+        for pos, share in zip(range(198, 202), (0.52, 0.49, 0.52, 0.49)):
+            _delete(counts, dels, pos, seq[pos], share)
+        sites = support.split_sites(seq, counts, dels, [0] * 400, [0] * 400)
+        self.assertEqual(min(s.start for s in sites), 198)
+        self.assertEqual(max(s.end for s in sites), 201)
+
+    def test_a_short_slip_still_stays_exempt(self):
+        base = _plain(400)
+        seq = base[:198] + "GATC" + base[202:]
+        counts, dels = _counts(seq)
+        for pos, share in zip((199, 200), (0.51, 0.49)):
+            _delete(counts, dels, pos, seq[pos], share)
+        self.assertEqual(support.split_sites(seq, counts, dels, [0] * 400, [0] * 400), [])
+
+
+class TestBeyondWhatTheContextExplains(unittest.TestCase):
+    """A methylation site or a run is excused because reads go wrong there, but never in more
+    than about 70% of them (68% at most over 715 correct benchmark sequences). Above 80% it is
+    the sequence that is wrong: most reads disagree, and that is reported."""
+
+    def setUp(self):
+        base = _plain(400)
+        self.gatc = base[:198] + "GATC" + base[202:]
+        self.run = base[:200] + "AAAA" + base[204:]
+        self.none = [0] * 400
+
+    def _sites(self, seq, counts, dels, ins=None):
+        return support.split_sites(seq, counts, dels, ins or self.none, self.none)
+
+    def test_a_substitution_at_gatc(self):
+        counts, dels = _counts(self.gatc)
+        _substitute(counts, 200, "T", "C", 0.7)
+        self.assertEqual(self._sites(self.gatc, counts, dels), [])
+        _substitute(counts, 200, "T", "C", 0.2)                   # 90%
+        (site,) = self._sites(self.gatc, counts, dels)
+        self.assertTrue(site.most_reads_disagree())
+
+    def test_a_one_base_slip_at_a_run(self):
+        counts, dels = _counts(self.run)
+        _delete(counts, dels, 201, "A", 0.65)
+        self.assertEqual(self._sites(self.run, counts, dels), [])
+        _delete(counts, dels, 201, "A", 0.2)                      # 85%
+        (site,) = self._sites(self.run, counts, dels)
+        self.assertTrue(site.most_reads_disagree())
+
+    def test_an_insertion_at_a_run(self):
+        counts, dels = _counts(self.run)
+        ins = [0] * 400
+        ins[203] = 70
+        self.assertEqual(self._sites(self.run, counts, dels, ins), [])
+        ins[203] = 85
+        (site,) = self._sites(self.run, counts, dels, ins)
+        self.assertEqual(site.alt, "+")
+
+    def test_three_bases_missing_from_a_long_run(self):
+        base = _plain(400)
+        seq = base[:200] + "C" * 9 + base[209:]
+        counts, dels = _counts(seq)
+        for pos in (201, 202, 203):
+            _delete(counts, dels, pos, "C", 0.28)
+        self.assertEqual(self._sites(seq, counts, dels), [])
+        for pos in (201, 202, 203):
+            _delete(counts, dels, pos, "C", 0.6)                   # 88%
+        (site,) = self._sites(seq, counts, dels)
+        self.assertTrue(site.most_reads_disagree())
+
+
+class TestBeyondVotesOnEveryInsertion(unittest.TestCase):
+    def test_most_reads_with_extra_bases_at_a_run_count_any_insertion_per_strand(self):
+        # 85% of the reads have extra bases after AAAA; the large ones are all forward, so a
+        # vote on large insertions alone would drop it, but no run explains 85%
+        base = _plain(400)
+        seq = base[:200] + "AAAA" + base[204:]
+        none = [0] * 400
+
+        def strand(any_ins, big_ins):
+            counts, dels = _counts(seq, 50)
+            ins, big = list(none), list(none)
+            ins[203], big[203] = any_ins, big_ins
+            return counts, dels, ins, big
+
+        f, r = strand(45, 25), strand(40, 0)
+        tot = [[x + y for x, y in zip(a, b)] for a, b in zip(f[0], r[0])]
+        dels = [x + y for x, y in zip(f[1], r[1])]
+        ins = [x + y for x, y in zip(f[2], r[2])]
+        big = [x + y for x, y in zip(f[3], r[3])]
+        (site,) = support.split_sites(seq, tot, dels, ins, big, strands=(f, r))
+        self.assertTrue(site.most_reads_disagree())

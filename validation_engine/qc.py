@@ -749,6 +749,9 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     if not t.structural_enabled:
         warn.append("the structural-variant and read-based circularity checks were switched "
                     "off in this run's settings")
+    if t.disable_tandem:
+        warn.append("the tandem-repeat (concatemer and duplicate) check was switched off in "
+                    "this run's settings")
 
     # Structural variant: a subpopulation of reads carries a large deletion/insertion the
     # consensus averaged away (a recombinant, or a shorter plasmid sharing the backbone). It
