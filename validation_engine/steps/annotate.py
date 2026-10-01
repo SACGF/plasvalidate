@@ -8,6 +8,10 @@ and a feature CSV.
 pLannotate is a subprocess and must be on PATH: ``conda install -c bioconda
 plannotate`` (it downloads its feature database on first use).
 
+With a cache (``validation_engine.annotate_cache``), a sequence pLannotate has already
+annotated, with the same pLannotate, databases and options, is copied from the cache instead
+of annotated again; the summary's ``source`` column says which.
+
 NOTE: annotation reflects whatever sequence it is given. If an assembly is still a
 concatemer/dimer (de-concatenation not yet applied), every feature will appear
 duplicated — that's a signal of the assembly, not an annotation error.
@@ -24,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .. import annotate_cache
 from .assemble import _kill_proc_tree
 
 ANNOTATE_TIMEOUT = 300.0          # first attempt, seconds
@@ -43,6 +48,11 @@ log = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "annotation_summary.tsv"
 
+# Options that change what pLannotate writes. They are part of the cache key, so a new one here
+# can never pick up an entry made without it. --cores only changes the speed (1 and 4 give the
+# same files), so it stays out of the key.
+PLANNOTATE_OPTIONS = ("--html", "--csv")
+
 
 @dataclass
 class AnnotateResult:
@@ -52,6 +62,7 @@ class AnnotateResult:
     n_features: int | None      # None when pLannotate did not complete (unknown, not zero)
     status: str = "ok"          # "ok" | "failed"
     seconds: float = 0.0
+    source: str = "plannotate"  # "plannotate" | "cache"
 
 
 def _count_features(gbk_path: Path) -> int:
@@ -103,8 +114,9 @@ def annotate_barcode(
     *,
     threads: int = 1,
     progress: "BarcodeProgress | None" = None,
+    cache: "annotate_cache.AnnotateCache | None" = None,
 ) -> AnnotateResult:
-    """Annotate one barcode's plasmid with pLannotate."""
+    """Annotate one barcode's plasmid with pLannotate, or copy the annotation from *cache*."""
     if progress is not None:
         progress.start(barcode, 0)
     start = time.perf_counter()
@@ -116,12 +128,37 @@ def annotate_barcode(
             if old.stem == barcode or old.stem.startswith(barcode + "_"):
                 old.unlink(missing_ok=True)
 
+    options = PLANNOTATE_OPTIONS
+    key = annotate_cache.key_for(cache, fasta_path, options) if cache is not None else None
+    source = "plannotate"
+    if key is not None and annotate_cache.fetch(cache, key, out_dir, barcode):
+        log.info("%s: annotation taken from the cache (entry %s)", barcode, key[:12])
+        status, source = "ok", "cache"
+    else:
+        status = _run_plannotate(barcode, fasta_path, out_dir, options, threads)
+
+    gbk = _own_output(out_dir, barcode, ".gbk") if status == "ok" else None
+    html = _own_output(out_dir, barcode, ".html") if status == "ok" else None
+    if status == "ok" and gbk is None:
+        status = "failed"
+    n_features = _count_features(gbk) if gbk else None
+    if key is not None and source == "plannotate" and status == "ok":
+        annotate_cache.store(cache, key, out_dir, barcode)
+
+    elapsed = time.perf_counter() - start
+    if progress is not None:
+        progress.finish()
+    return AnnotateResult(barcode, gbk, html, n_features, status, elapsed, source)
+
+
+def _run_plannotate(barcode: str, fasta_path: Path, out_dir: Path, options, threads: int) -> str:
+    """Run pLannotate on one barcode: "ok" or "failed"."""
     cmd = [
         "plannotate", "batch",
         "--input", str(fasta_path),
         "--output", str(out_dir),
         "--file_name", barcode,
-        "--html", "--csv",
+        *options,
         # Run the annotation sources (swissprot/Rfam/snapgene/fpbase) in parallel — the full
         # search is Infernal-bound, so this is the main pLannotate speed lever.
         "--cores", str(max(1, threads)),
@@ -166,32 +203,23 @@ def annotate_barcode(
         else:
             status = "ok"
         break
-
-    gbk = _own_output(out_dir, barcode, ".gbk") if status == "ok" else None
-    html = _own_output(out_dir, barcode, ".html") if status == "ok" else None
-    if status == "ok" and gbk is None:
-        status = "failed"
-    n_features = _count_features(gbk) if gbk else None
-
-    elapsed = time.perf_counter() - start
-    if progress is not None:
-        progress.finish()
-    return AnnotateResult(barcode, gbk, html, n_features, status, elapsed)
+    return status
 
 
 def _annotate_worker(task) -> AnnotateResult:
-    barcode, fasta_path, out_dir, threads = task
-    return annotate_barcode(barcode, fasta_path, out_dir, threads=threads, progress=None)
+    barcode, fasta_path, out_dir, threads, cache = task
+    return annotate_barcode(barcode, fasta_path, out_dir, threads=threads, progress=None,
+                            cache=cache)
 
 
 def write_summary(path: Path, results: list[AnnotateResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("barcode\tn_features\tgbk\thtml\tstatus\n")
+        fh.write("barcode\tn_features\tgbk\thtml\tstatus\tsource\n")
         for r in results:
             gbk = r.gbk.name if r.gbk else ""
             html = r.html.name if r.html else ""
             nf = "" if r.n_features is None else r.n_features
-            fh.write(f"{r.barcode}\t{nf}\t{gbk}\t{html}\t{r.status}\n")
+            fh.write(f"{r.barcode}\t{nf}\t{gbk}\t{html}\t{r.status}\t{r.source}\n")
 
 
 def run(
@@ -201,8 +229,9 @@ def run(
     processes: int = 1,
     threads: int = 1,
     progress: "BarcodeProgress | None" = None,
+    cache: "annotate_cache.AnnotateCache | None" = None,
 ) -> list[AnnotateResult]:
-    """Annotate every FASTA in *input_dir* with pLannotate."""
+    """Annotate every FASTA in *input_dir* with pLannotate (through *cache*, when given)."""
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
     processes = max(1, processes)
@@ -216,12 +245,13 @@ def run(
         write_summary(output_dir / SUMMARY_FILENAME, [])   # marker so the stage reads 'done'
         return []
 
-    tasks = [(fasta.stem, fasta, output_dir, threads) for fasta in fastas]
+    tasks = [(fasta.stem, fasta, output_dir, threads, cache) for fasta in fastas]
 
     results: list[AnnotateResult] = []
     if processes == 1:
-        for bc, fasta, od, th in tasks:
-            results.append(annotate_barcode(bc, fasta, od, threads=th, progress=progress))
+        for bc, fasta, od, th, ch in tasks:
+            results.append(annotate_barcode(bc, fasta, od, threads=th, progress=progress,
+                                            cache=ch))
     else:
         with mp.Pool(processes=processes) as pool:
             for result in pool.imap_unordered(_annotate_worker, tasks):

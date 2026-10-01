@@ -21,6 +21,7 @@ from pathlib import Path
 import multiprocessing as mp
 
 from . import __version__
+from . import annotate_cache
 from . import pipeline as pipeline_mod
 from .config import COMPRESS_CHOICES, HET_MIN_SITES, PipelineConfig, _compress_from_args
 from .fastq import find_barcode_files, is_fastq
@@ -338,6 +339,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-repolish", dest="no_repolish", action="store_true",
         help="don't run the second Medaka pass after rotation (the default; kept so existing "
              "scripts still work).",
+    )
+
+    annotate_cache_opt = argparse.ArgumentParser(add_help=False)
+    annotate_cache_opt.add_argument(
+        "--no-annotate-cache", dest="no_annotate_cache", action="store_true",
+        help="run pLannotate on every plasmid. By default a sequence already annotated by the "
+             "same pLannotate, databases and options is copied from a cache instead (6-9 s "
+             "saved per barcode).",
+    )
+    annotate_cache_opt.add_argument(
+        "--annotate-cache-dir", default=PipelineConfig.annotate_cache_dir, metavar="DIR",
+        help="where the annotation cache lives (default: %(default)s)",
+    )
+    annotate_cache_opt.add_argument(
+        "--annotate-cache-gb", dest="annotate_cache_max_gb", type=float,
+        default=PipelineConfig.annotate_cache_max_gb, metavar="GB",
+        help="cap on the annotation cache's size; the least recently used entries go first "
+             "(default: %(default)s; 0 = no cap)",
     )
 
     predict_opt = argparse.ArgumentParser(add_help=False)
@@ -736,7 +755,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # --- annotate: pLannotate feature annotation -------------------------
     annotate = subparsers.add_parser(
-        "annotate", parents=[prog_opt],
+        "annotate", parents=[prog_opt, annotate_cache_opt],
         help="annotate plasmids with pLannotate",
         description="Annotate each assembly's features (GenBank + plasmid-map HTML).",
     )
@@ -842,7 +861,7 @@ def build_parser() -> argparse.ArgumentParser:
         "run-barcode",
         parents=[comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
-                 reorient_opt, refine_opt, het_opt, structural_opt],
+                 reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt],
         help="run the whole pipeline for ONE named barcode into a flat output dir",
         description="Run every stage for a single barcode, isolated and "
                     "single-threaded (external-tool threads via --threads). This is "
@@ -875,7 +894,7 @@ def build_parser() -> argparse.ArgumentParser:
         "auto",
         parents=[prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
-                 reorient_opt, refine_opt, het_opt, structural_opt],
+                 reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt],
         help="run the whole pipeline on a run folder",
         description="Run every stage for every barcode: concat -> filter (with -r) -> trim -> "
                     "predict -> subsample, assemble, deconcat and reconcile (the adaptive "
@@ -1273,6 +1292,8 @@ def cmd_annotate(args: argparse.Namespace) -> int:
         args.input, args.output,
         processes=args.processes,
         progress=progress,
+        cache=annotate_cache.make(not args.no_annotate_cache, args.annotate_cache_dir,
+                                  args.annotate_cache_max_gb),
     )
     _print_annotate_summary(results, args.output)
     return 0

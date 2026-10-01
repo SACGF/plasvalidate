@@ -443,6 +443,21 @@ On QC:
   stage's read copy is freed when the next stage has consumed it, and finished candidates in
   the multi-size fan-out are pruned. This is what bounds how many barcodes a server runs at
   once, since scratch is RAM.
+- **A plasmid that has been annotated before is not annotated again.** pLannotate takes 6-9 s
+  a barcode, most of it the Infernal search, and the same sequence always gives the same
+  annotation: the benchmark has 96 sequences across 384 barcodes, and core facilities and
+  portal users re-run constructs. Annotation is now copied from a cache keyed on the
+  sequence's bases (not the barcode or FASTA header, so another barcode or flow cell hits),
+  the pLannotate install and its databases, and its options. On FBC24981 barcodes 01, 05 and
+  10, and barcode01 of FBC27737 (the same plasmid as FBC24981's), the annotate stage took
+  0.01 s on a hit against 5.9-6.4 s on a miss, and the annotation files and report data were
+  identical with and without the cache. The map's Bokeh element ids are the exception, which
+  pLannotate makes up afresh every run anyway, and a hit sets the GenBank's date to the day,
+  as pLannotate would. The least recently used entries go once the cache passes 2 GB, and
+  `--no-annotate-cache` turns it off. The portal keeps one cache for everyone under its data
+  directory, dropping entries unused for 30 days; since a fast annotation shows that someone
+  has annotated that exact sequence there before, `PLASVALIDATE_ANNOTATE_CACHE_PER_USER=1`
+  gives each user their own.
 
 Measured against EPI2ME `wf-clone-validation` on the same machine with the same 12 CPUs and
 nothing else running, with PlasValidate given only the reads and EPI2ME given every clone's

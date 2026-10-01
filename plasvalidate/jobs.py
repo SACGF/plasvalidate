@@ -1070,6 +1070,16 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
     return best_sub, best_r
 
 
+def _set_annotate_cache(config, owner_id: int) -> None:
+    """Point a job's pLannotate cache at the server's (see Settings.annotate_cache_dir for the
+    shared versus per-user trade-off)."""
+    config.annotate_cache = settings.annotate_cache_enabled
+    config.annotate_cache_dir = str(settings.annotate_cache_dir)
+    config.annotate_cache_max_gb = settings.annotate_cache_gb
+    config.annotate_cache_max_days = settings.annotate_cache_days
+    config.annotate_cache_scope = str(owner_id) if settings.annotate_cache_per_user else ""
+
+
 def run_sample_job(sample_id: int) -> str:
     """RQ task: run the whole pipeline for one barcode and record the result.
 
@@ -1152,6 +1162,9 @@ def run_sample_job(sample_id: int) -> str:
         # Scratch is tmpfs (RAM): free each stage's read copy as soon as the next stage has
         # consumed it, instead of holding ~250 MB per running barcode until the job ends.
         config.free_consumed_reads = True
+        # The pLannotate cache belongs to the server, not to a configuration: set after the
+        # merge so a stored configuration can't point it elsewhere or into another user's scope.
+        _set_annotate_cache(config, run.owner_id)
         approx_size = configs.resolve_approx_size(sample, cfg_row)
 
         # Sheet for QC + report: written fresh from the CURRENT DB values (not the run's

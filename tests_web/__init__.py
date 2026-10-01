@@ -31,6 +31,8 @@ TEST_ENV = {
     "PLASVALIDATE_DATA_DIR": f"{TMP}/data",
     "PLASVALIDATE_SCRATCH_DIR": f"{TMP}/scratch",
     "PLASVALIDATE_SECRET_KEY": "test-secret-key",
+    # not the default, so a page or job that hard-codes the default is caught
+    "PLASVALIDATE_ANNOTATE_CACHE_DAYS": "12",
 }
 os.environ.update(TEST_ENV)
 os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/0")   # never actually connected

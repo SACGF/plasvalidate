@@ -184,6 +184,15 @@
         removed automatically. Download anything you want to keep before then.</li>
       <li><b>Each run has an upload limit,</b> and uploads pause automatically if the server is running low
         on space.</li>
+      {% if retention_policy.annotate_cache_on %}
+      <li><b>Annotations are also kept in an annotation cache,</b> so a plasmid that has been annotated before
+        is not annotated again (6 to 9 seconds saved a sample). An entry holds the annotated sequence and goes
+        once it has gone unused for {{ retention_policy.annotate_cache }}; deleting a run does not remove it.
+        {% if retention_policy.annotate_cache_per_user %}Each account has its own cache, not shared with anyone
+        else.{% else %}The cache is shared by everyone on this server. The same sequence always gives the same
+        annotation, so nothing about your plasmid is passed to anyone else, but a sample that annotates
+        unusually quickly shows that someone here has annotated that exact sequence before.{% endif %}</li>
+      {% endif %}
       <li>The <a href="/privacy">privacy statement</a> sets out what is stored and who can see it.</li>
     </ul>
   </div>

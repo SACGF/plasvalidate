@@ -145,6 +145,14 @@ Stages worth knowing about:
   built from full-length reads (`steps/read_consensus.py`). The read-guided consensus also
   runs when most replicates collapse a long repeat to one copy. Both are re-checked against
   the size anchor.
+- **Annotation cache** (`annotate_cache.py`). The same sequence gives the same annotation, so a
+  plasmid already annotated by the same pLannotate, databases and options is copied from a cache
+  instead of annotated again (6-9 s a barcode). The key is the sequence's bases (not the
+  barcode or FASTA header, so the same plasmid on another barcode or flow cell is a hit), the
+  pLannotate install and databases, and its options. On the command line the cache is
+  `~/.cache/plasvalidate/plannotate`, capped at 2 GB with the least recently used entries going
+  first; `--no-annotate-cache` turns it off and `--annotate-cache-dir` / `--annotate-cache-gb`
+  move and size it. `annotation_summary.tsv` says where each annotation came from.
 - **Origin rotation** (`steps/reorient.py`) starts each plasmid at its highest-ranked origin
   of replication on the forward strand, found with pLannotate, or in a fixed sequence-based
   frame when no origin is recognised. With `--references` it rotates to the reference instead.
@@ -244,6 +252,11 @@ defaults.
 | `PLASVALIDATE_ANON_RETENTION_DAYS` | retain a no-login run's results for this many days | 7 |
 | `PLASVALIDATE_ANON_INPUT_RETENTION_HOURS` | retain a no-login run's raw reads for this many hours | 24 |
 | `PLASVALIDATE_LOGIN_MAX_ATTEMPTS` / `_LOGIN_WINDOW_SECONDS` | failed-login lockout | 3 / 24h |
+| `PLASVALIDATE_ANNOTATE_CACHE` | copy an already-annotated plasmid's annotation from a cache (`0` turns it off) | on |
+| `PLASVALIDATE_ANNOTATE_CACHE_DIR` | where the annotation cache lives | `cache/plannotate` in the data dir |
+| `PLASVALIDATE_ANNOTATE_CACHE_GB` | annotation cache size cap, least recently used entries first | 2 |
+| `PLASVALIDATE_ANNOTATE_CACHE_DAYS` | drop annotation cache entries unused this long | the longer result retention (30) |
+| `PLASVALIDATE_ANNOTATE_CACHE_PER_USER` | one annotation cache per user instead of one shared | off |
 
 Additional tuning variables (`PLASVALIDATE_JOB_TIMEOUT`, `_STALL_TIMEOUT`, `_LOST_GRACE`,
 `_MONITOR_INTERVAL`, `_WEB_TIMEOUT`, `_COMPRESS_UPLOADS`, `_COMPRESS_ABOVE_PCT`,
@@ -256,6 +269,15 @@ currently raise `NotImplementedError`. "Sign in with GitHub" is separate from th
 it is additive, and goes live when `PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID` and
 `PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET` are set (the `PLASVALIDATE_GITHUB_CLIENT_*`
 spellings work too).
+
+The portal's annotation cache is shared by every user by default. The same sequence always
+gives the same annotation, so a shared entry tells no one anything about another user's
+plasmid, except through timing: an annotation that comes back in a fraction of a second shows
+that someone has annotated that exact sequence on this server before. Setting
+`PLASVALIDATE_ANNOTATE_CACHE_PER_USER=1` keys the cache by owner as well, which closes that at
+the cost of no hits between users. An entry holds the annotated sequence, so deleting a run
+does not remove it; it goes once unused for `PLASVALIDATE_ANNOTATE_CACHE_DAYS`. The Guide and
+the privacy statement say so.
 
 For a public deployment (NGINX, systemd, HTTPS), see [docs/deploy.md](docs/deploy.md).
 

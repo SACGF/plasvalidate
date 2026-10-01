@@ -588,6 +588,16 @@ def _tree_mtime(root: Path) -> float:
 CLIENT_LOCK_MAX_AGE = 24 * 3600
 
 
+def prune_annotate_cache() -> None:
+    """Age out pLannotate cache entries and hold it under its cap even while no job is storing
+    one (each store prunes too), and after the cache is switched off. Best-effort."""
+    from validation_engine import annotate_cache
+
+    annotate_cache.prune(annotate_cache.make(True, settings.annotate_cache_dir,
+                                             settings.annotate_cache_gb,
+                                             max_age_days=settings.annotate_cache_days))
+
+
 def purge_orphan_uploads(min_age_seconds: int = 6 * 3600) -> int:
     """Sweep upload sessions left behind by abandoned uploads (started, never finalised).
 

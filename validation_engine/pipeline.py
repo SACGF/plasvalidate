@@ -38,6 +38,7 @@ from pathlib import Path
 
 from . import __version__
 from . import adaptive
+from . import annotate_cache
 from . import timing
 from .config import COMPRESS_CHOICES, HET_MIN_SITES, QC_SETTINGS, PipelineConfig
 from .fastq import barcode_name, is_fastq
@@ -614,6 +615,7 @@ def run_barcode(
                     annotate_step.run(
                         final_dir, d("annotate"),
                         processes=1, threads=config.threads, progress=None,
+                        cache=annotate_cache.from_config(config),
                     )
 
             # -- variants (vs reference, optional) --------------------------------
