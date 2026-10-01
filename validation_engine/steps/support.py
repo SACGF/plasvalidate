@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..fastq import even_sample, find_barcode_files, iter_records, read_totals
+from ..fastq import even_sample, find_barcode_files, id_sample, iter_records, read_totals
 from ..split_sites import BIG_INDEL, SplitSite, decode_sites, encode_sites, split_sites  # noqa: F401
 from ._align import best_alignment
 
@@ -280,8 +280,9 @@ def pileup_barcode(
     runs = [Counter() for _ in measured]            # each span's length, read by read
     reads_sampled = reads_used = 0
     nthreads = max(1, threads)
-    keep, reads_total = _even_sample(Path(reads_path), L, max_depth)
-    sampled = (rec for i, rec in enumerate(iter_records(reads_path)) if keep(i))
+    # kept by read ID, not file position: the same reads in any order give the same pileup
+    keep, reads_total = id_sample(Path(reads_path), L, max_depth)
+    sampled = (rec for rec in iter_records(reads_path) if keep(rec))
 
     if nthreads == 1:
         lc, ld, li, lr, reads_used, reads_sampled = _pileup_chunk(
