@@ -26,6 +26,16 @@ A methylation site exempts only what methylation does to reads: a single-base mi
 limits-of-detection mixtures a 50:50 mix of a design and its 10 bp deletion came out as a 9 bp
 deletion (neither version) that forms a GATC, and the skipped site let the wrong sequence pass.
 
+A homopolymer exempts only what a run does to reads: it reads too short or too long, often in
+most of them (on the 384 hac and 384 sup clones, correct runs of 8-10 C or G lack a base in
+50-65% of the reads, and a run of 9 lacks three in 28%), and the base beside it is miscalled
+in a share of them. So a deletion near a run counts only at ``BIG_INDEL`` bases or more and
+reaching outside the run, an insertion only at ``BIG_INDEL`` bases or more, and a substitution
+only where more than ``MOST_READS`` of the reads carry it. Positions in or beside a run of 4 or
+more are about a tenth of a plasmid; before, nothing there counted, so a 12 bp insertion in
+90% of the reads right after AAAA went unreported. A site that counts only for its large
+insertions takes the strand vote on large insertions too.
+
 A second version is in the molecules, so reads of both strands carry it. hac reads miscall
 some positions on one strand only: on the 384 hac benchmark clones every false site had 40-60%
 of one strand's reads against 0-4% of the other's (in sup reads of the same molecules, 5-20%
@@ -101,6 +111,13 @@ def _homopolymer_prone(seq: str, i: int) -> bool:
     return any(_run_length(seq, (i + d) % length) >= HOMOPOLYMER_MIN for d in (-1, 0, 1))
 
 
+def _within_run(seq: str, start: int, end: int) -> bool:
+    """Whether bases *start*..*end* all lie in one homopolymer of ``HOMOPOLYMER_MIN`` or more."""
+    base = seq[start]
+    return (all(seq[k % len(seq)] == base for k in range(start, end + 1))
+            and _run_length(seq, start) >= HOMOPOLYMER_MIN)
+
+
 def _methylation_site(seq: str, i: int) -> bool:
     """Inside a Dam or Dcm methylation site."""
     length = len(seq)
@@ -119,17 +136,19 @@ def error_prone(seq: str, i: int) -> bool:
 
 
 def _on_both_strands(strands, i: int, alt: str, ref: str, min_depth: int,
-                     any_other: bool = False) -> bool:
+                     any_other: bool = False, big_only: bool = False) -> bool:
     """Whether each strand with *min_depth* reads at *i* carries *alt* ("+" an insertion after
     it, "-" a deletion) in STRAND_MIN_FRACTION of them. With *any_other*, any call but *ref*
-    counts: a site where most reads disagree without one other base reaching the line."""
+    counts: a site where most reads disagree without one other base reaching the line. With
+    *big_only*, only insertions of BIG_INDEL bases or more count (each strand's fourth array)."""
     idx = {"A": 0, "C": 1, "G": 2, "T": 3}
-    for counts, dels, ins in strands:
+    for counts, dels, ins, *big in strands:
         depth = sum(counts[i]) + int(dels[i])
         if depth < min_depth:
             continue
         if alt == "+":
-            n = int(ins[i]) if ins is not None else 0
+            pick = big[0] if (big_only and big) else ins
+            n = int(pick[i]) if pick is not None else 0
         elif any_other:
             n = depth - counts[i][idx[ref]]
         else:
@@ -148,10 +167,12 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
     bases after it (alt "+") and *big_ins* those whose extra bases number BIG_INDEL or more.
     An insertion sits between two bases, so the context of both counts. A methylation site
     exempts substitutions and indels under BIG_INDEL bases only (see the module docstring);
-    without *big_ins* an insertion there stays exempt, as before. *strands*, the forward and
-    the reverse reads' own ``(counts, dels, ins)``, keeps only sites both strands carry."""
+    without *big_ins* an insertion there stays exempt, as before. A homopolymer exempts the
+    same small events unless most reads carry them. *strands*, the forward and the reverse
+    reads' own ``(counts, dels, ins[, big_ins])``, keeps only sites both strands carry."""
     sites: list[SplitSite] = []
     methylated: list[bool] = []       # per site: does it touch a methylation site
+    in_run: list[bool] = []           # ... or a homopolymer
     length = len(seq)
     for i, (a, c, g, t) in enumerate(counts):
         if ins is not None and seq[i] in "ACGT":
@@ -159,14 +180,21 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
             share = int(ins[i]) / depth if depth else 0.0
             j = (i + 1) % length
             at_meth = _methylation_site(seq, i) or _methylation_site(seq, j)
+            at_run = _homopolymer_prone(seq, i) or _homopolymer_prone(seq, j)
             big = (int(big_ins[i]) / depth if (big_ins is not None and depth) else 0.0)
-            if (depth >= min_depth and share >= min_fraction
-                    and not _homopolymer_prone(seq, i) and not _homopolymer_prone(seq, j)
-                    and (not at_meth or big >= min_fraction)
-                    and (strands is None or _on_both_strands(strands, i, "+", seq[i], min_depth))):
+            # at a run or a methylation site only size counts: reads miscount runs, often in
+            # most of them
+            run_ok = not at_run or big >= min_fraction
+            meth_ok = not at_meth or big >= min_fraction
+            # counted only for its large insertions: they must be on both strands
+            big_only = (at_meth or at_run) and big >= min_fraction
+            if (depth >= min_depth and share >= min_fraction and run_ok and meth_ok
+                    and (strands is None or _on_both_strands(strands, i, "+", seq[i], min_depth,
+                                                             big_only=big_only))):
                 # the share itself is the disagreement, kept to 4 decimals as below
                 sites.append(SplitSite(i, i, seq[i], "+", round(share, 3), round(share, 4)))
                 methylated.append(False)
+                in_run.append(False)
         ref = seq[i]
         if ref not in "ACGT":
             continue
@@ -178,8 +206,11 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
         alt, n = max((call for call in calls if call[0] != ref), key=lambda call: call[1])
         fraction = n / depth
         disagree = 1 - dict(calls)[ref] / depth
-        if (fraction < min_fraction and disagree <= MOST_READS) or _homopolymer_prone(seq, i):
+        if fraction < min_fraction and disagree <= MOST_READS:
             continue
+        run = _homopolymer_prone(seq, i)
+        if run and alt != "-" and disagree <= MOST_READS:
+            continue                  # a miscall beside a run, in a share of the reads
         meth = _methylation_site(seq, i)
         if meth and alt != "-":
             continue                  # a single-base miscall at a methylation site
@@ -200,12 +231,16 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
             last.disagree = min(last.disagree, round(disagree, 4))
             k = next(k for k in range(len(sites) - 1, -1, -1) if sites[k] is last)
             methylated[k] = methylated[k] or meth
+            in_run[k] = in_run[k] or run
         else:
             sites.append(SplitSite(i, i, ref, alt, round(fraction, 3), round(disagree, 4)))
             methylated.append(meth)
-    # a deletion touching a methylation site counts only at BIG_INDEL bases or more
-    return [s for s, m in zip(sites, methylated)
-            if not (m and s.alt == "-" and s.end - s.start + 1 < BIG_INDEL)]
+            in_run.append(run)
+    # a deletion touching a methylation site or a run counts only at BIG_INDEL bases or more,
+    # and one that only shortens a run never does
+    return [s for s, m, h in zip(sites, methylated, in_run)
+            if not (s.alt == "-" and (m or h)
+                    and (s.end - s.start + 1 < BIG_INDEL or _within_run(seq, s.start, s.end)))]
 
 
 def encode_sites(sites: list[SplitSite]) -> str:

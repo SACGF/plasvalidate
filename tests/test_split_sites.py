@@ -509,3 +509,119 @@ class TestBothStrands(unittest.TestCase):
         counts, dels = _counts(self.seq)
         _substitute(counts, 200, self.ref, self.alt, 0.3)
         self.assertEqual(len(support.split_sites(self.seq, counts, dels)), 1)
+
+
+class TestHomopolymersExemptOnlySmallEvents(unittest.TestCase):
+    """Positions in or beside a run of 4 or more were skipped whatever the change: a 12 bp
+    insertion in 90% of the reads right after AAAA, or a substitution beside it in 95%, went
+    unreported. What a run does to reads is read too short or too long, often in most of them
+    (correct runs of 8-10 C lack a base in 50-65% of hac and sup reads), and miscall the base
+    beside it in a share of them. So a deletion counts only at 3 bases or more reaching outside
+    the run, an insertion only at 3 bases or more, a substitution only in most reads."""
+
+    def setUp(self):
+        base = _plain(400)
+        self.seq = base[:200] + "AAAA" + base[204:]           # AAAA at 200-203
+        self.counts, self.dels = _counts(self.seq)
+        self.none = [0] * len(self.seq)
+
+    def _ins(self, pos, share, depth=100):
+        ins = [0] * len(self.seq)
+        ins[pos] = round(depth * share)
+        return ins
+
+    def _sites(self, ins=None, big=None):
+        return support.split_sites(self.seq, self.counts, self.dels, ins or self.none,
+                                   big or self.none)
+
+    def test_a_large_insertion_after_the_run_is_reported(self):
+        (site,) = self._sites(self._ins(203, 0.9), self._ins(203, 0.9))
+        self.assertEqual((site.start, site.alt), (203, "+"))
+        self.assertTrue(site.most_reads_disagree())
+        (site,) = self._sites(self._ins(203, 0.3), self._ins(203, 0.3))
+        self.assertFalse(site.most_reads_disagree())
+
+    def test_a_one_base_slip_in_a_third_stays_exempt(self):
+        self.assertEqual(self._sites(self._ins(203, 0.3)), [])
+
+    def test_a_slip_most_reads_carry_stays_exempt(self):
+        # reads overcount (and more often undercount) runs in most of them
+        self.assertEqual(self._sites(self._ins(203, 0.7)), [])
+
+    def test_a_substitution_beside_the_run(self):
+        ref = self.seq[204]
+        alt = next(b for b in "ACGT" if b not in (ref, "A"))
+        _substitute(self.counts, 204, ref, alt, 0.3)
+        self.assertEqual(self._sites(), [])
+        _substitute(self.counts, 204, ref, alt, 0.65)            # 95% in all
+        (site,) = self._sites()
+        self.assertEqual((site.start, site.alt), (204, alt))
+
+    def test_a_one_base_deletion_in_the_run_stays_exempt(self):
+        _delete(self.counts, self.dels, 201, "A", 0.3)
+        self.assertEqual(self._sites(), [])
+        _delete(self.counts, self.dels, 201, "A", 0.3)           # 60%: still a run miscount
+        self.assertEqual(self._sites(), [])
+
+    def test_three_bases_missing_from_a_long_run_stay_exempt(self):
+        # hac FBC24981 barcode26: a run of nine C, three missing in 28% of the reads
+        base = _plain(400)
+        seq = base[:200] + "C" * 9 + base[209:]
+        counts, dels = _counts(seq)
+        for pos in (201, 202, 203):
+            _delete(counts, dels, pos, "C", 0.28)
+        self.assertEqual(support.split_sites(seq, counts, dels, [0] * 400, [0] * 400), [])
+
+    def test_a_five_base_deletion_across_the_run_is_reported(self):
+        for pos in range(199, 204):
+            _delete(self.counts, self.dels, pos, self.seq[pos], 0.3)
+        (site,) = self._sites()
+        self.assertEqual((site.start, site.end, site.alt), (199, 203, "-"))
+
+    def test_a_two_base_deletion_running_up_to_the_run_stays_exempt(self):
+        # 198 is not beside the run, 199 is: one site, still a 2-base slip at a run
+        for pos in (198, 199):
+            _delete(self.counts, self.dels, pos, self.seq[pos], 0.3)
+        self.assertEqual(self._sites(), [])
+
+    def test_three_bases_missing_beside_a_run_but_not_from_it_count(self):
+        # CCC beside AAAA: the deleted bases are a run of three, not part of the homopolymer
+        base = _plain(400)
+        seq = base[:197] + "CCCAAAA" + base[204:]
+        counts, dels = _counts(seq)
+        for pos in (197, 198, 199):
+            _delete(counts, dels, pos, "C", 0.3)
+        (site,) = support.split_sites(seq, counts, dels, [0] * 400, [0] * 400)
+        self.assertEqual((site.start, site.end), (197, 199))
+
+    def test_a_two_base_deletion_in_a_third_stays_exempt(self):
+        for pos in (201, 202):
+            _delete(self.counts, self.dels, pos, "A", 0.3)
+        self.assertEqual(self._sites(), [])
+
+
+class TestLargeInsertionStrandVote(unittest.TestCase):
+    """A site that counts only for its large insertions (at a methylation site or a run) must
+    have large insertions on both strands: 1-base slips on the other strand don't vote."""
+
+    def test_large_insertions_on_one_strand_only_are_not_a_site(self):
+        base = _plain(400)
+        seq = base[:198] + "GATC" + base[202:]
+        none = [0] * len(seq)
+
+        def strand(any_ins, big_ins):
+            counts, dels = _counts(seq, 50)
+            ins, big = list(none), list(none)
+            ins[200], big[200] = any_ins, big_ins
+            return counts, dels, ins, big
+
+        f, r = strand(20, 20), strand(8, 0)                     # 40% large; 16% 1-base slips
+        tot = [[x + y for x, y in zip(a, b)] for a, b in zip(f[0], r[0])]
+        dels = [x + y for x, y in zip(f[1], r[1])]
+        ins = [x + y for x, y in zip(f[2], r[2])]
+        big = [x + y for x, y in zip(f[3], r[3])]
+        self.assertEqual(support.split_sites(seq, tot, dels, ins, big, strands=(f, r)), [])
+        f, r = strand(20, 20), strand(8, 8)                     # large on both strands
+        self.assertEqual(len(support.split_sites(seq, tot, dels, ins,
+                                                 [x + y for x, y in zip(f[3], r[3])],
+                                                 strands=(f, r))), 1)

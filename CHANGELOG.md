@@ -186,6 +186,27 @@ Checks that used to pass a wrong answer:
   version or a second plasmid in the reads), and most of the rest are homopolymer lengths the
   reads disagree on. On sup the sites are barcodes 30, 51 and 69 on all four flow cells, as
   before, and nothing else.
+- **A change next to a homopolymer is no longer excused whatever its size.** Positions in or
+  beside a run of 4 or more, about a tenth of a plasmid, were skipped by the second-version and
+  most-reads-disagree checks: a 12 bp insertion in 90% of the reads right after AAAA went
+  unreported, and runs of 4-5 have no homopolymer-length check. What a run does to reads is read
+  too short or too long, often in most of them (correct runs of 8-10 C or G lack a base in
+  50-65% of hac and sup reads, and a run of nine lacks three in 28%), and miscall the base beside
+  it in a share of them. So near a run a deletion now counts at 3 bases or more reaching outside
+  the run, an insertion at 3 bases or more, and a substitution where most reads carry it. A first
+  version that also counted any change most reads carry added false FAILs on 57 hac and 33 sup
+  clones and was dropped; this one leaves the sites on all 768 benchmark runs unchanged. A site
+  that counts only for its large insertions (at a run or a Dam/Dcm site) needs large insertions
+  on both strands: 1-base slips on the other strand no longer vote for it.
+- **A second plasmid much smaller than the delivered one is found.** Only reads of at least 0.3x
+  the plasmid's length were placed, so a smaller plasmid's whole reads never counted: a 2.7 kb
+  plasmid in 30% of the molecules of a 12.2 kb one came out as a single plasmid. Reads that
+  barely align to the plasmid, shorter than that and at least 1 kb, now go through the same
+  overlap test as the plasmid-length ones, less those that map to E. coli (a heavy host
+  contamination's reads can start to overlap), and those that overlap count towards the second
+  plasmid's share; the reason then says the other molecule is shorter. Over 797 real samples it
+  adds reads only to the known mixtures (barcodes 11 and 17) and to ELP p12 (still under the 10%
+  line); no clean sample changes. The cross-check doesn't yet name such a plasmid's source.
 - **A shorter plasmid sharing the backbone, and a deletion of several kb, are found.** A read
   of a molecule lacking a stretch of the delivered plasmid aligns across it in one piece, with
   one large deletion, or in two pieces either side of it (mappy joins gaps up to a few kb in
@@ -619,6 +640,9 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   fail, mostly for homopolymer lengths the reads disagree on; on `sup`, 36 of 372. Judging a
   run by the strand that reads it cleanly would clear some of them, but on the benchmark it
   sits too close to clearing a wrong one, so it isn't done.
+- **Tested on plasmids grown in E. coli.** The methylation sites excused are E. coli's (Dam
+  GATC, Dcm CCWGG) and the host share names E. coli; a plasmid grown in yeast, Bacillus,
+  Agrobacterium or Streptomyces meets other modifications that no public dataset lets us test.
 - **A one-base `hac` error in a homopolymer is not always flagged.** On FBC27737 barcode91
   lacks one G of a run of eight, and no check points at that run; the sample warns for other
   homopolymer lengths.

@@ -28,6 +28,13 @@ end to end count for it, reads it mostly does not explain are foreign, and forei
 overlap each other are a second molecule at plasmid depth. Host DNA from a genome thousands of
 times larger almost never overlaps itself, so it drops out. ``second_species_share`` =
 coherent foreign / (explained + coherent foreign); QC fails a sample above 10%.
+
+A second plasmid under ``informative_frac`` of the delivered one's length was missed that way:
+its whole reads are too short to be informative, so a 2.7 kb plasmid in 30% of the molecules of
+a 12.2 kb one came out as a single plasmid. Reads that barely align to the plasmid, shorter than
+that and at least ``coherent_overlap`` long, go through the same overlap test, less those that
+map to E. coli (a heavy host contamination's sampled reads can start to overlap), and the ones
+that overlap count as foreign too.
 """
 
 from __future__ import annotations
@@ -73,6 +80,7 @@ class HetParams:
     coherent_partners: int = 3       # a foreign read overlapped by >= this many other foreign
     coherent_overlap: int = 1000     # reads, by >= this many bp, is part of a second molecule
     foreign_sample: int = 200        # foreign reads kept for the overlap test (bounds its cost)
+    small_sample: int = 200          # the same for shorter non-plasmid reads (a smaller plasmid)
     # unexplained plasmid-length reads kept for the run-level source check (crosscheck.py)
     unexplained_sample: int = 300
     # the non-plasmid share split into E. coli and other DNA: a sample of the non-plasmid reads
@@ -103,6 +111,7 @@ class HetResult:
     reads_seen: int = 0                  # every read the pass looked at (any length)
     reads_nonplasmid: int = 0            # of those, reads that barely align to this plasmid at all
     reads_ecoli: int | None = None       # of those, E. coli (estimated from a sample; None: no split)
+    reads_small_foreign: int = 0         # reads of a smaller second molecule (estimated; in the share)
 
     @property
     def label(self) -> str:
@@ -265,7 +274,7 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
     L = len(consensus)
     aligner = mappy.Aligner(seq=consensus + consensus, preset="map-ont")
     if not aligner:
-        return [], [], 0, 0, [], 0, [], 0, 0, [], []
+        return [], [], 0, 0, [], 0, [], 0, 0, [], [], [], 0
     buf = mappy.ThreadBuffer()
     counts = [Counter() for _ in range(L)]
     strand_counts = [[Counter(), Counter()] for _ in range(L)]
@@ -275,6 +284,8 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
     foreign: list[str] = []
     unexplained: list[str] = []
     nonplasmid_reads: list[str] = []
+    small: list[str] = []
+    small_seen = 0
     covered_bp = 0
     cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
     for rec in iter_records(reads_path):
@@ -287,6 +298,11 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
             nonplasmid += 1
             if len(nonplasmid_reads) < p.nonplasmid_sample:
                 nonplasmid_reads.append(q0)
+            # too short to be informative, long enough for the overlap test: a smaller plasmid?
+            if p.coherent_overlap <= qlen < p.informative_frac * L:
+                small_seen += 1
+                if len(small) < p.small_sample:
+                    small.append(q0)
 
         if qlen >= p.informative_frac * L:
             informative += 1
@@ -339,7 +355,7 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
         if informative >= p.max_informative:
             break
     return (counts, reads, explained, informative, foreign, foreign_seen, strand_counts,
-            seen, nonplasmid, unexplained, nonplasmid_reads)
+            seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen)
 
 
 @lru_cache(maxsize=2)
@@ -349,24 +365,29 @@ def _genome_aligner(path: str):
     return aligner if aligner else None
 
 
-def _ecoli_reads(sample: list[str], total: int, p: HetParams) -> int | None:
-    """How many of the *total* non-plasmid reads are E. coli, from *sample* of them mapped to
-    ``p.ecoli_fasta`` (most of the read aligned at >= 80% identity). None without a genome."""
+def _ecoli_flags(sample: list[str], p: HetParams) -> list[bool] | None:
+    """Per read of *sample*: does it map to ``p.ecoli_fasta`` (most of the read aligned at >=
+    80% identity)? None without a genome."""
     if not p.ecoli_fasta or not Path(p.ecoli_fasta).is_file():
         return None
     if not sample:
-        return 0
+        return []
     import mappy  # lazy - worker env only
     aligner = _genome_aligner(p.ecoli_fasta)
     if aligner is None:
         return None
     buf = mappy.ThreadBuffer()
-    hit = 0
-    for q in sample:
-        if any((h.q_en - h.q_st) >= p.foreign_max_span * len(q) and h.mlen >= 0.8 * h.blen
-               for h in aligner.map(q, buf=buf)):
-            hit += 1
-    return round(hit / len(sample) * total)
+    return [any((h.q_en - h.q_st) >= p.foreign_max_span * len(q) and h.mlen >= 0.8 * h.blen
+                for h in aligner.map(q, buf=buf)) for q in sample]
+
+
+def _ecoli_reads(sample: list[str], total: int, p: HetParams) -> int | None:
+    """How many of the *total* non-plasmid reads are E. coli, from *sample* of them mapped to
+    ``p.ecoli_fasta``. None without a genome."""
+    flags = _ecoli_flags(sample, p)
+    if flags is None:
+        return None
+    return round(sum(flags) / len(flags) * total) if flags else 0
 
 
 def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: Path,
@@ -384,7 +405,8 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         return HetResult(barcode, status="no_seq")
 
     (counts, reads, explained, informative, foreign, foreign_seen, strand_counts,
-     seen, nonplasmid, unexplained, nonplasmid_reads) = _pileup(consensus, Path(reads_path), p)
+     seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen) = _pileup(
+        consensus, Path(reads_path), p)
     crosscheck.write_sample(out_dir, barcode, unexplained,
                             unexplained=informative - explained, informative=informative)
     res = classify(barcode, consensus, counts, reads, p, n_peaks=n_peaks,
@@ -397,8 +419,14 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     res.foreign_coherent = coherent
     res.reads_seen, res.reads_nonplasmid = seen, nonplasmid
     res.reads_ecoli = _ecoli_reads(nonplasmid_reads, nonplasmid, p)
-    res.second_species_share = (round(coherent_est / (explained + coherent_est), 4)
-                                if (explained + coherent_est) else 0.0)
+    # a smaller second plasmid: the short non-plasmid reads that overlap each other, less E. coli
+    flags = _ecoli_flags(small, p) or [False] * len(small)
+    small_coherent = _coherent_count([q for q, e in zip(small, flags) if not e], p)
+    small_est = small_coherent / len(small) * small_seen if small else 0.0
+    res.reads_small_foreign = round(small_est)
+    foreign_est = coherent_est + small_est
+    res.second_species_share = (round(foreign_est / (explained + foreign_est), 4)
+                                if (explained + foreign_est) else 0.0)
     return res
 
 
@@ -406,13 +434,15 @@ def write_summary(path: Path, results: list[HetResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tverdict\tminority_fraction\tpurity\tn_variable\treads_phased\t"
                  "n_peaks\tstatus\tsecond_species_share\treads_informative\treads_explained\t"
-                 "foreign_coherent\treads_seen\treads_nonplasmid\treads_ecoli\n")
+                 "foreign_coherent\treads_seen\treads_nonplasmid\treads_ecoli\t"
+                 "reads_small_foreign\n")
         for r in results:
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.minority_fraction}\t{r.purity}\t"
                      f"{r.n_variable}\t{r.reads_phased}\t{r.n_peaks}\t{r.status}\t"
                      f"{r.second_species_share}\t{r.reads_informative}\t{r.reads_explained}\t"
                      f"{r.foreign_coherent}\t{r.reads_seen}\t{r.reads_nonplasmid}\t"
-                     f"{'' if r.reads_ecoli is None else r.reads_ecoli}\n")
+                     f"{'' if r.reads_ecoli is None else r.reads_ecoli}\t"
+                     f"{r.reads_small_foreign}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *, params: HetParams | None = None,

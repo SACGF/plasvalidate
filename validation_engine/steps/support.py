@@ -317,8 +317,8 @@ def pileup_barcode(
 
     if reads_total is None:                          # uncapped: every read was piled up
         reads_total = reads_sampled
-    strands = tuple((counts[k].tolist(), dels[k].tolist(), ins[k, :, 0].tolist())
-                    for k in (0, 1))
+    strands = tuple((counts[k].tolist(), dels[k].tolist(), ins[k, :, 0].tolist(),
+                     ins[k, :, 1].tolist()) for k in (0, 1))
     counts, dels, ins = counts.sum(axis=0), dels.sum(axis=0), ins.sum(axis=0)
     out_path = out_dir / f"{barcode}.{TRACK_SUFFIX}"
     depth_sum = 0.0

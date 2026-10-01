@@ -187,3 +187,34 @@ class TestSitesNeedBothStrands(unittest.TestCase):
 
     def test_a_change_in_a_third_of_both_strands_is(self):
         self.assertEqual([round(s.fraction, 1) for s in self._run(3, 3).split_sites], [0.3])
+
+
+@requires_mappy
+class TestLargeInsertionsMustBeOnBothStrands(unittest.TestCase):
+    """At a GATC a site counts only for its large insertions, so the strand vote counts large
+    insertions only: 1-base slips on the reverse reads don't make it a two-strand site."""
+
+    def test_large_on_forward_and_slips_on_reverse_is_not_a_site(self):
+        from mappy import revcomp
+        from validation_engine.fastq import FastqRecord, open_text, write_record
+        from validation_engine.steps import support
+
+        base = _plain(3000, seed=17).replace("GATC", "GTTC")
+        pos = 1500
+        seq = base[:pos - 2] + "GATC" + base[pos + 2:]
+        d = temp_dir(self)
+        (d / "final.fasta").write_text(f">bc\n{seq}\n")
+        with open_text(d / "reads.fastq", "wt") as fh:
+            for i in range(120):
+                reverse = i % 2 == 1
+                k = (i // 2) % 10
+                extra = ("G" if k < 4 else "") if reverse else ("GCCGTGACG" if k < 5 else "")
+                read = seq[:pos] + extra + seq[pos:]
+                rot = 200 + (i * 97) % 1000
+                read = read[rot:] + read[:rot]
+                if reverse:
+                    read = revcomp(read)
+                write_record(fh, FastqRecord(f"@r{i}", read, "+", "I" * len(read)))
+        res = support.pileup_barcode("bc", d / "final.fasta", d / "reads.fastq", d / "out",
+                                     min_mapq=0)
+        self.assertEqual(res.split_sites, [])
