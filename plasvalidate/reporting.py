@@ -41,8 +41,10 @@ def with_crosscheck(html: str, crosscheck: str | None) -> str:
     if not label.get("lines"):
         return html                                   # checked, nothing to say
     script = "<script>window.PV_CROSSCHECK=%s;</script>" % _gr._json_for_script(label)
-    if "<head>" in html:
-        return html.replace("<head>", "<head>" + script, 1)
+    # at the end of the head, after <meta charset>: the browser must meet the charset before
+    # any content, or a downloaded report can be read in the wrong encoding
+    if "</head>" in html:
+        return html.replace("</head>", script + "</head>", 1)
     return script + html
 
 
