@@ -89,6 +89,10 @@ templates.env.globals.update(
         "input": _fmt_hours(INPUT_RETENTION_HOURS), "results": f"{RETENTION_DAYS} days",
         "anon_input": _fmt_hours(ANON_INPUT_RETENTION_HOURS),
         "anon_results": f"{ANON_RETENTION_DAYS} days",
+        # entries in the pLannotate cache go once unused this long
+        "annotate_cache": f"{settings.annotate_cache_days:g} days",
+        "annotate_cache_on": settings.annotate_cache_enabled,
+        "annotate_cache_per_user": settings.annotate_cache_per_user,
     },
     # the run-level second-plasmid source, under a sample's verdict (defined below)
     second_plasmid=lambda sample: _second_plasmid(sample),
@@ -296,10 +300,12 @@ async def _start_watchdog() -> None:
                 if jobs.try_monitor_lock(_MONITOR_INTERVAL - 5):
                     await asyncio.to_thread(jobs.reap_stalled_jobs)
                     # storage hygiene: drop upload sessions abandoned before finalize,
-                    # and delete runs past the retention window (or abandoned drafts).
+                    # delete runs past the retention window (or abandoned drafts), and age
+                    # out pLannotate cache entries.
                     await asyncio.to_thread(services.purge_orphan_uploads)
                     await asyncio.to_thread(services.purge_expired_inputs)
                     await asyncio.to_thread(services.purge_expired_runs)
+                    await asyncio.to_thread(services.prune_annotate_cache)
             except Exception:
                 log.exception("watchdog tick failed")
 

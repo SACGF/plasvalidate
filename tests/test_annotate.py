@@ -336,7 +336,7 @@ class TestRunEmptyInput(unittest.TestCase):
         # Only the header row is written when there is nothing to annotate.
         self.assertEqual(
             summary.read_text(encoding="utf-8"),
-            "barcode\tn_features\tgbk\thtml\tstatus\n",
+            "barcode\tn_features\tgbk\thtml\tstatus\tsource\n",
         )
 
 
@@ -390,9 +390,9 @@ class TestRunPrimaryPath(unittest.TestCase):
         # Exact TSV pins field order, basename (not full-path) emission, and status.
         self.assertEqual(
             summary.read_text(encoding="utf-8"),
-            "barcode\tn_features\tgbk\thtml\tstatus\n"
-            "bc01\t2\tbc01_plannotate.gbk\tbc01.html\tok\n"
-            "bc02\t3\tbc02_plannotate.gbk\tbc02.html\tok\n",
+            "barcode\tn_features\tgbk\thtml\tstatus\tsource\n"
+            "bc01\t2\tbc01_plannotate.gbk\tbc01.html\tok\tplannotate\n"
+            "bc02\t3\tbc02_plannotate.gbk\tbc02.html\tok\tplannotate\n",
         )
 
 

@@ -309,6 +309,19 @@ class PipelineConfig:
     # single base, and it would cost a whole Medaka pass per barcode. Opt in with --repolish.
     repolish: bool = False
 
+    # -- annotate (pLannotate) cache ----------------------------------------
+    # Copy a sequence's annotation from a cache when the same pLannotate, databases and options
+    # have annotated the same bases before (see annotate_cache.py): 6-9 s of pLannotate per
+    # barcode, and repeats are common. annotate_cache_max_gb caps its size (least recently used
+    # entries go first; 0 = no cap), annotate_cache_max_days drops entries unused for longer (0
+    # = never). The portal puts the cache under its data directory, and sets
+    # annotate_cache_scope to the owner when the cache is per user ("" = shared).
+    annotate_cache: bool = True
+    annotate_cache_dir: str = "~/.cache/plasvalidate/plannotate"
+    annotate_cache_max_gb: float = 2.0
+    annotate_cache_max_days: float = 0.0
+    annotate_cache_scope: str = ""
+
     # -- QC verdict thresholds --------------------------------------------
     # WARN when the assembled length diverges from the READ-length prediction by more than
     # this fraction (the reads indicate one size, the assembly is very different).
@@ -364,6 +377,7 @@ class PipelineConfig:
         "polish_hac_hybrid": lambda a: not getattr(a, "no_hac_hybrid", False),
         "structural_enabled": lambda a: not getattr(a, "no_structural", False),
         "canonical_rotation": lambda a: not getattr(a, "no_canonical_rotation", False),
+        "annotate_cache": lambda a: not getattr(a, "no_annotate_cache", False),
         "repolish": lambda a: bool(getattr(a, "repolish", False))
                               and not getattr(a, "no_repolish", False),
     }

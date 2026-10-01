@@ -65,6 +65,24 @@ def _env(name: str, default: str) -> str:
     return os.environ.get(name, default)
 
 
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw not in ("0", "false", "no", "off")
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw in (None, ""):
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        log.warning("invalid %s=%r; using default %s", name, raw, default)
+        return default
+
+
 def _default_scratch(data_dir: Path) -> Path:
     """Prefer tmpfs (RAM) for the pipeline's throwaway intermediates - ``/dev/shm`` on Linux
     - so scratch I/O never touches disk. Fall back to a ``data_dir`` subdir where /dev/shm is
@@ -150,6 +168,18 @@ class Settings:
     # empty by default: the callback URL is derived from the request (``request.url_for``), so no
     # base URL is required. Set it only when the app sits behind a proxy that rewrites the host.
     base_url: str
+    # pLannotate output cache (validation_engine/annotate_cache.py), handed to every job. It is
+    # shared across users by default: an identical sequence gives an identical annotation, so
+    # an entry reveals nothing about another user's plasmid, except through timing (a fast
+    # annotation means someone has annotated that exact construct here before).
+    # PLASVALIDATE_ANNOTATE_CACHE_PER_USER=1 keys it by owner as well, which closes that at the
+    # cost of no hits between users. Entries unused for annotate_cache_days (by default the
+    # longer of the two result retentions) are dropped; deleting a run does not remove them.
+    annotate_cache_dir: Path
+    annotate_cache_enabled: bool = True
+    annotate_cache_per_user: bool = False
+    annotate_cache_gb: float = 2.0
+    annotate_cache_days: float = 30.0
 
     # Persistent storage is now namespaced PER USER: data_dir/user/<uid>/{uploads,
     # deliverables, samplesheets, references, refvalidations}. A user only ever reads or
@@ -258,6 +288,10 @@ def load_settings() -> Settings:
                                   or _env("PLASVALIDATE_GITHUB_CLIENT_SECRET", "")).strip()
     base_url = _env("PLASVALIDATE_BASE_URL", "").strip().rstrip("/")
 
+    cache_dir = os.environ.get("PLASVALIDATE_ANNOTATE_CACHE_DIR")
+    annotate_cache_dir = (Path(cache_dir) if cache_dir
+                          else data_dir / "cache" / "plannotate").resolve()
+
     return Settings(
         database_url=database_url,
         redis_url=redis_url,
@@ -271,6 +305,12 @@ def load_settings() -> Settings:
         github_oauth_client_id=github_oauth_client_id,
         github_oauth_client_secret=github_oauth_client_secret,
         base_url=base_url,
+        annotate_cache_dir=annotate_cache_dir,
+        annotate_cache_enabled=_env_flag("PLASVALIDATE_ANNOTATE_CACHE", True),
+        annotate_cache_per_user=_env_flag("PLASVALIDATE_ANNOTATE_CACHE_PER_USER", False),
+        annotate_cache_gb=_env_float("PLASVALIDATE_ANNOTATE_CACHE_GB", 2.0),
+        annotate_cache_days=_env_float("PLASVALIDATE_ANNOTATE_CACHE_DAYS",
+                                       float(max(RETENTION_DAYS, ANON_RETENTION_DAYS))),
     )
 
 

@@ -46,6 +46,15 @@
       <li><b>Without an account:</b> raw reads are kept for {{ retention_policy.anon_input }} after a run
         finishes, and results for {{ retention_policy.anon_results }}.</li>
       <li>A design you upload to compare a no-login sample against is kept with that run and deleted with it.</li>
+      {% if retention_policy.annotate_cache_on %}
+      <li><b>The annotation cache</b> keeps pLannotate's output for each plasmid sequence, so the same
+        plasmid is not annotated twice. An entry holds the annotated sequence and is deleted once it has gone
+        unused for {{ retention_policy.annotate_cache }}, whether or not the run it came from still exists.
+        {% if retention_policy.annotate_cache_per_user %}Each account has its own cache.{% else %}The cache is
+        shared by everyone on this server: the same sequence always gives the same annotation, so no one sees
+        your plasmid through it, but a sample that annotates unusually quickly shows that this exact sequence
+        has been annotated here before.{% endif %}</li>
+      {% endif %}
       <li>After that, the run and its files are deleted automatically. You can delete your own runs
         sooner from the console.</li>
     </ul>

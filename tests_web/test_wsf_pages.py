@@ -14,10 +14,12 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests_web.harness import PortalTest   # sets the temp-DB env BEFORE plasvalidate imports
 
 from plasvalidate import app as webapp
+from plasvalidate.config import settings
 
 CANONICAL = "https://github.com/SACGF/plasvalidate"
 
@@ -77,6 +79,28 @@ class PublicPagesTest(PortalTest):
             self.assertIn(policy[key], text, key)
         self.assertIn("share link", text)
         self.assertIn("administrators", text)
+
+    def test_the_annotation_cache_is_described_where_storage_is(self):
+        # the cache keeps a sequence's annotation beyond the run; both pages say so, how long,
+        # and that it is shared
+        policy = webapp.templates.env.globals["retention_policy"]
+        self.assertEqual(policy["annotate_cache"], f"{settings.annotate_cache_days:g} days")
+        for path in ("/guide", "/privacy"):
+            text = self._get(path)
+            self.assertIn("annotation cache", text, path)
+            self.assertIn(policy["annotate_cache"], text, path)
+            self.assertIn("shared", text, path)
+
+    def test_a_per_user_annotation_cache_is_described_as_such(self):
+        policy = webapp.templates.env.globals["retention_policy"]
+        with mock.patch.dict(policy, {"annotate_cache_per_user": True}):
+            for path in ("/guide", "/privacy"):
+                text = self._get(path)
+                self.assertIn("Each account has its own cache", text, path)
+                self.assertNotIn("shared by everyone", text, path)
+        with mock.patch.dict(policy, {"annotate_cache_on": False}):
+            for path in ("/guide", "/privacy"):
+                self.assertNotIn("annotation cache", self._get(path), path)
 
     def test_privacy_page_names_the_one_third_party_request(self):
         # the interactive plasmid map loads its plotting library from Bokeh's CDN
