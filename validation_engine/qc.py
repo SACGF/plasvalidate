@@ -25,6 +25,7 @@ from .config import HET_MIN_SITES
 from .reference_support import describe_differences, summarise
 from .reference_validation import reference_reasons
 from .split_sites import MOST_READS, decode_sites
+from .steps.assemble import MEMORY_LIMIT_FILE as _MEMORY_LIMIT_FILE
 from .tsv import read_tsv
 
 # EPI2ME wf-clone-validation acceptance threshold (params.json). The coverage side is
@@ -84,6 +85,7 @@ class QCRecord:
     pipeline_error_stage: str = ""
     draw_status: str = ""                    # the pool draw: ok | low_coverage | too_small | no_size
     draw_coverage: float | None = None       # fold-coverage the reads offered the draw
+    flye_memory_gb: float | None = None      # the memory cap a Flye run of this barcode ran out of
     salvaged: list = field(default_factory=list)   # [(chunk, reads kept)] from damaged read files
     annotation_failed: bool = False        # pLannotate did not complete (features unknown)
     tandem_copies: int = 1                 # k>1 = a concatemer: k copies of one unit (the true size)
@@ -516,6 +518,9 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
                         "assemble)")
         elif record.draw_status == "no_size":
             fail.append("not assembled: no plasmid size could be read from the read lengths")
+        elif record.flye_memory_gb:
+            fail.append(f"not assembled: Flye ran out of its {record.flye_memory_gb:g} GB "
+                        "memory limit")
         else:
             fail.append("no assembly produced")
         record.reasons = fail + warn
@@ -805,6 +810,21 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     return record
 
 
+def _flye_memory_limit(run_dir: Path, barcode: str) -> float | None:
+    """The memory cap (GB) a Flye run of *barcode* ran out of, from the assemble folder's
+    record (assemble.MEMORY_LIMIT_FILE): the barcode's own folder in a batch run, the run's
+    when QC runs on one barcode's folder. None when none did."""
+    for path in (run_dir / "barcodes" / barcode / "06_assemble" / _MEMORY_LIMIT_FILE,
+                 run_dir / "06_assemble" / _MEMORY_LIMIT_FILE):
+        if path.is_file():
+            caps = [_to_float(row[1]) for row in read_tsv(path)[1]
+                    if len(row) > 1 and row[0].rsplit(".sub", 1)[0] == barcode]
+            caps = [c for c in caps if c]
+            if caps:
+                return max(caps)
+    return None
+
+
 def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     from .samplesheet import load_sample_sheet
 
@@ -874,6 +894,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.draw_coverage = _to_float(draw.get("available_coverage"))
         if rec.predicted_size is None:
             rec.predicted_size = _to_int(draw.get("predicted_size"))
+        rec.flye_memory_gb = _flye_memory_limit(run_dir, bc)
         if bc in errors:
             rec.pipeline_error = str(errors[bc].get("error") or "unknown error")
             rec.pipeline_error_stage = str(errors[bc].get("stage") or "")
