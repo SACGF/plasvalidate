@@ -398,6 +398,13 @@ On QC:
   sequences are byte-identical, and polish CPU fell from 10.9 to 7.0 s per sup barcode and
   from 27.8 to 15.2 s per hac barcode (hac is polished twice, with two models). Peak memory
   is unchanged (0.95 GB, Medaka's inference).
+- **Refine no longer holds every read.** Its read order (whole-plasmid reads first, by a hash
+  of the read ID) was built by loading the whole barcode, about 2 bytes per base: ~2 GB for
+  a 1 Gb barcode. It now keeps each read's hash and length, plus the first reads in order up
+  to 32 Mb, and reads the file again only if it needs more, so memory no longer grows with
+  the reads. The order, and so the output, is the same: byte-identical on 6 sup barcodes of
+  FBC24981, where peak memory fell from 123-276 MB to 109-115 MB at 0.0-0.4 s more per
+  barcode.
 - **Rotation costs 0.5 s instead of 5 s, and the second Medaka pass is opt-in.** Polish already
   cuts reads at the draft's origin, so the first pass polishes the seam; on 16 barcodes rotated
   to their origin a second pass changed no base. `--repolish` turns it back on.

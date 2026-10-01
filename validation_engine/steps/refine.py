@@ -16,8 +16,10 @@ molecule, drawn as the consensus-agreement diagram in the report.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import logging
 import re
+from array import array
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -145,15 +147,63 @@ _HP_RUN = 4
 _S4_MIN_READS = 20
 
 
-def _v3_order(records, L, *, key, length):
-    """*records* in V3 order: whole-plasmid reads (0.9-1.1x the draft) first, then the rest,
-    each group ordered by a hash of the read ID, so the choice is the same whatever order the
-    basecaller wrote the reads in, and not a corner of the run."""
-    h = lambda r: hashlib.md5(key(r).encode()).hexdigest()
-    ordered = sorted(records, key=h)
-    whole = [r for r in ordered if 0.9 * L <= length(r) <= 1.1 * L]
-    rest = [r for r in ordered if not 0.9 * L <= length(r) <= 1.1 * L]
-    return whole + rest
+# Bases of reads held at once while V3 walks the reads in its order (~2 bytes per base).
+# Holding every read cost ~2 GB on a 1 Gb barcode; a run usually fills both strands within
+# the first pass of this size.
+_V3_PASS_BP = 32_000_000
+
+
+def _v3_records(reads_path: Path, L: int, pass_bp: int = _V3_PASS_BP):
+    """The reads of *reads_path* in V3 order: whole-plasmid reads (0.9-1.1x the draft) first,
+    then the rest, each group ordered by an MD5 of the read ID (file order on a tie), so the
+    choice is the same whatever order the basecaller wrote the reads in, and not a corner of
+    the run. A first pass keeps each read's hash and length, and the first whole-plasmid reads
+    in order up to *pass_bp* bases; each later pass reads the file again and yields the next
+    reads in order, up to about *pass_bp* bases, so memory does not grow with the reads, and a
+    caller that stops early (most do, within the first reads) saves the later passes."""
+    hi, lo, lengths = array("Q"), array("Q"), array("Q")
+    # The first whole-plasmid reads, as a heap with the last in order on top. A read is let in
+    # only before the first one let go, so what is left is exactly the start of the order.
+    first: list = []
+    first_bp, cutoff = 0, None
+    for i, rec in enumerate(iter_records(reads_path)):
+        digest = hashlib.md5((rec.header[1:].split()[0] if rec.header else "").encode()).digest()
+        key = (int.from_bytes(digest[:8], "big"), int.from_bytes(digest[8:], "big"), i)
+        hi.append(key[0])
+        lo.append(key[1])
+        lengths.append(rec.length)
+        if 0.9 * L <= rec.length <= 1.1 * L and (cutoff is None or key < cutoff):
+            heapq.heappush(first, (-key[0], -key[1], -i, rec))
+            first_bp += rec.length
+            while first_bp > pass_bp:
+                *top, out = heapq.heappop(first)
+                first_bp -= out.length
+                cutoff = (-top[0], -top[1], -top[2])
+    n = len(lengths)
+    held = [rec for *_, rec in sorted(first, reverse=True)]
+    del first
+    yield from held
+    start = len(held)
+    del held
+    size = np.frombuffer(lengths, dtype=np.uint64)
+    # lexsort is stable and sorts on the last key first: the digest as one 128-bit number,
+    # which orders the reads as their hex digests did
+    order = np.lexsort((np.frombuffer(lo, dtype=np.uint64), np.frombuffer(hi, dtype=np.uint64)))
+    del hi, lo
+    whole = (0.9 * L <= size[order]) & (size[order] <= 1.1 * L)
+    order = np.concatenate([order[whole], order[~whole]])
+    rank = np.empty(n, dtype=np.int64)
+    rank[order] = np.arange(n)
+    ends = np.cumsum(size[order])
+    while start < n:
+        before = int(ends[start - 1]) if start else 0
+        end = max(start + 1, int(np.searchsorted(ends, before + pass_bp, side="right")))
+        held = [None] * (end - start)
+        for i, rec in enumerate(iter_records(reads_path)):
+            if start <= rank[i] < end:
+                held[rank[i] - start] = rec
+        yield from held
+        start = end
 
 
 def _s4_cleaner_strand(cons: str, reads: list[str], flank: int = 8,
@@ -318,9 +368,7 @@ def refine_barcode(
     # cap. 'file' (1.0): reads in file order until the cap.
     v3 = selection == "v3"
     if v3:
-        source = _v3_order(list(iter_records(reads_path)), L,
-                           key=lambda rec: rec.header[1:].split()[0] if rec.header else "",
-                           length=lambda rec: rec.length)
+        source = _v3_records(reads_path, L, _V3_PASS_BP)
         cap_bp = None
         strand_cap = strand_x * L
     else:
