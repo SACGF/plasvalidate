@@ -108,9 +108,10 @@ class TestStructuralCountsEachReadOnce(unittest.TestCase):
         self.assertEqual(res.verdict, "structural_variant")
         top = res.top
         self.assertEqual((top.kind, top.length, top.support), ("DEL", 300, 4))
-        # of the reads spanning the event's ends: the 4 dimers and the 12 monomers, less a half
-        # each for the two that start inside one end's window; each dimer counts once
-        self.assertAlmostEqual(top.fraction, 4 / 15, places=3)
+        # of the reads spanning the event's ends (300 bp either side): the 4 dimers and the 12
+        # monomers, less those starting inside an end's window (3 for one end, 2 for the
+        # other: 13 and 14 spanning, 13.5 on average); each dimer counts once
+        self.assertAlmostEqual(top.fraction, 4 / 13.5, places=3)
 
     def test_the_mean_depth_counts_a_dimer_once(self):
         seq = self.seq

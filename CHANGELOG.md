@@ -218,6 +218,12 @@ Checks that used to pass a wrong answer:
   clones and was dropped; this one leaves the sites on all 768 benchmark runs unchanged. A site
   that counts only for its large insertions (at a run or a Dam/Dcm site) needs large insertions
   on both strands: 1-base slips on the other strand no longer vote for it.
+- **A deletion's share counts only the reads that could show it.** A read of the deleted
+  molecule shows the join only with enough of the plasmid either side to align there, but
+  full-molecule reads reaching just 100 bp past an end counted against the deletion, so its
+  share read low: a 500 bp deletion in 25% of the molecules was caught in 75 of 90
+  limits-of-detection runs. Reads now count where they reach 300 bp past an end; simulated
+  shares then match the truth (25% reads 0.25, 30% reads 0.30-0.31). Insertions keep 100 bp.
 - **The read checks give the same answer whatever order the reads are in.** They took the
   first reads in the file (the mixed-clone and second-plasmid pass its first 300x, the
   structural check its first 200x) or every k-th (the base-support pileup), and the bounded

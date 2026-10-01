@@ -195,6 +195,16 @@ class TestShareOfSpanningReads(unittest.TestCase):
         res = classify_structural(sigs, n_reads=120, p=P, spans=spans, L=L)
         self.assertAlmostEqual(res.top.fraction, 15 / 60, places=3)
 
+    def test_reads_too_short_to_show_a_deletions_join_dont_count_against_it(self):
+        # a 500 bp deletion at 2,000: 10 reads carry it, 20 full-molecule reads span both ends,
+        # 20 partial reads reach only 200 bp past the first end. A deleted read needs more than
+        # that either side to show the join, so they don't count (DEL_FLANK, 300 bp): 10 / 30.
+        L = 6000
+        sigs = [("DEL", 2000, 500, "+-"[i % 2], i) for i in range(10)]
+        spans = [(1500, 3200)] * 10 + [(1000, 4000)] * 20 + [(1800, 2200)] * 20
+        res = classify_structural(sigs, n_reads=50, p=P, spans=spans, L=L)
+        self.assertAlmostEqual(res.top.fraction, 10 / 30, places=3)
+
     def test_a_read_twice_round_spans_every_window(self):
         from validation_engine.steps.structural import _spanning
         # once round from 1000 covers everything but across its own ends; twice round, all
