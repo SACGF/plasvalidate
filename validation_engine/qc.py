@@ -129,7 +129,7 @@ class QCRecord:
     het_variable: int = 0                  # positions that vary, which the check phases
     het_phased: int = 0                    # reads it phased across them
     structural: bool = False               # a subpopulation structural variant was detected
-    structural_label: str = ""             # e.g. "del ~1200 bp near 3400 bp (~22% of reads)"
+    structural_label: str = ""             # e.g. "del ~1200 bp near 3400 bp (~22% of the reads that span it)"
     structural_confident: bool = False     # 20%+ of spanning reads, 10+ reads, both strands
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
     reasons: list = field(default_factory=list)
@@ -1026,7 +1026,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
             _pos = sv.get("top_pos") or "?"
             _frac = _to_float(sv.get("top_fraction"))
             rec.structural_label = (f"{_k or 'indel'} ~{_len} bp near {_pos} bp"
-                                    + (f" (~{_frac * 100:.0f}% of reads)" if _frac else ""))
+                                    + (f" (~{_frac * 100:.0f}% of the reads that span it)" if _frac else ""))
 
         records.append(evaluate(rec, t))
     return records

@@ -55,13 +55,13 @@ class StructuralEvent:
     kind: str        # "DEL" | "INS"
     pos: int         # approximate breakpoint (0-based, on the recovered sequence)
     length: int      # approximate event size (bp)
-    fraction: float  # share of reads supporting it (0..1)
+    fraction: float  # share of the reads spanning it that carry it (0..1)
     support: int     # number of reads supporting it
     confident: bool = False   # clear enough to fail on (see CONFIDENT_FRACTION)
 
     def label(self) -> str:
         return (f"{self.kind.lower()} ~{self.length} bp near {self.pos} bp "
-                f"(~{self.fraction * 100:.0f}% of reads)")
+                f"(~{self.fraction * 100:.0f}% of the reads that span it)")
 
 
 @dataclass
@@ -103,13 +103,20 @@ def _confident(frac: float, strands: list) -> bool:
     return all(strands.count(x) >= CONFIDENT_STRAND_SHARE * len(strands) for x in "+-")
 
 
-def _spanning(spans, L: int, a: int, b: int) -> int:
-    """How many read spans ``(start, end)`` (start in [0, L), end up to 2L on the doubled
-    sequence) cover [a, b] on the circle."""
+def _covers(s: int, e: int, L: int, a: int, b: int) -> bool:
+    """Whether the read span ``(s, e)`` (s in [0, L), e up to 2L on the doubled sequence)
+    covers [a, b] on the circle. A span of a whole turn or more covers every stretch: it
+    starts and ends at the same point, so it would otherwise miss the windows across it."""
+    if e - s >= L:
+        return True
     a0 = a % L
     b0 = a0 + (b - a)
-    return sum(1 for s, e in spans
-               if (s <= a0 and b0 <= e) or (s <= a0 + L and b0 + L <= e))
+    return (s <= a0 and b0 <= e) or (s <= a0 + L and b0 + L <= e)
+
+
+def _spanning(spans, L: int, a: int, b: int) -> int:
+    """How many read spans cover [a, b] on the circle (see _covers)."""
+    return sum(1 for s, e in spans if _covers(s, e, L, a, b))
 
 
 def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
@@ -120,7 +127,8 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
     (read, event); *strand* ("+" or "-") lets an event be confident (CONFIDENT_FRACTION).
     Clusters them by kind + nearby position + similar length, then calls any cluster with
     enough support. With *spans* (each read's covered stretch) and *L*, a cluster's share is
-    of the reads that span it and SPAN_FLANK either side; without them, of all *n_reads*.
+    of the reads that span it and SPAN_FLANK either side (for a deletion, either of its ends);
+    without them, of all *n_reads*.
     Partial reads that never reach the site diluted a 500 bp deletion in 30% of molecules to
     12% (F3). No mappy: unit-testable directly."""
     res = StructuralResult("")
@@ -155,8 +163,22 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
     for cl in clusters:
         count = len(cl["members"])
         if spans is not None and L:
-            end = cl["pos"] + (cl["len"] if cl["kind"] == "DEL" else 0)
-            denom = max(count, _spanning(spans, L, cl["pos"] - SPAN_FLANK, end + SPAN_FLANK))
+            pos = cl["pos"]
+            if cl["kind"] == "DEL":
+                # A read tells a deletion's molecules from the full ones where it spans either
+                # end: a full molecule's read runs on across it, a deleted one's shows the join.
+                # Counting only the reads across the whole stretch left few full-molecule reads
+                # for a kb-scale deletion (a 3.2 kb one in 10% of molecules read as 26%). The
+                # two ends' counts are averaged: a deleted read spans both, as it jumps from
+                # one to the other, but a partial full-molecule read often only one, and
+                # counting it whole put a 3.2 kb deletion in 30% at 22-24% with half the
+                # reads partial.
+                end = pos + cl["len"]
+                n_span = (_spanning(spans, L, pos - SPAN_FLANK, pos + SPAN_FLANK)
+                          + _spanning(spans, L, end - SPAN_FLANK, end + SPAN_FLANK)) / 2
+            else:
+                n_span = _spanning(spans, L, pos - SPAN_FLANK, pos + SPAN_FLANK)
+            denom = max(count, n_span)
         else:
             denom = n_reads
         frac = count / denom if denom else 0.0
@@ -204,7 +226,10 @@ def _read_signatures(cigar, r_start: int, L: int, min_sv_len: int, span_cap: int
     sigs = []
     r = r_start
     run = None          # [start, reference consumed, read consumed, largest piece]; a short
-                        # match inside a run adds to both sides equally, so it isn't counted
+                        # match inside a run adds to both sides equally, so it isn't counted.
+                        # It starts at its first piece of MIN_PIECE: 1-2 bp slips before it
+                        # spread one deletion's breakpoints over 75 bp, and its reads over
+                        # several clusters.
 
     def close():
         if run is not None and run[3] >= MIN_PIECE:
@@ -224,7 +249,9 @@ def _read_signatures(cigar, r_start: int, L: int, min_sv_len: int, span_cap: int
             r += length
         elif op in (1, 2, 3):  # I (read has extra bases) / D, N (read is missing bases)
             if run is None:
-                run = [r, 0, 0, 0]
+                run = [None, 0, 0, 0]
+            if run[0] is None and length >= MIN_PIECE:
+                run[0] = r
             run[3] = max(run[3], length)
             if op == 1:
                 run[2] += length
@@ -282,20 +309,43 @@ def _pick(hits, qlen: int, p: "StructuralParams", L: int):
     if sum(h.q_en - h.q_st for h in chain) / qlen < p.min_read_frac:
         return None
     chain.sort(key=lambda h: _colinear(h, qlen)[0])
+    # The whole chain gets one pass over the circle, walked in reference order: each piece of a
+    # tandem-dimer read had its own, so an event in both pieces counted twice (a 500 bp
+    # deletion in 15% of molecules read as 22%). Pieces past it aren't walked.
     sigs = []
-    covered = chain[0].r_en - chain[0].r_st
-    for a, b in zip(chain, chain[1:]):
-        jump = (b.r_st - a.r_en) % L
-        gap = max(0, _colinear(b, qlen)[0] - _colinear(a, qlen)[1])
-        if p.min_sv_len <= jump <= L - p.min_sv_len and jump - gap >= p.min_sv_len:
-            sigs.append(("DEL", a.r_en % L, jump))
-        covered += jump + (b.r_en - b.r_st)
-    for h in chain:
-        cap = min(sum(ln for ln, op in h.cigar if op in (0, 2, 3)), L)
+    budget = L
+    covered = 0
+    for i, h in enumerate(chain):
+        if i:
+            a = chain[i - 1]
+            jump = (h.r_st - a.r_en) % L
+            gap = max(0, _colinear(h, qlen)[0] - _colinear(a, qlen)[1])
+            if (budget > 0 and p.min_sv_len <= jump <= L - p.min_sv_len
+                    and jump - gap >= p.min_sv_len):
+                sigs.append(("DEL", a.r_en % L, jump - gap))
+            step = jump - L if jump > L - p.min_sv_len else jump   # a step back is negative
+            covered += step
+            budget -= step
+        ref = sum(ln for ln, op in h.cigar if op in (0, 2, 3))
         ops = cs_ops(h.cs) if getattr(h, "cs", None) else h.cigar
-        sigs += _read_signatures(ops, h.r_st, L, p.min_sv_len, cap)
+        sigs += _read_signatures(ops, h.r_st, L, p.min_sv_len, budget)   # none past it
+        covered += ref
+        budget -= ref
     start = chain[0].r_st % L
-    return best, chain, sigs, (start, start + min(covered, L))
+    return best, chain, _distinct(sigs, p, L), (start, start + min(covered, L))
+
+
+def _distinct(sigs, p: "StructuralParams", L: int):
+    """A read's signatures less its repeats of one event (as classify_structural clusters
+    them): one read is one vote."""
+    out = []
+    for s in sigs:
+        if not any(o[0] == s[0]
+                   and min(abs(o[1] - s[1]), L - abs(o[1] - s[1])) <= p.cluster_pos_tol
+                   and abs(o[2] - s[2]) <= max(p.cluster_len_tol * o[2], p.min_sv_len)
+                   for o in out):
+            out.append(s)
+    return out
 
 
 def cs_ops(cs: str) -> list[tuple[int, int]]:

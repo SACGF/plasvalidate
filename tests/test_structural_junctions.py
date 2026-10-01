@@ -160,6 +160,13 @@ class TestChainingPieces(unittest.TestCase):
                                               _Hit(1, 4000, 6000, 4500, 6500)], 6000)
         self.assertEqual(sigs, [])
 
+    def test_read_bases_partly_filling_the_stretch_leave_the_net_loss(self):
+        # 700 bases of the read's own in place of 2,500: 1,800 lost, as a one-piece read's
+        # gaps are sized, so both kinds of read land in one cluster
+        best, chain, sigs, span = self._pick([_Hit(1, 0, 1500, 500, 2000),
+                                              _Hit(1, 2200, 4200, 4500, 6500)], 4200)
+        self.assertEqual(sigs, [("DEL", 2000, 1800)])
+
     def test_the_copy_on_the_doubled_reference_is_not_a_piece(self):
         best, chain, sigs, span = self._pick([_Hit(1, 0, 3000, 500, 3500),
                                               _Hit(1, 0, 3000, 6500, 9500, mapq=0)], 3000)
@@ -170,6 +177,7 @@ class TestChainingPieces(unittest.TestCase):
         best, chain, sigs, span = self._pick([_Hit(1, 0, 1500, 500, 2000),
                                               _Hit(1, 1500, 3500, 1990, 3990)], 3500)
         self.assertEqual(sigs, [])
+        self.assertEqual(span, (500, 3990))                  # not a whole turn
 
     def test_pieces_on_the_other_strand_are_not_chained(self):
         best, chain, sigs, span = self._pick([_Hit(1, 0, 2000, 500, 2500),
@@ -191,6 +199,46 @@ class TestChainingPieces(unittest.TestCase):
         second.cigar = [(700, 0), (300, 2), (1000, 0)]
         best, chain, sigs, span = self._pick([_Hit(1, 0, 2000, 0, 2000), second], 3700)
         self.assertEqual(sorted(sigs), [("DEL", 2000, 2500), ("DEL", 5200, 300)])
+
+    def test_a_dimer_read_counts_its_event_once(self):
+        # A read twice round a molecule lacking 500 bp at 800, starting at 1300: one piece
+        # runs to the end of the doubled reference (over the deletion's second copy, at 6800),
+        # the rest of the read aligns from its start (over the first copy, which the read's
+        # errors place 70 bp off, too far to be taken for the same event).
+        a = _Hit(1, 0, 10200, 1300, 12000)
+        a.cigar = [(5500, 0), (500, 2), (4700, 0)]
+        b = _Hit(1, 10200, 11300, 0, 1600)
+        b.cigar = [(870, 0), (430, 2), (300, 0)]
+        best, chain, sigs, span = self._pick([a, b], 11300)
+        self.assertEqual(len(chain), 2)
+        self.assertEqual(sigs, [("DEL", 800, 500)])
+        self.assertEqual(span[1] - span[0], self.L)          # a whole turn: spans everything
+
+    def test_a_dimer_read_in_pieces_counts_its_event_once(self):
+        # the same read, split at each copy of the deletion
+        hits = [_Hit(1, 0, 5500, 1300, 6800), _Hit(1, 5500, 10200, 7300, 12000),
+                _Hit(1, 10200, 11060, 0, 860), _Hit(1, 11060, 11760, 1300, 2000)]
+        best, chain, sigs, span = self._pick(hits, 11760)
+        self.assertEqual(len(chain), 4)
+        self.assertEqual(sigs, [("DEL", 800, 500)])
+
+    def test_a_piece_is_walked_only_as_far_as_the_turn_left(self):
+        # the first piece uses 5,500 of the turn, so the second is walked for 500 bases only,
+        # not over the deletion's second copy (placed 70 bp off by the read's errors)
+        a = _Hit(1, 0, 5000, 500, 6000)
+        a.cigar = [(300, 0), (500, 2), (4700, 0)]
+        b = _Hit(1, 5000, 7570, 6000, 9000)
+        b.cigar = [(870, 0), (430, 2), (1700, 0)]
+        best, chain, sigs, span = self._pick([a, b], 7570)
+        self.assertEqual(sigs, [("DEL", 800, 500)])
+
+    def test_a_read_repeating_an_event_votes_once(self):
+        from validation_engine.steps.structural import _distinct
+        sigs = [("DEL", 799, 502), ("DEL", 820, 480), ("DEL", 3000, 500), ("INS", 800, 500),
+                ("DEL", 805, 1500), ("DEL", 5990, 400), ("DEL", 10, 400)]   # the last two: 0
+        self.assertEqual(_distinct(sigs, P, self.L),
+                         [("DEL", 799, 502), ("DEL", 3000, 500), ("INS", 800, 500),
+                          ("DEL", 805, 1500), ("DEL", 5990, 400)])
 
     def test_identity_leaves_out_the_large_gaps(self):
         from validation_engine.steps.structural import _identity
@@ -272,6 +320,78 @@ class TestReadsThatJumpAStretch(unittest.TestCase):
     def test_a_clean_plasmid_has_no_event(self):
         for seed in (1, 2, 3):
             self.assertEqual(self._run(None, 0.0, seed=seed).verdict, "clean")
+
+
+def _mixture(other, share: float, *, whole: int = 120, partial: int = 120, dimers: int = 0,
+             seed: int = 4, p: StructuralParams | None = None):
+    """Noisy reads (6% errors) of a 6 kb plasmid where *share* of the molecules are
+    ``other(plasmid)``: whole reads, partial reads (800 bp to all but 200 bp of the molecule)
+    and reads twice round, each from a rotated molecule on either strand, in a shuffled order.
+    Exactly *share* of each kind come from *other*."""
+    from validation_engine.steps.structural import analyze_barcode
+    rng = random.Random(seed)
+    fixed = random.Random(99)
+    plasmid = "".join(fixed.choice("ACGT") for _ in range(6000))
+    reads = []
+    for kind, n in (("whole", whole), ("partial", partial), ("dimer", dimers)):
+        for i in range(n):
+            src = other(plasmid) if i < round(share * n) else plasmid
+            k = rng.randrange(len(src))
+            read = src[k:] + src[:k]
+            if kind == "dimer":
+                read += read
+            elif kind == "partial":
+                read = read[:rng.randint(800, len(src) - 200)]
+            if rng.random() < 0.5:
+                read = _revcomp(read)
+            reads.append(_noisy(rng, read))
+    rng.shuffle(reads)
+    d = Path(tempfile.mkdtemp())
+    (d / "bc.fasta").write_text(f">bc\n{plasmid}\n")
+    with open(d / "bc.fastq", "w") as fh:
+        for i, read in enumerate(reads):
+            fh.write(f"@r{i}\n{read}\n+\n{'I' * len(read)}\n")
+    return analyze_barcode("bc", d / "bc.fasta", d / "bc.fastq", d / "out", p)
+
+
+# report events down to 5%, to see the share measured for one in 10% of the molecules
+P_LOW = StructuralParams(min_fraction=0.05)
+
+
+@requires_mappy
+class TestSubpopulationShare(unittest.TestCase):
+    """A deletion's share is of the reads across either of its ends, and a read twice round the
+    circle counts once. A 3.2 kb deletion in 10% of the molecules read as 26% and FAILed, and
+    150 reads twice round with a 500 bp deletion in 15% read as 22%."""
+
+    def _share(self, other, share, **kw):
+        res = _mixture(other, share, p=P_LOW, **kw)
+        self.assertEqual(res.verdict, "structural_variant", (share, kw))
+        self.assertEqual(res.n_events, 1, res.events)
+        return res.top
+
+    def test_a_3200_bp_deletion(self):
+        for share in (0.1, 0.3):
+            ev = self._share(lambda p: p[:1500] + p[4700:], share)
+            self.assertEqual((ev.kind, round(ev.length, -2)), ("DEL", 3200))
+            self.assertAlmostEqual(ev.fraction, share, delta=0.05)
+
+    def test_a_500_bp_deletion(self):
+        for share in (0.2, 0.3):
+            ev = self._share(lambda p: p[:2000] + p[2500:], share)
+            self.assertEqual((ev.kind, round(ev.length, -2)), ("DEL", 500))
+            self.assertAlmostEqual(ev.fraction, share, delta=0.05)
+
+    def test_with_reads_twice_round(self):
+        ev = self._share(lambda p: p[:2000] + p[2500:], 0.3, whole=60, partial=60, dimers=60)
+        self.assertAlmostEqual(ev.fraction, 0.3, delta=0.05)
+        ev = self._share(lambda p: p[:800] + p[1300:], 0.15, whole=0, partial=0, dimers=150)
+        self.assertAlmostEqual(ev.fraction, 0.15, delta=0.03)      # was 18%
+        self.assertFalse(ev.confident)
+
+    def test_a_3200_bp_deletion_in_10_percent_is_not_called(self):
+        res = _mixture(lambda p: p[:1500] + p[4700:], 0.1)
+        self.assertEqual(res.verdict, "clean", res.events)
 
 
 if __name__ == "__main__":

@@ -268,6 +268,23 @@ Checks that used to pass a wrong answer:
   FAILs when the reads make it clear, 20% or more of the reads that span it, at least 10 reads,
   and both strands each carrying a fifth of them, as a second plasmid does; below that it stays
   a WARN.
+- **A structural variant's share is measured fairly.** Two things inflated it. A read twice
+  round the circle could count one event twice, as each of its aligned pieces was walked for up
+  to a whole turn: 150 such reads with a 500 bp deletion in 15% of the molecules read as up to
+  22%. A read's pieces now share one turn, walked in order, and a read votes once for an event.
+  And a read of the full molecule counted towards a deletion only when it covered the whole
+  deleted stretch and 100 bp beyond, which few do for a deletion of kilobases: one of 3.2 kb in
+  10% of the molecules read as 26% and FAILed. A read now counts at each end of the deletion it
+  spans, the two ends' counts averaged (a deleted read spans both, a partial read of the full
+  molecule often one), and a read round the whole circle spans every point. Two smaller fixes
+  keep a deletion's reads in one cluster: an event is placed at its first real gap rather than
+  at a 1-2 bp slip before it (6% errors spread one deletion's breakpoints over 75 bp), and a
+  read whose pieces jump a stretch its own bases partly fill is sized by the net loss, as a
+  one-piece read is. In simulated 6 kb plasmids (6% errors, half the reads partial) a 3.2 kb
+  deletion in 10% and 30% of the molecules now reads as 8-10% and 25-28%, and a 500 bp one in
+  20% and 30% as 16-20% and 25-30%. Over the 797 real samples the only event is still ELP p12's,
+  in 57% of the reads that span it; its reads carry about 400 bp of their own in place of 511 bp
+  of our sequence, so it is now sized by the net loss, 111 bp.
 - **A difference from the reference FAILs, and the report says what it is.** Given a design,
   a difference was a WARN reading "1 variant(s) vs reference", with the detail only in the VCF.
   Any difference now FAILs, and the report lists each: its position on the plasmid, the change,
