@@ -701,6 +701,12 @@ stops after 4 subsamples.
   (`/samples/99999999999999999999/report`) is a 404 like any missing one, not a 500. Every
   response now carries `X-Content-Type-Options: nosniff` and
   `Content-Security-Policy: frame-ancestors 'self'`; nothing in the portal frames a page.
+- **The report header counts every warning.** A size conflict, a long repeat the read-guided
+  draft did not rescue, polishing with Medaka's default model, and a reference that matched
+  no barcode (or could not be used) warned only in the banner, so the header read "WARN ·
+  14/14 QC checks". Each now shows on the checklist in amber: a "Replicates settle on one
+  size" row for the first two, the "Consensus polished" row for the model, and a "Matches the
+  reference" row for the reference. A clean sample's checklist is unchanged.
 
 ### Packaging and testing
 

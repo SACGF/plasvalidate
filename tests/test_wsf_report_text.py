@@ -53,7 +53,9 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
            available_coverage="8877.0", achieved="60.5", reorient_status="no_gene",
            provenance=None, stages=True, seq=None, het=False, split_sites="",
            het_verdict="homogeneous", finished=True, second_plasmid="",
-           qc_settings=None, het_informative=400, het_phased=200) -> Path:
+           qc_settings=None, het_informative=400, het_phased=200, recon_status="ok",
+           repeat_collapse=None, polish_model="bacterial methylation (--bacteria)",
+           ref_status=None, approx=None) -> Path:
     run = tmp / BC
     run.mkdir(parents=True)
     if finished:                       # the pipeline writes it when the barcode is over
@@ -82,7 +84,9 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
         "barcode\tn_contigs\tlength\tcircular\n" f"{BC}.sub10\t1\t6361\tyes\n")
     (run / "08_reconcile").mkdir()
     (run / "08_reconcile" / "reconcile_summary.tsv").write_text(
-        _RECON_HDR + f"{BC}\t{lengths}\t6361\tyes\t{agreement}\tok\t{names}\t{assembler}\n")
+        _RECON_HDR.rstrip("\n") + ("\trepeat_collapse\n" if repeat_collapse else "\n")
+        + f"{BC}\t{lengths}\t6361\tyes\t{agreement}\t{recon_status}\t{names}\t{assembler}"
+        + (f"\t{repeat_collapse}\n" if repeat_collapse else "\n"))
     (run / "08b_refine").mkdir()
     (run / "08b_refine" / "refine_summary.tsv").write_text(_REFINE)
     (run / "09_polish").mkdir()
@@ -90,7 +94,7 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
         rnd = random.Random(1)
         seq = "".join(rnd.choice("ACGT") for _ in range(6361))
     (run / "09_polish" / "polish_summary.tsv").write_text(
-        _POLISH_HDR + f"{BC}\t{len(seq)}\t0\tok\t\tbacterial methylation (--bacteria)\t575\n")
+        _POLISH_HDR + f"{BC}\t{len(seq)}\t0\tok\t\t{polish_model}\t575\n")
     (run / "09_polish" / f"{BC}.fasta").write_text(f">{BC}\n{seq}\n")
     (run / "10_reorient").mkdir()
     (run / "10_reorient" / "reorient_summary.tsv").write_text(
@@ -120,6 +124,10 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
                 f"{i}\t{b}\t10\t{10 if b == 'A' else 0}\t{10 if b == 'C' else 0}\t"
                 f"{10 if b == 'G' else 0}\t{10 if b == 'T' else 0}\t0\n"
                 for i, b in enumerate(seq)))
+    if ref_status:
+        (run / "12_variants").mkdir()
+        (run / "12_variants" / "variant_summary.tsv").write_text(
+            f"barcode\tstatus\n{BC}\t{ref_status}\n")
     if het:
         (run / "14_heterogeneity").mkdir()
         (run / "14_heterogeneity" / "heterogeneity_summary.tsv").write_text(
@@ -132,8 +140,14 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
 
 
 def _extract(**kw):
-    run = _build(Path(tempfile.mkdtemp()), **kw)
-    return gr.extract(run, BC)
+    approx = kw.pop("approx", None)
+    tmp = Path(tempfile.mkdtemp())
+    run = _build(tmp, **kw)
+    sheet = None
+    if approx:
+        sheet = tmp / "sheet.csv"
+        sheet.write_text(f"barcode,alias,approx_size\n{BC},{BC},{approx}\n")
+    return gr.extract(run, BC, sheet)
 
 
 def _check(data, label):
@@ -246,6 +260,64 @@ class SingleCloneWarnTest(unittest.TestCase):
         self.assertEqual(row[2], "warn")
         self.assertIn("1,681", row[1])
         self.assertIn("only 8 reads span", row[1])
+
+
+class BannerOnlyWarningRowTest(unittest.TestCase):
+    """A WARN with no checklist row read "WARN · 14/14 QC checks": the header counted every
+    check as passed while the banner warned. Each now has a row, amber, so the count shows it."""
+
+    def _warn_row(self, label, **kw):
+        d = _extract(**kw)
+        self.assertEqual(d["verdict"]["status"], "WARN", d["verdict"]["reasons"])
+        row = _check(d, label)
+        self.assertIsNotNone(row, [i[0] for i in d["checks"]["items"]])
+        self.assertEqual(row[2], "warn", row)
+        passed = sum(1 for i in d["checks"]["items"] if i[2] == "pass")
+        self.assertLess(passed, len(d["checks"]["items"]))
+        return row
+
+    def test_a_size_conflict_has_a_row(self):
+        row = self._warn_row("Replicates settle on one size", recon_status="size_conflict")
+        self.assertEqual(row[1], "the replicate assemblies did not settle on the size the "
+                                 "reads indicate (~6,346 bp)")
+
+    def test_a_size_conflict_against_the_expected_size_names_it(self):
+        row = self._warn_row("Replicates settle on one size", recon_status="size_conflict",
+                             approx=6300)
+        self.assertEqual(row[1], "the replicate assemblies did not settle on the expected "
+                                 "size (6,300 bp)")
+
+    def test_an_unrescued_repeat_collapse_has_a_row(self):
+        row = self._warn_row("Replicates settle on one size", repeat_collapse="unrescued")
+        self.assertEqual(row[1], "most replicate assemblies collapsed a long repeat, and the "
+                                 "read-guided consensus did not replace them")
+
+    def test_the_default_medaka_model_turns_the_polish_row_amber(self):
+        row = self._warn_row("Consensus polished", polish_model=(
+            "bacterial methylation (r1041_e82_400bps_bacterial_methylation)"))
+        self.assertEqual(row[1], "polished with Medaka's default model: the reads' headers "
+                                 "don't name their basecaller model")
+
+    def test_the_default_model_on_r9_reads_says_so(self):
+        row = self._warn_row("Consensus polished", polish_model=(
+            "bacterial methylation (r1041_e82_400bps_bacterial_methylation) on R9 reads"))
+        self.assertEqual(row[1], "Medaka's R10.4.1 bacterial model was applied to R9 reads")
+
+    def test_a_reference_not_found_has_a_row(self):
+        row = self._warn_row("Matches the reference", ref_status="reference_not_found")
+        self.assertEqual(row[1], "no supplied reference matched this barcode's name or alias")
+
+    def test_an_unusable_reference_has_a_row(self):
+        row = self._warn_row("Matches the reference", ref_status="reference_unusable")
+        self.assertEqual(row[1], "the supplied reference could not be used")
+
+    def test_none_of_them_on_a_clean_sample(self):
+        d = _extract()
+        labels = [i[0] for i in d["checks"]["items"]]
+        self.assertNotIn("Replicates settle on one size", labels)
+        self.assertNotIn("Matches the reference", labels)
+        self.assertEqual(_check(d, "Consensus polished")[1:],
+                         ["Medaka-polished consensus", "pass"])
 
 
 class SecondPlasmidTest(unittest.TestCase):
