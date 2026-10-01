@@ -285,6 +285,13 @@ Checks that used to pass a wrong answer:
   20% and 30% as 16-20% and 25-30%. Over the 797 real samples the only event is still ELP p12's,
   in 57% of the reads that span it; its reads carry about 400 bp of their own in place of 511 bp
   of our sequence, so it is now sized by the net loss, 111 bp.
+- **Any clear structural variant FAILs.** Only the top event's confidence reached QC, and events
+  were ranked by share alone, so an event on one strand (often an artefact) at a higher share
+  hid a clear one below it: a 30% one-strand event over a 25% event on both strands was a WARN.
+  Clear events now rank first, the structural summary gains an `any_confident` column, and QC
+  FAILs when any event is clear, naming it; a summary written before the column is read by its
+  top event, as before. Over the 797 real samples nothing changes: ELP p12's event was already
+  the top one, and clear.
 - **A difference from the reference FAILs, and the report says what it is.** Given a design,
   a difference was a WARN reading "1 variant(s) vs reference", with the detail only in the VCF.
   Any difference now FAILs, and the report lists each: its position on the plasmid, the change,
