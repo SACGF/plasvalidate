@@ -139,16 +139,17 @@ class TestSupportDepthCap(unittest.TestCase):
         self.assertEqual((res.reads_total, res.reads_sampled, res.reads_used), (300, 300, 300))
         self.assertEqual(res.mean_depth, 300.0)
 
-    def test_cap_takes_an_even_sample_and_records_it(self):
-        res, out = self._run(1000, 100)          # 1000x available, cap 100x -> every 10th read
+    def test_cap_takes_a_sample_by_read_id_and_records_it(self):
+        # 1000x available, cap 100x: each read kept by its ID's hash with probability 1/10
+        res, out = self._run(1000, 100)
         self.assertEqual(res.reads_total, 1000)
-        self.assertEqual(res.reads_sampled, 100)
-        self.assertEqual(res.reads_used, 100)
-        self.assertEqual(res.mean_depth, 100.0)
+        self.assertAlmostEqual(res.reads_sampled, 100, delta=30)
+        self.assertEqual(res.reads_used, res.reads_sampled)
+        self.assertAlmostEqual(res.mean_depth, res.reads_sampled, delta=1)
         head, row = (out / support.SUMMARY_FILENAME).read_text().splitlines()
         cols = dict(zip(head.split("\t"), row.split("\t")))
         self.assertEqual((cols["reads_total"], cols["reads_sampled"], cols["max_depth"]),
-                         ("1000", "100", "100"))
+                         ("1000", str(res.reads_sampled), "100"))
 
     def test_cap_above_available_depth_changes_nothing(self):
         capped, a = self._run(50, 2000)

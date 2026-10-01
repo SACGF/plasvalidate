@@ -218,6 +218,16 @@ Checks that used to pass a wrong answer:
   clones and was dropped; this one leaves the sites on all 768 benchmark runs unchanged. A site
   that counts only for its large insertions (at a run or a Dam/Dcm site) needs large insertions
   on both strands: 1-base slips on the other strand no longer vote for it.
+- **The read checks give the same answer whatever order the reads are in.** They took the
+  first reads in the file (the mixed-clone and second-plasmid pass its first 300x, the
+  structural check its first 200x) or every k-th (the base-support pileup), and the bounded
+  samples behind the second-plasmid test were the first foreign reads met, so the same reads
+  in another order could give another verdict: FBC24981 barcode68's second-version WARN came
+  in file order and in none of six shuffles, and FBC27737 barcode26's second-plasmid share was
+  6-9% over random orders and 58% longest-first. Each read is now kept by the md5 of its ID,
+  as refine orders its reads, against the fraction of the run's bases the depth cap needs, and
+  the mixed-clone and structural checks meet the kept reads in hash order. Medaka's own 400x
+  sample is unchanged.
 - **Reconcile no longer swaps the chosen assembly for one of the other orientation.** The
   swap counted a replicate assembly as the other orientation whenever the assembler had simply
   written it on the other strand, which miniasm and Flye do at random, so it fired on 50-75 of
