@@ -181,18 +181,26 @@ class TestShareOfSpanningReads(unittest.TestCase):
         res = classify_structural(sigs, n_reads=100, p=P, spans=spans, L=L)
         self.assertAlmostEqual(res.top.fraction, 15 / 50, places=3)
 
-    def test_an_insertion_counts_the_reads_across_its_point(self):
+    def test_an_insertion_counts_the_reads_that_span_as_much_as_it(self):
+        # A read of the inserted molecule shows a 1 kb insertion only when it runs across all of
+        # it and 100 bp beyond: a read of the full molecule counts when it spans 1,200 bp
+        # around the point, or for a read of the whole circle 1,200 x 6,000 / 7,000.
         L = 6000
-        sigs = [("INS", 2000, 1000)] * 15
-        spans = [(1000, 3000)] * 50 + [(1000, 2050)] * 50       # 50 end at the point
-        res = classify_structural(sigs, n_reads=100, p=P, spans=spans, L=L)
-        self.assertAlmostEqual(res.top.fraction, 15 / 50, places=3)
+        sigs = [("INS", 2000, 1000, "+-"[i % 2], i) for i in range(15)]
+        spans = ([(1000, 4000)] * 15                  # the reads carrying it
+                 + [(1000, 3000)] * 35                # partial, across 1,400-2,600
+                 + [(1800, 2300)] * 50                # partial, across the point only
+                 + [(2550, 8550)] * 10                # whole, starting 550 bp on
+                 + [(2400, 8400)] * 10)               # whole, starting 400 bp on
+        res = classify_structural(sigs, n_reads=120, p=P, spans=spans, L=L)
+        self.assertAlmostEqual(res.top.fraction, 15 / 60, places=3)
 
-    def test_a_read_round_the_whole_circle_spans_every_window(self):
+    def test_a_read_twice_round_spans_every_window(self):
         from validation_engine.steps.structural import _spanning
-        # a whole turn starting at 1000: the window across 1000 is covered too
-        self.assertEqual(_spanning([(1000, 7000)], 6000, 900, 1100), 1)
-        self.assertEqual(_spanning([(1000, 6900)], 6000, 900, 1100), 0)
+        # once round from 1000 covers everything but across its own ends; twice round, all
+        self.assertEqual(_spanning([(1000, 7000)], 6000, 900, 1100), 0)
+        self.assertEqual(_spanning([(1000, 7000)], 6000, 1100, 1300), 1)
+        self.assertEqual(_spanning([(1000, 13000)], 6000, 900, 1100), 1)
 
 
 @requires_mappy
@@ -221,6 +229,30 @@ class TestAnalyzeUsesSpanningReads(unittest.TestCase):
         self.assertEqual(res.verdict, "structural_variant")          # 18 / 60, not 18 / 160
         # 2 of the 18 deleted reads start at the join, so show no deletion: 16 / 58
         self.assertAlmostEqual(res.top.fraction, 0.3, delta=0.03)
+
+    def test_a_read_aligned_past_one_turn_in_one_piece_spans_its_own_start(self):
+        import random
+        import tempfile
+        from validation_engine.steps.structural import analyze_barcode
+        rng = random.Random(4)
+        plasmid = "".join(rng.choice("ACGT") for _ in range(5000))
+        deleted = plasmid[:1950] + plasmid[2450:]
+        reads = []
+        for i in range(10):                               # deleted molecules, rotated
+            k = rng.randrange(len(deleted))
+            reads.append(deleted[k:] + deleted[:k])
+        # 20 full-molecule reads 1.5 times round from 2000, inside the deletion's left end's
+        # window: one piece over 2,000-9,500 of the doubled sequence
+        reads += [(plasmid + plasmid)[2000:9500]] * 20
+        d = Path(tempfile.mkdtemp())
+        (d / "bc.fasta").write_text(f">bc\n{plasmid}\n")
+        with open(d / "bc.fastq", "w") as fh:
+            for i, r in enumerate(reads):
+                fh.write(f"@r{i}\n{r}\n+\n{'I' * len(r)}\n")
+        res = analyze_barcode("bc", d / "bc.fasta", d / "bc.fastq", d / "out")
+        self.assertEqual(res.top.kind, "DEL")
+        self.assertAlmostEqual(res.top.fraction, res.top.support / (res.top.support + 20),
+                               places=3)                     # not / (support + 10)
 
 
 class TestQcWiring(unittest.TestCase):
