@@ -1062,7 +1062,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                  if _sv_detected else "no large indels in a read subpopulation"),
                 "fail" if _sv_confident else ("warn" if _sv_detected else "pass"),
             ])
-        # Consensus polishing - WARN (amber) when Medaka failed and we shipped the un-polished
+        # Consensus polishing - FAIL (red) when Medaka failed and we shipped the un-polished
         # read-anchored draft instead (fail-loud); pass (green) when Medaka polished normally.
         # Also WARN when the reads' headers named no basecaller model, so Medaka's default
         # model polished them (QC says so; the row read green while the banner warned).
@@ -1070,7 +1070,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             _ps = polish.get("status")
             if _ps == "polish_failed":
                 _pol = [polish.get("note") or "Medaka failed - un-polished draft delivered",
-                        "warn"]
+                        "fail"]
             elif any("was applied to R9-chemistry reads" in r for r in warns):
                 _pol = ["Medaka's R10.4.1 bacterial model was applied to R9 reads", "warn"]
             elif any(r.startswith("polished with Medaka's default model") for r in warns):

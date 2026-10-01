@@ -47,19 +47,18 @@ def _build_run(status="polish_failed", note="Medaka exit 1: bcftools libgsl.so.2
 
 
 class TestReportPolishReflect(unittest.TestCase):
-    def test_polish_failed_renders_as_assembled_warn(self):
+    def test_polish_failed_renders_as_assembled_and_failed(self):
         data = gr.extract(_build_run(), "barcode01")
         # polish block feeds the "un-polished draft" banner
         self.assertTrue(data["polish"]["failed"])
         self.assertIn("libgsl", data["polish"]["note"])
         # delivered draft counts as assembled -> the assembly section renders
         self.assertTrue(data.get("assembly", {}).get("ready"))
-        # verdict is WARN, not FAIL
-        self.assertEqual(data["verdict"]["status"], "WARN")
-        # amber checklist row present
+        # a failed polish FAILs (it was a WARN), with a red checklist row
+        self.assertEqual(data["verdict"]["status"], "FAIL")
         rows = {i[0]: i for i in data["checks"]["items"]}
         self.assertIn("Consensus polished", rows)
-        self.assertEqual(rows["Consensus polished"][2], "warn")
+        self.assertEqual(rows["Consensus polished"][2], "fail")
         # provenance reflects the ACTUAL assembler + model used (Feature 01/02), not hardcoded.
         # No primary recorded, so miniasm is named plainly: it is the default primary too, and
         # calling every miniasm draft "(fallback)" misdescribed primary runs.

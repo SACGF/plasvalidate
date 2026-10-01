@@ -604,6 +604,13 @@ stops after 4 subsamples.
 
 ### Command line and outputs
 
+- **A failed polish FAILs, and the run says so at the end.** When Medaka failed, the sample
+  shipped its un-polished draft with a WARN and the run ended quietly. On a machine whose GPU
+  another job was using (Medaka uses one when it can), 71 of 384 hac polishes ran out of GPU
+  memory that way and the run looked like a regression of the engine. The sample now FAILs, the
+  reason names the cause (a GPU that ran out of memory: run again with it free, or hide it with
+  CUDA_VISIBLE_DEVICES=''), the report's polish row is red, and the command line lists the
+  failed samples at the end and exits with status 2.
 - **A barcode whose worker is killed is that barcode's error, not a hang.** The barcodes ran in
   a multiprocessing.Pool, which never returns a task whose worker was killed, so one
   out-of-memory barcode hung the whole run. They now go to long-lived workers one at a time:

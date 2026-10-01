@@ -221,11 +221,12 @@ class TestPolishFailLoud(unittest.TestCase):
 
 
 class TestQcPolishFailed(unittest.TestCase):
-    def test_evaluate_polish_failed_is_warn(self):
+    def test_evaluate_polish_failed_is_a_fail(self):
+        # a FAIL since 1 Oct: as a WARN, GPU out-of-memory failures passed unnoticed
         rec = QCRecord(barcode="bc", assembled=True, length=5000, circular=True,
                        polish_failed=True, polish_note="Medaka exit 1: libgsl")
         evaluate(rec, QCThresholds())
-        self.assertEqual(rec.verdict, "WARN")
+        self.assertEqual(rec.verdict, "FAIL")
         self.assertTrue(any("polish failed" in r.lower() for r in rec.reasons))
 
     def test_evaluate_ok_polish_no_warn(self):
@@ -261,7 +262,7 @@ class TestQcPolishFailed(unittest.TestCase):
         self.assertTrue(r.assembled)          # delivered draft counts as assembled
         self.assertTrue(r.polish_failed)
         self.assertEqual(r.length, 5000)
-        self.assertEqual(r.verdict, "WARN")
+        self.assertEqual(r.verdict, "FAIL")
         self.assertTrue(any("polish failed" in x.lower() for x in r.reasons))
 
 class TestWorkDirPruning(unittest.TestCase):

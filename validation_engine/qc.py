@@ -654,12 +654,19 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         fail.append(f"most reads disagree with the sequence ({shown}{more}), where nanopore "
                     f"reads don't go wrong on their own, so the sequence is likely wrong there")
 
-    # Polish failed but the un-polished draft was delivered: a loud WARN — the sequence is
-    # the pre-Medaka read-anchored consensus, not final-polished quality (Feature 02).
+    # Polish failed and the un-polished draft was delivered: a FAIL, with the cause. It was a
+    # WARN, and 71 of 384 hac polishes that ran out of GPU memory (another job held the GPU)
+    # passed as warnings and looked like an engine regression.
     if record.polish_failed:
-        detail = f" ({record.polish_note})" if record.polish_note else ""
-        warn.append(f"Medaka polish failed{detail}; delivering the un-polished draft, so "
-                    f"the sequence is not final-polished quality")
+        note = record.polish_note or ""
+        detail = f" ({note})" if note else ""
+        gpu = any(k in note for k in ("CUDA out of memory", "OutOfMemoryError", "cuDNN",
+                                      "CUDNN", "cudaError", "CUDA error"))
+        fail.append(f"Medaka polish failed{detail}; the delivered sequence is the un-polished "
+                    f"draft, not a final-polished one"
+                    + ("; the GPU ran out of memory (it was in use elsewhere): run again with "
+                       "the GPU free, or hide it from Medaka with CUDA_VISIBLE_DEVICES=''"
+                       if gpu else "; run the sample again"))
 
     # Reads whose headers don't name their basecaller model are polished with the R10.4.1
     # bacterial model by default (polish.py names it when --bacteria refuses the reads). Right
