@@ -435,6 +435,13 @@ On QC:
   barcode and from 11.6 to 6.6 s per hac barcode. The cost is memory held between polishes:
   the helper is about 0.6 GB resident when it starts and 0.9 GB once it has polished, against
   a peak of 0.91 GB during a polish (as before).
+- **hac reads are aligned once for both models.** The bacterial model's pass aligned the same
+  reads to the same draft with the same mini_align settings as the hac model's pass, which
+  had just deleted its alignment. The hac pass now keeps it until the bacterial pass has used
+  it, then it is deleted; the bacterial pass takes it only when its own alignment command and
+  reads would be the same, and aligns as before otherwise. On 10 hac barcodes of FBC24981 the
+  hybrid and both models' sequences are byte-identical, and polish CPU fell from 6.6 to 4.7 s
+  per barcode.
 - **Refine no longer holds every read.** Its read order (whole-plasmid reads first, by a hash
   of the read ID) was built by loading the whole barcode, about 2 bytes per base: ~2 GB for
   a 1 Gb barcode. It now keeps each read's hash and length, plus the first reads in order up

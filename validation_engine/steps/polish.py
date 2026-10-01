@@ -131,6 +131,14 @@ def _write_fasta(path: Path, records: list[tuple[str, str]]) -> None:
 # the portal this sits in tmpfs (RAM) until the whole barcode finishes, twice over when the
 # repolish pass runs. Drop the heavy files, keep the small consensus for provenance.
 _WORK_HEAVY = ("calls_to_draft.bam", "calls_to_draft.bam.bai", "consensus_probs.hdf")
+# On hac reads the bacterial model's pass (the strand hybrid) would align the same reads to the
+# same draft with the same mini_align settings (both models give "-M 2 -S 4 -O 4,24 -E 2,1"), so
+# it takes the hac pass's alignment instead (~1.9 CPU-s a barcode). Each pass that aligns notes
+# beside it the command and reads that made it (_ALIGN_KEY); the hac pass keeps both for the
+# bacterial pass, which takes them only when its own alignment would be the same, and deletes
+# them with its own working files.
+_ALIGNMENT = ("calls_to_draft.bam", "calls_to_draft.bam.bai")
+_ALIGN_KEY = "calls_to_draft.key"
 
 
 def _read_base_calls(draft_path: Path) -> dict[int, tuple[float, float]]:
@@ -1253,21 +1261,42 @@ def _stream_into(proc: subprocess.Popen, records, deadline: float | None) -> str
     return "".join(chunks)
 
 
+def _align_command(tools, draft_path: Path, res: dict, threads: int) -> list[str]:
+    """mini_align, reading the reads from stdin. -f rebuilds the draft's indexes, so an index
+    left beside a same-named draft by an earlier run can never be reused."""
+    return [tools[2], "-i", "-", "-r", os.path.realpath(draft_path), "-p", "calls_to_draft",
+            "-t", str(threads), "-f", "-m", *res["align_params"].split()]
+
+
+def _take_alignment(src: Path, work_dir: Path, key: str) -> bool:
+    """Move the read alignment in *src* (an earlier pass's working dir) into *work_dir* when the
+    alignment this pass would make (*key*) made it; False, and nothing used, otherwise."""
+    try:
+        if (src / _ALIGN_KEY).read_text(encoding="utf-8") != key:
+            return False
+        for name in _ALIGNMENT:
+            os.replace(src / name, work_dir / name)
+    except OSError:
+        return False
+    return True
+
+
 def _medaka_direct(records, draft_path: Path, work_dir: Path, tools, res: dict, threads: int,
-                   env: dict, deadline: float | None, child: _MedakaChild) -> tuple[int, str]:
-    """medaka_consensus's alignment, inference and stitching, run directly. Returns
-    ``(returncode, output)`` of the first step that failed, or of the last one."""
-    medaka, _, mini_align = tools
+                   env: dict, deadline: float | None, child: _MedakaChild, *,
+                   aligned: bool = False) -> tuple[int, str]:
+    """medaka_consensus's alignment, inference and stitching, run directly; *aligned*: the
+    alignment is already in *work_dir*. Returns ``(returncode, output)`` of the first step that
+    failed, or of the last one."""
+    medaka = tools[0]
     draft = os.path.realpath(draft_path)
     output = []
-    # 1. mini_align, reading the reads from stdin. -f rebuilds the draft's indexes, so an index
-    #    left beside a same-named draft by an earlier run can never be reused.
-    align = [mini_align, "-i", "-", "-r", draft, "-p", "calls_to_draft", "-t", str(threads),
-             "-f", "-m", *res["align_params"].split()]
-    proc = _start(align, env, cwd=work_dir, stdin=subprocess.PIPE)
-    output.append(_stream_into(proc, records, deadline))
-    if proc.returncode != 0:
-        return proc.returncode, "".join(output)
+    # 1. mini_align
+    if not aligned:
+        proc = _start(_align_command(tools, draft_path, res, threads), env, cwd=work_dir,
+                      stdin=subprocess.PIPE)
+        output.append(_stream_into(proc, records, deadline))
+        if proc.returncode != 0:
+            return proc.returncode, "".join(output)
     # 2. medaka inference and 3. medaka sequence, with the wrapper's arguments, in one process.
     steps = [
         ["inference", "calls_to_draft.bam", "consensus_probs.hdf", "--model",
@@ -1298,9 +1327,11 @@ def _r9_note(reads_path: Path, n: int = 50) -> str:
 
 def _polish_direct(barcode: str, draft_path: Path, reads_path: Path, work_dir: Path, tools, *,
                    bacteria: bool, model_arg: str | None, polisher: str, threads: int,
-                   max_depth: float, env: dict, deadline: float | None, counts: dict):
-    """Polish without medaka_consensus. Returns ``(returncode, output, polisher)``, or None
-    to fall back to the wrapper (decided before anything is aligned)."""
+                   max_depth: float, env: dict, deadline: float | None, counts: dict,
+                   reuse: Path | None = None):
+    """Polish without medaka_consensus, with the read alignment in *reuse* (an earlier pass's
+    working dir) if it was made as this pass would make it. Returns ``(returncode, output,
+    polisher)``, or None to fall back to the wrapper (decided before anything is aligned)."""
     shutil.rmtree(work_dir, ignore_errors=True)
     work_dir.mkdir(parents=True, exist_ok=True)
     records = _medaka_records(barcode, reads_path, draft_path, max_depth, counts, deadline)
@@ -1318,13 +1349,24 @@ def _polish_direct(barcode: str, draft_path: Path, reads_path: Path, work_dir: P
             named_bacterial = True
         if res is None or res["rle"] or res["needs_dwells"]:
             return None
+        key = json.dumps([_align_command(tools, draft_path, res, threads), str(reads_path),
+                          max_depth])
+        aligned = reuse is not None and _take_alignment(reuse, work_dir, key)
+        if aligned:
+            log.info("%s: this pass uses the previous pass's read alignment", barcode)
         returncode, output = _medaka_direct(itertools.chain(peek, records), draft_path,
-                                            work_dir, tools, res, threads, env, deadline, child)
+                                            work_dir, tools, res, threads, env, deadline, child,
+                                            aligned=aligned)
     finally:
         child.stop()       # whatever happened, never leave it (or a step's children) running
-    if counts["sampled"]:
+    if returncode == 0:
+        try:
+            (work_dir / _ALIGN_KEY).write_text(key, encoding="utf-8")
+        except OSError:
+            pass           # costs a later pass its reuse, nothing else
+    if counts["sampled"] and not aligned:
         log.info("%s: polishing on %d reads (~%.0fx cap)", barcode, counts["sampled"], max_depth)
-    if counts["cut"]:
+    if counts["cut"] and not aligned:
         log.info("%s: cut %d reads at the draft's origin for Medaka", barcode, counts["cut"])
     if named_bacterial and returncode == 0:
         polisher = f"bacterial methylation ({_BACTERIAL_MODEL})" + _r9_note(reads_path)
@@ -1370,9 +1412,11 @@ def _polish_wrapper(barcode: str, draft_path: Path, reads_path: Path, out_dir: P
     return returncode, stdout, polisher
 
 
-def _prune_work_dir(work_dir: Path) -> int:
+def _prune_work_dir(work_dir: Path, keep: tuple = ()) -> int:
     freed = 0
-    for name in _WORK_HEAVY:
+    for name in (*_WORK_HEAVY, _ALIGN_KEY):
+        if name in keep:
+            continue
         f = work_dir / name
         try:
             if f.is_file():
@@ -1499,6 +1543,8 @@ def polish_barcode(
     # bacterial call at Dam/Dcm sites as well rested on that one design, and without it was
     # worse than the hac model alone. sup reads keep the bacterial model.
     hac = bacteria and _reads_are_hac(Path(reads_path))
+    # the bacterial model's pass reuses this pass's read alignment (see _ALIGNMENT)
+    keep = (*_ALIGNMENT, _ALIGN_KEY) if hac and hac_hybrid else ()
     try:
         (output, polished_length, status, trimmed_overlap, note, polisher,
          reads_sampled) = _polish(barcode, Path(draft_path), Path(reads_path), out_dir, work_dir,
@@ -1514,16 +1560,21 @@ def polish_barcode(
             transient = out_dir / f"{barcode}{suffix}"
             if transient != Path(reads_path):
                 transient.unlink(missing_ok=True)
-        freed = _prune_work_dir(work_dir)
+        freed = _prune_work_dir(work_dir, keep=keep)
         if freed:
             log.debug("%s: freed %.0f MB of Medaka working files", barcode, freed / 1024**2)
-    if hac:
-        polisher = f"hac model, matched to the reads ({polisher})"
-    if hac and hac_hybrid and status == "ok" and output is not None:
-        polisher, polished_length, note = _hac_strand_hybrid(
-            barcode, Path(draft_path), Path(reads_path), out_dir, Path(output), polisher,
-            polished_length, note, threads=threads, medaka_cmd=medaka_cmd,
-            max_overlap=max_overlap, timeout=timeout, max_depth=max_depth)
+    try:
+        if hac:
+            polisher = f"hac model, matched to the reads ({polisher})"
+        if hac and hac_hybrid and status == "ok" and output is not None:
+            polisher, polished_length, note = _hac_strand_hybrid(
+                barcode, Path(draft_path), Path(reads_path), out_dir, Path(output), polisher,
+                polished_length, note, threads=threads, medaka_cmd=medaka_cmd,
+                max_overlap=max_overlap, timeout=timeout, max_depth=max_depth,
+                alignment=work_dir)
+    finally:
+        if keep:
+            _prune_work_dir(work_dir)        # the alignment, if the second pass did not take it
 
     elapsed = time.perf_counter() - start
     if progress is not None:
@@ -1534,11 +1585,12 @@ def polish_barcode(
 
 def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polisher,
                        polished_length, note, *, threads, medaka_cmd, max_overlap, timeout,
-                       max_depth):
+                       max_depth, alignment=None):
     """Polish hac reads with the bacterial model too, and combine the two by
     the full strand rule (steps/strand_hybrid). The combined sequence replaces *output*; the
     bacterial polish is kept in _bacterial/ for provenance. If the second pass fails, the hac
-    polish stands. Returns (polisher, polished_length, note)."""
+    polish stands. *alignment*: the hac pass's working dir, whose read alignment this pass
+    takes if it would align the same. Returns (polisher, polished_length, note)."""
     from . import strand_hybrid
     out_b = out_dir / "_bacterial"
     out_b.mkdir(parents=True, exist_ok=True)
@@ -1547,7 +1599,7 @@ def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polishe
         out_path_b, _, status_b, _, _, _, _ = _polish(
             barcode, draft_path, reads_path, out_b, work_b, model=_BACTERIAL_MODEL,
             threads=threads, medaka_cmd=medaka_cmd, max_overlap=max_overlap, bacteria=False,
-            timeout=timeout, max_depth=max_depth)
+            timeout=timeout, max_depth=max_depth, reuse_alignment=alignment)
     finally:
         for suffix in (_SAMPLE_SUFFIX, _SPLIT_SUFFIX):
             transient = out_b / f"{barcode}{suffix}"
@@ -1569,7 +1621,8 @@ def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polishe
 
 
 def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, work_dir: Path, *,
-            model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth):
+            model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth,
+            reuse_alignment=None):
     """Run Medaka on the prepared reads and deliver the polished (or, on failure, the draft)
     sequence. Returns ``(output, polished_length, status, trimmed_overlap, note, polisher,
     reads_sampled)``; the caller removes any transient read files whatever happens here.
@@ -1606,7 +1659,7 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
             done = _polish_direct(barcode, draft_path, reads_path, work_dir, tools,
                                   bacteria=bacteria, model_arg=model_arg, polisher=polisher,
                                   threads=threads, max_depth=max_depth, env=env,
-                                  deadline=deadline, counts=counts)
+                                  deadline=deadline, counts=counts, reuse=reuse_alignment)
         if done is None:
             done = _polish_wrapper(barcode, draft_path, reads_path, out_dir, work_dir,
                                    medaka_cmd=medaka_cmd, bacteria=bacteria,
