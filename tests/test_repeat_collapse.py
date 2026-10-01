@@ -241,22 +241,6 @@ class TestCollapseRoutesToReadConsensus(unittest.TestCase):
         _run(h, approx_size=4920)
         self.assertEqual(h.rc_anchor, 4650)
 
-    def test_the_preferred_draft_is_never_reoriented(self):
-        from validation_engine.steps import reconcile as R
-        calls = []
-        real = R.reorient_representative
-        def spy(rep, *a, **k):
-            calls.append(rep.subname)
-            return real(rep, *a, **k)
-        R.reorient_representative = spy
-        try:
-            h = _Harness([2345, 2345, 4690, 2345])
-            rec, _ = _run(h)
-        finally:
-            R.reorient_representative = real
-        self.assertEqual(rec.assembler, "read-poa")
-        self.assertNotIn("barcode.readpoa", calls)
-
 
 if __name__ == "__main__":
     unittest.main()

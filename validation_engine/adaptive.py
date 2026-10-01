@@ -489,13 +489,6 @@ def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
                               subsample_names=names)
     else:
         consensus_len, rep, agreement, size_ok = chosen
-        # Orientation consensus (inverted-repeat fix): if the winning cluster's members split
-        # on orientation and choose_consensus picked the minority one, swap to the majority.
-        # Not for a preferred member: the assemblies it outranks are what it replaces.
-        if rep.subname != prefer:
-            rep = reconcile_step.reorient_representative(
-                rep, subassemblies, deconcat_dir, config.reconcile_tolerance)
-        consensus_len = rep.length          # rep may have changed
         out_path = reconcile_dir / f"{barcode}.fasta"
         src = deconcat_dir / rep.subname / "assembly.fasta"
         circular = rep.circular
