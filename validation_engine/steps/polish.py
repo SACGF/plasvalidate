@@ -6,8 +6,9 @@ homopolymer indels) using the read pileup — the step that delivers final
 per-base accuracy.
 
 Runs the three steps of Medaka's ``medaka_consensus`` wrapper directly (align the reads with
-``mini_align``, ``medaka inference``, ``medaka sequence``), resolving the model once per process
-instead of the wrapper's six Python start-ups per polish; see ``_polish_direct``. A custom
+``mini_align``, ``medaka inference``, ``medaka sequence``), with the model check and both
+Medaka steps in one Python process, instead of the wrapper's six Python start-ups per polish;
+see ``_polish_direct``. A custom
 ``--medaka-cmd`` still goes through that command. Medaka must be on PATH:
 ``conda install -c bioconda medaka``. Matching ``--medaka-model`` to the
 basecaller/chemistry gives the best result; omitted, Medaka uses its default.
@@ -20,6 +21,7 @@ import json
 import logging
 import multiprocessing as mp
 import os
+import queue
 import shlex
 import shutil
 import subprocess
@@ -462,8 +464,9 @@ def _medaka_records(barcode: str, reads_path: Path, draft_path: Path, max_depth:
 # torch (about 2.4 s apiece, 14.5 s of a 22 s pass on the benchmark). The work itself is three
 # steps: mini_align, `medaka inference` and `medaka sequence`. Polish runs those three with the
 # wrapper's own arguments, and resolves the model, its read encoding and the alignment
-# parameters once per process with medaka's own functions, from the same first 100 reads the
-# wrapper inspects, so it reaches the wrapper's answer. The reads are streamed into mini_align,
+# parameters once per process with medaka's own functions (in the process that then runs the
+# two Medaka steps), from the same first 100 reads the wrapper inspects, so it reaches the
+# wrapper's answer. The reads are streamed into mini_align,
 # so no read file is written. A custom --medaka-cmd, a model this path does not handle
 # (run-length encoded, or needing dwell tags), or any failure to resolve falls back to the
 # wrapper, as does PLASVALIDATE_MEDAKA_WRAPPER=1.
@@ -472,32 +475,143 @@ _WRAPPER_BATCH_SIZE = "100"           # medaka_consensus's -b default
 _MODEL_PEEK = 100                     # medaka reads the basecaller model from the first 100 reads
 _FORCE_WRAPPER_ENV = "PLASVALIDATE_MEDAKA_WRAPPER"
 _RESOLVED: dict = {}                  # (bacteria, model, reads' model tags) -> resolution
-_RESOLVE_SCRIPT = """
+# One Python process per polish does all of Medaka's own work: the model check, then
+# `medaka inference` and `medaka sequence`. Each start-up imports medaka and torch before doing
+# anything (~2.9 CPU-s and 660 MB a time), and these were three. It reads one JSON request per
+# line: a model check, answered on one line after _CHILD_TAG (it waits while the reads are
+# aligned), or the steps, which end it. Each step runs as `medaka <step>` would, in the work
+# dir, from the environment polish gave it (inference changes the thread variables), and the
+# first to fail ends the process with its own exit code and output, so nothing after it runs,
+# as when each step was its own process.
+_CHILD_TAG = "@@plasvalidate-medaka "
+_MEDAKA_CHILD = """
 import json, os, sys
+tag, env = sys.argv[1], dict(os.environ)
 os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
-bacteria, model_arg, data = sys.argv[1] == "1", sys.argv[2], sys.argv[3]
-try:
-    import medaka.medaka as mm, medaka.models as mdl, medaka.options as opt
-    if model_arg:                                   # medaka_consensus -m <model>
-        model = mdl.resolve_model(model_arg)
-    else:                                           # medaka_consensus [--bacteria], auto model
+import medaka.medaka as mm, medaka.models as mdl, medaka.options as opt
+
+
+def resolve(bacteria, model_arg, data):
+    try:
+        if model_arg:                                   # medaka_consensus -m <model>
+            model = mdl.resolve_model(model_arg)
+        else:                                           # medaka_consensus [--bacteria], auto model
+            try:
+                model = mdl.resolve_model(mdl.model_from_basecaller(
+                    data, variant=False, bacteria=bacteria))
+            except Exception as exc:
+                if bacteria:                            # the wrapper refuses; the caller retries -m
+                    return {"incompatible": str(exc)}
+                model = mdl.resolve_model(opt.default_models["consensus"])
+        model = os.path.abspath(model)
+        dwells, haplotype = mm.encoder_needs_dwells_and_haplotype(model)
+        return {"model": model, "rle": bool(mm.is_rle_encoder(model)),
+                "align_params": mm.get_alignment_params(model),
+                "needs_dwells": bool(dwells or haplotype)}
+    except Exception as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+for line in sys.stdin:
+    req = json.loads(line)
+    if "resolve" in req:
+        print(tag + json.dumps(resolve(*req["resolve"])), flush=True)
+        continue
+    os.chdir(req["cwd"])
+    for step in req["steps"]:
+        os.environ.clear()
+        os.environ.update(env)
+        sys.argv = [req["prog"], *step]
         try:
-            model = mdl.resolve_model(mdl.model_from_basecaller(
-                data, variant=False, bacteria=bacteria))
-        except Exception as exc:
-            if bacteria:                            # the wrapper refuses; the caller retries -m
-                print(json.dumps({"incompatible": str(exc)}))
-                sys.exit(0)
-            model = mdl.resolve_model(opt.default_models["consensus"])
-    model = os.path.abspath(model)
-    dwells, haplotype = mm.encoder_needs_dwells_and_haplotype(model)
-    out = {"model": model, "rle": bool(mm.is_rle_encoder(model)),
-           "align_params": mm.get_alignment_params(model),
-           "needs_dwells": bool(dwells or haplotype)}
-except Exception as exc:
-    out = {"error": f"{type(exc).__name__}: {exc}"}
-print(json.dumps(out))
+            mm.main()
+        except SystemExit as exc:
+            if exc.code not in (None, 0):
+                raise
+    break
 """
+
+
+class _MedakaChild:
+    """The Python process that runs Medaka's model check and steps (see _MEDAKA_CHILD), started
+    on first use. Output before the steps only explains a failed model check; the steps'
+    output is returned as their own process's was."""
+
+    def __init__(self, python: str, env: dict):
+        self.python, self.env = python, env
+        self.proc: subprocess.Popen | None = None
+        self.lines: queue.Queue = queue.Queue()
+
+    def _started(self) -> subprocess.Popen:
+        if self.proc is None:
+            self.proc = subprocess.Popen(
+                [self.python, "-c", _MEDAKA_CHILD, _CHILD_TAG], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", env=self.env)
+            threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+        return self.proc
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        for line in proc.stdout:
+            self.lines.put(line)
+        self.lines.put(None)                          # end of output
+
+    def _send(self, request: dict) -> None:
+        proc = self._started()
+        try:
+            proc.stdin.write(json.dumps(request) + "\n")
+            proc.stdin.flush()
+        except OSError:
+            pass               # it has already exited; its output says why
+
+    def resolve(self, bacteria: bool, model_arg: str, data: str,
+                deadline: float | None) -> dict:
+        """The model check's answer, or ``{"error": why}`` when the process ended first."""
+        self._send({"resolve": [bacteria, model_arg, data]})
+        seen = []
+        while True:
+            try:
+                line = self.lines.get(timeout=_time_left(deadline))
+            except queue.Empty as exc:
+                raise _PassTimeout() from exc
+            if line is None:
+                return {"error": _error_line("".join(seen))}
+            if line.startswith(_CHILD_TAG):
+                return json.loads(line[len(_CHILD_TAG):])
+            seen.append(line)
+
+    def steps(self, prog: str, steps: list, work_dir: Path,
+              deadline: float | None) -> tuple[int, str]:
+        """Run the steps in *work_dir*; ``(returncode, output)``. Raises :class:`_PassTimeout`
+        when the budget runs out (the caller stops the process)."""
+        try:
+            proc = self._started()
+        except FileNotFoundError as exc:
+            raise RuntimeError(f"'{self.python}' not found (medaka's Python; conda install -c "
+                               "bioconda medaka, or pass --medaka-cmd)") from exc
+        self._send({"prog": prog, "steps": steps, "cwd": os.path.abspath(work_dir)})
+        try:
+            proc.wait(timeout=_time_left(deadline))
+        except subprocess.TimeoutExpired as exc:
+            raise _PassTimeout() from exc
+        out = []
+        while True:
+            try:
+                line = self.lines.get(timeout=30)     # bounded: a held pipe must not hang us
+            except queue.Empty:
+                break
+            if line is None:
+                break
+            out.append(line)
+        return proc.returncode, "".join(out)
+
+    def stop(self) -> None:
+        """Kill the process and its children if it is still running."""
+        if self.proc is not None and self.proc.poll() is None:
+            _kill_proc_tree(self.proc.pid)
+            try:
+                self.proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def _script_python(script: str) -> str | None:
@@ -548,12 +662,13 @@ def _basecaller_signature(records) -> tuple:
     return tuple(sorted(sig, key=repr))
 
 
-def _resolve_model(python: str, bacteria: bool, model_arg: str | None, peek: list,
-                   work_dir: Path, env: dict, deadline: float | None) -> dict | None:
+def _resolve_model(child: _MedakaChild, bacteria: bool, model_arg: str | None, peek: list,
+                   work_dir: Path, deadline: float | None) -> dict | None:
     """Medaka's model for these reads, as medaka_consensus would choose it: a dict with
     ``model``, ``rle``, ``align_params`` and ``needs_dwells``, ``{"incompatible": why}`` when
     --bacteria cannot be used with these reads, or None when it cannot be worked out here
-    (the caller then falls back to the wrapper). Cached for the process."""
+    (the caller then falls back to the wrapper). Cached for the process, so *child* is asked
+    only for reads from a basecaller not seen yet."""
     key = (bacteria, model_arg or "", None if model_arg else _basecaller_signature(peek))
     hit = _RESOLVED.get(key)
     if hit is not None and ("incompatible" in hit or os.path.exists(hit["model"])):
@@ -563,22 +678,13 @@ def _resolve_model(python: str, bacteria: bool, model_arg: str | None, peek: lis
         with open(sample, "w", encoding="utf-8") as fh:
             for rec in peek:
                 write_record(fh, rec)
-        proc = subprocess.run([python, "-c", _RESOLVE_SCRIPT, "1" if bacteria else "0",
-                               model_arg or "", str(sample)],
-                              capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", env=env, timeout=_time_left(deadline))
-    except subprocess.TimeoutExpired as exc:
-        raise _PassTimeout() from exc
+        res = child.resolve(bacteria, model_arg or "", str(sample), deadline)
     except OSError as exc:
         log.info("could not resolve the Medaka model directly (%s); using %s", exc,
                  _MEDAKA_WRAPPER)
         return None
     finally:
         sample.unlink(missing_ok=True)
-    try:
-        res = json.loads((proc.stdout or "").strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        res = {"error": _error_line(proc.stderr or proc.stdout or "")}
     if "error" in res:
         log.info("could not resolve the Medaka model directly (%s); using %s", res["error"],
                  _MEDAKA_WRAPPER)
@@ -668,7 +774,7 @@ def _stream_into(proc: subprocess.Popen, records, deadline: float | None) -> str
 
 
 def _medaka_direct(records, draft_path: Path, work_dir: Path, tools, res: dict, threads: int,
-                   env: dict, deadline: float | None) -> tuple[int, str]:
+                   env: dict, deadline: float | None, child: _MedakaChild) -> tuple[int, str]:
     """medaka_consensus's alignment, inference and stitching, run directly. Returns
     ``(returncode, output)`` of the first step that failed, or of the last one."""
     medaka, _, mini_align = tools
@@ -682,19 +788,16 @@ def _medaka_direct(records, draft_path: Path, work_dir: Path, tools, res: dict, 
     output.append(_stream_into(proc, records, deadline))
     if proc.returncode != 0:
         return proc.returncode, "".join(output)
-    # 2. medaka inference and 3. medaka sequence, with the wrapper's arguments.
+    # 2. medaka inference and 3. medaka sequence, with the wrapper's arguments, in one process.
     steps = [
-        [medaka, "inference", "calls_to_draft.bam", "consensus_probs.hdf", "--model",
+        ["inference", "calls_to_draft.bam", "consensus_probs.hdf", "--model",
          res["model"], "--batch_size", _WRAPPER_BATCH_SIZE, "--threads", str(threads)],
-        [medaka, "sequence", "consensus_probs.hdf", draft, "consensus.fasta",
+        ["sequence", "consensus_probs.hdf", draft, "consensus.fasta",
          "--threads", str(threads)] + (["--no-fillgaps"] if res["rle"] else []),
     ]
-    for cmd in steps:
-        proc = _start(cmd, env, cwd=work_dir)
-        output.append(_wait(proc, deadline))
-        if proc.returncode != 0:
-            return proc.returncode, "".join(output)
-    return 0, "".join(output)
+    returncode, out = child.steps(medaka, steps, work_dir, deadline)
+    output.append(out)
+    return returncode, "".join(output)
 
 
 def _r9_note(reads_path: Path, n: int = 50) -> str:
@@ -722,19 +825,23 @@ def _polish_direct(barcode: str, draft_path: Path, reads_path: Path, work_dir: P
     work_dir.mkdir(parents=True, exist_ok=True)
     records = _medaka_records(barcode, reads_path, draft_path, max_depth, counts, deadline)
     peek = list(itertools.islice(records, _MODEL_PEEK))
-    res = _resolve_model(tools[1], bacteria, model_arg, peek, work_dir, env, deadline)
-    named_bacterial = False
-    if res is not None and "incompatible" in res:
-        # What medaka_consensus --bacteria refuses: reads whose headers carry no basecaller
-        # metadata. Name the same bacterial methylation model explicitly, as its error asks.
-        log.info("%s: --bacteria rejected these reads (no basecaller metadata in the FASTQ "
-                 "headers); retrying with -m %s", barcode, _BACTERIAL_MODEL)
-        res = _resolve_model(tools[1], False, _BACTERIAL_MODEL, peek, work_dir, env, deadline)
-        named_bacterial = True
-    if res is None or res["rle"] or res["needs_dwells"]:
-        return None
-    returncode, output = _medaka_direct(itertools.chain(peek, records), draft_path, work_dir,
-                                        tools, res, threads, env, deadline)
+    child = _MedakaChild(tools[1], env)
+    try:
+        res = _resolve_model(child, bacteria, model_arg, peek, work_dir, deadline)
+        named_bacterial = False
+        if res is not None and "incompatible" in res:
+            # What medaka_consensus --bacteria refuses: reads whose headers carry no basecaller
+            # metadata. Name the same bacterial methylation model explicitly, as its error asks.
+            log.info("%s: --bacteria rejected these reads (no basecaller metadata in the FASTQ "
+                     "headers); retrying with -m %s", barcode, _BACTERIAL_MODEL)
+            res = _resolve_model(child, False, _BACTERIAL_MODEL, peek, work_dir, deadline)
+            named_bacterial = True
+        if res is None or res["rle"] or res["needs_dwells"]:
+            return None
+        returncode, output = _medaka_direct(itertools.chain(peek, records), draft_path,
+                                            work_dir, tools, res, threads, env, deadline, child)
+    finally:
+        child.stop()       # whatever happened, never leave it (or a step's children) running
     if counts["sampled"]:
         log.info("%s: polishing on %d reads (~%.0fx cap)", barcode, counts["sampled"], max_depth)
     if counts["cut"]:

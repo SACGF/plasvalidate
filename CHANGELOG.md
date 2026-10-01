@@ -390,6 +390,14 @@ On QC:
   it aligns a read, 14.5 s of a 22 s polish. Polish now runs the three real steps with the
   wrapper's own arguments and resolves the model once per process. Output is byte-identical
   (279 of 279 files on 16 barcodes) and polish CPU fell 2.4x.
+- **Medaka starts once per polish, not three times.** The model check, `medaka inference` and
+  `medaka sequence` each started a Python process that imported medaka and torch (about 2.9
+  CPU-s and 660 MB) before doing anything. They now share one process: it checks the model
+  while the reads are aligned, then runs both steps with the same arguments, environment,
+  threads, time budget and fallbacks. On 6 sup and 3 hac barcodes of FBC24981 the polished
+  sequences are byte-identical, and polish CPU fell from 10.9 to 7.0 s per sup barcode and
+  from 27.8 to 15.2 s per hac barcode (hac is polished twice, with two models). Peak memory
+  is unchanged (0.95 GB, Medaka's inference).
 - **Rotation costs 0.5 s instead of 5 s, and the second Medaka pass is opt-in.** Polish already
   cuts reads at the draft's origin, so the first pass polishes the seam; on 16 barcodes rotated
   to their origin a second pass changed no base. `--repolish` turns it back on.
