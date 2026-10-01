@@ -1057,7 +1057,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             items.append([
                 "No structural variants",
                 ((data["structural"]["label"] +
-                  (f" in ~{_sv_frac * 100:.0f}% of reads" if _sv_frac else "")
+                  (f" in ~{_sv_frac * 100:.0f}% of the reads that span it" if _sv_frac else "")
                   + (", on both strands" if _sv_confident else ""))
                  if _sv_detected else "no large indels in a read subpopulation"),
                 "fail" if _sv_confident else ("warn" if _sv_detected else "pass"),

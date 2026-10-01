@@ -120,6 +120,13 @@ class TestFragmentedGaps(unittest.TestCase):
         cigar = [(1000, 0)] + [(2, 2), (4, 0)] * 40 + [(1000, 0)]
         self.assertEqual(_read_signatures(cigar, r_start=0, L=10000, min_sv_len=50), [])
 
+    def test_an_event_is_placed_at_its_first_real_gap(self):
+        # 1 bp slips a few bases before the deletion join its run, but don't move it: 6% errors
+        # spread one deletion's breakpoints over 75 bp, and its reads over several clusters
+        cigar = [(1000, 0), (1, 2), (10, 0), (1, 1), (12, 0), (300, 2), (1000, 0)]
+        self.assertEqual(_read_signatures(cigar, r_start=0, L=10000, min_sv_len=50),
+                         [("DEL", 1023, 300)])
+
     def test_a_broken_insertion_is_one_event(self):
         cigar = [(1000, 0), (150, 1), (3, 0), (160, 1), (1000, 0)]
         self.assertEqual(_read_signatures(cigar, r_start=0, L=10000, min_sv_len=50),
@@ -148,12 +155,44 @@ class TestShareOfSpanningReads(unittest.TestCase):
         res = classify_structural(sigs, n_reads=30, p=P, spans=spans, L=L)
         self.assertAlmostEqual(res.top.fraction, 10 / 30, places=3)
 
-    def test_reads_that_stop_short_of_the_far_flank_dont_count(self):
+    def test_a_full_read_starting_inside_a_deletion_counts(self):
+        # A 3.2 kb deletion: 70 full-molecule reads start inside the deleted stretch, so none
+        # spans all of it and its flanks, but each runs on across both of its ends.
         L = 6000
-        sigs = [("DEL", 2000, 500)] * 5
-        spans = [(1000, 4000)] * 20 + [(1000, 2550)] * 80       # 80 end inside the deletion
+        sigs = [("DEL", 1500, 3200)] * 30
+        spans = [(1000, 5300)] * 30 + [(3000, 8900)] * 70
         res = classify_structural(sigs, n_reads=100, p=P, spans=spans, L=L)
-        self.assertAlmostEqual(res.top.fraction, 5 / 20, places=3)
+        self.assertAlmostEqual(res.top.fraction, 0.30, places=3)    # not 30 / 30
+
+    def test_a_read_across_one_end_of_a_deletion_counts_half(self):
+        # a deleted read spans both ends' windows as it jumps between them; 40 partial reads
+        # of the full molecule span the left end only and 20 the right end only
+        L = 6000
+        sigs = [("DEL", 1500, 3200)] * 30
+        spans = ([(1000, 5300)] * 30 + [(3000, 8900)] * 30
+                 + [(1000, 2500)] * 40 + [(4000, 5500)] * 20)
+        res = classify_structural(sigs, n_reads=120, p=P, spans=spans, L=L)
+        self.assertAlmostEqual(res.top.fraction, 30 / 90, places=3)    # (100 + 80) / 2
+
+    def test_reads_that_reach_neither_end_dont_count(self):
+        L = 6000
+        sigs = [("DEL", 2000, 500)] * 15
+        spans = [(1000, 4000)] * 50 + [(3000, 4000)] * 50       # 50 stay right of the deletion
+        res = classify_structural(sigs, n_reads=100, p=P, spans=spans, L=L)
+        self.assertAlmostEqual(res.top.fraction, 15 / 50, places=3)
+
+    def test_an_insertion_counts_the_reads_across_its_point(self):
+        L = 6000
+        sigs = [("INS", 2000, 1000)] * 15
+        spans = [(1000, 3000)] * 50 + [(1000, 2050)] * 50       # 50 end at the point
+        res = classify_structural(sigs, n_reads=100, p=P, spans=spans, L=L)
+        self.assertAlmostEqual(res.top.fraction, 15 / 50, places=3)
+
+    def test_a_read_round_the_whole_circle_spans_every_window(self):
+        from validation_engine.steps.structural import _spanning
+        # a whole turn starting at 1000: the window across 1000 is covered too
+        self.assertEqual(_spanning([(1000, 7000)], 6000, 900, 1100), 1)
+        self.assertEqual(_spanning([(1000, 6900)], 6000, 900, 1100), 0)
 
 
 @requires_mappy
@@ -180,7 +219,8 @@ class TestAnalyzeUsesSpanningReads(unittest.TestCase):
                 fh.write(f"@r{i}\n{r}\n+\n{'I' * len(r)}\n")
         res = analyze_barcode("bc", d / "bc.fasta", d / "bc.fastq", d / "out")
         self.assertEqual(res.verdict, "structural_variant")          # 18 / 60, not 18 / 160
-        self.assertAlmostEqual(res.top.fraction, 0.3, delta=0.02)
+        # 2 of the 18 deleted reads start at the join, so show no deletion: 16 / 58
+        self.assertAlmostEqual(res.top.fraction, 0.3, delta=0.03)
 
 
 class TestQcWiring(unittest.TestCase):
