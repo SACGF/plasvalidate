@@ -276,15 +276,16 @@ Checks that used to pass a wrong answer:
   deleted stretch and 100 bp beyond, which few do for a deletion of kilobases: one of 3.2 kb in
   10% of the molecules read as 26% and FAILed. A read now counts at each end of the deletion it
   spans, the two ends' counts averaged (a deleted read spans both, a partial read of the full
-  molecule often one), and a read round the whole circle spans every point. Two smaller fixes
-  keep a deletion's reads in one cluster: an event is placed at its first real gap rather than
-  at a 1-2 bp slip before it (6% errors spread one deletion's breakpoints over 75 bp), and a
-  read whose pieces jump a stretch its own bases partly fill is sized by the net loss, as a
-  one-piece read is. In simulated 6 kb plasmids (6% errors, half the reads partial) a 3.2 kb
-  deletion in 10% and 30% of the molecules now reads as 8-10% and 25-28%, and a 500 bp one in
-  20% and 30% as 16-20% and 25-30%. Over the 797 real samples the only event is still ELP p12's,
-  in 57% of the reads that span it; its reads carry about 400 bp of their own in place of 511 bp
-  of our sequence, so it is now sized by the net loss, 111 bp.
+  molecule often one), and a read more than once round the circle spans every point (one once
+  round, every point but across its own ends). Two smaller fixes keep a deletion's reads in one
+  cluster: an event is placed at its first real gap rather than at a 1-2 bp slip before it (6%
+  errors spread one deletion's breakpoints over 75 bp), and a read whose pieces jump a stretch
+  its own bases partly fill is sized by the net loss, as a one-piece read is. In simulated 6 kb
+  plasmids (6% errors, half the reads partial) a 3.2 kb deletion in 10% and 30% of the molecules
+  now reads as 8-10% and 25-28%, and a 500 bp one in 20% and 30% as 16-20% and 25-30%. Over the
+  797 real samples the only event is still ELP p12's, in 57% of the reads that span it; its
+  reads carry about 400 bp of their own in place of 511 bp of our sequence, so it is now sized
+  by the net loss, 111 bp.
 - **Any clear structural variant FAILs.** Only the top event's confidence reached QC, and events
   were ranked by share alone, so an event on one strand (often an artefact) at a higher share
   hid a clear one below it: a 30% one-strand event over a 25% event on both strands was a WARN.
@@ -292,6 +293,18 @@ Checks that used to pass a wrong answer:
   FAILs when any event is clear, naming it; a summary written before the column is read by its
   top event, as before. Over the 797 real samples nothing changes: ELP p12's event was already
   the top one, and clear.
+- **An insertion carried by part of the molecules is found.** A subpopulation with an insertion
+  of a kilobase or more (an IS element: IS1 is 768 bp, IS2 and IS5 about 1.3 kb, a transposon
+  several kb) PASSed: the aligner splits such a read either side of the inserted bases, and read
+  bases between two pieces that meet were never an event. They now are an insertion, and its
+  share is of the reads that could show it: a read of the inserted molecule must run across all
+  of it and 100 bp beyond, so a read of the full molecule counts when it spans as much around
+  the point (for a read of the whole circle, that in proportion to the molecule's length), and
+  each read carrying it counts once. Over the reads across its point alone a 3 kb insertion in
+  30% of the molecules read as 12-19%. In simulated 6 kb plasmids (6% errors, half the reads
+  partial) insertions of 1, 1.3 and 3 kb in 20% of the molecules now read as 14-19%, 15-20% and
+  19-23%, and in 30% as 23-25%, 24-27% and 29-35%; clean plasmids have no event. Over the 797
+  real samples it finds no new event; ELP p12's is still the only one.
 - **A difference from the reference FAILs, and the report says what it is.** Given a design,
   a difference was a WARN reading "1 variant(s) vs reference", with the detail only in the VCF.
   Any difference now FAILs, and the report lists each: its position on the plasmid, the change,

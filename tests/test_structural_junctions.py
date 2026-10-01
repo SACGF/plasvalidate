@@ -231,6 +231,45 @@ class TestChainingPieces(unittest.TestCase):
                                               _Hit(1, 2200, 4200, 4500, 6500)], 4200)
         self.assertEqual(sigs, [("DEL", 2000, 1800)])
 
+    def test_read_bases_between_adjoining_pieces_are_an_insertion(self):
+        # an IS element: the read has 1,000 bases of its own between pieces that meet
+        best, chain, sigs, span = self._pick([_Hit(1, 0, 2000, 1000, 3000),
+                                              _Hit(1, 3000, 5000, 3000, 5000)], 5000)
+        self.assertEqual(sigs, [("INS", 3000, 1000)])
+        self.assertEqual(span, (1000, 5000))
+
+    def test_an_insertion_between_pieces_that_overlap_or_part_a_little(self):
+        # the second piece starts 10 bases back (those 10 read twice), or 30 bases on
+        for r_st, size in ((2990, 1010), (3030, 970)):
+            best, chain, sigs, span = self._pick([_Hit(1, 0, 2000, 1000, 3000),
+                                                  _Hit(1, 3000, 5000, r_st, r_st + 2000)], 5000)
+            self.assertEqual(sigs, [("INS", 3000, size)])
+
+    def test_an_insertion_at_the_origin(self):
+        best, chain, sigs, span = self._pick([_Hit(1, 0, 2000, 4000, 6000),
+                                              _Hit(1, 2800, 4800, 0, 2000)], 4800)
+        self.assertEqual(sigs, [("INS", 0, 800)])
+
+    def test_a_dimer_read_counts_its_insertion_once(self):
+        # twice round a molecule with 800 bases inserted at 800, split at each copy, the second
+        # copy placed 60 bp off by the read's errors
+        hits = [_Hit(1, 0, 5500, 1300, 6800), _Hit(1, 6300, 11500, 6800, 12000),
+                _Hit(1, 11500, 12360, 0, 860), _Hit(1, 13160, 13860, 860, 1560)]
+        best, chain, sigs, span = self._pick(hits, 13860)
+        self.assertEqual(len(chain), 4)
+        self.assertEqual(sigs, [("INS", 800, 800)])
+
+    def test_a_few_read_bases_between_pieces_are_no_insertion(self):
+        best, chain, sigs, span = self._pick([_Hit(1, 0, 2000, 1000, 3000),
+                                              _Hit(1, 2030, 4030, 3000, 5000)], 4030)
+        self.assertEqual(sigs, [])
+
+    def test_a_one_piece_read_with_a_large_insertion_is_kept(self):
+        h = _Hit(1, 0, 5000, 1000, 5000)
+        h.mlen, h.blen, h.cigar = 4000, 5000, [(2000, 0), (1000, 1), (2000, 0)]
+        best, chain, sigs, span = self._pick([h], 5000)
+        self.assertEqual(sigs, [("INS", 3000, 1000)])
+
     def test_the_copy_on_the_doubled_reference_is_not_a_piece(self):
         best, chain, sigs, span = self._pick([_Hit(1, 0, 3000, 500, 3500),
                                               _Hit(1, 0, 3000, 6500, 9500, mapq=0)], 3000)
@@ -276,7 +315,7 @@ class TestChainingPieces(unittest.TestCase):
         best, chain, sigs, span = self._pick([a, b], 11300)
         self.assertEqual(len(chain), 2)
         self.assertEqual(sigs, [("DEL", 800, 500)])
-        self.assertEqual(span[1] - span[0], self.L)          # a whole turn: spans everything
+        self.assertGreaterEqual(span[1] - span[0], 2 * self.L)   # twice round: spans everything
 
     def test_a_dimer_read_in_pieces_counts_its_event_once(self):
         # the same read, split at each copy of the deletion
@@ -455,6 +494,44 @@ class TestSubpopulationShare(unittest.TestCase):
 
     def test_a_3200_bp_deletion_in_10_percent_is_not_called(self):
         res = _mixture(lambda p: p[:1500] + p[4700:], 0.1)
+        self.assertEqual(res.verdict, "clean", res.events)
+
+
+def _insert(n: int) -> str:
+    rng = random.Random(n)
+    return "".join(rng.choice("ACGT") for _ in range(n))
+
+
+@requires_mappy
+class TestInsertions(unittest.TestCase):
+    """A subpopulation carrying an insertion of a kilobase or more (an IS element: IS1 is 768 bp,
+    IS2 and IS5 about 1.3 kb, a transposon several kb) PASSed: the aligner splits such a read
+    either side of the inserted bases, and read bases between two pieces that meet were never an
+    event. A 1 kb insertion in 30% of the molecules read as 17%, a 3 kb one as 12%."""
+
+    def test_insertions_of_1_to_3_kb(self):
+        for size in (1000, 1300, 3000):
+            for share in (0.2, 0.3):
+                res = _mixture(lambda p: p[:3000] + _insert(size) + p[3000:], share, p=P_LOW)
+                self.assertEqual(res.n_events, 1, (size, share, res.events))
+                ev = res.top
+                self.assertEqual(ev.kind, "INS")
+                self.assertAlmostEqual(ev.pos, 3000, delta=50)
+                self.assertAlmostEqual(ev.length, size, delta=0.1 * size)
+                # 3-5 points under for 1-1.3 kb: a read needs more than SPAN_FLANK of the
+                # plasmid either side of the inserted bases to be split around them
+                self.assertAlmostEqual(ev.fraction, share, delta=0.06, msg=(size, share))
+
+    def test_a_1300_bp_insertion_in_30_percent_fails(self):
+        res = _mixture(lambda p: p[:3000] + _insert(1300) + p[3000:], 0.3)
+        self.assertEqual(res.verdict, "structural_variant")
+        self.assertTrue(res.top.confident)
+
+    def test_clean_plasmids_have_no_event(self):
+        for seed in (1, 2, 3):
+            res = _mixture(None, 0.0, seed=seed, p=P_LOW)
+            self.assertEqual(res.verdict, "clean", res.events)
+        res = _mixture(None, 0.0, whole=60, partial=60, dimers=60, p=P_LOW)
         self.assertEqual(res.verdict, "clean", res.events)
 
 

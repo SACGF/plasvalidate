@@ -104,11 +104,9 @@ def _confident(frac: float, strands: list) -> bool:
 
 
 def _covers(s: int, e: int, L: int, a: int, b: int) -> bool:
-    """Whether the read span ``(s, e)`` (s in [0, L), e up to 2L on the doubled sequence)
-    covers [a, b] on the circle. A span of a whole turn or more covers every stretch: it
-    starts and ends at the same point, so it would otherwise miss the windows across it."""
-    if e - s >= L:
-        return True
+    """Whether the read span ``(s, e)`` (s in [0, L), e as far round as the read runs, so
+    beyond 2L for a read more than once round) covers [a, b] on the circle. A read once round
+    covers every stretch but the ones across its own ends; a read twice round, all of them."""
     a0 = a % L
     b0 = a0 + (b - a)
     return (s <= a0 and b0 <= e) or (s <= a0 + L and b0 + L <= e)
@@ -119,12 +117,26 @@ def _spanning(spans, L: int, a: int, b: int) -> int:
     return sum(1 for s, e in spans if _covers(s, e, L, a, b))
 
 
+def _insertion_window(pos: int, ins: int, span: int, L: int) -> tuple[int, int]:
+    """The stretch around an insertion of *ins* bp at *pos* that a read of the full molecule,
+    covering *span* bases of the circle, must span to count against it: as long as a read of the
+    inserted molecule must run to show it (the insertion and SPAN_FLANK either side), so partial
+    reads of each molecule count equally often. A read of the whole circle starts anywhere on
+    its molecule, which for the inserted one is longer: the stretch is scaled by L / (L + ins),
+    so the share of whole reads that miss it (they start inside it) is the same for both."""
+    w = ins + 2 * SPAN_FLANK
+    if span >= FULL_SPAN_FRACTION * L:
+        w = w * L / (L + ins)
+    return round(pos - w / 2), round(pos + w / 2)
+
+
 def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
                         spans=None, L: int | None = None) -> StructuralResult:
     """Pure structural verdict from per-read SV signatures.
 
-    ``signatures``: list of ``(kind, pos, length[, strand])`` large-indel events, one per
-    (read, event); *strand* ("+" or "-") lets an event be confident (CONFIDENT_FRACTION).
+    ``signatures``: list of ``(kind, pos, length[, strand[, read]])`` large-indel events, one
+    per (read, event); *strand* ("+" or "-") lets an event be confident (CONFIDENT_FRACTION),
+    *read* is the read's index in *spans*.
     Clusters them by kind + nearby position + similar length, then calls any cluster with
     enough support. With *spans* (each read's covered stretch) and *L*, a cluster's share is
     of the reads that span it and SPAN_FLANK either side (for a deletion, either of its ends);
@@ -144,6 +156,7 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
     clusters: list[dict] = []
     for kind, pos, length, *rest in signatures:
         strand = rest[0] if rest else None
+        read = rest[1] if len(rest) > 1 else None
         if length < p.min_sv_len:
             continue
         placed = False
@@ -153,11 +166,13 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
                     and abs(cl["len"] - length) <= max(p.cluster_len_tol * cl["len"], p.min_sv_len)):
                 cl["members"].append((pos, length))
                 cl["strands"].append(strand)
+                cl["reads"].add(read)
                 placed = True
                 break
         if not placed:
             clusters.append({"kind": kind, "pos": pos, "len": length,
-                             "members": [(pos, length)], "strands": [strand]})
+                             "members": [(pos, length)], "strands": [strand],
+                             "reads": {read}})
 
     events: list[StructuralEvent] = []
     for cl in clusters:
@@ -177,7 +192,14 @@ def classify_structural(signatures, n_reads: int, p: StructuralParams, *,
                 n_span = (_spanning(spans, L, pos - SPAN_FLANK, pos + SPAN_FLANK)
                           + _spanning(spans, L, end - SPAN_FLANK, end + SPAN_FLANK)) / 2
             else:
-                n_span = _spanning(spans, L, pos - SPAN_FLANK, pos + SPAN_FLANK)
+                # A read shows an insertion only when it runs across all of it and on into the
+                # plasmid either side, so the reads of the full molecule count where they span
+                # as much (see _insertion_window), with the reads carrying it once each. Over
+                # the reads across its point alone, a 3 kb insertion in 30% of the molecules
+                # read as 12-19%.
+                n_span = count + sum(
+                    1 for i, (s, e) in enumerate(spans) if i not in cl["reads"]
+                    and _covers(s, e, L, *_insertion_window(pos, cl["len"], e - s, L)))
             denom = max(count, n_span)
         else:
             denom = n_reads
@@ -294,9 +316,9 @@ def _pick(hits, qlen: int, p: "StructuralParams", L: int):
     """The read's best piece and the chain of same-strand pieces around it, or None when the
     read doesn't pass the gate: mapping quality, identity without large gaps, and the chain
     covering ``min_read_frac`` of the read. Returns ``(best, chain, signatures, span)``:
-    *chain* in reference order, *signatures* the deletions jumped between pieces and each
-    piece's own large gaps (from its cs string where there is one), *span* the stretch of the
-    circle the whole chain covers."""
+    *chain* in reference order, *signatures* the deletions jumped and insertions of read bases
+    between pieces and each piece's own large gaps (from its cs string where there is one),
+    *span* the stretch of the circle the whole chain covers."""
     ok = [h for h in hits
           if h.mapq >= p.min_mapq and _identity(h, p.min_sv_len) >= p.min_identity]
     if not ok:
@@ -322,10 +344,14 @@ def _pick(hits, qlen: int, p: "StructuralParams", L: int):
             a = chain[i - 1]
             jump = (h.r_st - a.r_en) % L
             gap = max(0, _colinear(h, qlen)[0] - _colinear(a, qlen)[1])
-            if (budget > 0 and p.min_sv_len <= jump <= L - p.min_sv_len
-                    and jump - gap >= p.min_sv_len):
-                sigs.append(("DEL", a.r_en % L, jump - gap))
             step = jump - L if jump > L - p.min_sv_len else jump   # a step back is negative
+            if budget > 0 and p.min_sv_len <= jump <= L - p.min_sv_len:
+                if jump - gap >= p.min_sv_len:
+                    sigs.append(("DEL", a.r_en % L, jump - gap))
+            elif budget > 0 and gap - step >= p.min_sv_len:
+                # read bases of its own between pieces that meet: an insertion (an IS element
+                # or transposon the aligner splits the read around)
+                sigs.append(("INS", a.r_en % L, gap - step))
             covered += step
             budget -= step
         ref = sum(ln for ln, op in h.cigar if op in (0, 2, 3))
@@ -334,7 +360,7 @@ def _pick(hits, qlen: int, p: "StructuralParams", L: int):
         covered += ref
         budget -= ref
     start = chain[0].r_st % L
-    return best, chain, _distinct(sigs, p, L), (start, start + min(covered, L))
+    return best, chain, _distinct(sigs, p, L), (start, start + covered)
 
 
 def _distinct(sigs, p: "StructuralParams", L: int):
@@ -434,8 +460,8 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         strand = "+" if best.strand == 1 else "-"
         ref_span = sum(ln for ln, op in best.cigar if op in (0, 2, 3))   # M/D/N consume reference
         span_cap = min(ref_span, L)
-        spans.append(span if len(chain) > 1 else (best.r_st % L, best.r_st % L + span_cap))
-        signatures.extend(sig + (strand,) for sig in sigs)
+        spans.append(span)
+        signatures.extend(sig + (strand, len(spans) - 1) for sig in sigs)
         # a whole turn in one piece: the read runs across every copy of a k-copy sequence
         if ref_span >= FULL_SPAN_FRACTION * L and not sigs:
             full_span += 1
