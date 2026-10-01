@@ -408,6 +408,13 @@ On QC:
   QC verdicts are identical, and the stages' CPU (three barcodes summed, mean of 3-4 runs)
   fell from 11.7 s to 5.9 s for trim and 7.7 s to 3.5 s for subsampling; with each barcode
   in four plain chunks, concat fell from 7.7 s to 1.5 s.
+- **A read's mean quality is computed with numpy.** Trim added up each read's per-base error
+  probabilities in a Python loop. numpy now looks them up in one pass and adds them with a
+  cumulative sum, which runs left to right like the loop, so every read's value is the same
+  float to the last bit (numpy's pairwise `.mean()` would differ by about 1e-14 and could move
+  a read sitting exactly on the threshold). It is the one function every step uses for mean
+  quality. On the same three barcodes all 68,811 reads get the same value, the kept reads are
+  byte-identical, and trim CPU fell from 5.6 s to 3.7 s.
 - **Giant reads no longer wedge the assembler.** A single 50-200 kb artefact (poly-G, or an
   irregular concatemer) could eat a subsample's coverage budget and hang Flye until its 600 s
   timeout; those timeouts were about a third of all compute. Reads longer than 4x the predicted
