@@ -36,6 +36,15 @@ more are about a tenth of a plasmid; before, nothing there counted, so a 12 bp i
 90% of the reads right after AAAA went unreported. A site that counts only for its large
 insertions takes the strand vote on large insertions too.
 
+Whether a deletion is long enough to count there is decided on the whole deleted run, though
+the run is reported in pieces where its share crosses ``MOST_READS``: a 4 bp deletion over
+GATC at 51/49/51/49% came apart into 1-2 bp pieces that were each excused.
+
+The contexts excuse what reads do there, which on the benchmark is never more than about 70%
+of them (68% at most over 715 correct sequences). A change carried by more than
+``EXCUSED_MAX`` of the reads is reported wherever it is: most reads disagree, so the sequence
+is wrong there.
+
 A second version is in the molecules, so reads of both strands carry it. hac reads miscall
 some positions on one strand only: on the 384 hac benchmark clones every false site had 40-60%
 of one strand's reads against 0-4% of the other's (in sup reads of the same molecules, 5-20%
@@ -57,6 +66,7 @@ SPLIT_MIN_DEPTH = 20            # fewer reads can't give a share worth reporting
 MOST_READS = 0.5                # above this share the reads disagree with the sequence
 HOMOPOLYMER_MIN = 4
 BIG_INDEL = 3                   # at a methylation site, indels this long or longer still count
+EXCUSED_MAX = 0.8               # above this share of the reads, no context excuses a change
 STRAND_MIN_FRACTION = 0.10      # of each strand's reads (heterogeneity's min_strand_frac)
 _METHYLATION_MOTIFS = ("GATC", "CCAGG", "CCTGG")    # Dam; Dcm (CCWGG). All palindromic.
 
@@ -139,7 +149,8 @@ def _on_both_strands(strands, i: int, alt: str, ref: str, min_depth: int,
                      any_other: bool = False, big_only: bool = False) -> bool:
     """Whether each strand with *min_depth* reads at *i* carries *alt* ("+" an insertion after
     it, "-" a deletion) in STRAND_MIN_FRACTION of them. With *any_other*, any call but *ref*
-    counts: a site where most reads disagree without one other base reaching the line. With
+    counts: a site where most reads disagree, whose most common other base can differ between
+    the strands or reach no line of its own. With
     *big_only*, only insertions of BIG_INDEL bases or more count (each strand's fourth array)."""
     idx = {"A": 0, "C": 1, "G": 2, "T": 3}
     for counts, dels, ins, *big in strands:
@@ -173,6 +184,7 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
     sites: list[SplitSite] = []
     methylated: list[bool] = []       # per site: does it touch a methylation site
     in_run: list[bool] = []           # ... or a homopolymer
+    run_of: list[int] = []            # per deletion: its contiguous deleted run (-1: not one)
     length = len(seq)
     for i, (a, c, g, t) in enumerate(counts):
         if ins is not None and seq[i] in "ACGT":
@@ -184,10 +196,11 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
             big = (int(big_ins[i]) / depth if (big_ins is not None and depth) else 0.0)
             # at a run or a methylation site only size counts: reads miscount runs, often in
             # most of them
-            run_ok = not at_run or big >= min_fraction
-            meth_ok = not at_meth or big >= min_fraction
+            beyond = share > EXCUSED_MAX                  # more than any context explains
+            run_ok = not at_run or big >= min_fraction or beyond
+            meth_ok = not at_meth or big >= min_fraction or beyond
             # counted only for its large insertions: they must be on both strands
-            big_only = (at_meth or at_run) and big >= min_fraction
+            big_only = (at_meth or at_run) and big >= min_fraction and not beyond
             if (depth >= min_depth and share >= min_fraction and run_ok and meth_ok
                     and (strands is None or _on_both_strands(strands, i, "+", seq[i], min_depth,
                                                              big_only=big_only))):
@@ -195,6 +208,7 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
                 sites.append(SplitSite(i, i, seq[i], "+", round(share, 3), round(share, 4)))
                 methylated.append(False)
                 in_run.append(False)
+                run_of.append(-1)
         ref = seq[i]
         if ref not in "ACGT":
             continue
@@ -212,10 +226,11 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
         if run and alt != "-" and disagree <= MOST_READS:
             continue                  # a miscall beside a run, in a share of the reads
         meth = _methylation_site(seq, i)
-        if meth and alt != "-":
+        if meth and alt != "-" and disagree <= EXCUSED_MAX:
             continue                  # a single-base miscall at a methylation site
         if strands is not None and not _on_both_strands(
-                strands, i, alt, ref, min_depth, any_other=fraction < min_fraction):
+                strands, i, alt, ref, min_depth,
+                any_other=fraction < min_fraction or disagree > MOST_READS):
             continue                  # one strand only: a basecalling artefact
         last = next((s for s in reversed(sites) if s.alt != "+"), None)
         # 4 decimals: at the 2,000-read cap, 1,001 disagreeing is 0.5005, which 3 rounded to
@@ -233,14 +248,33 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
             methylated[k] = methylated[k] or meth
             in_run[k] = in_run[k] or run
         else:
+            # a piece right after another deleted piece belongs to the same deleted run
+            if alt == "-" and last is not None and last.alt == "-" and last.end == i - 1:
+                k = next(k for k in range(len(sites) - 1, -1, -1) if sites[k] is last)
+                run_of.append(run_of[k])
+            else:
+                run_of.append(len(sites) if alt == "-" else -1)
             sites.append(SplitSite(i, i, ref, alt, round(fraction, 3), round(disagree, 4)))
             methylated.append(meth)
             in_run.append(run)
     # a deletion touching a methylation site or a run counts only at BIG_INDEL bases or more,
-    # and one that only shortens a run never does
-    return [s for s, m, h in zip(sites, methylated, in_run)
-            if not (s.alt == "-" and (m or h)
-                    and (s.end - s.start + 1 < BIG_INDEL or _within_run(seq, s.start, s.end)))]
+    # and one that only shortens a run never does: judged on the whole deleted run, unless
+    # more reads carry it than the context explains
+    whole: dict[int, list] = {}       # run -> [start, end, touches methylation, touches a run]
+    for st, m, h, r in zip(sites, methylated, in_run, run_of):
+        if r >= 0:
+            w = whole.setdefault(r, [st.start, st.end, False, False])
+            w[0], w[1] = min(w[0], st.start), max(w[1], st.end)
+            w[2], w[3] = w[2] or m, w[3] or h
+    keep = []
+    for st, r in zip(sites, run_of):
+        if r >= 0:
+            start, end, m, h = whole[r]
+            if ((m or h) and (end - start + 1 < BIG_INDEL or _within_run(seq, start, end))
+                    and not st.disagree > EXCUSED_MAX):
+                continue
+        keep.append(st)
+    return keep
 
 
 def encode_sites(sites: list[SplitSite]) -> str:

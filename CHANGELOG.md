@@ -198,6 +198,22 @@ Checks that used to pass a wrong answer:
   clones and was dropped; this one leaves the sites on all 768 benchmark runs unchanged. A site
   that counts only for its large insertions (at a run or a Dam/Dcm site) needs large insertions
   on both strands: 1-base slips on the other strand no longer vote for it.
+- **A deletion is judged whole at a methylation site or a run.** A deleted run is reported in
+  pieces where its share crosses 50%, and the pieces were each judged too short to count at a
+  Dam/Dcm site or beside a homopolymer: a 4 bp deletion over GATC at 51/49/51/49% vanished (in
+  a simulation, lost 66-74% of the time at 48-50%). Whether it counts is now decided on the
+  whole deleted run.
+- **No context excuses a change most reads carry.** Methylation sites and runs are excused
+  because reads miscall there, but never in more than about 70% of them (68% at most over the
+  715 correct benchmark sequences). A change carried by more than 80% of the reads is now
+  reported anywhere, as most reads disagreeing, so a wrong base at a GATC FAILs.
+- **Switching off the tandem check is said.** Like the mixed-clone and structural checks, a
+  run whose settings turn off the tandem-repeat check now warns that it didn't run; it was the
+  one setting that let a concatemer or a collapsed repeat pass unremarked.
+- **Most reads disagreeing is judged on any other call, strand by strand.** Where most reads
+  lack the delivered base, the strand vote looked for the most common other base on both
+  strands, so 60-68% of each strand disagreeing with a different main base per strand was
+  dropped. It now counts every call but the delivered base on each strand.
 - **A second plasmid much smaller than the delivered one is found.** Only reads of at least 0.3x
   the plasmid's length were placed, so a smaller plasmid's whole reads never counted: a 2.7 kb
   plasmid in 30% of the molecules of a 12.2 kb one came out as a single plasmid. Reads that
@@ -482,6 +498,12 @@ against 16.7. A 3-subsample setting saved little, because with miniasm the defau
 stops after 4 subsamples.
 
 ### Command line and outputs
+
+- **A barcode whose worker is killed is that barcode's error, not a hang.** The barcodes ran in
+  a multiprocessing.Pool, which never returns a task whose worker was killed, so one
+  out-of-memory barcode hung the whole run. They now go to long-lived workers one at a time:
+  a dead worker's barcode is recorded as an error, which QC FAILs, and a fresh worker takes the
+  rest.
 
 - **Nothing fails silently.** `auto` exits non-zero when any barcode errored, a failed barcode
   leaves `_error.json` (the step and the error), and QC lists it with that reason instead of

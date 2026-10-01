@@ -207,6 +207,18 @@ class TestChecksSwitchedOff(unittest.TestCase):
         self.assertIn("the structural-variant and read-based circularity checks were switched "
                       "off in this run's settings", rec.reasons)
 
+    def test_the_tandem_check_off_is_said(self):
+        # the only setting that otherwise lets a doubled or collapsed repeat PASS unremarked
+        d = _assembled_run()
+        from validation_engine.config import PipelineConfig, QC_SETTINGS
+        qs = {k: getattr(PipelineConfig(), k) for k in QC_SETTINGS}
+        _write(d / "qc_config.json", json.dumps({"target_coverage": 60, "qc_settings": qs,
+                                                 "qc_disable_tandem_fail": True}))
+        rec = qc.run(d)[0]
+        self.assertIn("the tandem-repeat (concatemer and duplicate) check was switched off in "
+                      "this run's settings", rec.reasons)
+        self.assertNotEqual(rec.verdict, "PASS")
+
     def test_defaults_say_nothing(self):
         rec = self._run()
         self.assertFalse(any("switched off" in r for r in rec.reasons), rec.reasons)
