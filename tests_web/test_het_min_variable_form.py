@@ -24,7 +24,7 @@ class MinVariableFormTest(unittest.TestCase):
             with self.subTest(raw=raw):
                 with self.assertRaises(ValueError) as ctx:
                     configs.coerce(self.field, raw)
-                self.assertIn("at least 3", str(ctx.exception))
+                self.assertIn("between 3 and", str(ctx.exception))
 
     def test_three_or_more_is_kept(self):
         self.assertEqual(configs.coerce(self.field, "3"), 3)

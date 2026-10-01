@@ -503,7 +503,9 @@ def _settings_note(run_dir: Path, barcode: str) -> str:
         return ""
     default = PipelineConfig()
 
-    def shown(v):
+    def shown(v, field):
+        if field is not None and field.kind == "choice":
+            return field.label_of(v)           # a choice in words, not its stored value
         return ("on" if v else "off") if isinstance(v, bool) else f"{v:g}" if isinstance(
             v, (int, float)) else str(v)
 
@@ -511,8 +513,10 @@ def _settings_note(run_dir: Path, barcode: str) -> str:
     for key in QC_SETTINGS:
         if key not in used or used[key] == getattr(default, key):
             continue
-        label = FIELDS_BY_KEY[key].label if key in FIELDS_BY_KEY else key
-        parts.append(f"{label} {shown(used[key])} (default {shown(getattr(default, key))})")
+        field = FIELDS_BY_KEY.get(key)
+        label = field.label if field is not None else key
+        parts.append(f"{label} {shown(used[key], field)} "
+                     f"(default {shown(getattr(default, key), field)})")
     return ("Verdict computed with non-default QC settings: " + "; ".join(parts)) if parts else ""
 
 

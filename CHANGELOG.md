@@ -678,6 +678,16 @@ stops after 4 subsamples.
   The second click now gets the same note as a second upload: a run from this network is in
   progress, and its page is the link its starter was given. One no-login run at a time per
   network still holds, and each sample run is kept 7 days, like any no-login run.
+- **The configuration form refuses settings that would break a run or switch a check off.**
+  It checked only that a number was a number, so a mixed-clone purity of 5 (every sample
+  failed as mixed), a structural-variant fraction of 1.5 (none could be called), 0 or -3
+  subsamples, a minimum plasmid size of -1 and a Medaka model of `../../etc/passwd` (Medaka
+  takes any existing path as a model file) were all saved. Every numeric setting now has a
+  range (shares 0 to 1, counts from 1 and whole, sizes above 0, and an upper bound on each),
+  the Medaka model is a menu of the consensus models installed on the server (or auto), and a
+  bad value is refused with the setting and its range named. A model saved before this runs
+  the default. The consensus read choice and its reads per strand now count as QC settings,
+  so a report made with either changed names it beside the verdict.
 
 ### Packaging and testing
 
