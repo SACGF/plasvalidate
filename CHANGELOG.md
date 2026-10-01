@@ -688,6 +688,11 @@ stops after 4 subsamples.
   bad value is refused with the setting and its range named. A model saved before this runs
   the default. The consensus read choice and its reads per strand now count as QC settings,
   so a report made with either changed names it beside the verdict.
+- **The cross-check labels keep up with the run.** Renaming a sample left its old name in
+  the other samples' labels ("barcode02 (pUC-GFP) 20%" after it became pUC-RFP): the labels
+  now store the other samples by barcode and add their names as they are shown. Force-killing
+  the last running sample never brought the labels: it now queues them, as removing a sample
+  does. An archived copy of a run kept no labels; it now keeps them, and the run's switch.
 
 ### Packaging and testing
 

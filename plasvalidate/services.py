@@ -361,8 +361,8 @@ def _forget_crosscheck(run: "models.Run | None") -> None:
 
 
 def _recount_if_finished(db: Session, run_id: int) -> None:
-    """After samples were removed, no job will finish to bring the labels back: queue them
-    now if every remaining sample has finished."""
+    """After samples were removed or a running one was killed, no job will finish to bring
+    the labels back: queue them now if every remaining sample has finished."""
     run = db.get(models.Run, run_id)
     if run is None or not run.crosscheck or not run.samples:
         return
@@ -423,6 +423,7 @@ def archive_run(db: Session, run: models.Run) -> models.Run:
         is_archived=True,
         archived_of=run.id,
         archived_at=dt.datetime.now(dt.timezone.utc),
+        crosscheck=run.crosscheck,
     )
     db.add(archive)
     db.flush()
@@ -431,7 +432,7 @@ def archive_run(db: Session, run: models.Run) -> models.Run:
         a_s = models.Sample(
             run_id=archive.id, barcode=s.barcode, alias=s.alias,
             client_id=s.client_id, approx_size=s.approx_size,
-            configuration_id=s.configuration_id,
+            configuration_id=s.configuration_id, crosscheck=s.crosscheck,
         )
         db.add(a_s)
         db.flush()
@@ -499,6 +500,9 @@ def force_kill_sample(db: Session, sample_id: int) -> str:
         job.finished_at = dt.datetime.now(dt.timezone.utc)
         job.rq_id = None
         db.commit()
+        # a killed job never reaches the worker's after-sample step: if it was the last one
+        # running, the run-level labels are due now
+        _recount_if_finished(db, s.run_id)
         return "killed"
     if job.status == models.JOB_QUEUED:
         jobs.cancel_job(job.rq_id)

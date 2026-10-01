@@ -394,26 +394,46 @@ def run_crosscheck(db, run_id: int) -> bool:
     for s, _ in plasmids:
         r = results.get(s.barcode) or crosscheck.Result(s.barcode)
         mixes = [x for x in r.sources if x.level == "mix"]     # 2% or more (crosscheck.py)
-        lines = [{"text": crosscheck.describe(x, names), "level": x.level} for x in mixes]
         flagged = any(k in (s.job.verdict_reason or "") for k in _SECOND_PLASMID_REASONS)
-        if flagged and not mixes:
-            lines.append({"text": "The second plasmid doesn't match any other sample in this "
-                                  "run", "level": "none"})
-        s.crosscheck = json.dumps({
-            "lines": lines,
-            "second_plasmid": ", ".join(_short_source(x, names) for x in mixes) or None,
-            "mixes": [{"name": _short_source(x, names, full=True), "share": x.share}
-                      for x in mixes],
+        # The other samples are stored by barcode (sources, same); the words naming them
+        # are made from those with the names they have now (crosscheck_named), so stored
+        # text is only a fallback and a renamed sample is never shown by its old name.
+        s.crosscheck = json.dumps(crosscheck_named({
             "mix_share": round(sum(x.share for x in mixes), 4),
             "sources": [{"barcodes": list(x.barcodes), "reads": x.reads, "share": x.share,
                          "level": x.level} for x in r.sources],
+            "unmatched": flagged and not mixes,
             "reads_checked": r.reads_checked, "bleed_cut": r.bleed_cut,
-            "same_text": (crosscheck.describe_same(same[s.barcode], names)
-                          if same.get(s.barcode) else None),
+            "same": [list(p) for p in same.get(s.barcode) or []],
             "same_group": (_same_group_label(*group_of[s.barcode])
-                           if s.barcode in group_of else None)})
+                           if s.barcode in group_of else None)}, names))
     db.commit()
     return True
+
+
+def crosscheck_named(label: dict, names: dict) -> dict:
+    """A sample's stored run-level labels with the words that name other samples (re)made
+    from their barcodes and *names* (barcode -> display name, as they are now). A label
+    stored before the barcodes were (no "same" pairs) keeps its stored same-plasmid words."""
+    from validation_engine import crosscheck
+    out = dict(label)
+    srcs = [crosscheck.Source(tuple(x["barcodes"]), x.get("reads", 0), x["share"], x["level"])
+            for x in label.get("sources") or []]
+    mixes = [x for x in srcs if x.level == "mix"]
+    unmatched = label.get("unmatched")
+    if unmatched is None:                       # stored before the flag: read it off the lines
+        unmatched = any(ln.get("level") == "none" for ln in label.get("lines") or [])
+    out["lines"] = [{"text": crosscheck.describe(x, names), "level": x.level} for x in mixes]
+    if unmatched:
+        out["lines"].append({"text": "The second plasmid doesn't match any other sample in "
+                                     "this run", "level": "none"})
+    out["second_plasmid"] = ", ".join(_short_source(x, names) for x in mixes) or None
+    out["mixes"] = [{"name": _short_source(x, names, full=True), "share": x.share}
+                    for x in mixes]
+    if "same" in label:
+        out["same_text"] = (crosscheck.describe_same([tuple(p) for p in label["same"]], names)
+                            if label["same"] else None)
+    return out
 
 
 def _same_group_label(members: tuple, diffs: int) -> str:

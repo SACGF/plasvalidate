@@ -16,6 +16,7 @@ import io
 import json
 import random
 import shutil
+import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -159,6 +160,14 @@ class SamePlasmidTest(CrosscheckPortalTest):
         self.assertEqual(a["same_group"], "barcode01 and barcode03 carry the same plasmid "
                                           "(3 bases apart)")
         self.assertIsNone(self._label(self.samples[1]).get("same_group"))
+
+    def test_a_renamed_twin_shows_its_new_name(self):
+        from plasvalidate import services
+        jobs.run_crosscheck(self.db, self.run.id)
+        services.set_sample_alias(self.db, self.samples[2].id, "s3-new")
+        self.db.expire_all()
+        row = appmod._job_row(self.db.get(models.Sample, self.samples[0].id))
+        self.assertEqual(row["same_as"], "same plasmid as barcode03 (s3-new) (3 bases apart)")
 
     def test_the_run_pages_show_a_same_flag_and_the_group(self):
         jobs.run_crosscheck(self.db, self.run.id)
@@ -336,3 +345,91 @@ class ConfigureTest(PortalTest):
             self.client.post(f"/runs/{self.run.id}/submit", data={"crosscheck": "1"},
                              follow_redirects=False)
         self.assertTrue(self.reload(self.run).crosscheck)
+
+
+class RenameTest(CrosscheckPortalTest):
+    """A label names other samples by barcode and display name. Renaming a sample left its
+    old name in every other sample's stored label text; the names are now added as the labels
+    are shown, so a rename shows at once."""
+
+    def setUp(self):
+        super().setUp()
+        jobs.run_crosscheck(self.db, self.run.id)
+        from plasvalidate import services
+        services.set_sample_alias(self.db, self.samples[1].id, "pUC-RFP")
+        self.db.expire_all()
+        self.s0 = self.db.get(models.Sample, self.samples[0].id)
+
+    def test_the_run_pages_show_the_new_name(self):
+        row = appmod._job_row(self.s0)
+        self.assertEqual(row["second_plasmid"], "barcode02 (pUC-RFP) 20%")
+        self.assertEqual(row["mix_tip"], "barcode02 (pUC-RFP) 20%")
+        share = {r["barcode"]: r for r in appmod._run_share_rows(self.s0.run)}
+        self.assertEqual(share["barcode01"]["second_plasmid"], "barcode02 (pUC-RFP) 20%")
+
+    def test_the_served_and_downloaded_reports_show_the_new_name(self):
+        for html in (appmod._render_report(self.s0).body.decode(),
+                     appmod._download_report_html(self.s0).body.decode()):
+            self.assertIn("match barcode02's plasmid (pUC-RFP) in this run", html)
+            self.assertNotIn("pUC-GFP", html)
+
+    def test_the_stored_label_keeps_the_barcodes(self):
+        stored = json.loads(self.s0.crosscheck)
+        self.assertEqual(stored["sources"][0]["barcodes"], ["barcode02"])
+
+
+class KillAndArchiveTest(CrosscheckPortalTest):
+    def test_killing_the_last_running_sample_queues_the_labels(self):
+        from plasvalidate import services
+        self.samples[2].job.status = models.JOB_RUNNING
+        self.samples[2].job.rq_id = "rq-3"
+        self.db.commit()
+        queued = []
+        self._patch(jobs, "enqueue_crosscheck", lambda rid: queued.append(rid))
+        self.assertEqual(services.force_kill_sample(self.db, self.samples[2].id), "killed")
+        self.assertEqual(queued, [self.run.id])
+
+    def test_killing_one_of_two_running_samples_waits_for_the_other(self):
+        from plasvalidate import services
+        for s in self.samples[1:]:
+            s.job.status = models.JOB_RUNNING
+        self.db.commit()
+        queued = []
+        self._patch(jobs, "enqueue_crosscheck", lambda rid: queued.append(rid))
+        services.force_kill_sample(self.db, self.samples[2].id)
+        self.assertEqual(queued, [])
+
+    def test_an_archived_run_keeps_the_labels(self):
+        from plasvalidate import services
+        jobs.run_crosscheck(self.db, self.run.id)
+        self.db.expire_all()
+        run = self.db.get(models.Run, self.run.id)
+        archive = services.archive_run(self.db, run)
+        self.db.expire_all()
+        got = {s.barcode: s.crosscheck for s in self.db.get(models.Run, archive.id).samples}
+        want = {s.barcode: s.crosscheck for s in self.db.get(models.Run, self.run.id).samples}
+        self.assertEqual(got, want)
+        self.assertIsNotNone(got["barcode01"])
+
+    def test_an_archive_keeps_the_runs_switch(self):
+        from plasvalidate import services
+        self.run.crosscheck = False
+        self.db.commit()
+        archive = services.archive_run(self.db, self.db.get(models.Run, self.run.id))
+        self.db.expire_all()
+        self.assertFalse(self.db.get(models.Run, archive.id).crosscheck)
+
+
+class StoredBeforeTest(unittest.TestCase):
+    """A label stored before the barcodes were (text only for the same plasmid and the
+    unmatched line) still shows them."""
+
+    def test_an_older_label_keeps_its_unmatched_line_and_same_words(self):
+        old = {"lines": [{"text": "The second plasmid doesn't match any other sample in this "
+                                  "run", "level": "none"}],
+               "sources": [], "same_text": "same plasmid as barcode03 (s3) (3 bases apart)"}
+        got = jobs.crosscheck_named(old, {"barcode03": "renamed"})
+        self.assertEqual([ln["level"] for ln in got["lines"]], ["none"])
+        self.assertEqual(got["same_text"], "same plasmid as barcode03 (s3) (3 bases apart)")
+        self.assertIsNone(got["second_plasmid"])
+
