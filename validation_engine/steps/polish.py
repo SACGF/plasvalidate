@@ -15,7 +15,6 @@ basecaller/chemistry gives the best result; omitted, Medaka uses its default.
 
 from __future__ import annotations
 
-import gzip
 import itertools
 import json
 import logging
@@ -26,13 +25,12 @@ import shutil
 import subprocess
 import threading
 import time
-import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..fastq import (FASTQ_SUFFIXES, FastqRecord, even_sample, iter_records, open_text,
-                     write_record)
+from ..fastq import (FASTQ_SUFFIXES, ZLIB_ERRORS, FastqRecord, even_sample, gzip_open,
+                     iter_records, open_text, write_record)
 from .assemble import _kill_proc_tree
 
 # Medaka's --bacteria auto-selects its bacterial methylation model, but only if it can read
@@ -60,8 +58,8 @@ _SAMPLE_SUFFIX = ".medaka_reads.fastq.gz"
 _SPLIT_SUFFIX = ".medaka_split.fastq.gz"
 _MIN_PIECE = 100            # bp; a shorter piece cannot be placed, so it is dropped
 # What reading a reads file can raise: a malformed record (ValueError), a truncated gzip
-# (EOFError, which is not an OSError), corrupt compressed data (zlib.error), or I/O (OSError).
-_READ_ERRORS = (OSError, ValueError, EOFError, zlib.error)
+# (EOFError, which is not an OSError), corrupt compressed data (ZLIB_ERRORS), or I/O (OSError).
+_READ_ERRORS = (OSError, ValueError, EOFError, *ZLIB_ERRORS)
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -702,8 +700,7 @@ def _medaka_direct(records, draft_path: Path, work_dir: Path, tools, res: dict, 
 def _r9_note(reads_path: Path, n: int = 50) -> str:
     """" on R9 reads" when the first reads' headers name an R9 basecaller model (the default
     bacterial model is for R10.4.1), else ""."""
-    import gzip
-    opener = gzip.open if str(reads_path).endswith(".gz") else open
+    opener = gzip_open if str(reads_path).endswith(".gz") else open
     try:
         with opener(reads_path, "rt", encoding="utf-8", errors="replace") as fh:
             for k, line in enumerate(fh):
@@ -858,7 +855,7 @@ def _reads_are_hac(reads_path: Path, n: int = 50) -> bool:
     """True when the first reads' headers name a hac basecaller model (Dorado's
     ``..._hac@v...``, in RG:Z: or basecall_model_version_id=)."""
     try:
-        opener = gzip.open if str(reads_path).endswith(".gz") else open
+        opener = gzip_open if str(reads_path).endswith(".gz") else open
         with opener(reads_path, "rt", encoding="utf-8", errors="replace") as fh:
             for k, line in enumerate(fh):
                 if k >= 4 * n:

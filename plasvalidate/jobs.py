@@ -255,7 +255,7 @@ def _gzip_input_reads(raw_dir: Path) -> None:
     """Compress a barcode's persistent raw FASTQ in place to reclaim disk. Called only
     after the report is ready, so it never delays readiness; the pipeline reads ``.gz``
     transparently if the barcode is ever re-run."""
-    import gzip
+    from validation_engine.fastq import gzip_open
     if not raw_dir.is_dir():
         return
     for f in sorted(raw_dir.glob("*")):
@@ -263,7 +263,7 @@ def _gzip_input_reads(raw_dir: Path) -> None:
         if not f.is_file() or name.endswith(".gz") or not (name.endswith(".fastq") or name.endswith(".fq")):
             continue
         gz = f.with_name(name + ".gz")
-        with open(f, "rb") as fin, gzip.open(gz, "wb", compresslevel=4) as fout:
+        with open(f, "rb") as fin, gzip_open(gz, "wb", compresslevel=4) as fout:
             shutil.copyfileobj(fin, fout, 1024 * 1024)
         f.unlink()
 

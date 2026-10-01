@@ -30,6 +30,8 @@ dependencies = [
                      #   read-guided consensus fallback (steps/read_consensus.py)
     "edlib>=1.3",    # aligns the reference ends minimap2 clips (steps/variants.py); medaka
                      #   pulls it in too, but that is not ours to rely on
+    "isal>=1.8",     # python-isal: ISA-L gzip, ~2.5x faster for the read files (fastq.py);
+                     #   the stdlib's gzip is used if it is missing
 ]
 
 [project.urls]
