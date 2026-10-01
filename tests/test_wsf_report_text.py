@@ -53,7 +53,7 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
            available_coverage="8877.0", achieved="60.5", reorient_status="no_gene",
            provenance=None, stages=True, seq=None, het=False, split_sites="",
            het_verdict="homogeneous", finished=True, second_plasmid="",
-           qc_settings=None) -> Path:
+           qc_settings=None, het_informative=400, het_phased=200) -> Path:
     run = tmp / BC
     run.mkdir(parents=True)
     if finished:                       # the pipeline writes it when the barcode is over
@@ -126,8 +126,8 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
             "barcode\tverdict\tminority_fraction\tpurity\tn_variable\treads_phased\tn_peaks\t"
             "status\tsecond_species_share\treads_informative\treads_explained\t"
             "foreign_coherent\n" f"{BC}\t{het_verdict}\t"
-            f"{'0.3' if het_verdict == 'mixed' else '0.0'}\t1.0\t4\t200\t1\tok\t"
-            f"{second_plasmid or '0.0'}\t400\t300\t\n")
+            f"{'0.3' if het_verdict == 'mixed' else '0.0'}\t1.0\t4\t{het_phased}\t1\tok\t"
+            f"{second_plasmid or '0.0'}\t{het_informative}\t300\t\n")
     return run
 
 
@@ -208,6 +208,44 @@ class SplitSiteRowTest(unittest.TestCase):
     def test_without_one_the_row_is_one_population(self):
         d = _extract(het=True)
         self.assertEqual(_check(d, "Single clone (not mixed)")[1:], ["one population", "pass"])
+
+
+class SingleCloneWarnTest(unittest.TestCase):
+    """A mixed-clone or second-plasmid WARN in QC turns the single-clone row amber with a short
+    form of the reason. The row read green "one population" while the verdict warned about
+    the same check."""
+
+    def _row(self, **kw):
+        d = _extract(het=True, **kw)
+        self.assertEqual(d["verdict"]["status"], "WARN", d["verdict"]["reasons"])
+        return _check(d, "Single clone (not mixed)")
+
+    def test_a_possible_second_plasmid_warns(self):
+        # 30 reads, 15% foreign: above the line, too few reads to call it
+        row = self._row(second_plasmid="0.15", het_informative=30)
+        self.assertEqual(row[1:], ["possible second plasmid in ~15% of 30 plasmid-length "
+                                   "reads, too few to be sure", "warn"])
+
+    def test_too_few_plasmid_length_reads_warns(self):
+        row = self._row(het_informative=12)
+        self.assertEqual(row[1:], ["only 12 plasmid-length reads, too few to check for a "
+                                   "second plasmid", "warn"])
+
+    def test_a_mixture_check_with_no_reads_warns(self):
+        row = self._row(het_verdict="undetermined")
+        self.assertEqual(row[1:], ["could not check: no reads aligned to the sequence",
+                                   "warn"])
+
+    def test_too_few_reads_across_the_varying_positions_warns(self):
+        row = self._row(het_phased=8)
+        self.assertEqual(row[1:], ["only 8 reads span the positions that vary, too few to "
+                                   "tell", "warn"])
+
+    def test_a_split_site_and_a_warning_are_both_named(self):
+        row = self._row(split_sites="1681-1681:A>G:0.310", het_phased=8)
+        self.assertEqual(row[2], "warn")
+        self.assertIn("1,681", row[1])
+        self.assertIn("only 8 reads span", row[1])
 
 
 class SecondPlasmidTest(unittest.TestCase):

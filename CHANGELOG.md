@@ -663,6 +663,11 @@ stops after 4 subsamples.
   minimap2" and, when nothing else assembled, its sample said only "no assembly produced".
   The log and the sample's QC now say "Flye ran out of its 16 GB memory limit". The cap
   holds Flye's own processes, so the worker carries on.
+- **The report's single-clone row shows the mixture checks' warnings.** When QC warned that
+  a second plasmid was possible but the reads were too few to be sure, that there were too few
+  plasmid-length reads to check, that no reads aligned to check for a mixed clone, or that too
+  few reads spanned the positions that vary, the checklist row still read green "one
+  population". It now turns amber and says which, in short.
 
 ### Packaging and testing
 
