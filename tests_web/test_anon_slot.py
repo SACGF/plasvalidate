@@ -82,13 +82,33 @@ class AnonSlotTest(PortalTest):
         self.assertNotIn(self._share_id(first), r.headers["location"])
         self.assertIn("still in progress", self.client.get(r.headers["location"]).text)
 
-    def test_a_second_sample_click_goes_back_to_the_running_sample(self):
-        # The bundled sample's run page holds nobody's data, so a repeat click can open it.
+    def test_a_second_sample_click_does_not_open_the_running_sample(self):
+        # Visitors can attach design comparisons to a sample run, so it is no longer nobody's
+        # data: a second click from the same network (a NAT colleague) must not be handed it.
         r1 = self.client.post("/demo/run", follow_redirects=False)
         r2 = self.client.post("/demo/run", follow_redirects=False)
         self.assertEqual(r1.status_code, 303)
         self.assertTrue(r1.headers["location"].startswith("/r/"), r1.headers["location"])
-        self.assertEqual(r2.headers["location"], r1.headers["location"])
+        self.assertEqual(r2.status_code, 303)
+        self.assertEqual(r2.headers["location"], "/demo?busy=1")
+        self.assertIn("still in progress", self.client.get(r2.headers["location"]).text)
+        self.assertEqual(self.db.query(models.Run).count(), 1)     # one slot per network
+
+    def test_each_visitor_gets_their_own_sample_run(self):
+        r1 = self.client.post("/demo/run", follow_redirects=False)
+        self._finish_all()
+        r2 = self.client.post("/demo/run", follow_redirects=False)
+        self.assertTrue(r2.headers["location"].startswith("/r/"), r2.headers["location"])
+        self.assertNotEqual(r2.headers["location"], r1.headers["location"])
+        self.assertEqual(self.db.query(models.Run).count(), 2)
+
+    def test_a_sample_run_is_kept_as_long_as_a_no_login_run(self):
+        from plasvalidate.config import ANON_RETENTION_DAYS
+        self.client.post("/demo/run", follow_redirects=False)
+        self.db.expire_all()
+        run = self.db.query(models.Run).one()
+        self.assertEqual(services.result_retention_days(run), ANON_RETENTION_DAYS)
+        self.assertEqual(ANON_RETENTION_DAYS, 7)
 
     def test_slot_frees_when_the_run_finishes(self):
         first = self._upload()

@@ -672,6 +672,12 @@ stops after 4 subsamples.
   text said so on every report without a reference, though a no-login sample has Compare to a
   design too. It now says to compare it with a design from the sample's run page. The /demo
   report is rebuilt with the new wording.
+- **Each visitor's sample run is their own.** A second "Run sample data" click from the same
+  network, while the first was going, opened the run already going. Visitors can now attach
+  design comparisons to a sample run, so two people behind one NAT saw each other's uploads.
+  The second click now gets the same note as a second upload: a run from this network is in
+  progress, and its page is the link its starter was given. One no-login run at a time per
+  network still holds, and each sample run is kept 7 days, like any no-login run.
 
 ### Packaging and testing
 

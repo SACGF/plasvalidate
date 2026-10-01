@@ -1251,7 +1251,8 @@ def _anon_run_in_progress(db: Session, key: str) -> str | None:
 @app.post("/demo/run")
 def demo_run(request: Request, db: Session = Depends(get_session)):
     """Queue a live pipeline run on the bundled sample reads at LOWEST priority and hand back
-    the public report link. No account. One active no-login run per client."""
+    the public report link. No account. One active no-login run per client, and each click
+    that gets one is a new run of its own, kept as long as any no-login run."""
     import shutil
     if not _SAMPLE_READS.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "sample reads are not bundled")
@@ -1259,13 +1260,11 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "the job queue is temporarily unavailable; please try again shortly")
     key = _anon_client_key(_client_ip(request))
-    acquired, existing = _claim_anon_slot(db, key)
+    acquired, _held = _claim_anon_slot(db, key)
     if not acquired:
-        # A no-login run is already in flight for this client. The bundled sample's run page
-        # holds nobody's data, so a repeat click goes back to it; an upload's page belongs to
-        # whoever started it (the client key is shared behind a NAT), so say why instead.
-        if existing and not existing.startswith("run/"):
-            return RedirectResponse(f"/r/{existing}", status_code=303)
+        # A no-login run is already in flight for this client. Its page belongs to whoever
+        # started it, who was given the link: the client key is shared behind a NAT, and a
+        # sample run can carry its visitor's design comparisons, so say why instead.
         return RedirectResponse("/demo?busy=1", status_code=303)
 
     # Everything from here until the run is queued gives the slot back if it fails (a full
