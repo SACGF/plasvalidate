@@ -624,6 +624,16 @@ stops after 4 subsamples.
 - **Two web workers by default, not four.** The site's own requests need little CPU next to
   the pipeline, so on the 8-core production server the default now leaves 6 cores for
   barcodes instead of 4. `--web-workers` and `PLASVALIDATE_WEB_WORKERS` still set it.
+- **The 16 GB Flye cap is measured, and a sample that hits it says so.** On the read draw
+  the Flye fallback gets (180x, one thread), Flye's peak memory was 0.20 GB on 6.3 and 7.2 kb
+  plasmids, 0.21 GB on an 11.7 kb one and 0.77 GB on the largest to hand (22 kb; 1.08 GB
+  given all 746 of its reads). The cap limits address space, though, and Flye reserves
+  4.6-4.9 GB of it whatever the plasmid, at 1 or 4 threads (its samtools sort asks for 4
+  threads x 1 GB), so a cap below about 5 GB fails every Flye run (a 2 GB cap did); 16 GB is
+  over 3x that. A Flye run that hit the cap was logged as "Error running
+  minimap2" and, when nothing else assembled, its sample said only "no assembly produced".
+  The log and the sample's QC now say "Flye ran out of its 16 GB memory limit". The cap
+  holds Flye's own processes, so the worker carries on.
 
 ### Packaging and testing
 

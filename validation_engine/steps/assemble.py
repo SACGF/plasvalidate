@@ -36,6 +36,13 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "assembly_summary.tsv"
+# Subassemblies whose Flye run ran out of its memory cap, with the cap, so QC can say why a
+# sample has no assembly. Written to the assemble folder only when it happens.
+MEMORY_LIMIT_FILE = "flye_memory_limit.tsv"
+# How a process that hit the cap says so: samtools sort inside Flye ("couldn't allocate memory
+# for bam_mem"), C ("Cannot allocate memory"), C++ (std::bad_alloc) or Python (MemoryError).
+_OUT_OF_MEMORY = ("couldn't allocate", "cannot allocate memory", "bad_alloc", "memoryerror",
+                  "out of memory")
 
 
 @dataclass
@@ -127,6 +134,30 @@ def _kill_proc_tree(pid: int) -> None:
             pass
 
 
+def _flye_cap_gb(max_gb: float = 0.0) -> float:
+    """The address-space cap a Flye run gets, in GB: *max_gb*, else the legacy
+    ``PLASVALIDATE_FLYE_MAX_GB``; 0 when there is none (or no ``resource`` to apply it)."""
+    if max_gb <= 0:
+        try:
+            max_gb = float(os.environ.get("PLASVALIDATE_FLYE_MAX_GB", "0") or "0")
+        except ValueError:
+            max_gb = 0.0
+    return max_gb if max_gb > 0 and resource is not None else 0.0
+
+
+def _ran_out_of_memory(output: str, flye_dir: Path) -> bool:
+    """True when a failed Flye run says an allocation failed, in its own output or in the
+    logs its steps leave in *flye_dir* (Flye reports a samtools sort that could not get its
+    buffers only as "Error running minimap2")."""
+    texts = [output]
+    for log_file in sorted(flye_dir.glob("**/*.stderr")):
+        try:
+            texts.append(log_file.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            pass
+    return any(marker in text.lower() for text in texts for marker in _OUT_OF_MEMORY)
+
+
 def _flye_mem_preexec(max_gb: float = 0.0):
     """Return a preexec hook that caps a Flye subprocess's address space, or None.
 
@@ -139,12 +170,8 @@ def _flye_mem_preexec(max_gb: float = 0.0):
     fallback when the config field is left off. Unix only (a no-op where ``resource`` is
     unavailable). Returns ``None`` when uncapped, so ``preexec_fn=None`` is unchanged behaviour.
     """
+    max_gb = _flye_cap_gb(max_gb)
     if max_gb <= 0:
-        try:
-            max_gb = float(os.environ.get("PLASVALIDATE_FLYE_MAX_GB", "0") or "0")
-        except ValueError:
-            max_gb = 0.0
-    if max_gb <= 0 or resource is None:
         return None
     limit = int(max_gb * (1024 ** 3))
 
@@ -290,8 +317,9 @@ def assemble_barcode(
     min_overlap = flye_min_overlap(flye_reads, predicted)
     cmd = ["flye", "--nano-hq", str(flye_reads), "--out-dir", str(bc_dir),
            "--threads", str(threads)]
-    _run_flye(barcode, cmd + (["--min-overlap", str(min_overlap)] if min_overlap else []),
-              timeout, flye_max_gb)
+    out_of_memory = _run_flye(
+        barcode, cmd + (["--min-overlap", str(min_overlap)] if min_overlap else []),
+        timeout, flye_max_gb)
     contigs, output = _flye_outputs(bc_dir)
     if min_overlap and not _has_plasmid(contigs, predicted):
         # the predicted size may be off: try Flye's own overlap, and keep the run that has
@@ -302,7 +330,7 @@ def assemble_barcode(
         shutil.rmtree(own_dir, ignore_errors=True)
         own_cmd = cmd.copy()
         own_cmd[own_cmd.index("--out-dir") + 1] = str(own_dir)
-        _run_flye(barcode, own_cmd, timeout, flye_max_gb)
+        out_of_memory = _run_flye(barcode, own_cmd, timeout, flye_max_gb) or out_of_memory
         own_contigs, _own_output = _flye_outputs(own_dir)
         if _has_plasmid(own_contigs, predicted) or (own_contigs and not contigs):
             shutil.rmtree(bc_dir, ignore_errors=True)
@@ -310,6 +338,8 @@ def assemble_barcode(
             contigs, output = _flye_outputs(bc_dir)
         else:
             shutil.rmtree(own_dir, ignore_errors=True)
+    if out_of_memory and output is None:
+        _record_memory_limit(out_dir, barcode, _flye_cap_gb(flye_max_gb))
 
     elapsed = time.perf_counter() - start
     if progress is not None:
@@ -317,8 +347,19 @@ def assemble_barcode(
     return AssembleResult(barcode, output, contigs, elapsed, reads_deconcatenated)
 
 
-def _run_flye(barcode: str, cmd: list[str], timeout: int, flye_max_gb: float) -> None:
-    """Run one Flye assembly, logging a failure; its outputs stay in its --out-dir."""
+def _record_memory_limit(stage_dir: Path, subassembly: str, cap: float) -> None:
+    """Add *subassembly* to the assemble folder's MEMORY_LIMIT_FILE (made on first use)."""
+    path = Path(stage_dir) / MEMORY_LIMIT_FILE
+    new = not path.exists()
+    with open(path, "a", encoding="utf-8") as fh:
+        if new:
+            fh.write("subassembly\tflye_max_gb\n")
+        fh.write(f"{subassembly}\t{cap:g}\n")
+
+
+def _run_flye(barcode: str, cmd: list[str], timeout: int, flye_max_gb: float) -> bool:
+    """Run one Flye assembly, logging a failure; its outputs stay in its --out-dir. Returns
+    True when it failed by running out of its memory cap."""
     # Flye stays in the caller's process group (no start_new_session) so the portal's
     # external kill -- force-kill / watchdog reap, which SIGKILLs the RQ work-horse's
     # whole process group -- also reaps Flye; a detached session would let Flye survive
@@ -351,10 +392,16 @@ def _run_flye(barcode: str, cmd: list[str], timeout: int, flye_max_gb: float) ->
                     barcode, timeout)
 
     if returncode != 0:
+        cap = _flye_cap_gb(flye_max_gb)
+        if cap and _ran_out_of_memory(stdout, Path(cmd[cmd.index("--out-dir") + 1])):
+            log.warning("%s: Flye ran out of its %g GB memory limit (flye_max_gb) and stopped; "
+                        "treating as no-assembly", barcode, cap)
+            return True
         log.warning(
             "%s: Flye failed (exit %d): %s", barcode, returncode,
             _flye_error(stdout),
         )
+    return False
 
 
 def assemble_barcode_fallback(

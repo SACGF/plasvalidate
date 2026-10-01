@@ -47,6 +47,15 @@ LEGACY_SUFFIX = " (legacy)"
 # which would otherwise stop a pass Medaka's own timeout still allows, and leave room in the
 # 2 h job timeout for two passes per candidate size. One benchmark barcode drove Flye to
 # ~46 GB, enough to take the host down.
+# The Flye cap limits address space (RLIMIT_AS), not resident memory. Measured with
+# /usr/bin/time -v and /proc on the read draw the Flye fallback gets (180x, one thread), Flye
+# held 0.20 GB on 6.3 and 7.2 kb plasmids, 0.21 GB on an 11.7 kb one and 0.77 GB on the
+# largest to hand (22 kb, ELP p12; 1.08 GB given all its reads, 335x), but reserved 4.6-4.9
+# GB of address space on every one, at 1 or 4 threads (its samtools sort asks for 4 threads
+# x 1 GB); under a 2 GB cap it fails every time. Twice the largest need is ~10 GB, so 16 GB
+# has room to spare. A sample left with no assembly
+# after Flye hit the cap fails with "Flye ran out of its 16 GB memory limit"
+# (assemble.MEMORY_LIMIT_FILE); the cap holds Flye's own processes, so the worker carries on.
 PORTAL_DEFAULTS: dict[str, Any] = {
     "medaka_timeout": 600,
     "flye_max_gb": 16.0,
