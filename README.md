@@ -263,7 +263,8 @@ Additional tuning variables (`PLASVALIDATE_JOB_TIMEOUT`, `_STALL_TIMEOUT`, `_LOS
 `_XACCEL_PREFIX`, `_MAX_REF_SET_MB`, `_SHARE_MAX_LOOKUPS`, `_SHARE_WINDOW_SECONDS`,
 `_LOGIN_IP_MAX_ATTEMPTS`, `_LOGIN_IP_WINDOW_SECONDS`) are read in `plasvalidate/`
 (`config.py`, `app.py`, `jobs.py`, `auth.py`, `references.py`, `cli.py`); the engine reads
-`PLASVALIDATE_FALLBACK_TIMEOUT`, `_ANNOTATE_TIMEOUT` and `_MEDAKA_WRAPPER`. Only
+`PLASVALIDATE_FALLBACK_TIMEOUT`, `_ANNOTATE_TIMEOUT`, `_MEDAKA_WRAPPER`, `_MEDAKA_HELPER`
+and `_MEDAKA_HELPER_REQUESTS`. Only
 `PLASVALIDATE_AUTH_BACKEND=local` is implemented; `ldap` and `oauth` are reserved and
 currently raise `NotImplementedError`. "Sign in with GitHub" is separate from that setting:
 it is additive, and goes live when `PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID` and

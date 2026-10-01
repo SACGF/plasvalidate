@@ -291,7 +291,9 @@ workers the `plasvalidate` group from step 1.
 - **Scratch.** `/dev/shm` is RAM (half of it, by default). Budget about 300 MB per barcode
   running at once, or point `PLASVALIDATE_SCRATCH_DIR` at disk on a small-RAM machine.
 - **Workers.** One pipeline worker per core left after the 2 web workers, each running one
-  barcode at a time. Set `PLASVALIDATE_PIPELINE_WORKERS` for fewer.
+  barcode at a time. Set `PLASVALIDATE_PIPELINE_WORKERS` for fewer. Each worker keeps a Medaka
+  helper with medaka and torch loaded, about 0.6 GB resident when it starts and 0.9 GB once it
+  has polished; budget 1 GB per worker for it, or set `PLASVALIDATE_MEDAKA_HELPER=0`.
 - **What the privacy page promises.** It says runs are deleted after the retention period, data
   goes to no other service, and internet addresses are held briefly and expire on their own.
   Three things on the host can quietly break that, so settle them before launch:
@@ -486,6 +488,8 @@ quote these same settings.
 | `PLASVALIDATE_FALLBACK_TIMEOUT` | 1800 | Limit for a miniasm or Canu run that has no assembly timeout. Portal jobs always have one (below), so it only applies on the command line with `--flye-timeout 0`. |
 | `PLASVALIDATE_FLYE_MAX_GB` | 0 (off) | Older assembly memory cap (either assembler), used only when none is configured; portal jobs always have one. |
 | `PLASVALIDATE_MEDAKA_WRAPPER` | off | 1 runs Medaka through `medaka_consensus` instead of calling its steps directly. |
+| `PLASVALIDATE_MEDAKA_HELPER` | on | 0 starts Medaka's Python afresh for every polish instead of keeping one helper per worker (saves its ~0.9 GB, costs ~2.5 CPU-s per polish). |
+| `PLASVALIDATE_MEDAKA_HELPER_REQUESTS` | 50 | Polishes a Medaka helper runs before it is restarted. |
 
 ## Limits built into the code
 

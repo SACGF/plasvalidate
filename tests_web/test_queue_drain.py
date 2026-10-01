@@ -162,6 +162,13 @@ class ParkingWorkerTest(unittest.TestCase):
         import inspect
         self.assertIn("ParkingWorker", inspect.getsource(cli.cmd_worker))
 
+    def test_the_portal_worker_owns_the_medaka_helper(self):
+        # RQ forks a process per job, so the helper that keeps medaka imported belongs to
+        # the worker (validation_engine.steps.polish.start_medaka_host), not to a job
+        from plasvalidate import cli
+        import inspect
+        self.assertIn("start_medaka_host()", inspect.getsource(cli.cmd_worker))
+
 
 class CommandTest(unittest.TestCase):
     def test_the_commands_never_load_the_portal_settings(self):

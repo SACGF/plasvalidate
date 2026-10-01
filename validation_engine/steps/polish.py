@@ -8,7 +8,9 @@ per-base accuracy.
 Runs the three steps of Medaka's ``medaka_consensus`` wrapper directly (align the reads with
 ``mini_align``, ``medaka inference``, ``medaka sequence``), with the model check and both
 Medaka steps in one Python process, instead of the wrapper's six Python start-ups per polish;
-see ``_polish_direct``. A custom
+see ``_polish_direct``. That process is a helper kept for every polish of the pipeline process
+(of the RQ worker, in the portal), so medaka and torch are imported once; see _MedakaHelper.
+A custom
 ``--medaka-cmd`` still goes through that command. Medaka must be on PATH:
 ``conda install -c bioconda medaka``. Matching ``--medaka-model`` to the
 basecaller/chemistry gives the best result; omitted, Medaka uses its default.
@@ -16,15 +18,22 @@ basecaller/chemistry gives the best result; omitted, Medaka uses its default.
 
 from __future__ import annotations
 
+import atexit
 import itertools
 import json
 import logging
 import multiprocessing as mp
+import multiprocessing.util
 import os
 import queue
+import select
 import shlex
 import shutil
+import signal
+import socket
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -484,13 +493,7 @@ _RESOLVED: dict = {}                  # (bacteria, model, reads' model tags) -> 
 # first to fail ends the process with its own exit code and output, so nothing after it runs,
 # as when each step was its own process.
 _CHILD_TAG = "@@plasvalidate-medaka "
-_MEDAKA_CHILD = """
-import json, os, sys
-tag, env = sys.argv[1], dict(os.environ)
-os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
-import medaka.medaka as mm, medaka.models as mdl, medaka.options as opt
-
-
+_MEDAKA_RESOLVE = """
 def resolve(bacteria, model_arg, data):
     try:
         if model_arg:                                   # medaka_consensus -m <model>
@@ -510,7 +513,14 @@ def resolve(bacteria, model_arg, data):
                 "needs_dwells": bool(dwells or haplotype)}
     except Exception as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
+"""
+_MEDAKA_CHILD = """
+import json, os, sys
+tag, env = sys.argv[1], dict(os.environ)
+os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
+import medaka.medaka as mm, medaka.models as mdl, medaka.options as opt
 
+""" + _MEDAKA_RESOLVE + """
 
 for line in sys.stdin:
     req = json.loads(line)
@@ -586,8 +596,7 @@ class _MedakaChild:
         try:
             proc = self._started()
         except FileNotFoundError as exc:
-            raise RuntimeError(f"'{self.python}' not found (medaka's Python; conda install -c "
-                               "bioconda medaka, or pass --medaka-cmd)") from exc
+            raise _missing_python(self.python) from exc
         self._send({"prog": prog, "steps": steps, "cwd": os.path.abspath(work_dir)})
         try:
             proc.wait(timeout=_time_left(deadline))
@@ -612,6 +621,477 @@ class _MedakaChild:
                 self.proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 pass
+
+
+def _missing_python(python: str) -> RuntimeError:
+    return RuntimeError(f"'{python}' not found (medaka's Python; conda install -c bioconda "
+                        "medaka, or pass --medaka-cmd)")
+
+
+# --- One Medaka helper per pipeline process ------------------------------------------------
+# Even one start-up per polish costs ~2-3 CPU-s and 660 MB importing medaka and torch, for every
+# barcode (twice for hac reads, which run two models). A pipeline process keeps one helper
+# instead: the same Python with medaka imported, sent each polish as one request per line (a
+# model check, or the steps with the polish's environment and working directory) and answering
+# each on a line after _CHILD_TAG. Each request starts from the environment polish gave it, as
+# a process of its own would (the temp dir too: the portal's is per job). The helper is stopped,
+# and started again for the next polish, when a step fails, it crashes or it runs out of time
+# (when the process per polish would have ended too), when the environment it started with
+# changes, and after _HELPER_REQUESTS polishes, so nothing can build up in it for long. A barcode
+# pool's worker starts its own on first use and stops it on exit; in the portal, where RQ forks
+# a process per job, it belongs to a process the RQ worker starts (start_medaka_host) and jobs
+# ask that over a Unix socket. PLASVALIDATE_MEDAKA_HELPER=0 goes back to a process per polish.
+_HELPER_ENV = "PLASVALIDATE_MEDAKA_HELPER"
+_HELPER_REQUESTS_ENV = "PLASVALIDATE_MEDAKA_HELPER_REQUESTS"
+_HELPER_SOCKET_ENV = "PLASVALIDATE_MEDAKA_HELPER_SOCKET"
+_HELPER_REQUESTS = 50
+# Set for each request and never a reason to restart: the portal points the temp dir at each
+# job's scratch, and RQ names each job.
+_PER_REQUEST_ENV = ("TMPDIR", "TEMP", "TMP", "RQ_JOB_ID")
+_MEDAKA_HELPER = """
+import json, os, sys, tempfile, threading, time, traceback
+tag, parent = sys.argv[1], os.getppid()
+os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
+import medaka.medaka as mm, medaka.models as mdl, medaka.options as opt
+
+
+def orphaned():                         # the process that started it has gone: so does it
+    while os.getppid() == parent:
+        time.sleep(1)
+    os._exit(1)
+
+
+threading.Thread(target=orphaned, daemon=True).start()
+
+""" + _MEDAKA_RESOLVE + """
+
+def use(req):
+    os.environ.clear()
+    os.environ.update(req["env"])
+    tempfile.tempdir = None             # found again from the environment, as at start-up
+
+
+def steps(req):
+    os.chdir(req["cwd"])
+    for step in req["steps"]:
+        use(req)
+        sys.argv = [req["prog"], *step]
+        try:
+            mm.main()
+        except SystemExit as exc:       # the exit status its own process would have had
+            if exc.code in (None, 0):
+                continue
+            if isinstance(exc.code, int):
+                return int(exc.code)
+            print(exc.code, file=sys.stderr)
+            return 1
+    return 0
+
+
+for line in sys.stdin:
+    req = json.loads(line)
+    if "resolve" in req:
+        use(req)
+        os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
+        os.chdir(req["cwd"])
+        print(tag + json.dumps(resolve(*req["resolve"])), flush=True)
+        continue
+    try:
+        rc = steps(req)
+    except BaseException:
+        traceback.print_exc()
+        rc = 1
+    sys.stdout.flush()
+    sys.stderr.flush()
+    print(tag + json.dumps({"returncode": rc}), flush=True)
+    if rc:
+        break                           # a failed step ended its own process too
+"""
+
+
+class _Abandoned(Exception):
+    """Whoever asked the helper has gone (the portal's job was killed)."""
+
+
+class _HelperGone(Exception):
+    """The portal worker's helper stopped answering."""
+
+
+def _read_lines(proc: subprocess.Popen, lines: queue.Queue) -> None:
+    with proc.stdout:
+        for line in proc.stdout:
+            lines.put(line)
+    lines.put(None)                     # end of output
+
+
+def _startup_env(env: dict) -> list:
+    """What of *env* the helper keeps from its start: all of it but _PER_REQUEST_ENV."""
+    return sorted((k, v) for k, v in env.items() if k not in _PER_REQUEST_ENV)
+
+
+class _MedakaHelper:
+    """The long-lived helper (see _MEDAKA_HELPER), started on first use. Its requests come one
+    at a time, from its own process or, in the portal, from its worker's jobs."""
+
+    def __init__(self, python: str, max_requests: int):
+        self.python, self.max_requests = python, max_requests
+        self.owner = os.getpid()
+        self.proc: subprocess.Popen | None = None
+        self.lines: queue.Queue = queue.Queue()
+        self.started_env: list | None = None
+        self.served = 0
+        self.lock = threading.Lock()
+
+    def _ready(self, env: dict) -> subprocess.Popen:
+        key = _startup_env(env)
+        if self.proc is not None and (self.proc.poll() is not None or key != self.started_env):
+            self.stop()
+        if self.proc is None:
+            proc = subprocess.Popen(
+                [self.python, "-c", _MEDAKA_HELPER, _CHILD_TAG], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", env=env)
+            self.lines = queue.Queue()
+            threading.Thread(target=_read_lines, args=(proc, self.lines), daemon=True).start()
+            self.proc, self.started_env, self.served = proc, key, 0
+        return self.proc
+
+    def _ask(self, request: dict, env: dict, deadline: float | None, cancelled) -> tuple:
+        """Send *request*: ``(output lines, answer)``, the answer None when the helper ended
+        first. Out of time (:class:`_PassTimeout`), with whoever asked gone (*cancelled*
+        returns True: :class:`_Abandoned`) or interrupted, it stops the helper and raises."""
+        proc = self._ready(env)
+        lines, out = self.lines, []
+        try:
+            try:
+                proc.stdin.write(json.dumps(request) + "\n")
+                proc.stdin.flush()
+            except OSError:
+                pass               # it has already exited; its output says why
+            while True:
+                left = _time_left(deadline)
+                if cancelled is not None:
+                    left = 0.5 if left is None else min(left, 0.5)
+                try:
+                    line = lines.get(timeout=left)
+                except queue.Empty:
+                    if cancelled is not None and cancelled():
+                        raise _Abandoned() from None
+                    continue       # _time_left raises once the deadline has passed
+                if line is None:
+                    lines.put(None)            # the end stays the end for whoever reads next
+                    return out, None
+                i = line.find(_CHILD_TAG)
+                if i < 0:
+                    out.append(line)
+                    continue
+                if i:
+                    out.append(line[:i])
+                return out, json.loads(line[i + len(_CHILD_TAG):])
+        except BaseException:
+            self.stop()            # never left part-way through a request
+            raise
+
+    def _ended(self, out: list) -> int:
+        """The exit status of a helper that is ending (it crashed, or a step failed), with the
+        rest of its output added to *out*."""
+        while True:
+            try:
+                line = self.lines.get(timeout=30)     # bounded: a held pipe must not hang us
+            except queue.Empty:
+                break
+            if line is None:
+                break
+            out.append(line)
+        proc = self.proc
+        try:
+            returncode = proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            returncode = -9
+        self.stop()
+        return returncode
+
+    def resolve(self, bacteria: bool, model_arg: str, data: str, env: dict, cwd: str,
+                deadline: float | None, cancelled=None) -> dict:
+        """As :meth:`_MedakaChild.resolve`, run in *cwd* with *env*."""
+        with self.lock:
+            out, answer = self._ask({"resolve": [bacteria, model_arg, data], "env": env,
+                                     "cwd": cwd}, env, deadline, cancelled)
+            if answer is None:
+                self._ended(out)
+                return {"error": _error_line("".join(out))}
+            return answer
+
+    def steps(self, prog: str, steps: list, work_dir, env: dict, deadline: float | None,
+              cancelled=None) -> tuple[int, str]:
+        """As :meth:`_MedakaChild.steps`, with *env*: ``(returncode, output)`` of the steps,
+        what their own process would have returned."""
+        with self.lock:
+            try:
+                self._ready(env)
+            except FileNotFoundError as exc:
+                raise _missing_python(self.python) from exc
+            out, answer = self._ask({"prog": prog, "steps": steps, "env": env,
+                                     "cwd": os.path.abspath(work_dir)}, env, deadline, cancelled)
+            if answer is None:                        # it crashed
+                returncode = self._ended(out)
+            else:
+                returncode = answer["returncode"]
+                if returncode:
+                    self._ended(out)
+                else:
+                    self.served += 1
+                    if 0 < self.max_requests <= self.served:
+                        self.stop()
+            return returncode, "".join(out)
+
+    def stop(self) -> None:
+        """Kill the helper and anything it started, if it is running."""
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        if proc.poll() is None:
+            _kill_proc_tree(proc.pid)
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+
+
+_HELPER: _MedakaHelper | None = None
+
+
+def _helper_on() -> bool:
+    return os.environ.get(_HELPER_ENV, "1") != "0"
+
+
+def _helper_requests() -> int:
+    try:
+        return int(os.environ.get(_HELPER_REQUESTS_ENV) or _HELPER_REQUESTS)
+    except ValueError:
+        return _HELPER_REQUESTS
+
+
+def _local_helper(python: str) -> _MedakaHelper:
+    """This process's helper, made on first use. A forked child (a barcode pool's worker)
+    never uses its parent's: it makes its own."""
+    global _HELPER
+    if _HELPER is not None and _HELPER.owner == os.getpid() and _HELPER.python != python:
+        _HELPER.stop()
+        _HELPER = None
+    if _HELPER is None or _HELPER.owner != os.getpid():
+        _HELPER = _MedakaHelper(python, _helper_requests())
+        # A pool's worker ends through multiprocessing, which runs these but not atexit's.
+        mp.util.Finalize(None, _stop_helper, exitpriority=0)
+    _HELPER.max_requests = _helper_requests()
+    return _HELPER
+
+
+def _stop_helper() -> None:
+    """Stop this process's helper (at exit). One inherited from a parent is left alone."""
+    global _HELPER
+    helper, _HELPER = _HELPER, None
+    if helper is not None and helper.owner == os.getpid():
+        helper.stop()
+
+
+atexit.register(_stop_helper)
+
+
+class _HelperSession:
+    """One polish's use of this process's helper, with the polish's environment: the calls
+    :class:`_MedakaChild` takes."""
+
+    def __init__(self, helper: _MedakaHelper, env: dict):
+        self.helper, self.env = helper, env
+
+    def resolve(self, bacteria: bool, model_arg: str, data: str,
+                deadline: float | None) -> dict:
+        return self.helper.resolve(bacteria, model_arg, data, self.env, os.getcwd(), deadline)
+
+    def steps(self, prog: str, steps: list, work_dir: Path,
+              deadline: float | None) -> tuple[int, str]:
+        return self.helper.steps(prog, steps, work_dir, self.env, deadline)
+
+    def stop(self) -> None:
+        """Nothing to stop: the helper stays for the next polish, and a request that did not
+        finish has already stopped it."""
+
+
+class _RemoteHelper:
+    """One polish's use of the portal worker's helper (see serve_medaka_helper), asked over
+    its Unix socket: the calls :class:`_MedakaChild` takes. A failure comes back as it would
+    from a process of the job's own."""
+
+    def __init__(self, address: str, python: str, env: dict):
+        self.address, self.python, self.env = address, python, env
+
+    def _call(self, request: dict, deadline: float | None):
+        left = _time_left(deadline)
+        request.update(python=self.python, env=self.env, timeout=left)
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                # the helper keeps the time; this only stops a host that has hung
+                conn.settimeout(None if left is None else left + 60)
+                conn.connect(self.address)
+                conn.sendall((json.dumps(request) + "\n").encode("utf-8"))
+                with conn.makefile("rb") as fh:
+                    reply = fh.readline()
+        except socket.timeout as exc:
+            raise _PassTimeout() from exc
+        except OSError as exc:
+            raise _HelperGone(str(exc)) from exc
+        if not reply:
+            raise _HelperGone("it closed the connection")
+        reply = json.loads(reply)
+        if reply.get("timeout"):
+            raise _PassTimeout()
+        if "runtime_error" in reply:
+            raise RuntimeError(reply["runtime_error"])
+        if "os_error" in reply:
+            raise OSError(reply["os_error"])
+        return reply["answer"]
+
+    def resolve(self, bacteria: bool, model_arg: str, data: str,
+                deadline: float | None) -> dict:
+        try:
+            return self._call({"op": "resolve", "args": [bacteria, model_arg, data],
+                               "cwd": os.getcwd()}, deadline)
+        except _HelperGone as exc:
+            return {"error": f"the Medaka helper stopped answering ({exc})"}
+
+    def steps(self, prog: str, steps: list, work_dir: Path,
+              deadline: float | None) -> tuple[int, str]:
+        try:
+            returncode, output = self._call({"op": "steps", "prog": prog, "steps": steps,
+                                             "work_dir": os.path.abspath(work_dir)}, deadline)
+        except _HelperGone as exc:
+            return 1, f"ERROR: the Medaka helper stopped answering ({exc})"
+        return returncode, output
+
+    def stop(self) -> None:
+        """Nothing to stop here: the worker's helper stops itself when it has to."""
+
+
+def _host_answers(address: str) -> bool:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(30)
+            conn.connect(address)
+            conn.sendall(b'{"op": "ping"}\n')
+            with conn.makefile("rb") as fh:
+                return json.loads(fh.readline() or b"{}").get("answer") == "ok"
+    except (OSError, ValueError):
+        return False
+
+
+def _medaka_session(python: str, env: dict):
+    """What runs one polish's model check and Medaka steps: the portal worker's helper, this
+    process's own, or (PLASVALIDATE_MEDAKA_HELPER=0, or the worker's not answering) a process
+    for this polish alone."""
+    if not _helper_on():
+        return _MedakaChild(python, env)
+    address = os.environ.get(_HELPER_SOCKET_ENV)
+    if not address:
+        return _HelperSession(_local_helper(python), env)
+    if _host_answers(address):
+        return _RemoteHelper(address, python, env)
+    log.warning("the Medaka helper at %s is not answering; this polish starts its own Medaka "
+                "process", address)
+    return _MedakaChild(python, env)
+
+
+def _peer_closed(conn: socket.socket) -> bool:
+    try:
+        ready, _, _ = select.select([conn], [], [], 0)
+        return bool(ready) and conn.recv(1, socket.MSG_PEEK) == b""
+    except OSError:
+        return True
+
+
+def _answer(conn: socket.socket, helpers: dict) -> None:
+    """Answer one request from a job (see _RemoteHelper)."""
+    conn.settimeout(30)
+    try:
+        with conn.makefile("rb") as fh:
+            req = json.loads(fh.readline() or b"{}")
+    except (OSError, ValueError):
+        return
+    conn.settimeout(None)
+    if req.get("op") == "ping":
+        reply = {"answer": "ok"}
+    else:
+        helper = helpers.get(req["python"])
+        if helper is None:
+            helper = helpers[req["python"]] = _MedakaHelper(req["python"], _helper_requests())
+        deadline = None if req["timeout"] is None else time.monotonic() + req["timeout"]
+        gone = lambda: _peer_closed(conn)       # noqa: E731 - the job was killed mid-polish
+        try:
+            if req["op"] == "resolve":
+                answer = helper.resolve(*req["args"], req["env"], req["cwd"], deadline, gone)
+            else:
+                answer = helper.steps(req["prog"], req["steps"], req["work_dir"], req["env"],
+                                      deadline, gone)
+            reply = {"answer": answer}
+        except _PassTimeout:
+            reply = {"timeout": True}
+        except _Abandoned:
+            return
+        except RuntimeError as exc:
+            reply = {"runtime_error": str(exc)}
+        except OSError as exc:
+            reply = {"os_error": str(exc)}
+    try:
+        conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+    except OSError:
+        pass
+
+
+def serve_medaka_helper(listener: socket.socket, address: str, parent: int) -> None:
+    """Answer the polish requests of RQ worker *parent*'s jobs on *listener*, one at a time,
+    with this process's helpers, until the worker has gone."""
+    helpers: dict = {}
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # stop the helpers on the way out
+    listener.settimeout(1.0)
+    try:
+        while os.getppid() == parent:
+            try:
+                conn, _ = listener.accept()
+            except socket.timeout:
+                continue
+            with conn:
+                try:
+                    _answer(conn, helpers)
+                except Exception:                    # the next job must still find it
+                    log.exception("the Medaka helper could not answer a request")
+    finally:
+        for helper in helpers.values():
+            helper.stop()
+        listener.close()
+        shutil.rmtree(os.path.dirname(address), ignore_errors=True)
+
+
+def start_medaka_host():
+    """For the portal's RQ worker, which forks a process per job: start the process that keeps
+    the worker's Medaka helper, and point the jobs at it (they inherit the environment). It
+    stops with the worker. Returns the process, or None when the helper is off."""
+    if not _helper_on():
+        return None
+    address = os.path.join(tempfile.mkdtemp(prefix="plasvalidate-medaka-"), "helper.sock")
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(address)
+    listener.listen(8)
+    host = mp.get_context("fork").Process(
+        target=serve_medaka_helper, args=(listener, address, os.getpid()),
+        name="medaka-helper", daemon=True)
+    host.start()
+    listener.close()
+    os.environ[_HELPER_SOCKET_ENV] = address
+    return host
 
 
 def _script_python(script: str) -> str | None:
@@ -825,7 +1305,7 @@ def _polish_direct(barcode: str, draft_path: Path, reads_path: Path, work_dir: P
     work_dir.mkdir(parents=True, exist_ok=True)
     records = _medaka_records(barcode, reads_path, draft_path, max_depth, counts, deadline)
     peek = list(itertools.islice(records, _MODEL_PEEK))
-    child = _MedakaChild(tools[1], env)
+    child = _medaka_session(tools[1], env)
     try:
         res = _resolve_model(child, bacteria, model_arg, peek, work_dir, deadline)
         named_bacterial = False
