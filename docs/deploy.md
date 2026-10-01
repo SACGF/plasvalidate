@@ -19,7 +19,7 @@ browser --HTTPS 443--> NGINX --proxy--> gunicorn (uvicorn workers, 127.0.0.1:800
                    Redis (system service: the queue)    /var/lib/plasvalidate (uploads, results, SQLite)
 ```
 
-`plasvalidate serve` starts the web tier (4 gunicorn workers by default) and one pipeline
+`plasvalidate serve` starts the web tier (2 gunicorn workers by default) and one pipeline
 worker per remaining core, and supervises them: a pipeline worker that exits is replaced, and if
 the web tier exits, `serve` stops with an error so systemd restarts the service. If it can't
 reach a local Redis it starts a private one, but that one keeps nothing on disk, and it logs a
@@ -290,7 +290,7 @@ workers the `plasvalidate` group from step 1.
   and the pipeline gzips its scratch files once scratch is half full.
 - **Scratch.** `/dev/shm` is RAM (half of it, by default). Budget about 300 MB per barcode
   running at once, or point `PLASVALIDATE_SCRATCH_DIR` at disk on a small-RAM machine.
-- **Workers.** One pipeline worker per core left after the 4 web workers, each running one
+- **Workers.** One pipeline worker per core left after the 2 web workers, each running one
   barcode at a time. Set `PLASVALIDATE_PIPELINE_WORKERS` for fewer.
 - **What the privacy page promises.** It says runs are deleted after the retention period, data
   goes to no other service, and internet addresses are held briefly and expire on their own.
@@ -436,7 +436,7 @@ server needs.
 | Variable | Default | Notes |
 |---|---|---|
 | `PLASVALIDATE_CORES` | detected | Cores to plan for. |
-| `PLASVALIDATE_WEB_WORKERS` | 4 | gunicorn workers. |
+| `PLASVALIDATE_WEB_WORKERS` | 2 | gunicorn workers. |
 | `PLASVALIDATE_PIPELINE_WORKERS` | one per remaining core | Barcodes that run at once. |
 | `PLASVALIDATE_PIPELINE_THREADS` | 1 | Tool threads per pipeline worker; the worker count drops to keep workers × threads within the remaining cores. |
 | `PLASVALIDATE_WEB_TIMEOUT` | 3600 | gunicorn's worker timeout, in seconds. Uploads and large exports take minutes. |

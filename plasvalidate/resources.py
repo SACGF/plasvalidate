@@ -3,7 +3,7 @@
 Model::
 
     cores          = detected (all by default; --cores / PLASVALIDATE_CORES override)
-    web_workers    = 4 by default (Gunicorn/uvicorn processes serving FastAPI)
+    web_workers    = 2 by default (Gunicorn/uvicorn processes serving FastAPI)
     pipeline cores = max(1, cores - web_workers)          # "the rest"
     pipeline_workers x pipeline_threads <= pipeline cores # one worker/core, 1 thread by default
 
@@ -20,6 +20,11 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+
+# Web processes reserved when nothing says otherwise. The site's own requests are light next to
+# the pipeline, so on the 8-core production server 2 web workers leave 6 barcodes running at
+# once (4 left 4).
+DEFAULT_WEB_WORKERS = 2
 
 
 def detect_cores() -> int:
@@ -87,7 +92,7 @@ def plan(
     """Compute the core split.
 
     Explicit arguments win; otherwise the ``PLASVALIDATE_*`` env vars; otherwise the
-    defaults (all detected cores, 4 web workers, one pipeline worker per remaining
+    defaults (all detected cores, 2 web workers, one pipeline worker per remaining
     core, 1 thread each). The invariant ``pipeline_workers x threads <= pipeline
     cores`` is enforced by clamping ``pipeline_workers`` down (with a warning).
     """
@@ -96,7 +101,10 @@ def plan(
     total = cores if cores is not None else _env_int("PLASVALIDATE_CORES", detect_cores())
     total = max(1, total)
 
-    web = web_workers if web_workers is not None else _env_int("PLASVALIDATE_WEB_WORKERS", 4)
+    web = (
+        web_workers if web_workers is not None
+        else _env_int("PLASVALIDATE_WEB_WORKERS", DEFAULT_WEB_WORKERS)
+    )
     web = max(1, web)
     if web >= total:
         warnings.append(

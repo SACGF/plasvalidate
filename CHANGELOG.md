@@ -613,6 +613,9 @@ stops after 4 subsamples.
   no-login upload. The box looked like a drop zone but took no drop.
 - **The cookie notice closes.** Its inline style overrode the attribute that hid it, so it
   showed on every page and OK did nothing visible.
+- **Two web workers by default, not four.** The site's own requests need little CPU next to
+  the pipeline, so on the 8-core production server the default now leaves 6 cores for
+  barcodes instead of 4. `--web-workers` and `PLASVALIDATE_WEB_WORKERS` still set it.
 
 ### Packaging and testing
 
