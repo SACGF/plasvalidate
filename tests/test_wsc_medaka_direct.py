@@ -2,11 +2,13 @@
 
 medaka_consensus starts Python and torch six times before it aligns a read (14.5 s of a 22 s
 pass on the benchmark). Polish now resolves the model once per process and runs mini_align,
-``medaka inference`` and ``medaka sequence`` with the wrapper's own arguments, streaming the
-reads into mini_align. These tests put fake ``medaka`` and ``mini_align`` executables on PATH
-(and a fake interpreter for medaka's model check) and pin what reaches them: the same reads,
-in the same order, that the wrapper path writes to disk; the wrapper's arguments; one model
-check per process; the --bacteria retry; the fallbacks to the wrapper; and the time budget.
+then ``medaka inference`` and ``medaka sequence`` in one Python process, with the wrapper's
+own arguments, streaming the reads into mini_align. These tests put fake ``medaka`` and
+``mini_align`` executables on PATH, a fake ``medaka.medaka`` module on PYTHONPATH (and a fake
+interpreter for medaka's model check) and pin what reaches them: the same reads, in the same
+order, that the wrapper path writes to disk; the wrapper's arguments; one model check per
+process; the --bacteria retry; the fallbacks to the wrapper; a failure in either Medaka step;
+and the time budget.
 
 Run:  python -m unittest tests.test_wsc_medaka_direct -v
 """
@@ -59,49 +61,79 @@ with open("streamed_reads.fastq", "w") as fh:      # polish prunes the .bam afte
 sys.exit(int(os.environ.get("FAKE_ALIGN_RC", "0")))
 """
 
+# Medaka's own entry point, and the main() it runs.
 FAKE_MEDAKA = """
-import json, os, sys
-""" + _LOG + """
-args = sys.argv[1:]
-log(tool="medaka", argv=args)
-if args[0] == "inference":
-    rc = int(os.environ.get("FAKE_INFER_RC", "0"))
-    if rc:
-        print("ERROR: fake inference failed")
-        sys.exit(rc)
-    open(args[2], "w").write(open(args[1]).read())
-elif args[0] == "sequence":
-    seq = "".join(l.strip() for l in open(args[2]) if not l.startswith(">"))
-    open(args[3], "w").write(">bc\\n" + seq + "\\n")
+import sys
+from medaka.medaka import main
+sys.exit(main())
 """
 
-FAKE_PYTHON = """
-import json, os, sys
+FAKE_MEDAKA_MODULE = """
+import json, os, sys, time
 """ + _LOG + """
-args = sys.argv[1:]                         # -c <script> <bacteria> <model> <reads>
-bacteria, model_arg, data = args[2], args[3], args[4]
-heads = [l.rstrip("\\n") for i, l in enumerate(open(data)) if i % 4 == 0]
-log(tool="resolve", bacteria=bacteria, model=model_arg, heads=len(heads))
-mode = os.environ.get("FAKE_RESOLVE", "ok")
-if mode == "error":
-    print(json.dumps({"error": "RuntimeError: boom"}))
-    sys.exit(0)
-def path(name):
-    p = os.path.join(os.environ["FAKE_MODELS"], name + ".tar.gz")
-    open(p, "a").close()
-    return p
-if model_arg:
-    model = path(model_arg)
-elif bacteria == "1":
-    if not any("RG:Z:" in h for h in heads):
-        print(json.dumps({"incompatible": "Input file did not contain precisely 1 model"}))
-        sys.exit(0)
-    model = path("bacterial_auto")
-else:
-    model = path("default")
-print(json.dumps({"model": model, "rle": mode == "rle", "align_params": "ALIGN_PARAMS",
-                  "needs_dwells": mode == "dwells"}))
+def main():
+    args = sys.argv[1:]
+    log(tool="medaka", argv=args, prog=os.path.basename(sys.argv[0]),
+        omp=os.environ.get("OMP_NUM_THREADS"))
+    if args[0] == "inference":
+        if os.environ.get("FAKE_INFER_SLEEP"):
+            time.sleep(float(os.environ["FAKE_INFER_SLEEP"]))
+        rc = int(os.environ.get("FAKE_INFER_RC", "0"))
+        if rc:
+            print("ERROR: fake inference failed")
+            sys.exit(rc)
+        os.environ["OMP_NUM_THREADS"] = "2"          # as medaka's inference does
+        open(args[2], "w").write(open(args[1]).read())
+    elif args[0] == "sequence":
+        if os.environ.get("FAKE_SEQ_RAISE"):
+            raise RuntimeError("fake sequence crashed")
+        seq = "".join(l.strip() for l in open(args[2]) if not l.startswith(">"))
+        open(args[3], "w").write(">bc\\n" + seq + "\\n")
+
+
+def encoder_needs_dwells_and_haplotype(model):
+    return os.environ.get("FAKE_RESOLVE") == "dwells", False
+
+
+def is_rle_encoder(model):
+    return os.environ.get("FAKE_RESOLVE") == "rle"
+
+
+def get_alignment_params(model):
+    return "ALIGN_PARAMS"
 """.replace("ALIGN_PARAMS\"", ALIGN_PARAMS + "\"")
+
+# What polish's model check calls: resolve_model(name), and for an automatic choice
+# model_from_basecaller(the first reads) first.
+FAKE_MODELS_MODULE = """
+import json, os, sys, time
+""" + _LOG + """
+def resolve_model(name):
+    log(tool="resolve", model=name)
+    if os.environ.get("FAKE_RESOLVE") == "error":
+        raise RuntimeError("boom")
+    path = os.path.join(os.environ["FAKE_MODELS"], name + ".tar.gz")
+    open(path, "a").close()
+    return path
+
+
+def model_from_basecaller(data, variant=False, bacteria=False):
+    heads = [l for i, l in enumerate(open(data)) if i % 4 == 0]
+    log(tool="from_basecaller", bacteria=bacteria, heads=len(heads))
+    mode = os.environ.get("FAKE_RESOLVE")
+    if mode == "sleep":
+        time.sleep(60)
+    if mode == "crash":
+        print("ERROR: fake model check crashed", flush=True)
+        os._exit(3)
+    if bacteria:
+        if not any("RG:Z:" in h for h in heads):
+            raise ValueError("Input file did not contain precisely 1 model")
+        return "bacterial_auto"
+    return "default"
+"""
+
+FAKE_OPTIONS_MODULE = 'default_models = {"consensus": "default"}\n'
 
 
 def _exe(path: Path, body: str) -> Path:
@@ -133,16 +165,22 @@ class DirectMedaka(unittest.TestCase):
         bin_dir.mkdir()
         _exe(bin_dir / "mini_align", FAKE_MINI_ALIGN)
         _exe(bin_dir / "medaka", FAKE_MEDAKA)
-        self.fake_python = _exe(self.tmp / "fake_python", FAKE_PYTHON)
+        lib = self.tmp / "lib" / "medaka"
+        lib.mkdir(parents=True)
+        (lib / "__init__.py").write_text("")
+        (lib / "medaka.py").write_text(FAKE_MEDAKA_MODULE)
+        (lib / "models.py").write_text(FAKE_MODELS_MODULE)
+        (lib / "options.py").write_text(FAKE_OPTIONS_MODULE)
         (self.tmp / "models").mkdir()
         self.log = self.tmp / "tools.log"
         env = mock.patch.dict(os.environ, {
             "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "PYTHONPATH": str(lib.parent),
             "FAKE_LOG": str(self.log), "FAKE_MODELS": str(self.tmp / "models")})
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop(P._FORCE_WRAPPER_ENV, None)
-        py = mock.patch.object(P, "_script_python", lambda script: str(self.fake_python))
+        py = mock.patch.object(P, "_script_python", lambda script: sys.executable)
         py.start()
         self.addCleanup(py.stop)
         cache = mock.patch.object(P, "_RESOLVED", {})
@@ -202,6 +240,32 @@ class DirectMedaka(unittest.TestCase):
                                        "consensus.fasta", "--threads", "3"])
         self.assertTrue(all(os.path.realpath(c["cwd"]) == work for c in (align, infer, seq)))
 
+    def test_the_model_check_and_both_steps_share_one_python_process(self):
+        # Each medaka start-up imports torch (~2.9 CPU-s, 660 MB); one process pays it once.
+        res = self._polish(self._reads(), threads=3, bacteria=True)
+        self.assertEqual(res.status, "ok")
+        align, = self._calls("mini_align")
+        check, = self._calls("from_basecaller")
+        infer, seq = self._calls("medaka")
+        self.assertEqual({check["pid"], infer["pid"], seq["pid"]}, {infer["pid"]})
+        self.assertNotEqual(infer["pid"], align["pid"])
+        self.assertEqual((infer["prog"], seq["prog"]), ("medaka", "medaka"))
+        # the check runs where polish runs, so a relative --medaka-model path means the same
+        self.assertEqual(os.path.realpath(check["cwd"]), os.path.realpath(os.getcwd()))
+        # each step starts from the environment polish gave it, whatever inference changed
+        self.assertEqual((infer["omp"], seq["omp"]), ("3", "3"))
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(infer["pid"], 0)
+
+    def test_a_model_already_checked_still_runs_both_steps_in_one_process(self):
+        self._polish(self._reads(name="a"), out="o1", bacteria=True)
+        self._polish(self._reads(name="b"), out="o2", bacteria=True)    # same basecaller
+        self.assertEqual(len(self._calls("from_basecaller")), 1)
+        infer, seq = self._calls("medaka")[2:]
+        self.assertEqual(infer["pid"], seq["pid"])
+        self.assertEqual(infer["argv"][0], "inference")
+
     # -- the model check ------------------------------------------------------------------
 
     def test_the_model_is_resolved_once_per_process(self):
@@ -211,7 +275,7 @@ class DirectMedaka(unittest.TestCase):
         other = "RG:Z:ce156b_dna_r10.4.1_e8.2_400bps_hac@v5.0.0"
         self._polish(self._reads(name="c", tags=other), out="o3", bacteria=True)
         self.assertEqual(len(self._calls("resolve")), 2)
-        self.assertEqual(self._calls("resolve")[0]["heads"], P._MODEL_PEEK)
+        self.assertEqual(self._calls("from_basecaller")[0]["heads"], P._MODEL_PEEK)
 
     def test_an_explicit_model_is_checked_once_whatever_the_reads(self):
         self._polish(self._reads(name="a"), out="o1", model="r1041_e82_400bps_sup_v5.0.0")
@@ -220,9 +284,11 @@ class DirectMedaka(unittest.TestCase):
 
     def test_bacteria_refused_retries_with_the_named_bacterial_model(self):
         res = self._polish(self._reads(tags=""), bacteria=True)        # headers carry no model
-        first, second = self._calls("resolve")
-        self.assertEqual((first["bacteria"], first["model"]), ("1", ""))
-        self.assertEqual((second["bacteria"], second["model"]), ("0", P._BACTERIAL_MODEL))
+        check, = self._calls("from_basecaller")
+        named, = self._calls("resolve")
+        self.assertTrue(check["bacteria"])
+        self.assertEqual(named["model"], P._BACTERIAL_MODEL)
+        self.assertEqual(check["pid"], named["pid"])                   # the same process
         infer = self._calls("medaka")[0]["argv"]
         self.assertEqual(infer[infer.index("--model") + 1],
                          str(self.tmp / "models" / f"{P._BACTERIAL_MODEL}.tar.gz"))
@@ -248,13 +314,22 @@ class DirectMedaka(unittest.TestCase):
         return seen
 
     def test_models_this_path_does_not_handle_fall_back(self):
-        for mode in ("rle", "dwells", "error"):
+        for mode in ("rle", "dwells", "error", "crash"):
             with self.subTest(mode=mode), mock.patch.dict(os.environ, {"FAKE_RESOLVE": mode}):
                 P._RESOLVED.clear()
                 seen = self._wrapper_stub()
-                self._polish(self._reads(), out=f"o_{mode}", bacteria=True)
+                with self.assertLogs(P.log, "INFO") as logs:
+                    self._polish(self._reads(), out=f"o_{mode}", bacteria=True)
                 self.assertEqual(seen, ["medaka_consensus"])
                 self.assertEqual(self._calls("mini_align"), [])
+                if mode in ("error", "crash"):
+                    why = "boom" if mode == "error" else "fake model check crashed"
+                    self.assertTrue(any("could not resolve the Medaka model directly" in m
+                                        and why in m for m in logs.output))
+                pid = self._calls("from_basecaller")[-1]["pid"]
+                time.sleep(0.2)
+                with self.assertRaises(ProcessLookupError):     # not left waiting
+                    os.kill(pid, 0)
 
     def test_a_custom_command_or_the_switch_uses_the_wrapper(self):
         self.assertIsNone(P._direct_tools("/opt/medaka/bin/medaka_consensus"))
@@ -278,6 +353,39 @@ class DirectMedaka(unittest.TestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
 
+    def test_running_out_of_time_in_the_model_check_kills_it(self):
+        seen = self._wrapper_stub()
+        with mock.patch.dict(os.environ, {"FAKE_RESOLVE": "sleep"}):
+            t0 = time.monotonic()
+            res = self._polish(self._reads(), timeout=3, bacteria=True)
+            took = time.monotonic() - t0
+        self.assertLess(took, 20)
+        self.assertEqual(seen, [])                       # out of time, not a fallback
+        self.assertEqual(res.status, "polish_failed")
+        self.assertIn("exceeded the 3s timeout", res.note)
+        pid = self._calls("from_basecaller")[0]["pid"]
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_a_medaka_that_cannot_be_imported_falls_back_to_the_wrapper(self):
+        broken = self.tmp / "broken" / "medaka"
+        broken.mkdir(parents=True)
+        (broken / "__init__.py").write_text("raise ImportError('fake broken medaka')\n")
+        child = P._MedakaChild(sys.executable, dict(os.environ, PYTHONPATH=str(broken.parent)))
+        child._started().wait(timeout=30)                 # gone before it is asked anything
+        res = child.resolve(True, "", str(self.tmp / "none.fastq"), None)
+        self.assertIn("fake broken medaka", res["error"])
+
+    def test_medakas_python_missing_at_the_steps_is_an_error_that_says_so(self):
+        P._RESOLVED[(True, "", P._basecaller_signature(
+            [P.FastqRecord(f"@r\t{RG}", "A", "+", "I")]))] = {
+            "model": str(self.draft), "rle": False, "align_params": ALIGN_PARAMS,
+            "needs_dwells": False}
+        with mock.patch.object(P, "_script_python", lambda script: str(self.tmp / "no_python")):
+            with self.assertRaisesRegex(RuntimeError, "no_python' not found"):
+                self._polish(self._reads(), bacteria=True)
+
     def test_unreadable_reads_deliver_the_draft(self):
         reads = self._reads(n=200)
         data = reads.read_bytes()
@@ -293,6 +401,27 @@ class DirectMedaka(unittest.TestCase):
         self.assertEqual(res.status, "polish_failed")
         self.assertIn("Medaka exit 3", res.note)
         self.assertIn("fake inference failed", res.note)
+        self.assertEqual([c["argv"][0] for c in self._calls("medaka")], ["inference"])
+
+    def test_a_crash_in_the_sequence_step_delivers_the_draft(self):
+        with mock.patch.dict(os.environ, {"FAKE_SEQ_RAISE": "1"}):
+            res = self._polish(self._reads(), bacteria=True)
+        self.assertEqual((res.status, res.polished_length), ("polish_failed", len(D)))
+        self.assertIn("Medaka exit 1", res.note)
+        self.assertIn("RuntimeError: fake sequence crashed", res.note)
+
+    def test_running_out_of_time_in_inference_kills_medaka(self):
+        with mock.patch.dict(os.environ, {"FAKE_INFER_SLEEP": "60"}):
+            t0 = time.monotonic()
+            res = self._polish(self._reads(), timeout=3, bacteria=True)
+            took = time.monotonic() - t0
+        self.assertLess(took, 20)
+        self.assertEqual(res.status, "polish_failed")
+        self.assertIn("exceeded the 3s timeout", res.note)
+        pid = self._calls("medaka")[0]["pid"]
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
 
 class TestHelpers(unittest.TestCase):
