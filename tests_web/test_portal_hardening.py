@@ -82,6 +82,33 @@ class DotNameTest(PortalTest):
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.json().get("skipped"))
 
+    def test_a_name_too_long_for_the_filesystem_is_a_400(self):
+        # past 255 bytes the server couldn't create the file (ENAMETOOLONG): a 500
+        # 306, 266 and 253 bytes: the last fits only while it is stored as sent, and a plain
+        # FASTQ is gzipped on arrival once the disk fills
+        for name in ("a" * 300 + ".fastq", "é" * 130 + ".fastq", "a" * 247 + ".fastq"):
+            for url in ("/demo/upload", "/runs/upload"):
+                if url == "/runs/upload":
+                    user = models.User(email=f"long{len(name)}@t.test", password_hash="x")
+                    self.db.add(user)
+                    self.db.commit()
+                    webapp.app.dependency_overrides[auth.current_user] = lambda u=user: u
+                    self.addCleanup(webapp.app.dependency_overrides.clear)
+                token = self.client.post(url).json()["token"]
+                with self.subTest(name=name[:10], url=url):
+                    r = self._send(f"{url}/{token}/file", "barcode01/" + name)
+                    self.assertEqual(r.status_code, 400, r.text[:200])
+                    detail = r.json()["detail"]
+                    self.assertIn("255 bytes", detail)
+                    self.assertNotIn(str(settings.data_dir), detail)
+                    self.assertLess(len(detail), 300)
+
+    def test_a_long_name_that_fits_is_kept(self):
+        token = self.client.post("/demo/upload").json()["token"]
+        name = "a" * 240 + ".fastq"                 # 246 bytes, 249 if gzipped on arrival
+        r = self._send(f"/demo/upload/{token}/file", "barcode01/" + name)
+        self.assertEqual(r.status_code, 200, r.text[:200])
+
     def test_an_ordinary_name_is_kept(self):
         token = self.client.post("/demo/upload").json()["token"]
         r = self._send(f"/demo/upload/{token}/file", "barcode01/reads.fastq")

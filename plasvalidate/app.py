@@ -2168,6 +2168,10 @@ def _reserve_for_request(request: Request, base: Path, cap: int, *, disk_pct: in
     return granted
 
 
+# The longest file name, in bytes, the filesystems the portal runs on take (ext4, xfs, tmpfs).
+_MAX_NAME_BYTES = 255
+
+
 async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResponse:
     """Stream one uploaded FASTQ into the session, placed by its barcode. Shared by the
     signed-in and no-login upload routes, which have already checked the session and reserved
@@ -2191,6 +2195,15 @@ async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResp
                 f"{name}: its name starts with a dot, which marks a hidden file, and the "
                 "pipeline skips hidden files. Rename it without the leading dot and upload "
                 "it again.")
+        if len((name + ".gz").encode("utf-8")) > _MAX_NAME_BYTES:
+            # the filesystem can't hold the name (ENAMETOOLONG was a 500); ".gz" because a
+            # plain FASTQ may be gzipped on arrival
+            shown = name if len(name) <= 60 else f"{name[:40]}…{name[-12:]}"
+            raise _UploadRejected(
+                status.HTTP_400_BAD_REQUEST,
+                f"{shown}: its name is longer than a file name can be here ({_MAX_NAME_BYTES} "
+                f"bytes, {_MAX_NAME_BYTES - 3} for a FASTQ that isn't gzipped). Shorten it and "
+                "upload it again.")
         placed["name"] = name
         # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
         # flat folder of FASTQs is ONE sample ("barcode01"), which finalize checks.
