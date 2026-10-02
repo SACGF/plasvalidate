@@ -39,7 +39,7 @@ class _Aligner:
         return self._L > 0
 
     def map(self, cand, buf=None):
-        if self._L:
+        if self._L and not cand.startswith("N"):     # a read of Ns stands for host DNA
             yield _Hit(cand, self._L)
 
 
@@ -120,7 +120,7 @@ class TestSupportThreading(unittest.TestCase):
         self.assertEqual(len(t.splitlines()), 1 + 8)    # header + 8 positions
 
 class TestSupportDepthCap(unittest.TestCase):
-    """max_depth takes an even (every k-th read) sample; 0 keeps every read."""
+    """max_depth stops the pileup at that depth, reads met in hash order; 0 keeps every read."""
 
     def _run(self, nreads: int, max_depth: float, seq: str = "ACGTTGCAAGCT" * 5):
         d = Path(tempfile.mkdtemp())
@@ -140,7 +140,7 @@ class TestSupportDepthCap(unittest.TestCase):
         self.assertEqual(res.mean_depth, 300.0)
 
     def test_cap_takes_a_sample_by_read_id_and_records_it(self):
-        # 1000x available, cap 100x: each read kept by its ID's hash with probability 1/10
+        # 1000x available, cap 100x: reads met in hash order until the pileup holds 100x
         res, out = self._run(1000, 100)
         self.assertEqual(res.reads_total, 1000)
         self.assertAlmostEqual(res.reads_sampled, 100, delta=30)
@@ -157,6 +157,70 @@ class TestSupportDepthCap(unittest.TestCase):
         self.assertEqual(capped.reads_sampled, 50)
         self.assertEqual((a / f"barcode01.{support.TRACK_SUFFIX}").read_text(),
                          (b / f"barcode01.{support.TRACK_SUFFIX}").read_text())
+
+    def test_it_stops_at_the_first_step_of_the_hash_that_holds_the_cap(self):
+        # each read aligns with 55 matches and a 5-base deletion: 60 bases of depth. The stop
+        # is checked where the hash crosses a sixteenth of the share the cap needs, and counts
+        # deleted bases as depth, as the mean depth does
+        from validation_engine.fastq import FastqRecord, read_hash
+
+        class _Gapped(_Hit):
+            def __init__(self, q, L):
+                super().__init__(q, L)
+                self.mlen, self.q_en, self.cigar = 55, 55, [(20, 0), (5, 2), (35, 0)]
+
+        class _Aligner2(_Aligner):
+            def map(self, cand, buf=None):
+                yield _Gapped(cand, self._L)
+        from unittest import mock
+        for nreads, cap in ((1000, 100), (1000, 90), (100, 10), (300, 7)):
+            with mock.patch.object(_fake, "Aligner", _Aligner2):
+                res, _ = self._run(nreads, cap)
+            hashes = [read_hash(FastqRecord(f"@r{i}", "", "+", "")) for i in range(nreads)]
+            step = max(cap / nreads / 16, 1 / 4096)
+            k = 1
+            while sum(h < k * step for h in hashes) < cap:      # cap reads hold cap x
+                k += 1
+            self.assertEqual(res.reads_sampled, sum(h < k * step for h in hashes), (nreads, cap))
+
+    def test_a_chunk_is_never_more_than_one_batch(self):
+        sizes = []
+        real = support._pileup_chunk
+
+        def counting(aligner, records, *a, **k):
+            sizes.append(len(records))
+            return real(aligner, records, *a, **k)
+        from unittest import mock
+        with mock.patch.object(support, "_pileup_chunk", counting):
+            res, _ = self._run(10000, 0)
+        self.assertEqual(res.reads_used, 10000)
+        self.assertLessEqual(max(sizes), 4096)
+
+    def test_mostly_host_reads_are_piled_up_in_few_steps(self):
+        # 100 plasmid reads among 30,000 of host DNA, cap 20x (a fifth of the file): the stop
+        # is checked at steps of the hash no finer than 1/4096 (~820 here), so the reads are
+        # not piled up one call at a time (~3,500)
+        d = Path(tempfile.mkdtemp())
+        seq = "ACGTTGCAAGCT" * 5
+        _write_fasta(d / "barcode01.fasta", seq)
+        with open(d / "barcode01.fastq", "w", encoding="utf-8") as fh:
+            for i in range(30100):
+                s = seq if i % 301 == 0 else "N" * len(seq)
+                fh.write(f"@r{i}\n{s}\n+\n{'I' * len(s)}\n")
+        calls = []
+        real = support._pileup_chunk
+
+        def counting(*a, **k):
+            calls.append(1)
+            return real(*a, **k)
+        from unittest import mock
+        with mock.patch.object(support, "_pileup_chunk", counting):
+            res = support.pileup_barcode("barcode01", d / "barcode01.fasta",
+                                         d / "barcode01.fastq", d / "out", min_mapq=0,
+                                         min_identity=0.5, min_read_frac=0.5, threads=1,
+                                         max_depth=20)
+        self.assertGreaterEqual(res.reads_used, 20)
+        self.assertLess(len(calls), 1000)
 
     def test_totals_come_from_the_trim_stats_when_present(self):
         d = Path(tempfile.mkdtemp())

@@ -234,10 +234,23 @@ Checks that used to pass a wrong answer:
   samples behind the second-plasmid test were the first foreign reads met, so the same reads
   in another order could give another verdict: FBC24981 barcode68's second-version WARN came
   in file order and in none of six shuffles, and FBC27737 barcode26's second-plasmid share was
-  6-9% over random orders and 58% longest-first. Each read is now kept by the md5 of its ID,
-  as refine orders its reads, against the fraction of the run's bases the depth cap needs, and
-  the mixed-clone and structural checks meet the kept reads in hash order. Medaka's own 400x
-  sample is unchanged.
+  6-9% over random orders and 58% longest-first. The reads are now met in the order of the
+  md5 of their IDs, as refine orders its reads (where each pass stops is the next item).
+  Medaka's own 400x sample is unchanged.
+- **Host DNA in the reads no longer thins the read checks.** When they first met reads in hash
+  order, each pass kept a share of the reads sized from all the bases in the file, host DNA
+  included, so a run that was half host DNA gave the structural check about 107x of plasmid
+  instead of 200x, and a 500 bp deletion in 25% of the molecules was caught in 1 of 3
+  simulations (3 of 3 in file order). The mixed-clone, structural and base-support passes now
+  meet every read in hash order and stop once the reads have aligned the cap's depth of
+  plasmid (300x, 200x and 2,000x), as they did in file order, so the same reads in any order
+  still give the same answer. With host DNA at 1, 3 and 9 times the plasmid bases the
+  structural check works at 204-206x and finds the deletion in all 9 simulations. On the six
+  benchmark samples with the most non-plasmid reads (36-51%, barcodes 11 and 17) it now works
+  at 198-201x instead of 76-145x, and the pileup at 1,720-2,090x instead of 960-1,320x, with
+  no verdict changed; on six ordinary samples each moves by a few x. A structural check with
+  too few reads to judge said nothing and the sample could pass; it now WARNs, and its row in
+  the report is amber.
 - **Reconcile no longer swaps the chosen assembly for one of the other orientation.** The
   swap counted a replicate assembly as the other orientation whenever the assembler had simply
   written it on the other strand, which miniasm and Flye do at random, so it fired on 50-75 of

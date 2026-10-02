@@ -240,7 +240,9 @@ def read_hash(rec: "FastqRecord") -> float:
     return int.from_bytes(hashlib.md5(name.encode()).digest()[:8], "big") / 2 ** 64
 
 
-def _totals(reads_path: Path) -> tuple[int, int]:
+def totals(reads_path: Path) -> tuple[int, int]:
+    """(reads, bases) in *reads_path*: from the trim stats (read_totals) when they are there,
+    else counted."""
     totals = read_totals(reads_path)
     if totals is not None:
         return totals
@@ -251,30 +253,41 @@ def _totals(reads_path: Path) -> tuple[int, int]:
     return reads, bases
 
 
-def id_sample(reads_path: Path, L: int, max_depth: float):
-    """A read sampler sized to ~``max_depth`` x of an ``L`` bp sequence that keeps a read by
-    its ID, not its place in the file, so the same reads give the same sample in any order.
-    Returns ``(keep, reads_total)``: ``keep(rec)`` is true when the read's hash (read_hash)
-    falls below the fraction of the run's bases the cap needs. With no cap it keeps every read
-    and does no counting (``reads_total`` None)."""
-    if not max_depth or max_depth <= 0 or L <= 0:
-        return (lambda rec: True), None
-    total_reads, total_bases = _totals(reads_path)
-    if total_bases <= max_depth * L:
-        return (lambda rec: True), total_reads
-    fraction = max_depth * L / total_bases
-    return (lambda rec: read_hash(rec) < fraction), total_reads
+# The most read bases hash_ordered_reads holds at once, one batch of reads (about 60 MB).
+WALK_BATCH_BASES = 50_000_000
 
 
-def hash_ordered_sample(reads_path: Path, L: int, max_depth: float) -> list:
-    """id_sample's reads in hash order, as ``FastqRecord``s without qualities: for a check
-    whose result depends on the order it meets its reads (greedy clustering, first-N
-    samples). Bounded by the cap, ~``max_depth`` x ``L`` bases."""
-    keep, _ = id_sample(reads_path, L, max_depth)
-    kept = [(read_hash(rec), rec.header, rec.seq) for rec in iter_records(reads_path)
-            if keep(rec)]
-    kept.sort()
-    return [FastqRecord(header, seq, "+", "") for _, header, seq in kept]
+def hash_ordered_reads(reads_path: Path, L: int, max_depth: float):
+    """Every read of *reads_path* in hash order (read_hash), as ``FastqRecord``s without
+    qualities, for a check that stops once its reads have aligned ``max_depth`` x ``L``
+    bases of the plasmid: the same reads in any file order are met in the same order, so the
+    check stops at the same read (greedy clustering and first-N samples depend on the order).
+
+    The reads come in batches by hash range, one pass over the file each, so memory is one
+    batch, not the run. The first batch holds about twice the bases the cap needs, enough
+    when most of the bases are plasmid; each further batch is twice as wide as the last, up to
+    WALK_BATCH_BASES. A run that is half host DNA takes two passes. The stop is the caller's:
+    the totals only size the batches, so they can't change which reads are met."""
+    _, total_bases = totals(reads_path)
+    total_bases = max(total_bases, 1)
+    need = max_depth * L if max_depth and max_depth > 0 and L > 0 else total_bases
+    limit = WALK_BATCH_BASES / total_bases
+    width = min(2.0 * need / total_bases, limit)
+    lo = 0.0
+    while True:
+        hi = lo + width
+        last = hi > 1.0 - 1e-9                 # sums of float widths can fall a hair short
+        batch = []
+        for rec in iter_records(reads_path):
+            h = read_hash(rec)
+            if h >= lo and (last or h < hi):
+                batch.append((h, rec.header, rec.seq))
+        batch.sort()
+        for _, header, seq in batch:
+            yield FastqRecord(header, seq, "+", "")
+        if last:
+            return
+        lo, width = hi, min(2.0 * width, limit)
 
 
 def even_sample(reads_path: Path, L: int, max_depth: float):

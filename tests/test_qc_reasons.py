@@ -185,6 +185,36 @@ class TestTooFewReadsToCheckForAMixture(unittest.TestCase):
                          rec.reasons)
 
 
+_SV_HDR = ("barcode\tverdict\tn_events\ttop_kind\ttop_pos\ttop_len\ttop_fraction\tstatus\t"
+           "seam_reads\tmean_depth\tcircular\tseam_at\tfull_span_reads\ttop_confident\t"
+           "any_confident\n")
+
+
+class TestTooFewReadsForTheStructuralCheck(unittest.TestCase):
+    """A structural check with too few reads to judge said nothing, so the sample passed as
+    if it had been checked (1.0 re-scan E1)."""
+
+    def _run(self, row):
+        d = _assembled_run()
+        _write(d / "15_structural" / "structural_summary.tsv", _SV_HDR + row + "\n")
+        return qc.run(d)[0]
+
+    def test_below_the_depth_floor(self):
+        rec = self._run("barcode01\tundetermined\t0\t\t\t\t\tlow_depth\t1\t2.4\t\t1\t0\t\t")
+        self.assertIn("could not check for structural variants: only 2x of reads aligned to "
+                      "the sequence", rec.reasons)
+        self.assertNotEqual(rec.verdict, "PASS")
+
+    def test_no_reads_aligned(self):
+        rec = self._run("barcode01\tclean\t0\t\t\t\t\tno_reads\t0\t0.0\t\t1\t0\t\t")
+        self.assertIn("could not check for structural variants: no reads aligned to the "
+                      "sequence", rec.reasons)
+
+    def test_a_checked_sample_is_not_warned(self):
+        rec = self._run("barcode01\tclean\t0\t\t\t\t\tok\t150\t200.0\tyes\t1\t120\t\t")
+        self.assertFalse(any("structural" in r for r in rec.reasons), rec.reasons)
+
+
 class TestChecksSwitchedOff(unittest.TestCase):
     """Turning the mixed-clone or the structural check off in a configuration removed their
     FAILs and WARNs, and the sample could PASS without saying so (final scan item 9)."""

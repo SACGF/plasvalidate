@@ -21,7 +21,7 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..fastq import find_barcode_files, hash_ordered_sample, iter_records
+from ..fastq import find_barcode_files, hash_ordered_reads, iter_records
 
 log = logging.getLogger(__name__)
 
@@ -455,9 +455,12 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
              and Path(draft_fasta).is_file() else None)
     join = _assembly_join(seq, draft)
     span_bp = 0
-    # reads kept by their ID and met in hash order (the clustering is greedy): the same reads
-    # in any file order give the same events
-    for rec in hash_ordered_sample(reads_path, L, p.max_coverage):
+    covered_bp = 0
+    cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
+    # reads met in hash order (the clustering is greedy): the same reads in any file order
+    # give the same events. The pass stops on the plasmid bases aligned, not a share of all
+    # the bases, so host DNA in the reads doesn't thin the sample.
+    for rec in hash_ordered_reads(reads_path, L, p.max_coverage):
         q0 = rec.seq.upper()
         qlen = len(q0) or 1
         picked = _pick(aligner.map(q0, cs=True), qlen, p, L)
@@ -476,6 +479,9 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         span_bp += span_cap
         if any(best.r_st < j < best.r_st + ref_span for j in (join, join + L)):
             seam_reads += 1
+        covered_bp += best.q_en - best.q_st
+        if cap_bp is not None and covered_bp >= cap_bp:
+            break
 
     res = classify_structural(signatures, n_reads, p, spans=spans, L=L)
     res.barcode = barcode
