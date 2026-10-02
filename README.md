@@ -19,7 +19,7 @@ is required, so a wrong plasmid or an unexpected size is detected rather than si
 accepted. It also fails mixed clones, preparations that contain two versions of a plasmid, by
 testing whether the minority disagreements co-segregate across the same reads instead of
 scattering as basecalling noise; a single consensus would otherwise average the two into one
-confident-but-wrong sequence, a silent failure that comparable tools do not report. A sample
+confident-but-wrong sequence, a silent failure that most comparable tools do not report. A sample
 that holds a second, different plasmid fails too, from the plasmid-length reads the delivered
 sequence does not explain, and a second version that differs at only one or two positions is
 flagged with where it differs. And when
@@ -64,7 +64,7 @@ are all produced together, with no intermediate files to move between tools.
 | **Reference-free de novo assembly** | Reconstructs the plasmid with no expected sequence, so unexpected outcomes (wrong plasmid, unintended size, junk) are detectable rather than silently accommodated. |
 | **Adaptive, size-aware recovery** | Predicts plasmid size from the read-length distribution, then subsamples and assembles until independent replicates agree, rebuilding the consensus from all usable reads. Where the reads support several sizes, each candidate is assembled and the best-supported one selected. |
 | **Tandem / concatemer handling** | Detects assemblies that are *k* copies of a single unit (self-ligation) and recovers the monomer, and tells them from a plasmid built from a long repeat by how the copies differ. |
-| **Mixed-clone detection** | Fails a preparation holding two versions of a plasmid, found by testing whether minority disagreements co-segregate across the same reads, or a second, different plasmid, and flags a second version that differs at only one or two positions. A single averaged consensus of two clones is a silent failure mode that comparable tools do not report. |
+| **Mixed-clone detection** | Fails a preparation holding two versions of a plasmid, found by testing whether minority disagreements co-segregate across the same reads, or a second, different plasmid, and flags a second version that differs at only one or two positions. A single averaged consensus of two clones is a silent failure mode that most comparable tools do not report. |
 | **A fixed start** | Starts every plasmid at its origin of replication on the forward strand, so the same clone is written the same way on every run. |
 | **Explainable QC** | PASS / WARN / FAIL where every check reports its measured value against its threshold, and every threshold is operator-tunable. |
 | **Base-support viewer** | Sanger-style per-base view of read support for the consensus, with zoom and a linked marker on the plasmid map. |
@@ -285,8 +285,8 @@ For a public deployment (NGINX, systemd, HTTPS), see [docs/deploy.md](docs/deplo
 ## Accuracy
 
 Ease of use is worth nothing if the answer is wrong, so PlasValidate was scored on Oxford
-Nanopore's public `plasmid_2025.04` dataset: four `sup` flow cells of 96 clones each, 384 in
-all, against each clone's design sequence and against EPI2ME `wf-clone-validation`'s published
+Nanopore's public `plasmid_2025.04` dataset: 96 designs, each sequenced on four `sup` flow
+cells, 384 clones in all, against each clone's design sequence and against EPI2ME `wf-clone-validation`'s published
 outputs for the same reads. A clone counts as exact only if the delivered sequence **is** the
 design: same length, no substitution, no insertion or deletion, judged circularly so the start
 position and strand don't matter.
@@ -298,16 +298,17 @@ size, nothing to supply. The two are not run on equal footing, and that is the p
 what PlasValidate recovers with none of the design information EPI2ME is handed. Even so, it
 matches the design on more plasmids than the size-guided EPI2ME:
 
-| 384 clones, 4 flow cells | Exact to the design | Time per flow cell (96 clones) |
-|---|---|---|
-| PlasValidate (reads only) | **372/384** | **6.5 min** |
-| EPI2ME, published configuration (given the size) | 348/384 | 84 min |
+| 384 clones, 4 flow cells | Exact to the design | All four flow cells, 12 CPUs | CPU time |
+|---|---|---|---|
+| PlasValidate (reads only) | **372/384** (372/376) | **19.9 min** | **3.3 CPU-hours** |
+| EPI2ME, published configuration (given the size) | 348/384 | 5.6 hours | 16.7 CPU-hours |
 
 Per clone, PlasValidate is exact on every clone EPI2ME gets exactly right, and on 24 more.
 EPI2ME's published outputs for these reads, as released by Nanopore, reproduce 345; its current
 default workflow (Flye in place of Canu) reproduces 292.
-On the same reads basecalled with the faster `hac` model, PlasValidate reproduces 352 designs
-and EPI2ME's published outputs 332. PlasValidate recognises `hac` reads from their headers,
+On the same reads basecalled with the faster `hac` model, PlasValidate reproduces 353 clones
+and EPI2ME's published outputs 332 (27 clones only PlasValidate gets exact, 6 only EPI2ME;
+McNemar p = 0.0003), in 19.3 minutes. PlasValidate recognises `hac` reads from their headers,
 polishes them with both Medaka's `hac` model and its bacterial model, and where the two differ
 lets the reads decide, strand by strand. It also warns where the reads don't settle a
 homopolymer's length. For the most exact sequences, basecall with `sup`.
@@ -317,27 +318,29 @@ plasmid built from two identical 2,325 bp copies) and the Flye fallback for one 
 
 The 12 clones it did not reproduce are barcodes 02, 19 and 51 on each flow cell. On all 12 its
 sequence is byte-identical to EPI2ME's and differs from the published design by a single base.
-For barcodes 02 and 19 every read agrees, so the clone itself differs from its design, and the
-scoring counts that against both tools. barcode51 is a mixture: about 70% of its reads carry
-the variant and 30% the design's base, and PlasValidate warns about it (below). So
-PlasValidate reproduced every clone whose design is right. Supplied with the design
+For barcodes 02 and 19 nearly every read carries the difference, so we attribute it to the
+clones themselves (not confirmed by Sanger); the 376 basis leaves those 8 clones out, for both
+tools. barcode51 is a mixture: about 70% of its reads carry the variant and 30% the design's
+base, so the design is the minority version; PlasValidate flags it (below) and counts as
+missing it, leaving 372 of 376. Supplied with the design
 (`--references`), it fails each of them and lists the difference with the reads behind it:
 barcode02's base is carried by 99.7% of reads, barcode19's shorter run by 97% (a homopolymer,
 which the report marks as a place nanopore reads can miscount), and barcode51's variant by 68%,
 with 31% carrying the design's base.
 
-The 372 include barcodes 11 and 17, which are mixtures on every flow cell: a third to a half
-of their plasmid-length reads come from a different plasmid. PlasValidate delivers the
-majority plasmid, which is the design, and fails both samples as "not a single plasmid". It
-warns about three samples holding a second version of the same plasmid in 27-32% of their
-reads, the same on both strands and on every flow cell: barcode51 (a single-base variant),
-barcode69 (a 10 bp deletion) and barcode30 (a 3 bp deletion); for 69 and 30 the delivered
-majority is the design. Every other sample passes, except barcode68, which carries barcode69's
-deletion at 16-20% and warns on the one flow cell where it reaches 20%.
+The 372 include barcodes 11 and 17, which are mixtures on every flow cell: about 30-55% of
+their plasmid-length reads come from a different plasmid. PlasValidate delivers the majority
+plasmid, which is the design, and fails both samples as "not a single plasmid". It warns about
+three samples holding a second version of the same plasmid in 26-32% of their reads, the same
+on both strands and on every flow cell: barcode51 (a single-base variant), barcode69 (a 10 bp
+deletion) and barcode30 (a 3 bp deletion); for 69 and 30 the delivered majority is the design.
+Six other clones (20, 21, 22, 24, 25 and 91) warn on some flow cells for a homopolymer length
+the reads disagree on. barcode68 carries barcode69's deletion in 16-20% of its reads, just
+under the line, and passes.
 
 Times are wall-clock on one 8-core (16-thread) Xeon w3-2435 with 12 CPUs per run, nothing else
-running: PlasValidate took 25.9 minutes for all 384 (three timed runs, within 1 second of each
-other; the released read choice in refine adds about 3%, 26.7 minutes in one timed run).
+running: PlasValidate took 19.9 minutes for all 384 (three timed runs of 1,189-1,194 s, with
+byte-identical output), about 17 times faster than EPI2ME, and 18.0 minutes with 16 workers.
 EPI2ME is its published configuration (Canu, M13 primers, expected sizes) rerun on the
 same machine with the same 12 CPUs on all four flow cells: 85, 86, 89 and 88 of 96, 5.6 hours
 in all. Each
