@@ -103,9 +103,10 @@ different 20 bp junctions, exposed five more:
   rotated where it aligns to an anchor in the seed's least repetitive stretch, and the draft
   is built window by window (below), so its windows join end to end and there is no seam to
   trim. p12's draft is now exactly its design and p10's one base short, which polish fixes.
-  Both are now delivered exactly (22,256 and 11,696 bp), each a WARN for a possible second
-  version (base 22,254 missing in 23% of reads; bases 10,850 and 11,694 missing in 28% and
-  31%). The ELP set motivated this change, so it is no longer held out for this step.
+  At that commit both were delivered exactly (22,256 and 11,696 bp). On the release engine
+  p12 still is; p10 now takes a different path (its chosen assembly is on size, so the draft is
+  not needed) and gains one 240 bp repeat unit (see Known limits). The ELP set motivated this
+  change, so it is no longer held out for this step.
   On the 36 benchmark and tier samples that reach this fallback (barcode75 sup, hac and
   x100 on all four flow cells, the x30 and x50 tier barcodes, and barcode75 with Flye first),
   the delivered sequence and the QC row are byte-identical; barcode75's drafts are now
@@ -131,7 +132,8 @@ Checks that used to pass a wrong answer:
   every barcode has finished, each sample's unexplained plasmid-length reads are matched
   against every delivered plasmid in the run. On all four flow cells barcode17's second plasmid
   is barcode24's (28-31% of its plasmid-length reads) and barcode11's are barcode09's (18-20%)
-  and barcode21's (31-33%, on the three flow cells where barcode11's own sequence is right); a
+  and barcode21's (31-33%, on the three flow cells where barcode11's own sequence is right; on
+  hac reads); a
   clean sample carries about 0.04% of other samples' reads. A
   source is called a mix at 2% or more of the plasmid-length reads, from at least 3 reads;
   smaller ones are listed in `run_crosscheck.tsv` only. A read counts for a plasmid when most
@@ -142,12 +144,12 @@ Checks that used to pass a wrong answer:
   `--no-crosscheck` turns it off.
 - **A sample whose sequence is another sample's plasmid says so.** The same pass compares the
   delivered plasmids: two samples carry the same plasmid when one aligns over its whole length
-  to the other with at most 0.1% of its bases different. On FBC27848 barcode11's sequence is
-  barcode21's plasmid, 5 bases apart; its reads counted as its own, so the source check could
-  not show it. The other three flow cells have no such pair; a dilute Tn5 set's replicate wells come
-  out as four groups of identical plasmids. QC column `same_plasmid_as`, table
+  to the other with at most 0.1% of its bases different. On hac reads of FBC27848, barcode11's
+  sequence is barcode21's plasmid, 5 bases apart; its reads counted as its own, so the source
+  check could not show it. No other benchmark run has such a pair; in a set of dilute Tn5
+  libraries the replicate wells come out as four groups of identical plasmids. QC column `same_plasmid_as`, table
   `run_same_plasmid.tsv`; labels only.
- On a two-plasmid
+- **The primary contig is the deepest, not the longest.** On a two-plasmid
   mixture the longest circle is often the minority: a 60:40 mix of barcodes 20 and 37 came out
   as barcode37's exact design with a PASS, and barcode26's miniasm runs picked its low-level
   ~8 kb second plasmid (depth 6-9) over the 7,221 bp plasmid (depth ~47) in three
@@ -158,8 +160,8 @@ Checks that used to pass a wrong answer:
   bases apart, and the share was measured over every read, including partial reads that never
   reach the site (30% came out as 12%). Gaps a few matching bases apart now count as one event,
   and the share is of the reads that span the event. In the release's limits-of-detection runs
-  a 500 bp deletion is caught from 25-30% of the molecules (40% at two depths of hac reads, by
-  one run in 15); no structural variant is called on any benchmark clone.
+  a 500 bp deletion is caught from 25-30% of the molecules (40% for hac reads at 500x, where
+  one run in 15 is missed at 30%); no structural variant is called on any benchmark clone.
 - **A second version at one or two positions now WARNs.** The mixed-clone check needs 3
   co-segregating positions, so barcode51 (70% a single-base variant, 30% its design), barcode69
   (a 10 bp deletion in 30% of reads) and barcode30 (a 3 bp deletion in 28%) PASSed, although
@@ -613,7 +615,9 @@ Measured against EPI2ME `wf-clone-validation` on the same machine with the same 
 nothing else running, with PlasValidate given only the reads and EPI2ME given every clone's
 expected size: **372/384 in 19.9 min against 348/384 in 5.6 hours** (EPI2ME's published Canu
 configuration; three PlasValidate runs of 1,189-1,194 s, byte-identical). That is 3.3
-CPU-hours against 16.7. With 16 workers on the same machine (8 cores, 16 threads) PlasValidate
+CPU-hours against 16.7. PlasValidate's polishing used the machine's GPU and EPI2ME's the CPU;
+on these plasmids Medaka takes the same time and gives the same sequence on the CPU (8-11 s a
+sample either way), so the comparison holds without a GPU. With 16 workers on the same machine (8 cores, 16 threads) PlasValidate
 takes 18.0 min and 3.8 CPU-hours. One thread per worker is fastest: on 64 barcodes with 16
 cores, 16 workers x 1 thread took 199 s, 8 x 2 took 210 s and 4 x 4 took 278 s. The speed-ups
 since the first release candidate (25.9 min, 4.8 CPU-hours) came from ISA-L gzip, mean read
@@ -920,6 +924,12 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   364 and 362 of the 384 sequences are correct and all of them FAIL, so "no wrong sequence
   passes" holds there only because nothing passes. At 100x, 368 are correct and the 16 wrong
   ones warn or fail.
+- **On small plasmids a mid-sized minority deletion or insertion can be missed.** On a plasmid
+  under about 4 kb, a read crossing the junction of a 0.6-1.3 kb deletion, or of an insertion of
+  about 0.8 kb, leaves 300-800 bp on each side, which the aligner neither aligns through nor
+  splits into two pieces, so the structural check sees one piece: an 800 bp deletion in 30% of a
+  3 kb plasmid was found 0 of 3 times, IS1 (768 bp) 1 of 4. Re-aligning unaligned read ends
+  finds them in simulation and is planned.
 - **Without a design, a clone whose reads all agree PASSes even if it differs from its
   design.** barcode02 does so on every flow cell. Only validation against the design catches
   it.
