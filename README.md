@@ -136,10 +136,9 @@ Stages worth knowing about:
 - **One configuration.** PlasValidate ships a single default, called Default in the portal: up
   to 12 subsamples per barcode, assembled once a barcode has 24x of plasmid-length reads. An
   A/B of every setting found nothing worth a second preset: at full depth nothing beat the
-  defaults, and more subsamples or more coverage bought no accuracy. The old 3-subsample Fast
-  setting is no longer offered (`--max-subsamples 3` on the command line): with miniasm the
-  default usually stops after 4 subsamples anyway, and on the benchmark the 3-subsample
-  setting took as long and reproduced four fewer designs.
+  defaults, and more subsamples or more coverage bought no accuracy: with miniasm the default
+  usually stops after 4 subsamples anyway, and on the benchmark capping it at 3 took as long
+  and reproduced four fewer clones.
 - **Fallbacks** fire only when miniasm's replicates fail or conflict with the size the reads
   show: Flye assembles a fresh draw, and if that fails too, a read-guided abPOA consensus is
   built from full-length reads (`steps/read_consensus.py`). The read-guided consensus also

@@ -2932,13 +2932,8 @@ def _config_form_values(form) -> tuple[dict, int | None]:
                     raise                                   # coerce names the field and says why
                 except TypeError:
                     raise ValueError(f"{getattr(f, 'label', f.key)}: expected a number, got '{raw}'.")
-    # the assembly loop draws batches of `subsamples` up to `max_subsamples`: a cap below one
-    # batch can't be honoured
-    from validation_engine.config import PipelineConfig
-    batch = overrides.get("subsamples") or PipelineConfig.subsamples
-    cap = overrides.get("max_subsamples") or PipelineConfig.max_subsamples
-    if cap < batch:
-        raise ValueError(f"Max subsamples: must be at least the subsamples per batch ({batch}).")
+    # A max subsamples below the subsamples per batch is honoured as asked: the assembly loop
+    # draws a pool of max_subsamples and its first batch is the smaller of the two.
     approx_raw = (form.get("default_approx_size") or "").strip()
     if not approx_raw:
         return overrides, None

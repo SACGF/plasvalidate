@@ -173,7 +173,8 @@ FIELDS: list[Field] = [
           "the replicate assemblies can be compared.",
           minimum=2, maximum=24),
     Field("max_subsamples", "Max subsamples", "int",
-          "Adaptive cap - stop drawing once this many are assembled.",
+          "Adaptive cap - stop drawing once this many are assembled. Below the "
+          "subsamples per batch, the first batch is this many.",
           minimum=2, maximum=48),
     Field("min_quality", "Min read quality (Q)", "float",
           "Reads below this mean quality are filtered before assembly.",
