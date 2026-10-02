@@ -563,3 +563,14 @@ class TestReportRow(unittest.TestCase):
         row = self._row("no")
         self.assertEqual(row[2], "warn")
         self.assertNotIn("both strands", row[1])
+
+    def test_too_few_reads_to_check_is_amber(self):
+        from plasvalidate.report import generate_report as gr
+        from tests.test_qc_reasons import _SV_HDR, _assembled_run, _write
+        d = _assembled_run()
+        _write(d / "15_structural" / "structural_summary.tsv",
+               _SV_HDR + "barcode01\tundetermined\t0\t\t\t\t\tlow_depth\t1\t2.4\t\t1\t0\t\t\n")
+        data = gr.extract(d, "barcode01")
+        row = next(i for i in data["checks"]["items"] if i[0] == "No structural variants")
+        self.assertEqual(row[2], "warn")
+        self.assertEqual(row[1], "could not check: only 2x of reads aligned to the sequence")

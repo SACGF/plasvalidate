@@ -23,12 +23,14 @@ from bisect import bisect_left
 from collections import Counter
 
 import logging
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from ..fastq import even_sample, find_barcode_files, id_sample, iter_records, read_totals
+from ..fastq import (even_sample, find_barcode_files, hash_ordered_reads, iter_records,
+                     read_hash, read_totals, totals)
 from ..split_sites import BIG_INDEL, SplitSite, decode_sites, encode_sites, split_sites  # noqa: F401
 from ._align import best_alignment
 
@@ -280,41 +282,57 @@ def pileup_barcode(
     runs = [Counter() for _ in measured]            # each span's length, read by read
     reads_sampled = reads_used = 0
     nthreads = max(1, threads)
-    # kept by read ID, not file position: the same reads in any order give the same pileup
-    keep, reads_total = id_sample(Path(reads_path), L, max_depth)
-    sampled = (rec for rec in iter_records(reads_path) if keep(rec))
+    # With a cap the reads are met in hash order and the pileup stops once it holds max_depth
+    # x L aligned bases (its depth), so the same reads in any order give the same pileup and
+    # host DNA in the reads doesn't thin it: a share of all the bases gave a run that was half
+    # host half the depth. It stops only at fixed steps of the hash (a sixteenth of what the
+    # cap would need if every base were plasmid), where every read below has been piled up
+    # whatever the batching or thread count.
+    cap_bp = max_depth * L if max_depth and max_depth > 0 else 0
+    reads_total = step = None
+    if cap_bp:
+        reads_total, total_bases = totals(Path(reads_path))
+        if total_bases > cap_bp:
+            step = max(cap_bp / total_bases / 16, 1 / 4096)
+    reads = (hash_ordered_reads(Path(reads_path), L, max_depth) if step
+             else iter_records(reads_path))
 
-    if nthreads == 1:
-        lc, ld, li, lr, reads_used, reads_sampled = _pileup_chunk(
-            aligner, sampled, L, min_mapq, min_identity, min_read_frac, None, measured)
-        _merge(counts, dels, ins, runs, lc, ld, li, lr)
-    else:
-        # Stripe each bounded batch of reads across a thread pool (each thread has its own
-        # ThreadBuffer + local arrays), then merge - so memory stays flat and the alignment
-        # (which drops the GIL) runs in parallel.
-        from concurrent.futures import ThreadPoolExecutor
-        bufs = [mappy.ThreadBuffer() for _ in range(nthreads)]
-        batch_size = 4096 * nthreads
+    # Stripe each bounded batch of reads across a thread pool (each thread has its own
+    # ThreadBuffer + local arrays), then merge - so memory stays flat and the alignment
+    # (which drops the GIL) runs in parallel.
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import nullcontext
+    bufs = [mappy.ThreadBuffer() for _ in range(nthreads)] if nthreads > 1 else [None]
+    batch_size = 4096 * nthreads
 
-        def _flush(recs, executor):
-            nonlocal reads_used, reads_sampled
-            stripes = [(recs[i::nthreads], bufs[i]) for i in range(nthreads)]
-            for lc, ld, li, lr, lu, lt in executor.map(
-                    lambda a: _pileup_chunk(aligner, a[0], L, min_mapq, min_identity,
-                                            min_read_frac, a[1], measured), stripes):
-                _merge(counts, dels, ins, runs, lc, ld, li, lr)
-                reads_used += lu
-                reads_sampled += lt
+    def _flush(recs, executor):
+        nonlocal reads_used, reads_sampled
+        stripes = [(recs[i::nthreads], bufs[i]) for i in range(nthreads)]
+        run = executor.map if executor is not None else map
+        for lc, ld, li, lr, lu, lt in run(
+                lambda a: _pileup_chunk(aligner, a[0], L, min_mapq, min_identity,
+                                        min_read_frac, a[1], measured), stripes):
+            _merge(counts, dels, ins, runs, lc, ld, li, lr)
+            reads_used += lu
+            reads_sampled += lt
 
-        with ThreadPoolExecutor(max_workers=nthreads) as executor:
-            pending: list = []
-            for rec in sampled:
-                pending.append(rec)
-                if len(pending) >= batch_size:
+    with (ThreadPoolExecutor(max_workers=nthreads) if nthreads > 1 else nullcontext()) as executor:
+        pending: list = []
+        line = step
+        for rec in reads:
+            if step is not None and read_hash(rec) >= line:
+                if pending:
                     _flush(pending, executor)
                     pending = []
-            if pending:
+                if counts.sum() + dels.sum() >= cap_bp:
+                    break
+                line = (math.floor(read_hash(rec) / step) + 1) * step
+            pending.append(rec)
+            if len(pending) >= batch_size:
                 _flush(pending, executor)
+                pending = []
+        if pending:
+            _flush(pending, executor)
 
     if reads_total is None:                          # uncapped: every read was piled up
         reads_total = reads_sampled

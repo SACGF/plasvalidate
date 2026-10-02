@@ -1073,17 +1073,25 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                           else "every run of 6 or more backed by the reads",
                           "warn" if _hp else "pass"])
         # No structural variants - FAIL (red) when a read subpopulation clearly carries a large
-        # indel, on both strands; WARN (amber) when it does less clearly.
+        # indel, on both strands; WARN (amber) when it does less clearly, or when too few reads
+        # aligned to check (QC warns), or when the check was switched off.
         if _sv_off:
             items.append(["No structural variants", _OFF, "warn"])
         elif sv:
+            _sv_unchecked = next((r for r in warns
+                                  if r.startswith("could not check for structural variants")),
+                                 None)
             items.append([
                 "No structural variants",
                 ((data["structural"]["label"] +
                   (f" in ~{_sv_frac * 100:.0f}% of the reads that span it" if _sv_frac else "")
                   + (", on both strands" if _sv_confident else ""))
-                 if _sv_detected else "no large indels in a read subpopulation"),
-                "fail" if _sv_confident else ("warn" if _sv_detected else "pass"),
+                 if _sv_detected
+                 else (_sv_unchecked.replace("could not check for structural variants",
+                                             "could not check", 1) if _sv_unchecked
+                       else "no large indels in a read subpopulation")),
+                "fail" if _sv_confident else ("warn" if (_sv_detected or _sv_unchecked)
+                                              else "pass"),
             ])
         # Consensus polishing - FAIL (red) when Medaka failed and we shipped the un-polished
         # read-anchored draft instead (fail-loud); pass (green) when Medaka polished normally.

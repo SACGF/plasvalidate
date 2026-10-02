@@ -48,39 +48,71 @@ def _write(path: Path, reads):
             fh.write(f"@{name} extra=1\n{s}\n+\n{'I' * len(s)}\n")
 
 
-class TestIdSample(unittest.TestCase):
-    def test_the_same_reads_are_kept_in_any_order(self):
-        d = Path(tempfile.mkdtemp())
-        reads = [(f"r{i}", "ACGT" * 250) for i in range(2000)]
-        _write(d / "a.fastq", reads)
-        random.Random(3).shuffle(reads)
-        _write(d / "b.fastq", reads)
-        kept = []
-        for f in ("a.fastq", "b.fastq"):
-            keep, total = fastq.id_sample(d / f, 1000, 400)      # 400x of 1 kb of 2 Mb
-            self.assertEqual(total, 2000)
-            kept.append({r.header for r in fastq.iter_records(d / f) if keep(r)})
-        self.assertEqual(kept[0], kept[1])
-        self.assertAlmostEqual(len(kept[0]), 400, delta=60)
+class TestHashOrderedReads(unittest.TestCase):
+    def _passes(self, path, L, cap, take=None):
+        """The reads hash_ordered_reads gives (the first *take*) and the passes it made."""
+        from unittest import mock
+        passes = []
+        real = fastq.iter_records
 
-    def test_no_cap_or_too_few_reads_keeps_everything(self):
-        d = Path(tempfile.mkdtemp())
-        _write(d / "a.fastq", [(f"r{i}", "ACGT" * 25) for i in range(50)])
-        for cap in (0, 1000):
-            keep, _ = fastq.id_sample(d / "a.fastq", 1000, cap)
-            self.assertTrue(all(keep(r) for r in fastq.iter_records(d / "a.fastq")))
+        def counting(p):
+            passes.append(p)
+            return real(p)
+        with mock.patch.object(fastq, "iter_records", counting):
+            out = []
+            for rec in fastq.hash_ordered_reads(path, L, cap):
+                out.append(rec.header)
+                if take is not None and len(out) >= take:
+                    break
+        return out, len(passes) - 1                 # less the counting pass (no stats.tsv)
 
-    def test_the_ordered_sample_is_the_same_list_in_any_order(self):
+    def test_every_read_in_hash_order_in_any_file_order(self):
+        from unittest import mock
         d = Path(tempfile.mkdtemp())
         reads = [(f"r{i}", "ACGT" * 250) for i in range(500)]
         _write(d / "a.fastq", reads)
         random.Random(9).shuffle(reads)
         _write(d / "b.fastq", reads)
-        a = [r.header for r in fastq.hash_ordered_sample(d / "a.fastq", 1000, 100)]
-        b = [r.header for r in fastq.hash_ordered_sample(d / "b.fastq", 1000, 100)]
-        self.assertEqual(a, b)
-        self.assertEqual(a, sorted(a, key=lambda h: fastq.read_hash(
-            fastq.FastqRecord(h, "", "+", ""))))
+        want = sorted((f"@{n} extra=1" for n, _ in reads),
+                      key=lambda h: fastq.read_hash(fastq.FastqRecord(h, "", "+", "")))
+        for limit in (fastq.WALK_BATCH_BASES, 30_000):       # one batch; many batches
+            with mock.patch.object(fastq, "WALK_BATCH_BASES", limit):
+                for f in ("a.fastq", "b.fastq"):
+                    got = [r.header for r in fastq.hash_ordered_reads(d / f, 1000, 100)]
+                    self.assertEqual(got, want)
+
+    def test_an_empty_file_gives_nothing(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "a.fastq").write_text("")
+        self.assertEqual(list(fastq.hash_ordered_reads(d / "a.fastq", 1000, 100)), [])
+
+    def test_a_read_whose_hash_rounds_to_one_is_met(self):
+        # (2**64 - 1) / 2**64 is 1.0 as a float: the last batch has no upper bound
+        from unittest import mock
+        d = Path(tempfile.mkdtemp())
+        _write(d / "a.fastq", [(f"r{i}", "ACGT" * 250) for i in range(100)])
+        real = fastq.read_hash
+        with mock.patch.object(fastq, "read_hash",
+                               lambda rec: 1.0 if rec.header.startswith("@r7 ") else real(rec)), \
+                mock.patch.object(fastq, "WALK_BATCH_BASES", 25_000):   # the last ends at 1.0
+            got = [r.header for r in fastq.hash_ordered_reads(d / "a.fastq", 1000, 0)]
+        self.assertEqual(len(got), 100)
+        self.assertEqual(got[-1], "@r7 extra=1")
+
+    def test_batches_start_at_twice_the_cap_and_double(self):
+        from unittest import mock
+        d = Path(tempfile.mkdtemp())
+        _write(d / "a.fastq", [(f"r{i}", "ACGT" * 250) for i in range(1000)])   # 1 Mb
+        # 10x of 1 kb: the first batch is ~2% of the reads (~20), so the first 10 take one pass
+        out, passes = self._passes(d / "a.fastq", 1000, 10, take=10)
+        self.assertEqual(passes, 1)
+        # 2% + 4% + 8% + 16% + 32% + the rest: six passes for the whole file
+        out, passes = self._passes(d / "a.fastq", 1000, 10)
+        self.assertEqual((len(out), passes), (1000, 6))
+        # a batch is never more than WALK_BATCH_BASES: 100 kb batches, ten passes
+        with mock.patch.object(fastq, "WALK_BATCH_BASES", 100_000):
+            out, passes = self._passes(d / "a.fastq", 1000, 0)
+        self.assertEqual((len(out), passes), (1000, 10))
 
     def test_the_hash_is_refines(self):
         import hashlib
@@ -148,6 +180,62 @@ class TestStagesIgnoreReadOrder(unittest.TestCase):
         self.assertEqual((a.reads_used, a.mean_depth), (b.reads_used, b.mean_depth))
         self.assertEqual((self.d / "pa" / "bc.base_support.tsv").read_text(),
                          (self.d / "pb" / "bc.base_support.tsv").read_text())
+
+
+@requires_mappy
+class TestHostDoesNotThinThePlasmid(unittest.TestCase):
+    """The depth caps count the plasmid bases the reads align with, not every base in the
+    file: sized from all the bases, half the bases from host DNA gave the read checks half
+    their plasmid depth (a 500 bp deletion in 25% of molecules was caught 1 time in 3)."""
+
+    CAP = 50.0
+
+    @classmethod
+    def setUpClass(cls):
+        rng = random.Random(17)
+        cls.plasmid = _plain(3000, 31)
+        reads = []
+        for i in range(400):                                   # ~400x of plasmid
+            k = rng.randrange(3000)
+            s = _noisy(rng, cls.plasmid[k:] + cls.plasmid[:k])
+            if i % 2:
+                s = s.translate(str.maketrans("ACGT", "TGCA"))[::-1]
+            reads.append((f"plasmid{i:04d}", s))
+        for i in range(400):                                   # as many bases of host DNA
+            reads.append((f"host{i:04d}", _plain(3000, 1000 + i)))
+        random.Random(2).shuffle(reads)
+        cls.d = Path(tempfile.mkdtemp())
+        (cls.d / "bc.fasta").write_text(f">bc\n{cls.plasmid}\n")
+        _write(cls.d / "bc.fastq", reads)
+
+    def test_structural(self):
+        from validation_engine.steps import structural as S
+        res = S.analyze_barcode("bc", self.d / "bc.fasta", self.d / "bc.fastq", self.d / "s",
+                                S.StructuralParams(max_coverage=self.CAP))
+        self.assertGreaterEqual(res.mean_depth, 0.9 * self.CAP)
+        self.assertLess(res.mean_depth, 1.2 * self.CAP)
+
+    def test_heterogeneity(self):
+        from validation_engine.steps import heterogeneity as H
+        counts = H._pileup(self.plasmid, self.d / "bc.fastq",
+                           H.HetParams(max_coverage=self.CAP))[0]
+        depth = sum(sum(c.values()) for c in counts) / len(self.plasmid)
+        self.assertGreaterEqual(depth, 0.85 * self.CAP)        # matches only: ~4% errors
+        self.assertLess(depth, 1.2 * self.CAP)
+
+    def test_support(self):
+        from validation_engine.steps import support
+        got = []
+        for threads in (1, 3):
+            res = support.pileup_barcode("bc", self.d / "bc.fasta", self.d / "bc.fastq",
+                                         self.d / f"p{threads}", min_mapq=0,
+                                         max_depth=self.CAP, threads=threads)
+            self.assertGreaterEqual(res.mean_depth, 0.9 * self.CAP)
+            self.assertLess(res.mean_depth, 1.3 * self.CAP)
+            self.assertEqual(res.reads_total, 800)
+            got.append((res.reads_sampled, res.reads_used,
+                        (self.d / f"p{threads}" / "bc.base_support.tsv").read_text()))
+        self.assertEqual(got[0], got[1])                       # it stops at the same read
 
 
 if __name__ == "__main__":

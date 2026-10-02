@@ -132,12 +132,12 @@ FIELDS: list[Field] = [
           "The Sanger-style per-base read-support / chromatogram viewer. Off hides it; the "
           "read checks behind the verdict still run.", section="Report"),
     Field("support_max_depth", "Base-support depth limit (×)", "float",
-          "The viewer counts an even sample of reads (every k-th read across the whole run) up "
-          "to about this depth, instead of every read, and says so on the viewer. Deep barcodes "
-          "(5,000-20,000×) otherwise spend most of this step re-aligning reads that don't change "
-          "what is shown. Default 2000; 0 = unlimited (every read). Display only: the read "
-          "checks never use fewer than 2,000×, so it never changes the sequence or the "
-          "verdict.", section="Report",
+          "The viewer counts reads spread across the whole run (in a fixed order) until its "
+          "depth reaches about this, instead of every read, and says so on the viewer. Deep "
+          "barcodes (5,000-20,000×) otherwise spend most of this step re-aligning reads that "
+          "don't change what is shown. Default 2000; 0 = unlimited (every read). Display "
+          "only: the read checks never use fewer than 2,000×, so it never changes the "
+          "sequence or the verdict.", section="Report",
           minimum=0, maximum=100_000),
     Field("assembler", "Assembler", "choice",
           "Primary assembly backend for each subsample: miniasm (miniasm+minipolish, the "

@@ -131,6 +131,10 @@ class QCRecord:
     structural: bool = False               # a subpopulation structural variant was detected
     structural_label: str = ""             # e.g. "del ~1200 bp near 3400 bp (~22% of the reads that span it)"
     structural_confident: bool = False     # 20%+ of spanning reads, 10+ reads, both strands
+    # the structural check ran but too few reads aligned to judge (its depth floor), and
+    # the depth they gave (None: none aligned)
+    structural_undetermined: bool = False
+    structural_depth: float | None = None
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
     reasons: list = field(default_factory=list)
     failures: list = field(default_factory=list)   # hard-fail reasons only
@@ -770,6 +774,12 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     elif record.structural:
         warn.append(f"structural variant - a read subpopulation carries "
                     f"{record.structural_label or 'a large indel'} not in the consensus")
+    # Too few reads aligned for the structural check to judge: not a clean result.
+    elif record.structural_undetermined:
+        depth = record.structural_depth
+        warn.append("could not check for structural variants: "
+                    + (f"only {depth:.0f}x of reads aligned to the sequence" if depth
+                       else "no reads aligned to the sequence"))
 
     if record.circular_unsupported is not None:
         n, depth = record.circular_unsupported
@@ -1029,6 +1039,9 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         # any event confident FAILs; a summary from before the column, by its top event
         rec.structural_confident = rec.structural and sv.get(
             "any_confident", sv.get("top_confident")) == "yes"
+        rec.structural_undetermined = sv.get("status") in ("low_depth", "no_reads")
+        if rec.structural_undetermined:
+            rec.structural_depth = _to_float(sv.get("mean_depth"))
         if rec.structural:
             _k = (sv.get("top_kind") or "").lower()
             _len = sv.get("top_len") or "?"

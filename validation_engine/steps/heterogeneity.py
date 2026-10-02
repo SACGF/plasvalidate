@@ -47,7 +47,7 @@ from pathlib import Path
 
 from .. import crosscheck
 from ..config import HET_MIN_SITES
-from ..fastq import find_barcode_files, hash_ordered_sample, iter_records
+from ..fastq import find_barcode_files, hash_ordered_reads, iter_records
 
 log = logging.getLogger(__name__)
 
@@ -285,10 +285,14 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
     nonplasmid_reads: list[str] = []
     small: list[str] = []
     small_seen = 0
-    # reads kept by their ID and met in hash order, so the same reads in any file order give
-    # the same answer, first-N samples included (FBC24981 barcode68's WARN came and went with
-    # the file order; FBC27737 barcode26's second-plasmid share was 6-58%)
-    for rec in hash_ordered_sample(reads_path, L, p.max_coverage):
+    covered_bp = 0
+    cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
+    # reads met in hash order, so the same reads in any file order give the same answer,
+    # first-N samples included (FBC24981 barcode68's WARN came and went with the file order;
+    # FBC27737 barcode26's second-plasmid share was 6-58%). The pass stops on the plasmid
+    # bases aligned, not a share of all the bases: half the bases from host DNA gave it half
+    # the plasmid depth.
+    for rec in hash_ordered_reads(reads_path, L, p.max_coverage):
         q0 = rec.seq.upper()
         qlen = len(q0) or 1
         hits = list(aligner.map(q0, buf=buf))
@@ -349,6 +353,9 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
                     r += length
             st = r_start % L
             reads.append((st, st + min(r - r_start, L), mm))
+            covered_bp += best.q_en - best.q_st
+        if cap_bp is not None and covered_bp >= cap_bp:
+            break
     return (counts, reads, explained, informative, foreign, foreign_seen, strand_counts,
             seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen)
 
