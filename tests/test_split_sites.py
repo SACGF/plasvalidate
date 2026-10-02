@@ -681,6 +681,61 @@ class TestADeletionIsJudgedWhole(unittest.TestCase):
         self.assertEqual(support.split_sites(seq, counts, dels, [0] * 400, [0] * 400), [])
 
 
+class TestADeletionAcrossTheOrigin(unittest.TestCase):
+    """A deleted run across the origin has its pieces at the end and the start of the
+    sequence, which were never joined, so each was judged on its own. With no recognised
+    origin the frame starts beside an A/T run, so each piece of a 4 bp deletion there was
+    excused as a run miscount, at 30%, 45% and 70% alike (1.0 re-scan E3)."""
+
+    def setUp(self):
+        base = _plain(400)
+        self.seq = "AAAA" + base[4:]          # the frame starts at a run, as with no origin
+        self.L = len(self.seq)
+
+    def _sites(self, positions, share, seq=None):
+        seq = seq or self.seq
+        counts, dels = _counts(seq)
+        for pos in positions:
+            _delete(counts, dels, pos % self.L, seq[pos % self.L], share)
+        return sorted((s.start, s.end) for s in
+                      support.split_sites(seq, counts, dels, [0] * self.L, [0] * self.L))
+
+    def test_a_4_bp_deletion_across_the_origin_is_reported(self):
+        L = self.L
+        for share in (0.30, 0.45, 0.70):
+            self.assertEqual(self._sites(range(L - 2, L + 2), share),
+                             [(0, 1), (L - 2, L - 1)], share)
+            self.assertEqual(self._sites(range(L - 1, L + 3), share),
+                             [(0, 2), (L - 1, L - 1)], share)
+            self.assertEqual(self._sites(range(L - 3, L + 1), share),
+                             [(0, 0), (L - 3, L - 1)], share)
+
+    def test_pieces_that_straddle_half_are_still_one_run(self):
+        L = self.L
+        counts, dels = _counts(self.seq)
+        for pos, share in zip((L - 2, L - 1, 0, 1), (0.51, 0.49, 0.51, 0.49)):
+            _delete(counts, dels, pos, self.seq[pos], share)
+        sites = support.split_sites(self.seq, counts, dels, [0] * L, [0] * L)
+        self.assertEqual(len(sites), 4)
+
+    def test_a_short_slip_across_the_origin_stays_exempt(self):
+        L = self.L
+        self.assertEqual(self._sites((L - 1, 0), 0.45), [])        # 2 bp beside the run
+        seq = "AA" + self.seq[4:] + "AA"                            # a run across the origin
+        self.assertEqual(self._sites((L - 2, L - 1, 0), 0.45, seq), [])   # inside it
+
+    def test_a_slip_at_one_end_is_not_joined_to_one_elsewhere(self):
+        # 2 bp beside the start's run at the end, and 2 bp beside a run in the middle
+        L = self.L
+        seq = self.seq[:200] + "TTTT" + self.seq[204:]
+        self.assertEqual(self._sites((L - 2, L - 1, 198, 199), 0.45, seq), [])
+        self.assertEqual(self._sites((0, 1, 198, 199), 0.45, seq), [])
+
+    def test_a_deletion_of_the_whole_sequence_is_one_run(self):
+        sites = self._sites(range(self.L), 0.45)
+        self.assertEqual(sites, [(0, self.L - 1)])
+
+
 class TestBeyondWhatTheContextExplains(unittest.TestCase):
     """A methylation site or a run is excused because reads go wrong there, but never in more
     than about 70% of them (68% at most over 715 correct benchmark sequences). Above 80% it is
