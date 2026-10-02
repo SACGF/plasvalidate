@@ -600,6 +600,9 @@ def run_barcode(
                         bacteria=config.medaka_bacteria,
                         timeout=config.medaka_timeout,
                         max_depth=config.medaka_max_depth, progress=None,
+                        # as the first pass: without it a hac sample's repolish replaced the
+                        # strand hybrid with the hac model alone
+                        hac_hybrid=config.polish_hac_hybrid,
                     )
 
             # most-processed sequence: repolish > reorient > polish (first that produced a FASTA).

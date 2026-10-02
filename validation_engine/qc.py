@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import crosscheck
-from .config import HET_MIN_SITES
+from .config import GPU_ERRORS, HET_MIN_SITES, HYBRID_PASS_FAILED
 from .reference_support import describe_differences, summarise
 from .reference_validation import reference_reasons
 from .split_sites import MOST_READS, decode_sites
@@ -104,6 +104,10 @@ class QCRecord:
     polish_failed: bool = False            # Medaka polish failed; un-polished draft delivered
     polish_model: str = ""                 # the model Medaka polished with (polish summary)
     polish_note: str = ""                  # the Medaka failure reason (for the WARN message)
+    # the re-polish after rotation (10b_polish) failed, and why; the first polish, rotated,
+    # is delivered
+    repolish_failed: bool = False
+    repolish_note: str = ""
     heterogeneous: bool = False            # two plasmid populations detected (mixed clone)
     # positions where a share of the reads carries another base (split_sites.py), as labels
     split_sites: list[str] = field(default_factory=list)
@@ -300,6 +304,15 @@ def tandem_of(run_dir: Path, barcode: str) -> tuple[int, int] | None:
         return None
     pred = _read_tsv(Path(run_dir) / "04_predict" / "predicted_sizes.tsv").get(barcode, {})
     return read_supported_tandem(seq, _to_int(pred.get("read_estimate")))
+
+
+_GPU_HINT = ("; the GPU ran out of memory (it was in use elsewhere): run again with the GPU "
+             "free, or hide it from Medaka with CUDA_VISIBLE_DEVICES=''")
+
+
+def _gpu(note: str) -> bool:
+    """Whether a Medaka failure's note says the GPU was the cause."""
+    return any(k in (note or "") for k in GPU_ERRORS)
 
 
 def _read_tsv(path: Path) -> dict[str, dict[str, str]]:
@@ -664,13 +677,25 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     if record.polish_failed:
         note = record.polish_note or ""
         detail = f" ({note})" if note else ""
-        gpu = any(k in note for k in ("CUDA out of memory", "OutOfMemoryError", "cuDNN",
-                                      "CUDNN", "cudaError", "CUDA error"))
         fail.append(f"Medaka polish failed{detail}; the delivered sequence is the un-polished "
                     f"draft, not a final-polished one"
-                    + ("; the GPU ran out of memory (it was in use elsewhere): run again with "
-                       "the GPU free, or hide it from Medaka with CUDA_VISIBLE_DEVICES=''"
-                       if gpu else "; run the sample again"))
+                    + (_GPU_HINT if _gpu(note) else "; run the sample again"))
+    # A Medaka pass that failed while a polished sequence was still delivered: a WARN, with
+    # the cause. The hac strand hybrid's bacterial-model pass was dropped with a log line, and
+    # the sample could pass on the hac model alone; a failed re-polish after rotation was
+    # read by nothing.
+    for where, note in (("hac polish", record.polish_note),
+                        ("re-polish", record.repolish_note)):
+        if note and HYBRID_PASS_FAILED in note:
+            what = note[note.find(HYBRID_PASS_FAILED):].split("; hac model only")[0]
+            warn.append(f"the {where}'s {what}, so the sequence is polished with the hac model "
+                        f"alone, which miscalls some methylated GATC sites"
+                        + (_GPU_HINT if _gpu(note) else ""))
+    if record.repolish_failed:
+        why = record.repolish_note or "no cause given"
+        warn.append(f"the re-polish after rotation failed ({why}); the delivered sequence is "
+                    f"the first polish, rotated, so its old seam was not polished again"
+                    + (_GPU_HINT if _gpu(why) else ""))
 
     # Reads whose headers don't name their basecaller model are polished with the R10.4.1
     # bacterial model by default (polish.py names it when --bacteria refuses the reads). Right
@@ -854,6 +879,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     reconcile = _read_tsv(run_dir / "08_reconcile" / "reconcile_summary.tsv")
     refine = _read_tsv(run_dir / "08b_refine" / "refine_summary.tsv")
     polish = _read_tsv(run_dir / "09_polish" / "polish_summary.tsv")
+    repolish = _read_tsv(run_dir / "10b_polish" / "polish_summary.tsv")
     annotate = _read_tsv(run_dir / "11_annotate" / "annotation_summary.tsv")
     variants = _read_tsv(run_dir / "12_variants" / "variant_summary.tsv")
     heterogeneity = _read_tsv(run_dir / "14_heterogeneity" / "heterogeneity_summary.tsv")
@@ -937,6 +963,9 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.polish_failed = pol_status == "polish_failed"
         rec.polish_note = pol.get("note", "")
         rec.polish_model = pol.get("model", "")
+        again = repolish.get(bc, {})
+        rec.repolish_failed = again.get("status") in ("polish_failed", "failed")
+        rec.repolish_note = again.get("note", "")
 
         # Tandem-duplication check on the final sequence (concatemer / self-ligation).
         if rec.assembled:

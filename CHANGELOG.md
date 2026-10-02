@@ -487,6 +487,20 @@ On `hac` reads:
   half (+3/-0 of 204); run end to end, it gained the same 9. Cost: one extra Medaka pass per
   `hac` barcode, which the shared alignment and the resident Medaka helper (Speed) have since
 paid for: hac now takes 19.3 min on 12 workers, sup 19.9. `sup` reads are polished as before.
+- **A failed pass of the hac strand hybrid is said.** When the bacterial-model pass failed
+  (the GPU out of memory, say) it was dropped with a log line, and the sample could PASS on
+  the hac model alone, which miscalls some methylated GATC sites. The polish note now reads
+  "bacterial-model pass failed (the cause); hac model only", QC WARNs (with what to do when the
+  GPU ran out of memory), the report's polish row is amber, and the run lists it at the end.
+  Every other way a polish can fail was checked too, with the Medaka helper, one Medaka
+  process per polish and the portal's Medaka host. What stopped Medaka running at all (its
+  Python or `medaka_consensus` missing, the portal's host raising) errored the whole barcode;
+  it is now a failed polish with its cause. A failed re-polish after rotation (`--repolish`)
+  was read by nothing; it now WARNs and is listed. The re-polish of `hac` reads used the hac
+  model alone and so replaced the hybrid; it now uses both. A model check that fails still
+  falls back to `medaka_consensus` with the same model, but the polish note says so. The list
+  at the end of the run is printed even when a barcode errored, and the `polish` command, like
+  `auto`, exits with status 2 when a polish or a pass failed.
 - **A homopolymer length the reads don't back is a WARN.** Each run of 6 or more bases is
   measured read by read. When another length has at least 0.7 times the reads of the
   delivered length, and at least 20 reads, the sample warns and names the runs. On `hac`

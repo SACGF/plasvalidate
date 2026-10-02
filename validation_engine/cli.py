@@ -24,7 +24,8 @@ import multiprocessing as mp
 from . import __version__
 from . import annotate_cache
 from . import pipeline as pipeline_mod
-from .config import (COMPRESS_CHOICES, HET_MIN_SITES, QC_SETTING_OFF, QC_SETTING_RANGES,
+from .config import (COMPRESS_CHOICES, GPU_ERRORS, HET_MIN_SITES, HYBRID_PASS_FAILED,
+                     QC_SETTING_OFF, QC_SETTING_RANGES,
                      PipelineConfig, _compress_from_args)
 from .fastq import find_barcode_files, is_fastq
 from .progress import BarcodeProgress
@@ -138,39 +139,62 @@ def _run_barcodes(tasks: list, workers: int, fn, on_result) -> None:
                     hand_out(slots[list(slots)[-1]])
 
 
-def _polish_failures(out: Path) -> list[tuple[str, str]]:
-    """``(barcode, note)`` for every barcode whose Medaka polish failed in the run at *out*."""
-    path = Path(out) / "09_polish" / "polish_summary.tsv"
+def _polish_rows(out: Path, stage: str) -> list[tuple[str, str, str]]:
+    """``(barcode, status, note)`` from *stage*'s polish summary in the run at *out*."""
+    path = Path(out) / stage / "polish_summary.tsv"
     if not path.exists():
         return []
     header, rows = read_tsv(path)
     col = {name: i for i, name in enumerate(header)}
-    out_rows = []
-    for row in rows:
-        if len(row) > col.get("status", 99) and row[col["status"]] == "polish_failed":
-            note = row[col["note"]] if "note" in col and len(row) > col["note"] else ""
-            out_rows.append((row[col["barcode"]], note))
-    return out_rows
+
+    def cell(row, name):
+        return row[col[name]] if name in col and len(row) > col[name] else ""
+    return [(cell(row, "barcode"), cell(row, "status"), cell(row, "note")) for row in rows]
+
+
+def _polish_failures(out: Path) -> list[tuple[str, str]]:
+    """``(barcode, note)`` for every barcode whose Medaka polish failed in the run at *out*."""
+    return [(bc, note) for bc, status, note in _polish_rows(out, "09_polish")
+            if status == "polish_failed"]
+
+
+def _partial_polish_failures(out: Path) -> list[tuple[str, str]]:
+    """``(barcode, what failed)`` for every barcode that lost a Medaka pass while a polished
+    sequence was still delivered (each WARNs QC): the hac strand hybrid's bacterial-model
+    pass, or the re-polish after rotation."""
+    partial = []
+    for stage, where in (("09_polish", ""), ("10b_polish", "re-polish: ")):
+        for bc, status, note in _polish_rows(out, stage):
+            if stage == "10b_polish" and status in ("polish_failed", "failed"):
+                partial.append((bc, f"re-polish after rotation failed ({note})"))
+            elif status == "ok" and HYBRID_PASS_FAILED in note:
+                partial.append((bc, where + note[note.find(HYBRID_PASS_FAILED):]))
+    return partial
 
 
 def _report_polish_failures(out: Path) -> int:
-    """Say loudly, at the end of a run, which samples Medaka failed to polish (each FAILs QC);
-    returns how many. Silent when none did."""
-    failed = _polish_failures(out)
-    if not failed:
+    """Say loudly, at the end of a run, which samples Medaka failed to polish (each FAILs QC)
+    and which lost one of its passes (each WARNs); returns how many. Silent when none did."""
+    failed, partial = _polish_failures(out), _partial_polish_failures(out)
+    if not failed and not partial:
         return 0
-    gpu = any(k in note for _, note in failed
-              for k in ("CUDA out of memory", "OutOfMemoryError", "cuDNN", "CUDNN", "cudaError"))
     bar = "!" * 78
-    print(f"\n{bar}\n!! MEDAKA POLISHING FAILED FOR {len(failed)} SAMPLE(S): each FAILs QC and "
-          f"its delivered\n!! sequence is the un-polished draft.")
-    if gpu:
+    print(f"\n{bar}")
+    if failed:
+        print(f"!! MEDAKA POLISHING FAILED FOR {len(failed)} SAMPLE(S): each FAILs QC and its "
+              f"delivered\n!! sequence is the un-polished draft.")
+        for barcode, note in failed:
+            print(f"!!   {barcode}: {note[:120]}")
+    if partial:
+        print(f"!! MEDAKA FAILED PART OF THE POLISH FOR {len(partial)} SAMPLE(S): each WARNs "
+              f"QC and its\n!! delivered sequence lacks that pass.")
+        for barcode, what in partial:
+            print(f"!!   {barcode}: {what[:120]}")
+    if any(k in note for _, note in failed + partial for k in GPU_ERRORS):
         print("!! The GPU ran out of memory (another job was using it). Run again with the GPU "
               "free,\n!! or hide it from Medaka with CUDA_VISIBLE_DEVICES=''.")
-    for barcode, note in failed:
-        print(f"!!   {barcode}: {note[:120]}")
     print(bar)
-    return len(failed)
+    return len(failed) + len(partial)
 
 
 def _format_duration(seconds: float) -> str:
@@ -1457,6 +1481,9 @@ def _print_polish_summary(results, output: Path) -> None:
     failed = [r.barcode for r in results if r.status != "ok"]
     if failed:
         print(f"{len(failed)} barcode(s) not polished: {', '.join(failed)}")
+    for r in results:
+        if r.status in ("polish_failed", "failed") or HYBRID_PASS_FAILED in (r.note or ""):
+            print(f"  {r.barcode}: {r.note}")
     print(f"polish_summary.tsv -> {output / 'polish_summary.tsv'}")
 
 
@@ -1477,6 +1504,10 @@ def cmd_polish(args: argparse.Namespace) -> int:
         progress=progress,
     )
     _print_polish_summary(results, args.output)
+    # a failed polish, or a lost pass of the hac strand hybrid, is a failed run (as in auto)
+    if any(r.status in ("polish_failed", "failed") or HYBRID_PASS_FAILED in (r.note or "")
+           for r in results):
+        return 2
     return 0
 
 
@@ -1986,6 +2017,9 @@ def cmd_auto(args: argparse.Namespace) -> int:
               f"-> {out / 'qc_summary.tsv'}")
 
     print(f"\nDone. Outputs in {out}/  (total runtime {_format_duration(time.perf_counter() - start)})")
+    # a sample delivered un-polished, or missing a polish pass, is a failed run too, said at
+    # the end where it is seen; before any errored barcodes, which ended the run without it
+    polish_failed = _report_polish_failures(out)
     if errored:
         # A script or a benchmark harness reads the exit status: a barcode that errored is a
         # failed run, not a success with a footnote.
@@ -1995,8 +2029,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
         print(f"error: {len(errored)} of {n} barcode(s) failed: {', '.join(errored)}",
               file=sys.stderr)
         return 1
-    # a sample delivered un-polished is a failed run too, said at the end where it is seen
-    if _report_polish_failures(out):
+    if polish_failed:
         return 2
     return 0
 

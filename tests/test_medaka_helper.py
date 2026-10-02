@@ -17,6 +17,7 @@ Run:  python -m unittest tests.test_medaka_helper -v
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -86,14 +87,18 @@ class DirectMedakaWithHelper(HelperOn, base.DirectMedaka):
             with self.subTest(mode=mode), mock.patch.dict(os.environ, {"FAKE_RESOLVE": mode}):
                 P._RESOLVED.clear()
                 seen = self._wrapper_stub()
-                with self.assertLogs(P.log, "INFO") as logs:
-                    self._polish(self._reads(), out=f"o_{mode}", bacteria=True)
+                # a failed model check is said; a model only the wrapper runs is not news
+                said = mode in ("error", "crash")
+                with (self.assertLogs(P.log, "INFO") if said else contextlib.nullcontext()) as logs:
+                    res = self._polish(self._reads(), out=f"o_{mode}", bacteria=True)
                 self.assertEqual(seen, ["medaka_consensus"])
                 self.assertEqual(self._calls("mini_align"), [])
                 if mode in ("error", "crash"):
                     why = "boom" if mode == "error" else "fake model check crashed"
                     self.assertTrue(any("could not resolve the Medaka model directly" in m
                                         and why in m for m in logs.output))
+                    self.assertIn("Medaka's model check failed", res.note)
+                    self.assertIn(why, res.note)
                 pid = self._calls("from_basecaller")[-1]["pid"]
                 # a crash ends it; an answer it could not use leaves it idle for the next
                 self.assertEqual(_gone(pid, 2), mode == "crash")
@@ -231,6 +236,41 @@ class Reuse(HelperOn, unittest.TestCase):
         self.assertEqual(steps[-1], "inference")       # sequence never ran after it
         self.assertTrue(_gone(pid))
         self._next_polish_restarts(pid)
+
+    def test_the_gpu_running_out_of_memory_fails_as_before_and_says_so(self):
+        h, f, pid = self._fail_both_ways({"oom": True})
+        self.assertEqual((h.status, h.note), (f.status, f.note))
+        self.assertEqual(h.status, "polish_failed")
+        self.assertIn("CUDA out of memory", h.note)
+        self.assertTrue(_gone(pid))
+        self._next_polish_restarts(pid)
+
+    def test_a_helper_that_cannot_start_is_said(self):
+        # its Python gone: the model check falls back to the wrapper and says why; with the
+        # model already known, the steps fail the polish with the cause (was a barcode error)
+        seen = []
+
+        def stub(*a, **kw):
+            seen.append(kw.get("medaka_cmd"))
+            a[4].mkdir(parents=True, exist_ok=True)
+            (a[4] / "consensus.fasta").write_text(f">bc\n{base.D}\n")
+            return 0, "", kw["polisher"]
+        missing = str(self.tmp / "no_python")
+        with mock.patch.object(P, "_script_python", lambda script: missing), \
+                mock.patch.object(P, "_polish_wrapper", stub):
+            res = self._polish(self._reads(), out="resolve", bacteria=True)
+        self.assertEqual((res.status, seen), ("ok", ["medaka_consensus"]))
+        self.assertIn("Medaka's model check failed", res.note)
+        self.assertIn("no_python", res.note)
+        P._RESOLVED[(True, "", P._basecaller_signature(
+            [P.FastqRecord(f"@r\t{base.RG}", "A", "+", "I")]))] = {
+            "model": str(self.draft), "rle": False, "align_params": base.ALIGN_PARAMS,
+            "needs_dwells": False}
+        with mock.patch.object(P, "_script_python", lambda script: missing):
+            res = self._polish(self._reads(), out="steps", bacteria=True)
+        self.assertEqual(res.status, "polish_failed")
+        self.assertIn("Medaka could not run: RuntimeError:", res.note)
+        self.assertIn("no_python' not found", res.note)
 
     def test_an_exception_in_a_step_fails_as_before(self):
         h, f, pid = self._fail_both_ways({"seq_raise": True})
@@ -419,6 +459,32 @@ class Portal(HelperOn, unittest.TestCase):
         self.assertEqual(res.status, "ok")
         self.assertTrue(any("Medaka helper" in m for m in logs.output))
         self.assertTrue(_gone(self._calls("medaka")[-1]["pid"]))      # its own, now ended
+        # and a failure there is the polish's, with its cause
+        self._control(oom=True)
+        with mock.patch.dict(os.environ, {P._HELPER_SOCKET_ENV: str(self.tmp / "none.sock")}):
+            res = self._polish(self._reads(), out="oom", bacteria=True)
+        self._control()
+        self.assertEqual(res.status, "polish_failed")
+        self.assertIn("CUDA out of memory", res.note)
+
+    def test_the_gpu_running_out_of_memory_in_a_job_is_said(self):
+        self._control(oom=True)
+        (status, note), _ = self._run_job("oom")
+        self._control()
+        self.assertEqual(status, "polish_failed")
+        self.assertIn("CUDA out of memory", note)
+
+    def test_a_helper_python_missing_on_the_host_fails_the_jobs_polish(self):
+        # the host's RuntimeError comes back to the job: a failed polish with its cause, not an
+        # exception that errored the whole barcode
+        P._RESOLVED[(True, "", P._basecaller_signature(
+            [P.FastqRecord(f"@r\t{base.RG}", "A", "+", "I")]))] = {
+            "model": str(self.draft), "rle": False, "align_params": base.ALIGN_PARAMS,
+            "needs_dwells": False}
+        with mock.patch.object(P, "_script_python", lambda script: str(self.tmp / "no_python")):
+            (status, note), _ = self._run_job("nopy")
+        self.assertEqual(status, "polish_failed")
+        self.assertIn("Medaka could not run: RuntimeError:", note)
 
     def test_the_switch_starts_no_host(self):
         with mock.patch.dict(os.environ, {P._HELPER_ENV: "0"}):

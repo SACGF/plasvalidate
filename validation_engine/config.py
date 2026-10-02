@@ -19,6 +19,13 @@ from typing import Any
 # can never call anything, so the engine, the CLI and the portal all hold het_min_variable to it.
 HET_MIN_SITES = 3
 
+# How a polish note starts when the bacterial-model pass of the hac strand hybrid failed and
+# the hac model's polish was kept alone (polish writes it; QC and the CLI find it by it).
+HYBRID_PASS_FAILED = "bacterial-model pass failed"
+# What in a Medaka failure says the GPU was the cause (out of memory, cuDNN or CUDA errors).
+GPU_ERRORS = ("CUDA out of memory", "OutOfMemoryError", "cuDNN", "CUDNN", "cudaError",
+              "CUDA error")
+
 COMPRESS_CHOICES = ("auto", "on", "off")
 
 

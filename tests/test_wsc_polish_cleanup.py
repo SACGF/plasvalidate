@@ -97,9 +97,11 @@ class TestPolishExitPaths(_Dirs):
         return reads
 
     def test_medaka_missing_leaves_no_read_files(self):
-        with self.assertRaises(RuntimeError):
-            P.polish_barcode("bc", self.draft, self._reads(), self.out,
-                             medaka_cmd="no_such_medaka_binary_xyz", max_depth=1.0)
+        res = P.polish_barcode("bc", self.draft, self._reads(), self.out,
+                               medaka_cmd="no_such_medaka_binary_xyz", max_depth=1.0)
+        # a failed polish with the cause, not an error that ends the barcode
+        self.assertEqual(res.status, "polish_failed")
+        self.assertIn("no_such_medaka_binary_xyz' not found on PATH", res.note)
         self.assertEqual(_transients(self.out), [])
 
     def test_a_truncated_gzip_delivers_the_draft(self):
