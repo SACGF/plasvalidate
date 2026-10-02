@@ -44,7 +44,8 @@ class RangeTest(PortalTest):
             lo, hi = configs.value_range(f)
             self.assertIsNotNone(lo, f.key)
             self.assertIsNotNone(hi, f.key)
-            self.assertTrue(lo <= defaults[f.key] <= hi, (f.key, lo, defaults[f.key], hi))
+            self.assertTrue(lo <= defaults[f.key] <= hi or defaults[f.key] == f.off_value,
+                            (f.key, lo, defaults[f.key], hi))
             configs.coerce(f, str(defaults[f.key]))          # the default itself saves
 
     def test_the_reported_bad_values_are_refused(self):
@@ -54,31 +55,84 @@ class RangeTest(PortalTest):
             self.assertIn(self.f[key].label, str(cm.exception))
             self.assertNotIn("passwd", str(cm.exception))    # never echo a path back
 
-    def test_shares_are_0_to_1(self):
-        shares = [f for f in configs.FIELDS if f.kind == "float"
-                  and configs.value_range(f) == (0.0, 1.0)]
-        self.assertGreaterEqual(len(shares), 12, [f.key for f in shares])
+    def test_shares_stay_inside_0_to_1(self):
+        for f in configs.FIELDS:
+            lo, hi = configs.value_range(f)
+            if f.kind == "float" and hi is not None and hi <= 1:
+                self.assertGreaterEqual(lo, 0, f.key)
         for key in ("het_purity", "structural_min_fraction", "support_min_identity",
                     "refine_min_agreement", "qc_min_agree_columns", "align_min_identity"):
             f = self.f[key]
-            self.assertEqual(configs.coerce(f, "0"), 0.0)
-            self.assertEqual(configs.coerce(f, "1"), 1.0)
             for bad in ("-0.01", "1.01"):
                 with self.assertRaises(ValueError, msg=f"{key}={bad}"):
                     configs.coerce(f, bad)
 
-    def test_counts_are_at_least_1_and_whole(self):
-        for key in ("subsamples", "max_subsamples", "read_consensus_min_reads"):
+    def test_values_that_switch_a_check_off_are_refused(self):
+        # purity 0.5 or less: the minority is at most half the reads, so no mixed clone can be
+        # called; 0 or 1 turned min_fraction into 1.0 or 0. A structural share above half
+        # can't be a minority. Zero agreement passes every column; a window of 0 to 10 times
+        # the expected size passes every length.
+        for key, bad in (("het_purity", "0"), ("het_purity", "0.01"), ("het_purity", "0.5"),
+                         ("het_purity", "1"), ("het_min_variable", "1000"),
+                         ("structural_min_fraction", "1"), ("structural_min_fraction", "0"),
+                         ("structural_min_fraction", "0.6"), ("structural_min_len", "0"),
+                         ("structural_min_len", "100000"),
+                         ("qc_min_agree_columns", "0"), ("qc_min_agree_columns", "1"),
+                         ("qc_size_window_lo", "0"), ("qc_size_window_lo", "1"),
+                         ("qc_size_window_hi", "10"), ("qc_size_window_hi", "1"),
+                         ("qc_predict_size_warn", "0"), ("qc_predict_size_warn", "10"),
+                         ("refine_min_agreement", "0"), ("refine_min_agreement", "1"),
+                         ("support_min_identity", "0"), ("support_min_identity", "1"),
+                         ("support_min_read_frac", "0"), ("support_min_read_frac", "1"),
+                         ("align_min_identity", "0"), ("align_min_identity", "1"),
+                         ("align_min_read_frac", "0"), ("align_min_read_frac", "1"),
+                         ("target_coverage", "1"), ("qc_min_consensus_depth", "1"),
+                         ("refine_max_coverage", "10"),
+                         ("reconcile_tolerance", "1"), ("size_anchor_tol", "1"),
+                         ("subsamples", "1"), ("max_subsamples", "1"),
+                         ("read_consensus_min_reads", "1"), ("read_consensus_min_fraction", "1")):
+            with self.subTest(key=key, value=bad), self.assertRaises(ValueError):
+                configs.coerce(self.f[key], bad)
+
+    def test_each_end_of_a_range_is_accepted(self):
+        for f in configs.FIELDS:
+            if f.kind not in ("int", "float"):
+                continue
+            for end in configs.value_range(f):
+                with self.subTest(key=f.key, value=end):
+                    self.assertEqual(configs.coerce(f, str(end)), end)
+
+    def test_zero_keeps_its_meaning_where_it_has_one(self):
+        # 0 = keep every read / the target coverage / no cap: not a threshold of 0
+        for key in ("target_coverage", "qc_min_consensus_depth", "refine_max_coverage"):
+            with self.subTest(key=key):
+                self.assertEqual(configs.coerce(self.f[key], "0"), 0)
+        with self.assertRaises(ValueError) as cm:
+            configs.coerce(self.f["target_coverage"], "5")
+        self.assertEqual(str(cm.exception),
+                         "Target coverage (×): must be 0 or between 20 and 10,000.")
+
+    def test_the_check_ranges_are_the_engines(self):
+        from validation_engine.config import QC_SETTING_RANGES, QC_SETTINGS
+        numeric = [k for k in QC_SETTINGS if k in self.f and self.f[k].kind in ("int", "float")]
+        self.assertEqual(sorted(numeric), sorted(QC_SETTING_RANGES))
+        for key, (lo, hi) in QC_SETTING_RANGES.items():
+            plo, phi = configs.value_range(self.f[key])
+            self.assertTrue(lo <= plo <= phi <= hi, (key, (plo, phi), (lo, hi)))
+
+    def test_counts_are_whole_and_at_least_their_floor(self):
+        for key, floor in (("subsamples", 2), ("max_subsamples", 2),
+                           ("read_consensus_min_reads", 3)):
             f = self.f[key]
-            self.assertEqual(configs.coerce(f, "1"), 1)
-            for bad in ("0", "-1", "2.5"):
+            self.assertEqual(configs.coerce(f, str(floor)), floor)
+            for bad in ("0", "-1", "2.5", str(floor - 1)):
                 with self.assertRaises(ValueError, msg=f"{key}={bad}"):
                     configs.coerce(f, bad)
 
     def test_sizes_are_above_0(self):
         f = self.f["min_plasmid_size"]
         self.assertEqual(configs.coerce(f, "500"), 500)
-        for bad in ("0", "-1", "100000000"):
+        for bad in ("0", "-1", "99", "100000000"):
             with self.assertRaises(ValueError, msg=bad):
                 configs.coerce(f, bad)
 
@@ -106,11 +160,11 @@ class RangeTest(PortalTest):
         with self.assertRaises(ValueError) as cm:
             configs.coerce(self.f["het_purity"], "5")
         self.assertEqual(str(cm.exception),
-                         "Mixed-clone purity threshold: must be between 0 and 1.")
+                         "Mixed-clone purity threshold: must be between 0.6 and 0.99.")
         with self.assertRaises(ValueError) as cm:
             configs.coerce(self.f["min_plasmid_size"], "-1")
         self.assertEqual(str(cm.exception),
-                         "Min plasmid size (bp): must be between 1 and 1,000,000.")
+                         "Min plasmid size (bp): must be between 100 and 100,000.")
 
     def test_the_medaka_model_is_one_installed_here_or_auto(self):
         f = self.f["medaka_model"]
@@ -133,6 +187,43 @@ class RangeTest(PortalTest):
         cfg.settings_json = json.dumps({"medaka_model": "r1041_e82_400bps_hac_v5.0.0"})
         self.assertEqual(configs.merge_pipeline_config(cfg, threads=1).medaka_model,
                          "r1041_e82_400bps_hac_v5.0.0")
+
+    def test_a_stored_value_outside_its_range_runs_at_the_nearest_end(self):
+        # saved before the ranges existed, or narrowed: the run is held to the range
+        cfg = models.Configuration(name="old", settings_json=json.dumps({
+            "het_purity": 0, "structural_min_fraction": 1.0, "subsamples": 0,
+            "qc_size_window_hi": 10, "target_coverage": 5, "qc_min_consensus_depth": 0,
+            "refine_min_agreement": 0, "het_min_variable": 1000}))
+        with self.assertLogs("plasvalidate", "WARNING") as logs:
+            pc = configs.merge_pipeline_config(cfg, threads=1)
+        self.assertEqual(pc.het_purity, 0.6)
+        self.assertEqual(pc.structural_min_fraction, 0.5)
+        self.assertEqual(pc.subsamples, 2)
+        self.assertIsInstance(pc.subsamples, int)
+        self.assertEqual(pc.qc_size_window_hi, 2.0)
+        self.assertEqual(pc.target_coverage, 20)
+        self.assertEqual(pc.qc_min_consensus_depth, 0)        # 0 = the target coverage
+        self.assertEqual(pc.refine_min_agreement, 0.5)
+        self.assertEqual(pc.het_min_variable, 20)
+        text = "\n".join(logs.output)
+        self.assertIn("het_purity=0 is outside 0.6-0.99", text)
+        self.assertIn("'old'", text)
+        self.assertNotIn("qc_min_consensus_depth", text)
+
+    def test_a_stored_value_inside_its_range_is_unchanged(self):
+        cfg = models.Configuration(name="ok", settings_json=json.dumps(
+            {"het_purity": 0.8, "subsamples": 6, "target_coverage": 0}))
+        pc = configs.merge_pipeline_config(cfg, threads=1)
+        self.assertEqual((pc.het_purity, pc.subsamples, pc.target_coverage), (0.8, 6, 0))
+
+    def test_a_stored_value_that_is_not_a_number_runs_the_default(self):
+        from validation_engine.config import PipelineConfig
+        cfg = models.Configuration(name="odd", settings_json=json.dumps(
+            {"het_purity": "abc", "subsamples": True, "target_coverage": None}))
+        with self.assertLogs("plasvalidate", "WARNING"):
+            pc = configs.merge_pipeline_config(cfg, threads=1)
+        self.assertEqual(pc.het_purity, PipelineConfig().het_purity)
+        self.assertEqual(pc.subsamples, PipelineConfig().subsamples)
 
     def test_the_default_approx_size_is_above_0(self):
         for bad in ("0", "-5"):
@@ -200,6 +291,12 @@ class FormTest(PortalTest):
     def test_the_medaka_model_is_a_menu(self):
         html = self.client.get("/configurations/new").text
         self.assertIn('<select name="medaka_model">', html)
+
+    def test_each_number_says_its_range(self):
+        html = self.client.get("/configurations/new").text
+        self.assertIn("Allowed: between 0.6 and 0.99.", html)             # mixed-clone purity
+        self.assertIn("Allowed: 0 or between 20 and 10,000.", html)       # target coverage
+        self.assertIn("Structural-variant min length (bp)", html)
 
 
 class SettingsNoteTest(PortalTest):

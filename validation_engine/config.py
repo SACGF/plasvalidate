@@ -47,6 +47,40 @@ QC_SETTINGS = (
     "refine_max_coverage", "refine_selection", "refine_strand_x",
 )
 
+# The values each numeric QC setting can take while its check still means something; the
+# portal's form and the command line refuse anything else. Outside them a threshold switches
+# its check off or fails every sample: a purity of 0.5 or less can never call a mixed clone
+# (the minority is at most half the reads, and 0 or 1 made the minority share 1.0 or 0), nor
+# can a structural share above 0.5; an agreement floor of 0 passes every column; a size window
+# of 0 to 10 times the expected size passes any length; a depth floor of 1x passes any
+# consensus; a read filter at 0 lets in reads from anything, and at 1 lets in none.
+QC_SETTING_RANGES: dict[str, tuple[float, float]] = {
+    "target_coverage": (20.0, 10_000.0),
+    "qc_min_consensus_depth": (20.0, 10_000.0),
+    "qc_predict_size_warn": (0.05, 1.0),
+    "qc_size_window_lo": (0.5, 0.95),
+    "qc_size_window_hi": (1.05, 2.0),
+    "qc_min_agree_columns": (0.5, 0.99),
+    "refine_min_agreement": (0.5, 0.9),
+    "het_purity": (0.6, 0.99),
+    "het_min_variable": (HET_MIN_SITES, 20),
+    "structural_min_fraction": (0.01, 0.5),
+    "structural_min_len": (30, 200),
+    "support_min_identity": (0.6, 0.9),
+    "support_min_read_frac": (0.2, 0.8),
+    "align_min_mapq": (0, 60),
+    "align_min_identity": (0.6, 0.99),
+    "align_min_read_frac": (0.3, 0.99),
+    "refine_max_coverage": (100.0, 100_000.0),
+    "refine_strand_x": (50.0, 10_000.0),
+}
+# Outside its range, the one value that keeps a meaning of its own: 0 = keep every read (target
+# coverage), hold the consensus to the target coverage (minimum consensus depth), no cap
+# (consensus coverage, first-reads choice).
+QC_SETTING_OFF: dict[str, float] = {
+    "target_coverage": 0.0, "qc_min_consensus_depth": 0.0, "refine_max_coverage": 0.0,
+}
+
 
 @dataclass
 class PipelineConfig:

@@ -2973,7 +2973,7 @@ def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: b
         {"user": op, "configs": _configs_for(db, op),
          "fields": configs_mod.FIELDS, "sections": configs_mod.SECTIONS,
          "overrides_of": configs_mod.overrides_of,
-         "available_choices": configs_mod.available_choices,
+         "available_choices": configs_mod.available_choices, "help_text": configs_mod.help_text,
          # the built-in default is rendered read-only from the engine's hardcoded values
          "default_values": configs_mod.engine_defaults(), "default_name": configs_mod.DEFAULT_NAME,
          "selected": selected, "is_new": is_new, "show_default": (not is_new and selected is None),
