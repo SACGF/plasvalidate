@@ -237,6 +237,62 @@ class TestRefused(_Anon):
         self.assertEqual(self._post(s).status_code, 429)
 
 
+class TestPerVisitor(_Anon):
+    """Each sample allowed one comparison at a time and 10 in all, but nothing held a visitor:
+    96 barcodes x 10 comparisons, each on a design of many records, from one address. Now one
+    comparison runs at a time per visitor (the key every no-login limit uses), and a design
+    holds at most _ANON_DESIGN_MAX_RECORDS sequences."""
+
+    def _as(self, ip):
+        self._patch(webapp, "_client_ip", lambda _request: ip)
+
+    def _finish_all(self):
+        self.db.expire_all()
+        for v in self.db.query(models.RefValidation).all():
+            v.status = models.JOB_DONE
+        self.db.commit()
+
+    def test_one_running_comparison_per_visitor(self):
+        a, b = self._sample(), self._sample()
+        self._as("203.0.113.7")
+        self.assertEqual(self._post(a).status_code, 303)
+        r = self._post(b)
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("comparison you started is still running", r.text)
+        self.assertEqual(self.db.query(models.RefValidation).count(), 1)
+        self._finish_all()
+        self.assertEqual(self._post(b).status_code, 303)
+
+    def test_another_visitor_is_not_held(self):
+        a, b = self._sample(), self._sample()
+        self._as("203.0.113.7")
+        self.assertEqual(self._post(a).status_code, 303)
+        self._as("198.51.100.9")
+        self.assertEqual(self._post(b).status_code, 303)
+
+    def test_an_ipv6_visitor_is_held_across_its_64(self):
+        a, b = self._sample(), self._sample()
+        self._as("2001:db8:1:2::10")
+        self.assertEqual(self._post(a).status_code, 303)
+        self._as("2001:db8:1:2::99")
+        self.assertEqual(self._post(b).status_code, 429)
+
+    def test_a_design_of_too_many_records_is_refused(self):
+        s = self._sample()
+        n = webapp._ANON_DESIGN_MAX_RECORDS
+        many = "".join(f">p{i}\n{_plain(60, i)}\n" for i in range(n + 1))
+        r = self._post(s, many)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn(f"{n + 1} sequences", r.text)
+        self._nothing_made()
+        enough = "".join(f">p{i}\n{_plain(60, i)}\n" for i in range(n))
+        self.assertEqual(self._post(s, enough).status_code, 303)
+
+    def _nothing_made(self):
+        self.assertEqual(self.db.query(models.RefValidation).count(), 0)
+        self.assertEqual(self.db.query(models.ReferenceSet).count(), 0)
+
+
 class TestRetention(_Anon):
     def test_the_design_and_result_go_with_the_run(self):
         s = self._sample()

@@ -3983,6 +3983,26 @@ def public_download(public_id: str, artifact: str, request: Request,
 # --------------------------------------------------------------------------- #
 _ANON_DESIGN_MAX_BYTES = 1 << 20      # a plasmid FASTA is a few kB; GenBank with features ~100 kB
 _ANON_DESIGNS_PER_SAMPLE = 10
+# Every record of a design is scored against the sample, so a design file of thousands of short
+# records is thousands of alignments: a plasmid design is one record, a few variants a handful.
+_ANON_DESIGN_MAX_RECORDS = 100
+
+
+def _anon_comparison_running(db: Session, key: str) -> bool:
+    """Whether this visitor has a no-login design comparison queued or running, on any sample:
+    the visitor's key (the one every no-login limit uses) is kept beside the design, as a
+    no-login upload keeps it beside its reads."""
+    su = db.scalar(select(models.User).where(models.User.email == _SAMPLE_USER_EMAIL))
+    if su is None:
+        return False
+    live = (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
+    set_ids = db.scalars(
+        select(models.RefValidation.set_id)
+        .join(models.ReferenceSet, models.ReferenceSet.id == models.RefValidation.set_id)
+        .where(models.ReferenceSet.owner_id == su.id,
+               models.RefValidation.status.in_(live))).all()
+    root = settings.user_references_dir(su.id)
+    return any(_session_client_key(root / str(sid)) == key for sid in set_ids if sid)
 
 
 def _anon_sample_or_404(db: Session, public_id: str, request: Request) -> models.Sample:
@@ -4008,6 +4028,7 @@ def _design_page(request: Request, db: Session, sample: models.Sample, public_id
         "user": None, "sample": sample, "public_id": public_id, "error": error,
         "done": bool(sample.job and sample.job.status == models.JOB_DONE),
         "validations": vals, "max_mb": _ANON_DESIGN_MAX_BYTES // 1024**2,
+        "max_records": _ANON_DESIGN_MAX_RECORDS,
     }, status_code=status_code)
 
 
@@ -4041,6 +4062,11 @@ async def public_design_run(public_id: str, request: Request,
     if len(vals) >= _ANON_DESIGNS_PER_SAMPLE:
         return _err(f"This sample has had {len(vals)} comparisons, the most a run without an "
                     "account can make for one sample.", status.HTTP_429_TOO_MANY_REQUESTS)
+    key = _anon_client_key(_client_ip(request))
+    busy = ("A comparison you started is still running. Wait for it to finish, then compare "
+            "again: without an account, one comparison runs at a time.")
+    if _anon_comparison_running(db, key):
+        return _err(busy, status.HTTP_429_TOO_MANY_REQUESTS)
     if not jobs.queue_available():
         return _err("The job queue is temporarily unavailable. Please try again shortly.",
                     status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -4061,20 +4087,37 @@ async def public_design_run(public_id: str, request: Request,
                         status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
         chunks.append(chunk)
     text = b"".join(chunks).decode("utf-8", "replace")
+    try:
+        n_records = len(references_mod.read_sequences(text, "design file"))
+    except ValueError as exc:
+        return _err(f"That file couldn't be read as a design: {exc}", status.HTTP_400_BAD_REQUEST)
+    if n_records > _ANON_DESIGN_MAX_RECORDS:
+        return _err(f"The design file holds {n_records:,} sequences; a comparison without an "
+                    f"account takes up to {_ANON_DESIGN_MAX_RECORDS}. Upload just the "
+                    "plasmid's sequence, or the few versions it may be.",
+                    status.HTTP_400_BAD_REQUEST)
 
     su = _sample_user(db)
     settings.ensure_user_dirs(su.id)
-    try:
-        rs = references_mod.create_set(db, su.id, f"design-{uuid.uuid4().hex}",
-                                       f"no-login design for sample {sample.id}", text)
-    except ValueError as exc:
-        return _err(f"That file couldn't be read as a design: {exc}", status.HTTP_400_BAD_REQUEST)
-    try:
-        v = references_mod.start_set_validation(db, sample.id, rs.id, low_priority=True)
-    except ValueError as exc:
-        references_mod.delete_set(db, rs.id)
-        return _err(f"The comparison couldn't be started: {exc}",
-                    status.HTTP_503_SERVICE_UNAVAILABLE)
+    # One visitor's comparisons are started one at a time, so two sent together can't both
+    # find none running.
+    with _anon_client_lock(su.id, key):
+        if _anon_comparison_running(db, key):
+            return _err(busy, status.HTTP_429_TOO_MANY_REQUESTS)
+        try:
+            rs = references_mod.create_set(db, su.id, f"design-{uuid.uuid4().hex}",
+                                           f"no-login design for sample {sample.id}", text)
+        except ValueError as exc:
+            return _err(f"That file couldn't be read as a design: {exc}",
+                        status.HTTP_400_BAD_REQUEST)
+        try:
+            (settings.user_references_dir(su.id) / str(rs.id) / _ANON_KEY_FILE).write_text(
+                key, encoding="utf-8")
+            v = references_mod.start_set_validation(db, sample.id, rs.id, low_priority=True)
+        except (ValueError, OSError) as exc:
+            references_mod.delete_set(db, rs.id)
+            return _err(f"The comparison couldn't be started: {exc}",
+                        status.HTTP_503_SERVICE_UNAVAILABLE)
     return RedirectResponse(f"/r/{public_id}/reference-validation/{v.id}",
                             status_code=status.HTTP_303_SEE_OTHER)
 
