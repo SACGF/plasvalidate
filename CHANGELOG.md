@@ -6,7 +6,7 @@ The first release. Everything below is measured on the public `plasmid_2025.04` 
 (96 designs, each on 4 flow cells: 384 clones, sup basecalls) unless stated otherwise.
 "Correct" means the assembly reproduces the design sequence exactly: same length, no
 substitutions, no indels, no missing or extra bases, judged circularly so rotation and strand
-don't matter. The headline numbers and times come from the release engine (e732b2f): three
+don't matter. The headline numbers and times come from the release engine (995edd2): three
 timed runs on a quiet machine, byte-identical to each other. Figures for single changes below
 were measured when the change was made, on the engine of the day.
 
@@ -15,10 +15,10 @@ configuration, rerun on the same machine, reproduces 348** (its published output
 out the two designs whose cloned DNA differs from the published sequence (barcodes 02 and 19,
 8 clones, which no tool can reproduce), that is 372 of 376 against 348. The 4 it misses are
 barcode51 on every flow cell, a mixture of about 70% a one-base variant and 30% the design,
-which it flags. All four flow cells take **19.9 minutes and 3.3 CPU-hours** with 12 CPUs,
-where EPI2ME takes 5.6 hours and 16.7 CPU-hours: about 17 times faster, with a fifth of the
+which it flags. All four flow cells take **20.8 minutes and 3.4 CPU-hours** with 12 CPUs,
+where EPI2ME takes 5.6 hours and 16.7 CPU-hours: about 16 times faster, with a fifth of the
 CPU. On `hac` basecalls it reproduces **353**, against 332 in Oxford Nanopore's published
-EPI2ME outputs, in 19.3 minutes. Given each clone's expected size it delivers the same sequences
+EPI2ME outputs, in 20.7 minutes. Given each clone's expected size it delivers the same sequences
 on both basecalls: it reads the size from the reads.
 
 ### Accuracy
@@ -486,7 +486,7 @@ On `hac` reads:
   rule was chosen on half the designs (+6/-0 of 180 clones) and then scored once on the other
   half (+3/-0 of 204); run end to end, it gained the same 9. Cost: one extra Medaka pass per
   `hac` barcode, which the shared alignment and the resident Medaka helper (Speed) have since
-paid for: hac now takes 19.3 min on 12 workers, sup 19.9. `sup` reads are polished as before.
+paid for: hac now takes 20.7 min on 12 workers, sup 20.8. `sup` reads are polished as before.
 - **A failed pass of the hac strand hybrid is said.** When the bacterial-model pass failed
   (the GPU out of memory, say) it was dropped with a log line, and the sample could PASS on
   the hac model alone, which miscalls some methylated GATC sites. The polish note now reads
@@ -652,13 +652,21 @@ On QC:
 
 Measured against EPI2ME `wf-clone-validation` on the same machine with the same 12 CPUs and
 nothing else running, with PlasValidate given only the reads and EPI2ME given every clone's
-expected size: **372/384 in 19.9 min against 348/384 in 5.6 hours** (EPI2ME's published Canu
-configuration; three PlasValidate runs of 1,189-1,194 s, byte-identical). That is 3.3
+expected size: **372/384 in 20.8 min against 348/384 in 5.6 hours** (EPI2ME's published Canu
+configuration; three PlasValidate runs of 1,243-1,247 s, byte-identical). That is 3.4
 CPU-hours against 16.7. PlasValidate's polishing used the machine's GPU and EPI2ME's the CPU;
 on these plasmids Medaka takes the same time and gives the same sequence on the CPU (8-11 s a
-sample either way), so the comparison holds without a GPU. With 16 workers on the same machine (8 cores, 16 threads) PlasValidate
-takes 18.0 min and 3.8 CPU-hours. One thread per worker is fastest: on 64 barcodes with 16
-cores, 16 workers x 1 thread took 199 s, 8 x 2 took 210 s and 4 x 4 took 278 s. The speed-ups
+sample either way), so the comparison holds without a GPU. One thread per worker is fastest: on 64 barcodes with 16
+cores (on the release candidate), 16 workers x 1 thread took 199 s, 8 x 2 took 210 s and 4 x 4
+took 278 s. The read checks counting plasmid depth rather than all bases (Accuracy) cost 4.5%
+(19.9 to 20.8 min): the base-support pileup now reads its full depth on host-heavy samples.
+
+On the hardest held-out plasmid, ELP p12 (22,256 bp, 82% repeat), on the same 4 CPUs, EPI2ME's
+published configuration took 8.1 hours and delivered 21,954 bp, 302 bp short of the design with
+20 further differences, reported as "Completed successfully"; PlasValidate took 93 minutes and
+delivered the design exactly, with a WARN that says why it looked twice. Canu refuses to run p12
+on fewer than 4 CPUs; PlasValidate runs on one. (EPI2ME needed `--override_basecaller_cfg` for
+the public reads, which carry no basecaller model.) The speed-ups
 since the first release candidate (25.9 min, 4.8 CPU-hours) came from ISA-L gzip, mean read
 quality in numpy, one Medaka process per worker that stays loaded, the hac reads' alignment
 shared by both Medaka models, and the annotation cache. A 3-subsample setting saved little,
@@ -819,7 +827,7 @@ because with miniasm the default usually stops after 4 subsamples.
 - **A front page.** `/` sent visitors straight to the demo page. It now opens on a landing page
   in the sign-in page's style: what PlasValidate does, one click to the no-login upload or the
   example, three cards (372 of 376 clones exact from the reads alone, against 348 for EPI2ME
-  given each expected size and 345 in Oxford Nanopore's published results; 20 min against 5.6 h
+  given each expected size and 345 in Oxford Nanopore's published results; 21 min against 5.6 h
   on the same 12 CPUs; what each report adds), a preview of a real report, and how it works in
   three steps. Each comparison links to a new Guide section, "How we measured", with the
   dataset, both tools' settings, wall and CPU time, what the misses are, and the hac figures.
@@ -960,8 +968,8 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   the design's base, which 1.0 flags. The 376 basis leaves out 02 and 19 and counts barcode51
   as a miss.
 - **Below 60x consensus depth every sample FAILs on depth**, right or wrong. At 50x and 30x,
-  364 and 362 of the 384 sequences are correct and all of them FAIL, so "no wrong sequence
-  passes" holds there only because nothing passes. At 100x, 368 are correct and the 16 wrong
+  365 and 361 of the 384 sequences are correct and all of them FAIL, so "no wrong sequence
+  passes" holds there only because nothing passes. At 100x, 369 are correct and the 15 wrong
   ones warn or fail.
 - **On small plasmids a mid-sized minority deletion or insertion can be missed.** On a plasmid
   under about 4 kb, a read crossing the junction of a 0.6-1.3 kb deletion, or of an insertion of
@@ -976,7 +984,7 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   `sup`. Of the 31 wrong, 26 warn, 1 fails and 4 pass (barcode02, where the clone differs from
   its design).
 - **`hac` reads warn on more correct sequences.** 53 of 353 correct `hac` sequences warn or
-  fail, mostly for homopolymer lengths the reads disagree on; on `sup`, 35 of 372 (8 of them the
+  fail, mostly for homopolymer lengths the reads disagree on; on `sup`, 34 of 372 (8 of them the
   barcode11 and barcode17 mixtures). Judging a
   run by the strand that reads it cleanly would clear some of them, but on the benchmark it
   sits too close to clearing a wrong one, so it isn't done.

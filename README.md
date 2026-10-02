@@ -412,7 +412,7 @@ matches the design on more plasmids than the size-guided EPI2ME:
 
 | 384 clones, 4 flow cells | Exact to the design | All four flow cells, 12 CPUs | CPU time |
 |---|---|---|---|
-| PlasValidate (reads only) | **372/384** (372/376) | **19.9 min** | **3.3 CPU-hours** |
+| PlasValidate (reads only) | **372/384** (372/376) | **20.8 min** | **3.4 CPU-hours** |
 | EPI2ME, published configuration (given the size) | 348/384 | 5.6 hours | 16.7 CPU-hours |
 
 Per clone, PlasValidate is exact on every clone EPI2ME gets exactly right, and on 24 more.
@@ -421,7 +421,7 @@ default workflow (Flye in place of Canu) reproduces 292.
 On the same reads basecalled with the faster `hac` model, PlasValidate reproduces 353 clones
 and EPI2ME's published outputs 332 (27 clones only PlasValidate gets exact, 6 only EPI2ME;
 McNemar p = 0.0003 over clones; counting each design once, PlasValidate is exact on more flow
-cells for 16 designs and EPI2ME for 4, sign test p = 0.012), in 19.3 minutes. PlasValidate recognises `hac` reads from their headers,
+cells for 16 designs and EPI2ME for 4, sign test p = 0.012), in 20.7 minutes. PlasValidate recognises `hac` reads from their headers,
 polishes them with both Medaka's `hac` model and its bacterial model, and where the two differ
 lets the reads decide, strand by strand. It also warns where the reads don't settle a
 homopolymer's length. For the most exact sequences, basecall with `sup`.
@@ -452,8 +452,11 @@ the reads disagree on. barcode68 carries barcode69's deletion in 16-20% of its r
 under the line, and passes.
 
 Times are wall-clock on one 8-core (16-thread) Xeon w3-2435 with 12 CPUs per run, nothing else
-running: PlasValidate took 19.9 minutes for all 384 (three timed runs of 1,189-1,194 s, with
-byte-identical output), about 17 times faster than EPI2ME, and 18.0 minutes with 16 workers.
+running: PlasValidate took 20.8 minutes for all 384 (three timed runs of 1,243-1,247 s, with
+byte-identical output), about 16 times faster than EPI2ME with a fifth of its CPU time. On the
+hardest held-out plasmid, a 22 kb repeat array (ELP p12), on the same 4 CPUs, EPI2ME took 8.1
+hours and delivered a sequence 302 bp short of the design as "Completed successfully";
+PlasValidate took 93 minutes and delivered it exactly.
 PlasValidate's polishing used the machine's GPU and EPI2ME's the CPU; on these plasmids Medaka
 takes the same time and gives the same sequence on the CPU (8-11 s per sample either way).
 EPI2ME is its published configuration (Canu, M13 primers, expected sizes) rerun on the
