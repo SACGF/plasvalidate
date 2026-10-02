@@ -430,6 +430,12 @@ Other fixes:
 - **No annotated features is a WARN, not a FAIL.** pLannotate recognising none of a
   construct's features says its backbone is synthetic or unusual, not that the assembly is
   wrong. The sample now warns that a plasmid was assembled but no features were annotated.
+- **A cached annotation carries the sample's own record names.** The pLannotate cache was
+  keyed on the bases alone. That is right for one record, which pLannotate always names
+  `construct`, but it names each record of a file of two or more in their GenBank files, so a
+  hit gave one sample another sample's record names (`LOCUS sampleA_contig1` in sampleB's
+  files), on the portal across users. For a file of several records the key now includes
+  their headers; a single record hits as before, whatever its header.
 - **The mixed-clone minimum can't be set below 3 sites.** The check only phases reads that
   cover 3 variable positions, so a minimum of 1 or 2 never did anything; the CLI and the portal
   now refuse it, and say that a mixture of two versions differing at only 1 or 2 bases isn't
@@ -612,7 +618,8 @@ On QC:
   a barcode, most of it the Infernal search, and the same sequence always gives the same
   annotation: the benchmark has 96 sequences across 384 barcodes, and core facilities and
   portal users re-run constructs. Annotation is now copied from a cache keyed on the
-  sequence's bases (not the barcode or FASTA header, so another barcode or flow cell hits),
+  sequence's bases (not the barcode or FASTA header, so another barcode or flow cell hits;
+  a file of several records adds their headers, see Accuracy),
   the pLannotate install and its databases, and its options. On FBC24981 barcodes 01, 05 and
   10, and barcode01 of FBC27737 (the same plasmid as FBC24981's), the annotate stage took
   0.01 s on a hit against 5.9-6.4 s on a miss, and the annotation files and report data were
