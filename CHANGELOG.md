@@ -695,9 +695,10 @@ because with miniasm the default usually stops after 4 subsamples.
   saved reference set). Each finished sample of a no-login run now has **Compare to a
   design**: upload a FASTA or GenBank file, up to 1 MB, and the same check an account gets
   runs on the no-login lane, with its report under the sample's own link. One comparison runs
-  at a time per sample, up to 10 per sample. The design is deleted with the run, and a signed-in
-  owner's shared report stays read-only. The one-click sample run's design can be downloaded
-  from the demo page to try it.
+  at a time per sample and per visitor (by the address every no-login limit uses), up to 10
+  per sample, and a design file holds up to 100 sequences. The design is deleted with the
+  run, and a signed-in owner's shared report stays read-only. The one-click sample run's
+  design can be downloaded from the demo page to try it.
 - **Retention** is now 7 days of raw reads and 30 days of results for signed-in users, and
   24 hours / 7 days without an account. One policy drives the deletion jobs, the countdown
   clocks and the wording, so they cannot drift apart.
