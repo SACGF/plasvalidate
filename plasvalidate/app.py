@@ -61,11 +61,38 @@ _HERE = Path(__file__).resolve().parent
 # databases the portal runs on. A bigger one in a path is a 404 like any missing ID, before
 # the database sees it (SQLite raised OverflowError binding it: a 500).
 _MAX_DB_ID = 2 ** 31 - 1
+# A whole number written in plain ASCII digits, at most as long as _MAX_DB_ID. FastAPI's own
+# int parsing also takes '-5', '+5', '5_000', ' 5' and '5.0', and str.isdigit() takes '²'
+# (which int() then refuses), so neither decides on its own whether an ID is one.
+_ID_DIGITS = re.compile(r"[0-9]{1,10}")
+_INT_PATH_PARAMS: dict[int, frozenset[str]] = {}
+
+
+def _int_path_params(route) -> frozenset[str]:
+    """The names of *route*'s integer path parameters (its dependencies' too)."""
+    key = id(route)
+    if key not in _INT_PATH_PARAMS:
+        from fastapi.dependencies.utils import get_flat_dependant
+        dependant = getattr(route, "dependant", None)
+        _INT_PATH_PARAMS[key] = frozenset(
+            p.alias for p in (get_flat_dependant(dependant).path_params if dependant else ())
+            if p.field_info.annotation is int)
+    return _INT_PATH_PARAMS[key]
 
 
 def _ids_in_range(request: Request) -> None:
-    for name, value in request.path_params.items():
-        if name.endswith("id") and str(value).isdigit() and int(value) > _MAX_DB_ID:
+    """Every integer path parameter is a whole number from 1 to the database's largest ID, or
+    the request is the 404 a missing ID gets, before FastAPI parses it (a 422) or the
+    database binds it (SQLite's OverflowError, a 500)."""
+    for name in _int_path_params(request.scope.get("route")):
+        value = request.path_params.get(name)
+        if value is None:
+            continue
+        if isinstance(value, int):          # a {name:int} route has parsed it already
+            ok = 1 <= value <= _MAX_DB_ID
+        else:
+            ok = bool(_ID_DIGITS.fullmatch(value)) and 1 <= int(value) <= _MAX_DB_ID
+        if not ok:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
 
 
@@ -423,6 +450,15 @@ async def _auth_aware_errors(request: Request, exc: StarletteHTTPException):
             status_code=exc.status_code,
         )
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+
+@app.exception_handler(OverflowError)
+async def _overflow_is_not_found(request: Request, exc: OverflowError):
+    """A number too large for the database (an ID that slipped past _ids_in_range, in a form
+    field or a query) is the 404 a missing one gets, not a 500."""
+    log.info("OverflowError on %s, answered 404: %s", request.url.path, exc)
+    return await _auth_aware_errors(
+        request, StarletteHTTPException(status.HTTP_404_NOT_FOUND, "not found"))
 
 
 # --------------------------------------------------------------------------- #
