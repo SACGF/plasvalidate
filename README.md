@@ -41,6 +41,7 @@ sample against its design, all without an account.
 - [Running it yourself](#running-it-yourself)
 - [Command line](#command-line)
 - [Configuration](#configuration)
+- [Pipeline settings](#pipeline-settings)
 - [Accuracy](#accuracy)
 - [License](#license)
 
@@ -214,6 +215,9 @@ and must be given **before** the subcommand:
 python -m validation_engine -p 6 auto <fastq_pass_dir> -o <out_dir>
 ```
 
+Every pipeline setting and its flag is in [Pipeline settings](#pipeline-settings);
+`validation-engine auto --help` gives the same with each flag's default.
+
 The tests are plain `unittest`. Run the portal suite with the repo root as the top-level
 directory, so every module goes through its throwaway test database:
 
@@ -280,6 +284,114 @@ does not remove it; it goes once unused for `PLASVALIDATE_ANNOTATE_CACHE_DAYS`. 
 the privacy statement say so.
 
 For a public deployment (NGINX, systemd, HTTPS), see [docs/deploy.md](docs/deploy.md).
+
+## Pipeline settings
+
+The same settings drive the portal and the command line. In the portal they are the fields of
+a configuration (**Configs** in the menu; the built-in Default is the engine's own values);
+on the command line they are flags of `validation-engine auto` and `run-barcode`. A value
+outside a setting's range is refused on both, with the range named: outside it a threshold
+switches its check off or fails every sample. A configuration saved with a value that has
+since gone out of range runs at the nearest end of the range, and the worker logs it. A report
+names any QC setting that differs from its default beside the verdict.
+
+| Setting (configuration page) | Command line | Default | Allowed |
+|---|---|---|---|
+| Read QC, Assembly & plasmid map, Annotation (features), Base-support viewer | - | on | on / off (the command line writes every output) |
+| Base-support depth limit (×) | `--support-max-depth` | 2000 | 0 (every read) to 100,000 |
+| Target coverage (×) | `--target-coverage` | 60 | 0 (keep every read) or 20 to 10,000 |
+| Assemble from (share of target coverage) | `--min-coverage-frac` | 0.4 | 0.2 to 1 |
+| Subsamples per batch | `--subsamples` | 4 | 2 to 24 |
+| Max subsamples | `--max-subsamples` | 12 | 2 to 48 |
+| Min read quality (Q) | `--min-quality` | 9 | 0 to 40 |
+| Length bias | `--length-bias` | 0 | 0 to 4 |
+| Min plasmid size (bp) | `--min-plasmid-size` | 1000 | 100 to 100,000 |
+| Default approx size (bp) | `--sample-sheet` (`approx_size`) | predicted from the reads | 1 to 1,000,000 |
+| Assembler | `--assembler` | miniasm | miniasm, flye, canu (where installed) |
+| Fallback assembler | `--fallback-assembler` | flye | flye, miniasm, canu, none |
+| Read-guided draft (when assembly fails) | `--no-read-consensus` | on | on / off |
+| Read-guided draft: min full-length reads | `--read-consensus-min-reads` | 10 | 3 to 10,000 |
+| Read-guided draft: min full-length fraction | `--read-consensus-min-fraction` | 0.15 | 0 to 0.9 |
+| Reconcile tolerance | `--reconcile-tolerance` | 0.02 | 0 to 0.1 |
+| Size-anchor tolerance | `--size-anchor-tol` | 0.03 | 0 to 0.2 |
+| Hard retry on size conflict | `--no-hard-retry` | on | on / off |
+| Two-pass sketch re-depth | `--two-pass-sketch` | off | on / off |
+| Two-pass re-depth coverage (×) | `--sketch-redepth-coverage` | 100 | 20 to 1,000 |
+| Assembly timeout (s) | `--flye-timeout` | 600 | 60 to 1,800 on the portal; 0 = no cap on the command line |
+| Assembly memory cap (GB) | `--flye-max-gb` | 16 on the portal; 0 (no cap) on the command line | 1 to 16 on the portal |
+| Consensus agreement floor | `--refine-min-agreement` | 0.7 | 0.5 to 0.9 |
+| Read alignment min MAPQ | `--align-min-mapq` | 0 | 0 to 60 |
+| Read alignment min identity | `--align-min-identity` | 0.9 | 0.6 to 0.99 |
+| Read alignment min read fraction | `--align-min-read-frac` | 0.8 | 0.3 to 0.99 |
+| Consensus read choice | `--refine-selection` | v3 (whole-plasmid reads first) | v3, file |
+| Consensus reads per strand (×) | `--refine-strand-x` | 600 | 50 to 1,200 on the portal, 10,000 on the command line |
+| Consensus: reads of any length | `--no-all-reads` | on | on / off |
+| Max consensus coverage, first-reads choice (×) | `--refine-max-coverage` | 1000 | 0 (no cap) or 100 to 100,000 |
+| Medaka model | `--medaka-model` | `r1041_e82_400bps_sup_v5.0.0` (used only with methylation-aware polishing off) | the models installed, or auto |
+| Methylation-aware polishing | `--no-bacteria` | on | on / off |
+| hac reads: also polish with the bacterial model | `--no-hac-hybrid` | on | on / off |
+| Medaka depth limit (×) | `--medaka-max-depth` | 400 | 50 to 1,000 on the portal; 0 = every read on the command line |
+| Polishing timeout (s) | `--medaka-timeout` | 600 on the portal; 0 (no cap) on the command line | 60 to 600 on the portal |
+| Rotate-then-repolish | `--repolish` | off | on / off |
+| Mixed-clone detection | `--no-heterogeneity` | on | on / off |
+| Mixed-clone purity threshold | `--het-purity` | 0.9 | 0.6 to 0.99 |
+| Mixed-clone min variable sites | `--het-min-variable` | 3 | 3 to 20 |
+| Structural-variant verdict | `--no-structural` | on | on / off |
+| Structural-variant min fraction | `--structural-min-fraction` | 0.15 | 0.01 to 0.5 |
+| Structural-variant min length (bp) | `--structural-min-len` | 50 | 30 to 200 |
+| E. coli share of non-plasmid reads | `--no-ecoli-split` | on | on / off |
+| Read-check min identity | `--support-min-identity` | 0.7 | 0.6 to 0.9 |
+| Read-check min read fraction | `--support-min-read-frac` | 0.4 | 0.2 to 0.8 |
+| Canonical rotation (reference-free) | `--no-canonical-rotation` | on | on / off |
+| Size-vs-prediction WARN | `--qc-predict-size-warn` | 0.3 | 0.05 to 1 |
+| Expected-size window (low ×) | `--qc-size-window-lo` | 0.8 | 0.5 to 0.95 |
+| Expected-size window (high ×) | `--qc-size-window-hi` | 1.5 | 1.05 to 2 |
+| Min agreeing columns | `--qc-min-agree-columns` | 0.9 | 0.5 to 0.99 |
+| Disable tandem-repeat FAIL | `--qc-disable-tandem-fail` | off | on / off |
+| Minimum consensus depth (×) | `--qc-min-consensus-depth` | 0 (the target coverage, or 60× when that is 0) | 0 or 20 to 10,000 |
+
+On the portal, cross-checking a run's samples against each other is a switch on the new-run
+page (`--no-crosscheck` on the command line), and the annotation cache is the server's, set
+by its operator (see [Configuration](#configuration)).
+
+**Command line only.** These are set by the portal's operator, tied to inputs the portal
+doesn't take, or assembly details the A/B of every setting found nothing in:
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--threads` | 1 | assembler and Medaka threads per barcode (with `-p` barcodes in parallel) |
+| `--compress` | auto | gzip intermediate read files: `auto` from half full, `on`, `off` (`--uncompressed` is `off`) |
+| `--medaka-cmd` | `medaka_consensus` | how to invoke Medaka |
+| `--no-annotate-cache` | cache on | run pLannotate on every plasmid |
+| `--annotate-cache-dir` | `~/.cache/plasvalidate/plannotate` | where the annotation cache lives |
+| `--annotate-cache-gb` | 2 | annotation cache size cap (0 = none) |
+| `--annotate-cache-days` | 0 (keep) | drop cache entries unused this long |
+| `--host-min-coverage` | 0.5 | with `-r`, drop reads whose host alignment covers this share of the read |
+| `--references` | none | reference FASTA (or folder) to rotate and compare to |
+| `--reorient-min-coverage` | 0.5 | skip rotation to a reference covering less than this share |
+| `--min-length` / `--max-length` | 0 (off) | read length filters, as EPI2ME has |
+| `--min-size` | 500 | read lengths below this are ignored when predicting the size |
+| `--hist-bin` | 100 | read-length histogram bin (bp) |
+| `--seed` | 0 | subsampling seed |
+| `--read-window-low` / `--read-window-high` | 0 (off) | keep only reads within these shares of the predicted size (experimental; worse on small plasmids) |
+| `--auto-length-bias` | 2 | length bias applied when the reads show the concatemer signature (0 = off) |
+| `--max-read-multiple` | 4 | leave reads over this multiple of the size out of assembly draws (0 = off) |
+| `--sketch-coverage` | 40 | with `--two-pass-sketch`, coverage of the sketch draw |
+| `--no-deconcat-reads` | on | turn off read-level de-concatenation |
+| `--deconcat-read-copy-tol` | 0.15 | how close to a whole multiple a read must be to be cut |
+| `--deconcat-tolerance` | 0.2 | how close an assembly's unit must be to the size to be collapsed |
+| `--anchor-confirm` | 3 | stop assembling once this many subsamples land on the size (0 = off) |
+| `--hard-retry-coverage` | 3 | the hard retry's draw, as a multiple of the target coverage |
+| `--polish-max-overlap` | 1000 | trim a polished sequence's end repeating its start, up to this many bp |
+| `--ensemble` | off | not yet implemented |
+| `--no-repolish` | - | kept for older scripts; repolishing is off unless `--repolish` |
+
+Run options of `auto`: the run folder, `-o/--output`, `-r/--host-reference` (turns host
+filtering on), `-s/--start` (resume at a stage), `--sample-sheet` (alias and `approx_size` per
+barcode), `--include-unclassified`, `--no-crosscheck` and `--no-progress`. A few knobs are
+set by the pipeline itself and offered nowhere (the hard retry's own length bias, the
+homopolymer re-call that lost clones at scale, the minority band a variable position must
+fall in); `validation_engine/config.py` lists them with the reason for each.
 
 ## Accuracy
 

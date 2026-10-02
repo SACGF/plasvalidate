@@ -678,6 +678,19 @@ because with miniasm the default usually stops after 4 subsamples.
   carry came out "identical" and passed. It was opt-in and command-line only. Its options
   (`--variants-backend`, `--clair3-model`, `--clair3-cmd`) go too, and a saved configuration
   that set it is ignored.
+- **The command line and the configuration page offer the same settings.** The QC
+  thresholds (`--qc-predict-size-warn`, `--qc-size-window-lo`, `--qc-size-window-hi`,
+  `--qc-min-agree-columns`, `--qc-min-consensus-depth`, `--qc-disable-tandem-fail`), the
+  consensus read filters (`--refine-min-agreement`, `--align-min-mapq`,
+  `--align-min-identity`, `--align-min-read-frac`, `--no-all-reads`), the read-check filters
+  (`--support-min-identity`, `--support-min-read-frac`) and the annotation cache's age limit
+  (`--annotate-cache-days`) had no flag, so a command-line run could not match a portal
+  configuration. The page gains "Assemble from (share of target coverage)" and "Polishing
+  timeout (s)". Every QC flag is held to the page's range, with the range named. The README's
+  new Pipeline settings section lists every setting with its flag, default and range, and
+  the settings offered on only one of the two, or neither, are listed in
+  `validation_engine/config.py` with the reason; tests keep the lists, the page, the flags and
+  the README in step.
 
 ### The web server
 

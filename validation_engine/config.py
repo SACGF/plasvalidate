@@ -74,6 +74,38 @@ QC_SETTING_RANGES: dict[str, tuple[float, float]] = {
     "refine_max_coverage": (100.0, 100_000.0),
     "refine_strand_x": (50.0, 10_000.0),
 }
+# Where each setting can be changed. Every PipelineConfig field is on the command line
+# (validation-engine auto / run-barcode) and on the portal's configuration page, except these;
+# tests.test_cli_settings and tests_web.test_config_coverage hold the lists to the code.
+#
+# Not offered anywhere: knobs the pipeline sets itself, or settled by the benchmark.
+INTERNAL_SETTINGS = (
+    "hard_retry_length_bias",   # the hard retry's own draw; length_bias is the user's
+    "free_consumed_reads",      # the portal sets it (its scratch is RAM); the CLI keeps copies
+    "refine_s4",                # lost clones at scale; kept off
+    "het_minor_lo", "het_minor_hi",   # what counts as a variable position; het_purity is
+                                       # the user's threshold
+    "annotate_cache_scope",     # the portal sets it per owner when the cache is per user
+)
+# The command line only. Server-wide on the portal (set by its operator through environment
+# variables: threads, the annotation cache), tied to inputs the portal doesn't take (a host
+# genome, references to rotate to), EPI2ME-parity read filters the size prediction makes
+# unnecessary, experimental, or assembly internals the A/B of every setting found nothing in.
+CLI_ONLY_SETTINGS = (
+    "compress", "threads", "medaka_cmd",
+    "annotate_cache", "annotate_cache_dir", "annotate_cache_max_gb", "annotate_cache_max_days",
+    "host_min_coverage", "reorient_min_coverage",
+    "min_length", "max_length", "hist_bin", "min_size", "seed",
+    "read_window_low", "read_window_high", "ensemble",
+    "auto_length_bias", "max_read_multiple", "sketch_coverage", "deconcat_reads",
+    "deconcat_read_copy_tol", "deconcat_tolerance", "anchor_confirm", "hard_retry_coverage",
+    "polish_max_overlap",
+)
+# The portal only: which panels a report shows. The command line writes every output.
+PORTAL_ONLY_SETTINGS = (
+    "report_read_qc", "report_assembly", "report_annotation", "report_base_support",
+)
+
 # Outside its range, the one value that keeps a meaning of its own: 0 = keep every read (target
 # coverage), hold the consensus to the target coverage (minimum consensus depth), no cap
 # (consensus coverage, first-reads choice).

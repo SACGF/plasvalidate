@@ -168,6 +168,12 @@ FIELDS: list[Field] = [
           "Fold depth each subsample is downsampled to (0 = keep all). The consensus-depth "
           "FAIL follows it unless the QC 'Minimum consensus depth' is set.",
           **_qc_range("target_coverage")),
+    Field("min_coverage_frac", "Assemble from (share of target coverage)", "float",
+          "Assemble a barcode once its plasmid-length reads reach this share of the target "
+          "coverage (default 0.4, so 24× of a 60× target). QC still holds the consensus to "
+          "the target coverage, so a sample between the two FAILs on depth: it gets a "
+          "sequence to check instead of none.",
+          minimum=0.2, maximum=1),
     Field("subsamples", "Subsamples per batch", "int",
           "How many independent subsamples to assemble per adaptive round. At least 2, so "
           "the replicate assemblies can be compared.",
@@ -220,6 +226,10 @@ FIELDS: list[Field] = [
           "instead of every read. A plasmid run is thousands of × deep and the polished "
           "consensus stops changing well below that, so the surplus is alignment time for "
           "nothing. Between 50 and 1000 on this server."),
+    Field("medaka_timeout", "Polishing timeout (s)", "int",
+          "Wall-clock cap in seconds on each Medaka pass (default 600). On timeout the pass is "
+          "stopped and the sample FAILs, with the un-polished draft delivered and named as "
+          "such. Between 60 and 600 on this server."),
     Field("flye_timeout", "Assembly timeout (s)", "int",
           "Wall-clock cap in seconds on each assembly, whichever assembler runs (default 600). "
           "A pathological read set can wedge an assembler for hours; on timeout it is killed "
@@ -355,8 +365,8 @@ FIELDS: list[Field] = [
 # The heading each Pipeline setting sits under, then the list in section and heading order
 # (within a heading, the order above).
 _GROUP_OF = {
-    **dict.fromkeys(("min_quality", "target_coverage", "subsamples", "max_subsamples",
-                     "length_bias", "min_plasmid_size"), "Reads and sampling"),
+    **dict.fromkeys(("min_quality", "target_coverage", "min_coverage_frac", "subsamples",
+                     "max_subsamples", "length_bias", "min_plasmid_size"), "Reads and sampling"),
     **dict.fromkeys(("assembler", "fallback_assembler", "reconcile_tolerance",
                      "size_anchor_tol", "hard_retry", "two_pass_sketch",
                      "sketch_redepth_coverage", "read_consensus_enabled",
@@ -366,7 +376,7 @@ _GROUP_OF = {
                      "refine_use_all_reads", "refine_min_agreement", "align_min_mapq",
                      "align_min_identity", "align_min_read_frac"), "Consensus"),
     **dict.fromkeys(("medaka_bacteria", "polish_hac_hybrid", "medaka_model",
-                     "medaka_max_depth", "repolish"), "Polishing"),
+                     "medaka_max_depth", "medaka_timeout", "repolish"), "Polishing"),
     **dict.fromkeys(("het_enabled", "het_purity", "het_min_variable", "structural_enabled",
                      "structural_min_fraction", "structural_min_len", "support_min_identity",
                      "support_min_read_frac", "ecoli_split"), "Read checks"),

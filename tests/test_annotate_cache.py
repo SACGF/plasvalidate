@@ -827,6 +827,20 @@ class TestSwitches(unittest.TestCase):
         self.assertEqual(seen[0].root, tmp / "c")
         self.assertIsNone(seen[1])
 
+    def test_the_annotate_command_takes_the_age_limit(self):
+        from validation_engine import cli
+        tmp = temp_dir(self)
+        seen = []
+
+        def fake_run(input_dir, output_dir, **kw):
+            seen.append(kw.get("cache"))
+            return []
+        with mock.patch.object(cli.annotate_step, "run", side_effect=fake_run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["annotate", "-i", str(tmp), "-o", str(tmp / "o"), "--no-progress",
+                      "--annotate-cache-dir", str(tmp / "c"), "--annotate-cache-days", "30"])
+        self.assertEqual(seen[0].max_age_days, 30.0)
+
 
 class TestPipelineWiring(unittest.TestCase):
     def test_the_pipeline_hands_annotate_the_configured_cache(self):

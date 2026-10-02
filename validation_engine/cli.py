@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import sys
 import time
 from pathlib import Path
@@ -23,7 +24,8 @@ import multiprocessing as mp
 from . import __version__
 from . import annotate_cache
 from . import pipeline as pipeline_mod
-from .config import COMPRESS_CHOICES, HET_MIN_SITES, PipelineConfig, _compress_from_args
+from .config import (COMPRESS_CHOICES, HET_MIN_SITES, QC_SETTING_OFF, QC_SETTING_RANGES,
+                     PipelineConfig, _compress_from_args)
 from .fastq import find_barcode_files, is_fastq
 from .progress import BarcodeProgress
 from .tsv import read_tsv
@@ -187,8 +189,35 @@ def _cli_compress(args: argparse.Namespace) -> bool:
     return pipeline_mod.resolve_compress(_compress_from_args(args), args.output)[0]
 
 
+def _qc_setting(key: str):
+    """The argparse type of a QC setting's flag: a number inside its range
+    (config.QC_SETTING_RANGES, the portal's form uses the same), or the one value outside it
+    that keeps a meaning of its own (QC_SETTING_OFF). Outside, a threshold switches its check
+    off or fails every sample, so it is refused with the range named."""
+    lo, hi = QC_SETTING_RANGES[key]
+    off = QC_SETTING_OFF.get(key)
+    whole = type(getattr(PipelineConfig, key)) is int
+
+    def parse(text: str):
+        try:
+            value = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"expected a number, got {text!r}")
+        if not math.isfinite(value) or (whole and not value.is_integer()):
+            raise argparse.ArgumentTypeError(
+                f"expected a {'whole ' if whole else ''}number, got {text!r}")
+        if not (lo <= value <= hi or value == off):
+            span = f"between {lo:g} and {hi:g}"
+            raise argparse.ArgumentTypeError(
+                f"must be {off:g} or {span}" if off is not None else f"must be {span}")
+        return int(value) if whole else value
+
+    parse.__name__ = key
+    return parse
+
+
 def _het_min_sites(text: str) -> int:
-    """--het-min-variable: a whole number no lower than the check can use."""
+    """--het-min-variable: a whole number no lower than the check can use, up to its range."""
     try:
         value = int(text)
     except ValueError:
@@ -197,7 +226,7 @@ def _het_min_sites(text: str) -> int:
         raise argparse.ArgumentTypeError(
             f"must be at least {HET_MIN_SITES}: the mixed-clone check only phases reads that "
             f"cover {HET_MIN_SITES} variable positions, so fewer can never call a mixture")
-    return value
+    return _qc_setting("het_min_variable")(text)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -471,6 +500,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="cap on the annotation cache's size; the least recently used entries go first "
              "(default: %(default)s; 0 = no cap)",
     )
+    annotate_cache_opt.add_argument(
+        "--annotate-cache-days", dest="annotate_cache_max_days", type=float,
+        default=PipelineConfig.annotate_cache_max_days, metavar="DAYS",
+        help="drop annotation cache entries unused for this many days "
+             "(default: %(default)s = keep them)",
+    )
 
     predict_opt = argparse.ArgumentParser(add_help=False)
     predict_opt.add_argument(
@@ -492,9 +527,11 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: %(default)s; filters empty/non-sample barcodes)",
     )
     subsample_opt.add_argument(
-        "--target-coverage", type=float, default=PipelineConfig.target_coverage, metavar="X",
-        help="downsample each subsample to this fold coverage of the predicted "
-             "size (default: %(default)s; 0 = keep all)",
+        "--target-coverage", type=_qc_setting("target_coverage"),
+        default=PipelineConfig.target_coverage, metavar="X",
+        help="downsample each subsample to this fold coverage of the predicted size; the "
+             "consensus-depth FAIL follows it unless --qc-min-consensus-depth is set "
+             "(default: %(default)s; 0 = keep all; otherwise 20-10000)",
     )
     subsample_opt.add_argument(
         "--subsamples", type=int, default=PipelineConfig.subsamples, metavar="N",
@@ -584,15 +621,48 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: %(default)s).",
     )
     refine_opt.add_argument(
-        "--refine-strand-x", type=float, default=PipelineConfig.refine_strand_x, metavar="X",
+        "--refine-strand-x", type=_qc_setting("refine_strand_x"),
+        default=PipelineConfig.refine_strand_x, metavar="X",
         help="with --refine-selection v3: fold-coverage of aligned bases the consensus takes "
-             "from each strand (default: %(default)s).",
+             "from each strand (default: %(default)s; 50-10000).",
     )
     refine_opt.add_argument(
-        "--refine-max-coverage", type=float, default=PipelineConfig.refine_max_coverage, metavar="X",
+        "--refine-max-coverage", type=_qc_setting("refine_max_coverage"),
+        default=PipelineConfig.refine_max_coverage, metavar="X",
         help="with --refine-selection file: cap the read-anchored consensus (refine) pileup "
-             "at this fold-coverage of the draft (default: %(default)s). 0 (or negative) = no "
-             "cap (use all reads).",
+             "at this fold-coverage of the draft (default: %(default)s; 0 = no cap; otherwise "
+             "100-100000).",
+    )
+    refine_opt.add_argument(
+        "--refine-min-agreement", type=_qc_setting("refine_min_agreement"),
+        default=PipelineConfig.refine_min_agreement, metavar="F",
+        help="a consensus column agrees when at least this fraction of its reads carry the "
+             "consensus base; drives the consensus, the agreement track and the agreeing-"
+             "columns check (default: %(default)s; 0.5-0.9).",
+    )
+    refine_opt.add_argument(
+        "--align-min-mapq", type=_qc_setting("align_min_mapq"),
+        default=PipelineConfig.align_min_mapq, metavar="N",
+        help="minimum mapping quality for a read to count toward the consensus; the consensus "
+             "depth and agreement checks are measured on these reads (default: %(default)s = "
+             "keep all, as MAPQ is unreliable on the doubled circular reference; 0-60).",
+    )
+    refine_opt.add_argument(
+        "--align-min-identity", type=_qc_setting("align_min_identity"),
+        default=PipelineConfig.align_min_identity, metavar="F",
+        help="minimum matched bases / alignment length for a read to count toward the "
+             "consensus (default: %(default)s; 0.6-0.99).",
+    )
+    refine_opt.add_argument(
+        "--align-min-read-frac", type=_qc_setting("align_min_read_frac"),
+        default=PipelineConfig.align_min_read_frac, metavar="F",
+        help="minimum fraction of a read that must align for it to count toward the consensus "
+             "(default: %(default)s; 0.3-0.99).",
+    )
+    refine_opt.add_argument(
+        "--no-all-reads", action="store_true",
+        help="build the consensus only from reads 0.8-1.5x the plasmid's length, not reads of "
+             "any length (the default).",
     )
     refine_opt.add_argument(
         "--support-max-depth", type=float, default=PipelineConfig.support_max_depth, metavar="X",
@@ -615,15 +685,18 @@ def build_parser() -> argparse.ArgumentParser:
              "and other DNA (on by default; informative only).",
     )
     het_opt.add_argument(
-        "--het-purity", type=float, default=PipelineConfig.het_purity, metavar="F",
+        "--het-purity", type=_qc_setting("het_purity"), default=PipelineConfig.het_purity,
+        metavar="F",
         help="flag a sample 'mixed' when the majority-species purity drops below this fraction "
-             "(default: %(default)s = a >=10%% second population).",
+             "(default: %(default)s = a >=10%% second population; 0.6-0.99: at 0.5 or less the "
+             "second population would have to be the majority).",
     )
     het_opt.add_argument(
         "--het-min-variable", type=_het_min_sites, default=PipelineConfig.het_min_variable,
         metavar="N",
         help="minimum co-segregating variable positions required to call a sample mixed "
-             f"(default and lowest: {HET_MIN_SITES}). The check needs reads that cover at least "
+             f"(default and lowest: {HET_MIN_SITES}; highest "
+             f"{QC_SETTING_RANGES['het_min_variable'][1]}). The check needs reads that cover at least "
              f"{HET_MIN_SITES} such positions to tell two plasmids from basecalling error, so a "
              "mixture of two versions differing at only 1 or 2 bases isn't caught here.",
     )
@@ -636,14 +709,68 @@ def build_parser() -> argparse.ArgumentParser:
              "consensus averaged away) with an approximate breakpoint and fraction.",
     )
     structural_opt.add_argument(
-        "--structural-min-len", type=int, default=PipelineConfig.structural_min_len, metavar="BP",
-        help="minimum indel length (bp) to treat as a structural event (default: %(default)s; below "
-             "this is per-base variant territory).",
+        "--structural-min-len", type=_qc_setting("structural_min_len"),
+        default=PipelineConfig.structural_min_len, metavar="BP",
+        help="minimum indel length (bp) to treat as a structural event (default: %(default)s; "
+             "30-200; below this is per-base variant territory).",
     )
     structural_opt.add_argument(
-        "--structural-min-fraction", type=float, default=PipelineConfig.structural_min_fraction, metavar="F",
+        "--structural-min-fraction", type=_qc_setting("structural_min_fraction"),
+        default=PipelineConfig.structural_min_fraction, metavar="F",
         help="a structural variant must be carried by at least this fraction of reads to be "
-             "called (default: %(default)s).",
+             "called (default: %(default)s; 0.01-0.5: a variant in more than half the reads is "
+             "in the consensus itself).",
+    )
+
+    # QC verdict thresholds and the reads the read checks use: the portal's QC section
+    qc_opt = argparse.ArgumentParser(add_help=False)
+    qc_opt.add_argument(
+        "--support-min-identity", type=_qc_setting("support_min_identity"),
+        default=PipelineConfig.support_min_identity, metavar="F",
+        help="reads less alike than this are left out of the base-support viewer and the read "
+             "checks (most reads disagree, mixed clone, structural variant); looser than the "
+             "consensus's own (default: %(default)s; 0.6-0.9).",
+    )
+    qc_opt.add_argument(
+        "--support-min-read-frac", type=_qc_setting("support_min_read_frac"),
+        default=PipelineConfig.support_min_read_frac, metavar="F",
+        help="reads aligned over less than this fraction of their length are left out of the "
+             "base-support viewer and the read checks (default: %(default)s; 0.2-0.8).",
+    )
+    qc_opt.add_argument(
+        "--qc-predict-size-warn", type=_qc_setting("qc_predict_size_warn"),
+        default=PipelineConfig.qc_predict_size_warn, metavar="F",
+        help="WARN when the assembly length differs from the read-length prediction by more "
+             "than this fraction (default: %(default)s; 0.05-1).",
+    )
+    qc_opt.add_argument(
+        "--qc-size-window-lo", type=_qc_setting("qc_size_window_lo"),
+        default=PipelineConfig.qc_size_window_lo, metavar="F",
+        help="FAIL when the assembly is shorter than the expected size times this "
+             "(default: %(default)s; 0.5-0.95).",
+    )
+    qc_opt.add_argument(
+        "--qc-size-window-hi", type=_qc_setting("qc_size_window_hi"),
+        default=PipelineConfig.qc_size_window_hi, metavar="F",
+        help="FAIL when the assembly is longer than the expected size times this "
+             "(default: %(default)s; 1.05-2).",
+    )
+    qc_opt.add_argument(
+        "--qc-min-agree-columns", type=_qc_setting("qc_min_agree_columns"),
+        default=PipelineConfig.qc_min_agree_columns, metavar="F",
+        help="FAIL when fewer than this fraction of consensus columns reach the agreement "
+             "floor (--refine-min-agreement) (default: %(default)s; 0.5-0.99).",
+    )
+    qc_opt.add_argument(
+        "--qc-min-consensus-depth", type=_qc_setting("qc_min_consensus_depth"),
+        default=PipelineConfig.qc_min_consensus_depth, metavar="X",
+        help="FAIL when fewer reads than this support the consensus (default: %(default)s = "
+             "the target coverage, or 60x when it is 0; otherwise 20-10000).",
+    )
+    qc_opt.add_argument(
+        "--qc-disable-tandem-fail", action="store_true",
+        help="don't FAIL an assembly made of near-identical copies of one sequence (a "
+             "concatemer, or a duplicated molecule); the sample WARNs that the check was off.",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -974,7 +1101,8 @@ def build_parser() -> argparse.ArgumentParser:
         "run-barcode",
         parents=[comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
-                 reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt],
+                 reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt,
+                 qc_opt],
         help="run the whole pipeline for ONE named barcode into a flat output dir",
         description="Run every stage for a single barcode, isolated and "
                     "single-threaded (external-tool threads via --threads). This is "
@@ -1007,7 +1135,8 @@ def build_parser() -> argparse.ArgumentParser:
         "auto",
         parents=[prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
-                 reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt],
+                 reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt,
+                 qc_opt],
         help="run the whole pipeline on a run folder",
         description="Run every stage for every barcode: concat -> filter (with -r) -> trim -> "
                     "predict -> subsample, assemble, deconcat and reconcile (the adaptive "
@@ -1406,7 +1535,8 @@ def cmd_annotate(args: argparse.Namespace) -> int:
         processes=args.processes,
         progress=progress,
         cache=annotate_cache.make(not args.no_annotate_cache, args.annotate_cache_dir,
-                                  args.annotate_cache_max_gb),
+                                  args.annotate_cache_max_gb,
+                                  max_age_days=args.annotate_cache_max_days),
     )
     _print_annotate_summary(results, args.output)
     return 0
