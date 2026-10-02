@@ -836,7 +836,14 @@ because with miniasm the default usually stops after 4 subsamples.
   no barcode (or could not be used) warned only in the banner, so the header read "WARN ·
   14/14 QC checks". Each now shows on the checklist in amber: a "Replicates settle on one
   size" row for the first two, the "Consensus polished" row for the model, and a "Matches the
-  reference" row for the reference. A clean sample's checklist is unchanged.
+  reference" row for the reference. A check switched off in the run's settings and a damaged
+  read file did the same: with the mixed-clone check off the Single clone row vanished, and
+  with the tandem check off its row read "unique sequence". The Single clone, No structural
+  variants and Not a tandem duplication rows now say "not checked: switched off in this
+  run's settings" in amber, and a "Read files intact" row names a damaged file. Any warning
+  or failure no row shows gets an "Other warnings" (or "Other failures") row listing it, so
+  the header never counts every check as passed beside a WARN or FAIL. A clean sample's
+  checklist is unchanged.
 
 ### Packaging and testing
 

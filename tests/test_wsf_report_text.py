@@ -24,6 +24,7 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from plasvalidate.report import generate_report as gr
 
@@ -55,7 +56,7 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
            het_verdict="homogeneous", finished=True, second_plasmid="",
            qc_settings=None, het_informative=400, het_phased=200, recon_status="ok",
            repeat_collapse=None, polish_model="bacterial methylation (--bacteria)",
-           ref_status=None, approx=None) -> Path:
+           ref_status=None, approx=None, extra_config=None, salvaged=None) -> Path:
     run = tmp / BC
     run.mkdir(parents=True)
     if finished:                       # the pipeline writes it when the barcode is over
@@ -64,9 +65,14 @@ def _build(tmp: Path, *, annotation=True, annotated=True, n_features=5, support=
         "target_coverage": 60.0, "min_quality": 9.0, "refine_min_agreement": 0.7,
         "report_read_qc": read_qc, "report_assembly": assembly,
         "report_annotation": annotation, "report_base_support": base_support,
-        **({"qc_settings": qc_settings} if qc_settings is not None else {})}))
+        **({"qc_settings": qc_settings} if qc_settings is not None else {}),
+        **(extra_config or {})}))
     (run / "01_concat").mkdir()
     (run / "01_concat" / "freed_summary.tsv").write_text("barcode\tfiles_freed\tbytes_freed\n")
+    if salvaged:
+        (run / "01_concat" / "salvaged_chunks.tsv").write_text(
+            "barcode\tchunk\treads_kept\n" + "".join(f"{BC}\t{name}\t{n}\n"
+                                                     for name, n in salvaged))
     (run / "03_trim").mkdir()
     (run / "03_trim" / "stats.tsv").write_text(_TRIM)
     (run / "04_predict").mkdir()
@@ -325,6 +331,91 @@ class BannerOnlyWarningRowTest(unittest.TestCase):
         self.assertNotIn("Matches the reference", labels)
         self.assertEqual(_check(d, "Consensus polished")[1:],
                          ["Medaka-polished consensus", "pass"])
+
+
+class SwitchedOffAndOtherWarningRowTest(unittest.TestCase):
+    """A check switched off in the settings, or a damaged read file, warned only in the banner:
+    the header read "WARN · 13/13 QC checks" with every row green (and with the mixed-clone
+    check off, the Single clone row vanished). Each now has an amber row, and any WARN or FAIL
+    whose reasons no row shows gets an "Other warnings" row, so the header never counts every
+    check as passed beside a WARN or FAIL."""
+
+    OFF = "not checked: switched off in this run's settings"
+
+    def _warn(self, **kw):
+        d = _extract(**kw)
+        self.assertEqual(d["verdict"]["status"], "WARN", d["verdict"]["reasons"])
+        items = d["checks"]["items"]
+        self.assertLess(sum(1 for i in items if i[2] == "pass"), len(items))
+        return d
+
+    def test_the_mixed_clone_check_off_shows_the_single_clone_row(self):
+        for het in (False, True):            # with or without a heterogeneity summary
+            with self.subTest(het=het):
+                d = self._warn(het=het, qc_settings={"het_enabled": False})
+                self.assertEqual(_check(d, "Single clone (not mixed)")[1:], [self.OFF, "warn"])
+
+    def test_the_mixed_clone_check_off_still_names_a_split_site(self):
+        d = self._warn(split_sites="1681-1681:A>G:0.310", qc_settings={"het_enabled": False})
+        row = _check(d, "Single clone (not mixed)")
+        self.assertEqual(row[2], "warn")
+        self.assertTrue(row[1].startswith(self.OFF), row)
+        self.assertIn("1,681", row[1])
+
+    def test_the_structural_check_off_has_a_row(self):
+        d = self._warn(qc_settings={"structural_enabled": False})
+        self.assertEqual(_check(d, "No structural variants")[1:], [self.OFF, "warn"])
+
+    def test_the_tandem_check_off_does_not_read_unique_sequence(self):
+        d = self._warn(extra_config={"qc_disable_tandem_fail": True})
+        self.assertEqual(_check(d, "Not a tandem duplication")[1:], [self.OFF, "warn"])
+
+    def test_a_damaged_read_file_has_a_row(self):
+        d = self._warn(salvaged=[("reads_3.fastq.gz", 12)])
+        self.assertEqual(_check(d, "Read files intact")[1:],
+                         ["1 damaged file only partly read: reads_3.fastq.gz (12 complete "
+                          "reads kept)", "warn"])
+
+    def test_a_warning_no_row_shows_gets_an_other_warnings_row(self):
+        real = gr.qc_mod.run
+
+        def run(*a, **k):
+            recs = real(*a, **k)
+            for r in recs:
+                r.warnings = r.warnings + ["something no row covers"]
+                r.reasons = r.failures + r.warnings
+                r.verdict = "WARN"
+            return recs
+        with mock.patch.object(gr.qc_mod, "run", run):
+            d = self._warn(het=True)
+        self.assertEqual(_check(d, "Other warnings")[1:], ["something no row covers", "warn"])
+
+    def test_a_failure_no_row_shows_gets_a_red_row(self):
+        real = gr.qc_mod.run
+
+        def run(*a, **k):
+            recs = real(*a, **k)
+            for r in recs:
+                r.failures = r.failures + ["something no row covers"]
+                r.reasons = r.failures + r.warnings
+                r.verdict = "FAIL"
+            return recs
+        with mock.patch.object(gr.qc_mod, "run", run):
+            d = _extract(het=True)
+        self.assertEqual(_check(d, "Other failures")[1:], ["something no row covers", "fail"])
+
+    def test_a_warning_a_row_already_shows_adds_no_other_row(self):
+        d = self._warn(salvaged=[("reads_3.fastq.gz", 12)])
+        self.assertIsNone(_check(d, "Other warnings"))
+
+    def test_none_of_them_on_a_clean_sample(self):
+        d = _extract(het=True)
+        self.assertEqual(d["verdict"]["status"], "PASS", d["verdict"]["reasons"])
+        labels = [i[0] for i in d["checks"]["items"]]
+        for label in ("Read files intact", "Other warnings", "Other failures",
+                      "No structural variants"):
+            self.assertNotIn(label, labels)
+        self.assertTrue(all(i[2] == "pass" for i in d["checks"]["items"]))
 
 
 class SecondPlasmidTest(unittest.TestCase):
