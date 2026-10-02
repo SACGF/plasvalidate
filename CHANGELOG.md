@@ -263,6 +263,11 @@ Checks that used to pass a wrong answer:
   Dam/Dcm site or beside a homopolymer: a 4 bp deletion over GATC at 51/49/51/49% vanished (in
   a simulation, lost 66-74% of the time at 48-50%). Whether it counts is now decided on the
   whole deleted run.
+- **A deletion across the origin is judged whole too.** Its pieces sit at the end and at the
+  start of the sequence and were never joined, and with no recognised origin the frame starts
+  beside an A/T run, so each piece of a 4 bp deletion there was excused as a run miscount: in
+  30%, 45% or 70% of the reads it went unreported. The pieces either side of the origin are
+  now one run. No site changes on the 768 benchmark runs.
 - **No context excuses a change most reads carry.** Methylation sites and runs are excused
   because reads miscall there, but never in more than about 70% of them (68% at most over the
   715 correct benchmark sequences). A change carried by more than 80% of the reads is now

@@ -38,7 +38,8 @@ insertions takes the strand vote on large insertions too.
 
 Whether a deletion is long enough to count there is decided on the whole deleted run, though
 the run is reported in pieces where its share crosses ``MOST_READS``: a 4 bp deletion over
-GATC at 51/49/51/49% came apart into 1-2 bp pieces that were each excused.
+GATC at 51/49/51/49% came apart into 1-2 bp pieces that were each excused. A run across the
+origin is one run, reported as its pieces at the end and the start of the sequence.
 
 The contexts excuse what reads do there, which on the benchmark is never more than about 70%
 of them (68% at most over 715 correct sequences). A change carried by more than
@@ -257,14 +258,25 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
             sites.append(SplitSite(i, i, ref, alt, round(fraction, 3), round(disagree, 4)))
             methylated.append(meth)
             in_run.append(run)
+    # the sequence is a circle, so a deleted run across its origin is one run too: its pieces
+    # at the start count as following those at the end (one length further round). With no
+    # recognised origin the frame starts beside an A/T run, so a 4 bp deletion there came
+    # apart into 2 bp pieces that were each excused as a run miscount.
+    shift = [0] * len(sites)
+    deleted = [k for k, st in enumerate(sites) if st.alt == "-"]
+    if deleted and sites[deleted[0]].start == 0 and sites[deleted[-1]].end == length - 1:
+        head, tail = run_of[deleted[0]], run_of[deleted[-1]]
+        for k, r in enumerate(run_of):
+            if r == head != tail:             # (one run all the way round already is one)
+                run_of[k], shift[k] = tail, length
     # a deletion touching a methylation site or a run counts only at BIG_INDEL bases or more,
     # and one that only shortens a run never does: judged on the whole deleted run, unless
     # more reads carry it than the context explains
     whole: dict[int, list] = {}       # run -> [start, end, touches methylation, touches a run]
-    for st, m, h, r in zip(sites, methylated, in_run, run_of):
+    for st, m, h, r, sh in zip(sites, methylated, in_run, run_of, shift):
         if r >= 0:
-            w = whole.setdefault(r, [st.start, st.end, False, False])
-            w[0], w[1] = min(w[0], st.start), max(w[1], st.end)
+            w = whole.setdefault(r, [st.start + sh, st.end + sh, False, False])
+            w[0], w[1] = min(w[0], st.start + sh), max(w[1], st.end + sh)
             w[2], w[3] = w[2] or m, w[3] or h
     keep = []
     for st, r in zip(sites, run_of):
