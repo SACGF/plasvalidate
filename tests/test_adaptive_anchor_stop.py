@@ -39,8 +39,9 @@ class _Scripted(FakeAdaptiveRun):
 
 def _assemblies(test, lengths, **config) -> int:
     fake = _Scripted(test, lengths)
-    fake.run(subsamples=4, max_subsamples=12, hard_retry=False, fallback_assembler="none",
-             read_consensus_enabled=False, **config)
+    config = {"subsamples": 4, "max_subsamples": 12, **config}
+    fake.run(hard_retry=False, fallback_assembler="none", read_consensus_enabled=False,
+             **config)
     return len(fake.primary_calls)
 
 
@@ -54,6 +55,11 @@ class TestAnchorConfirmedStop(unittest.TestCase):
 
     def test_the_configured_count_is_the_one_used(self):
         self.assertEqual(_assemblies(self, HITS_AT_1_4_7, anchor_confirm=4), 12)
+
+    def test_a_cap_below_one_batch_is_the_number_assembled(self):
+        # max_subsamples is a hard cap, smaller than the batch too: the portal accepts it
+        self.assertEqual(_assemblies(self, TWO_HITS_ONLY, max_subsamples=3), 3)
+        self.assertEqual(_assemblies(self, TWO_HITS_ONLY, max_subsamples=2), 2)
 
 
 if __name__ == "__main__":

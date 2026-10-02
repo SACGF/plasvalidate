@@ -144,17 +144,18 @@ class RangeTest(PortalTest):
             with self.assertRaises(ValueError, msg=f"{key}={bad}"):
                 configs.coerce(self.f[key], bad)
 
-    def test_max_subsamples_cannot_be_below_the_batch(self):
+    def test_a_cap_below_the_batch_is_saved(self):
+        # the engine draws a pool of max_subsamples and assembles at most that many, even
+        # when it is smaller than one batch (tests.test_adaptive_anchor_stop), so the form
+        # takes it as asked
         from plasvalidate import app as webapp
-        from validation_engine.config import PipelineConfig
-        with self.assertRaises(ValueError) as cm:
-            webapp._config_form_values({"subsamples": "6", "max_subsamples": "4"})
-        self.assertIn("Max subsamples", str(cm.exception))
-        # against the default batch when only the cap is set
-        low = PipelineConfig().subsamples - 1
-        with self.assertRaises(ValueError):
-            webapp._config_form_values({"max_subsamples": str(low)})
-        webapp._config_form_values({"subsamples": "4", "max_subsamples": "4"})   # equal is fine
+        overrides, _ = webapp._config_form_values({"subsamples": "6", "max_subsamples": "4"})
+        self.assertEqual((overrides["subsamples"], overrides["max_subsamples"]), (6, 4))
+        overrides, _ = webapp._config_form_values({"max_subsamples": "3"})
+        self.assertEqual(overrides["max_subsamples"], 3)
+        pc = configs.merge_pipeline_config(models.Configuration(
+            name="c", settings_json=json.dumps({"max_subsamples": 3})), threads=1)
+        self.assertEqual((pc.subsamples, pc.max_subsamples), (4, 3))
 
     def test_the_message_says_the_range(self):
         with self.assertRaises(ValueError) as cm:

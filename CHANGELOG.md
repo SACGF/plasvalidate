@@ -441,8 +441,9 @@ Two further recoveries:
   at least 10 reads. No prediction changes on any of the benchmark's 4,222 read-length
   histograms. A barcode that is still refused now says the library may be over-fragmented or
   too dilute, not just that it is below the minimum size.
-- **`--max-subsamples 3` really means 3.** It was `max(subsamples, max_subsamples)`, so the
-  documented "fast" preset quietly assembled 4.
+- **`--max-subsamples 3` really means 3.** It was `max(subsamples, max_subsamples)`, so a cap
+  of 3 with the default batch of 4 quietly assembled 4. The portal's form takes a cap below
+  the batch too.
 
 On `hac` reads:
 
