@@ -117,6 +117,27 @@ class TestKey(unittest.TestCase):
         (d / "one.fa").write_text(">x\nACGTACGT\n")
         (d / "two.fa").write_text(">x\nACGT\n>y\nACGT\n")
         self.assertNotEqual(ac.sequence_digest(d / "one.fa"), ac.sequence_digest(d / "two.fa"))
+        # the same names and bases, split between the records at another place
+        (d / "moved.fa").write_text(">x\nACG\n>y\nTACGT\n")
+        self.assertNotEqual(ac.sequence_digest(d / "two.fa"), ac.sequence_digest(d / "moved.fa"))
+
+    def test_a_single_records_digest_is_its_bases_alone(self):
+        # entries stored before record names counted for several records still hit
+        d = temp_dir(self)
+        (d / "a.fa").write_text(f">anything at all\n{SEQ.lower()}\n")
+        self.assertEqual(ac.sequence_digest(d / "a.fa"),
+                         hashlib.sha256(SEQ.encode()).hexdigest())
+
+    def test_several_records_under_other_names_differ(self):
+        # pLannotate names each record of a multi-record file in its GenBank (LOCUS
+        # sampleA_contig1), so a hit gave sample B sample A's record names (1.0 re-scan P2)
+        d = temp_dir(self)
+        (d / "a.fa").write_text(f">sampleA_contig1\n{SEQ}\n>sampleA_contig2\nACGTTGCA\n")
+        (d / "b.fa").write_text(f">sampleB_contig1\n{SEQ}\n>sampleB_contig2\nACGTTGCA\n")
+        (d / "c.fa").write_bytes(f">sampleA_contig1\r\n{SEQ.lower()}\r\n>sampleA_contig2\r\n"
+                                 f"ACGT\r\nTGCA\r\n".encode())          # Windows line ends
+        self.assertNotEqual(ac.sequence_digest(d / "a.fa"), ac.sequence_digest(d / "b.fa"))
+        self.assertEqual(ac.sequence_digest(d / "a.fa"), ac.sequence_digest(d / "c.fa"))
 
     def test_the_options_pLannotate_runs_with_are_in_the_key(self):
         d = temp_dir(self)
@@ -371,6 +392,21 @@ class TestHitAndMiss(_CacheCase):
         r = self.annotate(popen, barcode="bc02", fasta=other)
         self.assertEqual((len(popen.calls), r.source), (1, "plannotate"))
         self.assertEqual(len(self.entries()), 2)
+
+    def test_several_records_under_other_names_miss(self):
+        two = self.tmp / "in" / "sampleA.fasta"
+        two.write_text(f">sampleA_contig1\n{SEQ}\n>sampleA_contig2\nACGTTGCA\n")
+        self.annotate(_writer(), barcode="sampleA", fasta=two)
+        other = self.tmp / "in" / "sampleB.fasta"
+        other.write_text(f">sampleB_contig1\n{SEQ}\n>sampleB_contig2\nACGTTGCA\n")
+        popen = _writer()
+        r = self.annotate(popen, barcode="sampleB", fasta=other)
+        self.assertEqual((len(popen.calls), r.source), (1, "plannotate"))
+        # under the same names it is a hit
+        again = self.tmp / "in" / "sampleC.fasta"
+        again.write_text(two.read_text())
+        r = self.annotate(_must_not_run, barcode="sampleC", fasta=again)
+        self.assertEqual(r.source, "cache")
 
     def test_a_failed_run_is_not_stored(self):
         class _Fail(_writer()):

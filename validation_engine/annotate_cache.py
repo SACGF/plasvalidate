@@ -10,7 +10,8 @@ An entry is keyed on everything that decides pLannotate's output:
   * the delivered sequence: its bases, upper-cased, without the FASTA header or line breaks.
     pLannotate writes neither the header nor the file name into its files (the GenBank LOCUS
     name is always ``construct``), and lower-case input gives the same files, so the same
-    plasmid under another barcode is a hit;
+    plasmid under another barcode is a hit. A file of two or more records adds their headers,
+    which pLannotate does write (each record's LOCUS name);
   * pLannotate itself (``plannotate_identity``): a fingerprint of its package folder, which
     holds its code, version and databases, the packages installed beside it (Biopython
     writes the GenBank, Bokeh the map) and the search tools it runs (blastn, diamond,
@@ -103,19 +104,24 @@ def from_config(config) -> AnnotateCache | None:
 # -- the key ------------------------------------------------------------------------------
 
 def sequence_digest(fasta_path: Path) -> str:
-    """sha256 of the FASTA's bases, upper-cased, record by record (headers and line breaks
-    left out, a separator between records so two records never equal their concatenation)."""
+    """sha256 of the FASTA's bases, upper-cased, record by record (line breaks left out, a
+    separator between records so two records never equal their concatenation). One record's
+    header is left out too; with two or more, pLannotate names each record in its GenBank
+    (``LOCUS sampleA_contig1``), so their headers are part of the digest: a hit on bases
+    alone gave one sample another sample's record names."""
     h = hashlib.sha256()
-    first = True
+    headers: list[bytes] = []
     with open(fasta_path, "rb") as fh:
         for line in fh:
             if line.startswith(b">"):
-                if not first:
+                if headers:
                     h.update(b">")
-                first = False
+                headers.append(line[1:].strip())
                 continue
             h.update(b"".join(line.split()).upper())
-    return h.hexdigest()
+    if len(headers) < 2:
+        return h.hexdigest()
+    return hashlib.sha256(h.hexdigest().encode() + b"\n" + b"\n".join(headers)).hexdigest()
 
 
 def entry_key(seq_digest: str, identity: str, options, scope: str) -> str:
