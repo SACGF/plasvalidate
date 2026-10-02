@@ -123,6 +123,78 @@ class HugeIdTest(PortalTest):
         self.assertEqual(self.client.get(f"/runs/{self.run.id}").status_code, 200)
 
 
+# Integer path IDs that are not plain ASCII digits in the database's range. Each was a 500:
+# '²' passes str.isdigit() but int() refuses it, and the rest parse to an integer SQLite
+# can't bind (OverflowError). A digit string past Python's int() limit too.
+_BAD_IDS = ("%C2%B2", "%D9%A1%D9%A2", "-99999999999999999999", "+99999999999999999999",
+            "9_999_999_999_999_999_999", "%2099999999999999999999", "99999999999999999999.0",
+            "1e30", "abc", "0", "-1", "9" * 5000)
+
+
+class BadIdTest(HugeIdTest):
+    """Every integer path parameter parses safely: anything that isn't a whole number from 1 to
+    the database's largest ID is the 404 a missing ID gets, never a 500."""
+
+    def test_a_bad_id_signed_in_is_a_404(self):
+        for raw in _BAD_IDS:
+            for url in (f"/samples/{raw}/report", f"/runs/{raw}", f"/runs/{raw}/samplesheet",
+                        f"/samples/{self.sample.id}/reference-validation/{raw}/report",
+                        f"/samples/{raw}/size/6000/report",
+                        f"/samples/{self.sample.id}/size/{raw}/report"):
+                with self.subTest(url=url[:90]):
+                    self.assertEqual(self.client.get(url).status_code, 404)
+            with self.subTest(post=raw[:40]):
+                r = self.client.post(f"/samples/{raw}/set-alias", data={"alias": "x"})
+                self.assertEqual(r.status_code, 404)
+
+    def test_a_bad_id_signed_out_is_never_a_500(self):
+        webapp.app.dependency_overrides.clear()
+        for raw in _BAD_IDS:
+            for url in (f"/samples/{raw}/report", f"/r/{raw}", f"/r/run/{raw}",
+                        f"/r/{raw}/report-data", f"/r/run/{raw}/status",
+                        f"/r/{raw}/size/6000/report", f"/r/{raw}/size/{raw}/report"):
+                with self.subTest(url=url[:90]):
+                    self.assertIn(self.client.get(url).status_code, (302, 401, 404))
+            with self.subTest(post=raw[:40]):
+                self.assertIn(self.client.post(f"/demo/compare/{raw}").status_code,
+                              (400, 404, 422))
+
+    def test_a_bad_size_on_a_shared_sample_is_a_404(self):
+        self.sample.public_id = "a" * 32
+        self.db.commit()
+        webapp.app.dependency_overrides.clear()
+        for raw in _BAD_IDS:
+            with self.subTest(raw=raw[:40]):
+                r = self.client.get(f"/r/{'a' * 32}/size/{raw}/report")
+                self.assertEqual(r.status_code, 404)
+
+    def test_the_range_is_checked_before_the_database_sees_it(self):
+        # SQLite holds 64-bit integers, so 2**31 or 0 reach it as a plain miss; Postgres's
+        # INTEGER refuses 2**31. The guard itself refuses both.
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+        route = next(r for r in webapp.app.routes
+                     if getattr(r, "path", "") == "/samples/{sample_id}/report")
+        for raw, ok in (("1", True), (str(2 ** 31 - 1), True), (str(2 ** 31), False),
+                        ("0", False), ("0001", True)):
+            req = SimpleNamespace(scope={"route": route}, path_params={"sample_id": raw})
+            with self.subTest(raw=raw):
+                if ok:
+                    webapp._ids_in_range(req)
+                else:
+                    with self.assertRaises(HTTPException) as cm:
+                        webapp._ids_in_range(req)
+                    self.assertEqual(cm.exception.status_code, 404)
+
+    def test_an_overflow_anywhere_is_a_404(self):
+        @webapp.app.get("/_test_overflow")
+        def _boom():
+            raise OverflowError("Python int too large to convert to SQLite INTEGER")
+        self.addCleanup(webapp.app.router.routes.pop)
+        r = self.client.get("/_test_overflow")
+        self.assertEqual(r.status_code, 404)
+
+
 class SecurityHeadersTest(PortalTest):
     def setUp(self):
         super().setUp()

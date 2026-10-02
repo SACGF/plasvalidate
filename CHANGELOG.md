@@ -827,8 +827,10 @@ because with miniasm the default usually stops after 4 subsamples.
   `<meta charset>`, which could garble the characters of a downloaded report; they now go at
   the end of the head. An upload whose FASTQ name starts with a dot is refused as it arrives,
   with the file named and why: the pipeline skips hidden files, so a folder of them failed at
-  the end with an error naming the server's path. An ID too large for the database
-  (`/samples/99999999999999999999/report`) is a 404 like any missing one, not a 500. Every
+  the end with an error naming the server's path. An ID that isn't a whole number from 1 to
+  the database's largest (`/samples/99999999999999999999/report`, `-5`, `+5`, `5_000`, `5.0`,
+  `²`) is a 404 like any missing one, not a 500 or a 422, and a number too large for the
+  database anywhere else is a 404 too. Every
   response now carries `X-Content-Type-Options: nosniff` and
   `Content-Security-Policy: frame-ancestors 'self'`; nothing in the portal frames a page.
 - **The report header counts every warning.** A size conflict, a long repeat the read-guided
