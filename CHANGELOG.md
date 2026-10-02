@@ -3,23 +3,23 @@
 ## 1.0.0
 
 The first release. Everything below is measured on the public `plasmid_2025.04` dataset
-(4 flow cells, 96 barcodes each, 384 clones, sup basecalls) unless stated otherwise. "Correct" means the
-assembly reproduces the design sequence exactly: same length, no substitutions, no indels, no
-missing or extra bases, judged circularly so rotation and strand don't matter. The sup numbers
-and times come from commit 79cec33; the release's refine read choice (below) gives the same 372
-sup clones and QC verdicts at about 3% more time (26.7 min in one timed run, against 25.9). The
-hac numbers come from the release engine (0b03ac0: the same code as the release, less wording and
-one test). The rescue for a plasmid behind a heavy fragment shoulder changes no prediction on the
-benchmark.
+(96 designs, each on 4 flow cells: 384 clones, sup basecalls) unless stated otherwise.
+"Correct" means the assembly reproduces the design sequence exactly: same length, no
+substitutions, no indels, no missing or extra bases, judged circularly so rotation and strand
+don't matter. The headline numbers and times come from the release engine (e732b2f): three
+timed runs on a quiet machine, byte-identical to each other. Figures for single changes below
+were measured when the change was made, on the engine of the day.
 
-**PlasValidate 1.0 reproduces 372 of the 384 designs exactly; EPI2ME's published
+**PlasValidate 1.0 reproduces 372 of the 384 clones exactly; EPI2ME's published
 configuration, rerun on the same machine, reproduces 348** (its published outputs, 345). Leaving
-out the two clones whose DNA differs from their published design (barcodes 02 and 19, 8 samples,
-which no tool can reproduce), that is 372 of 376 against 348. It
-takes 25.9 minutes for all four flow cells with 12 CPUs, where EPI2ME takes 5.6 hours. The 12
-it misses are three clones that differ from their published design by one base, where its
-sequence is byte-identical to EPI2ME's: it reproduces every clone whose design is right, and
-every clone EPI2ME does.
+out the two designs whose cloned DNA differs from the published sequence (barcodes 02 and 19,
+8 clones, which no tool can reproduce), that is 372 of 376 against 348. The 4 it misses are
+barcode51 on every flow cell, a mixture of about 70% a one-base variant and 30% the design,
+which it flags. All four flow cells take **19.9 minutes and 3.3 CPU-hours** with 12 CPUs,
+where EPI2ME takes 5.6 hours and 16.7 CPU-hours: about 17 times faster, with a fifth of the
+CPU. On `hac` basecalls it reproduces **353**, against 332 in Oxford Nanopore's published
+EPI2ME outputs, in 19.3 minutes. Given each clone's expected size it delivers the same sequences
+on both basecalls: it reads the size from the reads.
 
 ### Accuracy
 
@@ -157,8 +157,9 @@ Checks that used to pass a wrong answer:
   two reasons: the aligner breaks a large gap in a noisy read into several smaller ones a few
   bases apart, and the share was measured over every read, including partial reads that never
   reach the site (30% came out as 12%). Gaps a few matching bases apart now count as one event,
-  and the share is of the reads that span the event. The 30% deletion is now called (23% of
-  spanning reads); no structural variant is called on any of the 384 hac benchmark clones.
+  and the share is of the reads that span the event. In the release's limits-of-detection runs
+  a 500 bp deletion is caught from 25-30% of the molecules (40% at two depths of hac reads, by
+  one run in 15); no structural variant is called on any benchmark clone.
 - **A second version at one or two positions now WARNs.** The mixed-clone check needs 3
   co-segregating positions, so barcode51 (70% a single-base variant, 30% its design), barcode69
   (a 10 bp deletion in 30% of reads) and barcode30 (a 3 bp deletion in 28%) PASSed, although
@@ -189,12 +190,13 @@ Checks that used to pass a wrong answer:
 - **A large insertion or deletion at a methylation site is no longer excused.** Dam and Dcm
   sites were left out of the second-version and most-reads-disagree checks altogether, because
   reads miscall a base or slip one or two bases there. But an event that happens to fall on a
-  GATC was excused too, whatever its size: in the limits-of-detection mixtures, a 10 bp
-  deletion in half the molecules sat on a GATC, and the wrong sequence PASSed (1 of 4,050
-  runs). Only single-base miscalls and one- or two-base slips are excused at a methylation site
-  now; an insertion or deletion of 3 bases or more there is reported like anywhere else. That
-  mixture now FAILs: 54% of its reads carry the 10 bases the sequence lacks. The
-  sites found on the 384 hac benchmark clones are unchanged.
+  GATC was excused too, whatever its size: in the limits-of-detection mixtures, a 50:50 mix of a
+  design and its 10 bp deletion came out as a 9 bp deletion (neither version) that forms a GATC,
+  and the wrong sequence PASSed (1 of 4,050 runs). Only single-base miscalls and one- or
+  two-base slips are excused at a methylation site now; an insertion or deletion of 3 bases or
+  more there is reported like anywhere else. Rerun directly, that sample FAILs (54% of its reads
+  carry the bases the sequence lacks), and over the release's 3,420 limits-of-detection runs no
+  wrong sequence passes. The sites found on the 384 hac benchmark clones are unchanged.
 - **A second version must be on both strands.** hac reads miscall some positions on one strand
   only. Every false "possible second version" on the hac benchmark had 40-60% of one strand's
   reads against 0-4% of the other's (in sup reads of the same molecules, 5-20% against 0-5%),
@@ -278,8 +280,10 @@ Checks that used to pass a wrong answer:
   and the stretch jumped between two of them is a deletion; and gaps a few bases apart merge on
   runs of exact matches rather than CIGAR M blocks, which count mismatches as matches, so a
   plasmid's own insert aligned against the stretch it replaces no longer splits the event.
-  Over 797 real samples (384 hac, 384 sup, 21 samples from dilute Tn5 libraries, 8 ELP) this finds one event: 60% of
-  ELP p12's reads lack 511 bp of our sequence, which already FAILs as wrong.
+  Over 797 real samples (384 hac, 384 sup, 21 samples from dilute Tn5 libraries, 8 ELP) this
+  finds one event, on ELP p12, which already FAILed as wrong. In the release's
+  limits-of-detection runs the 2.7 kb plasmid sharing the backbone is caught from 20% of the
+  molecules at 500x and 2,000x (15-30% at 100x); it was missed up to 50% at 100-500x.
 - **A clear structural variant FAILs.** A structural variant was a WARN at any share. It now
   FAILs when the reads make it clear, 20% or more of the reads that span it, at least 10 reads,
   and both strands each carrying a fifth of them, as a second plasmid does; below that it stays
@@ -320,7 +324,9 @@ Checks that used to pass a wrong answer:
   30% of the molecules read as 12-19%. In simulated 6 kb plasmids (6% errors, half the reads
   partial) insertions of 1, 1.3 and 3 kb in 20% of the molecules now read as 14-19%, 15-20% and
   19-23%, and in 30% as 23-25%, 24-27% and 29-35%; clean plasmids have no event. Over the 797
-  real samples it finds no new event; ELP p12's is still the only one.
+  real samples it finds no new event; ELP p12's is still the only one. In the release's
+  limits-of-detection runs a 1.3 kb insertion is caught from 20% of the molecules at every depth,
+  on sup and hac reads.
 - **A difference from the reference FAILs, and the report says what it is.** Given a design,
   a difference was a WARN reading "1 variant(s) vs reference", with the detail only in the VCF.
   Any difference now FAILs, and the report lists each: its position on the plasmid, the change,
@@ -452,7 +458,8 @@ On `hac` reads:
   supports more. This takes the `hac` benchmark from 343 to **352**, with no clone lost. The
   rule was chosen on half the designs (+6/-0 of 180 clones) and then scored once on the other
   half (+3/-0 of 204); run end to end, it gained the same 9. Cost: one extra Medaka pass per
-  `hac` barcode (all 384 in 27.7 min on 16 workers). `sup` reads are polished as before.
+  `hac` barcode, which the shared alignment and the resident Medaka helper (Speed) have since
+paid for: hac now takes 19.3 min on 12 workers, sup 19.9. `sup` reads are polished as before.
 - **A homopolymer length the reads don't back is a WARN.** Each run of 6 or more bases is
   measured read by read. When another length has at least 0.7 times the reads of the
   delivered length, and at least 20 reads, the sample warns and names the runs. On `hac`
@@ -603,10 +610,15 @@ On QC:
 
 Measured against EPI2ME `wf-clone-validation` on the same machine with the same 12 CPUs and
 nothing else running, with PlasValidate given only the reads and EPI2ME given every clone's
-expected size: **372/384 in 25.9 min against 348/384 in 5.6 hours** (EPI2ME's published Canu
-configuration; three PlasValidate runs within 1 second of each other). That is 4.8 CPU-hours
-against 16.7. A 3-subsample setting saved little, because with miniasm the default usually
-stops after 4 subsamples.
+expected size: **372/384 in 19.9 min against 348/384 in 5.6 hours** (EPI2ME's published Canu
+configuration; three PlasValidate runs of 1,189-1,194 s, byte-identical). That is 3.3
+CPU-hours against 16.7. With 16 workers on the same machine (8 cores, 16 threads) PlasValidate
+takes 18.0 min and 3.8 CPU-hours. One thread per worker is fastest: on 64 barcodes with 16
+cores, 16 workers x 1 thread took 199 s, 8 x 2 took 210 s and 4 x 4 took 278 s. The speed-ups
+since the first release candidate (25.9 min, 4.8 CPU-hours) came from ISA-L gzip, mean read
+quality in numpy, one Medaka process per worker that stays loaded, the hac reads' alignment
+shared by both Medaka models, and the annotation cache. A 3-subsample setting saved little,
+because with miniasm the default usually stops after 4 subsamples.
 
 ### Command line and outputs
 
@@ -748,8 +760,8 @@ stops after 4 subsamples.
   longest label, keeping the circle centred.
 - **A front page.** `/` sent visitors straight to the demo page. It now opens on a landing page
   in the sign-in page's style: what PlasValidate does, one click to the no-login upload or the
-  example, three cards (372 of 384 designs exact from the reads alone, against 348 for EPI2ME
-  given each expected size and 345 in Oxford Nanopore's published results; 27 min against 5.6 h
+  example, three cards (372 of 376 clones exact from the reads alone, against 348 for EPI2ME
+  given each expected size and 345 in Oxford Nanopore's published results; 20 min against 5.6 h
   on the same 12 CPUs; what each report adds), a preview of a real report, and how it works in
   three steps. Each comparison links to a new Guide section, "How we measured", with the
   dataset, both tools' settings, wall and CPU time, what the misses are, and the hac figures.
@@ -867,9 +879,11 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 
 - **The design is not always right.** On 12 of 384 clones (barcodes 02, 19 and 51, on all four
   flow cells) our sequence is byte-identical to EPI2ME's and differs from the published design
-  by a single base. For 02 and 19 every read agrees, so the clone itself differs; barcode51 is
-  a mixture, about 70% of its reads carrying the variant and 30% the design's base, which 1.0
-  warns about. Scoring "vs design" counts all 12 against both tools.
+  by a single base. For 02 and 19, 99.7% and 97% of the reads carry the difference (barcode19's
+  is a homopolymer one base shorter), so we attribute it to the clones; this is not confirmed by
+  Sanger sequencing. barcode51 is a mixture, about 70% of its reads carrying the variant and 30%
+  the design's base, which 1.0 flags. The 376 basis leaves out 02 and 19 and counts barcode51
+  as a miss.
 - **Below 60x consensus depth every sample FAILs on depth**, right or wrong. At 50x and 30x,
   364 and 362 of the 384 sequences are correct and all of them FAIL, so "no wrong sequence
   passes" holds there only because nothing passes. At 100x, 368 are correct and the 16 wrong
@@ -877,11 +891,12 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 - **Without a design, a clone whose reads all agree PASSes even if it differs from its
   design.** barcode02 does so on every flow cell. Only validation against the design catches
   it.
-- **`hac` reads leave more wrong sequences than `sup`.** 352 of 384 on `hac`, against 372 on
-  `sup`. Of the 32 wrong, 26 warn, 2 fail and 4 pass (barcode02, where the clone differs from
+- **`hac` reads leave more wrong sequences than `sup`.** 353 of 384 on `hac`, against 372 on
+  `sup`. Of the 31 wrong, 26 warn, 1 fails and 4 pass (barcode02, where the clone differs from
   its design).
-- **`hac` reads warn on more correct sequences.** 54 of 352 correct `hac` sequences warn or
-  fail, mostly for homopolymer lengths the reads disagree on; on `sup`, 36 of 372. Judging a
+- **`hac` reads warn on more correct sequences.** 53 of 353 correct `hac` sequences warn or
+  fail, mostly for homopolymer lengths the reads disagree on; on `sup`, 35 of 372 (8 of them the
+  barcode11 and barcode17 mixtures). Judging a
   run by the strand that reads it cleanly would clear some of them, but on the benchmark it
   sits too close to clearing a wrong one, so it isn't done.
 - **Tested on plasmids grown in E. coli.** The methylation sites excused are E. coli's (Dam
@@ -890,8 +905,23 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 - **A one-base `hac` error in a homopolymer is not always flagged.** On FBC27737 barcode91
   lacks one G of a run of eight, and no check points at that run; the sample warns for other
   homopolymer lengths.
-- **A second version near 20% of the reads can warn on one run and not the next.** barcode68
-  carries barcode69's 10 bp deletion at 16-20% and warns on one flow cell of four.
+- **A second version near 20% of the reads sits on the line.** barcode68 carries barcode69's
+  10 bp deletion in 16-20% of its reads; with reads sampled by their ID it now passes on all four
+  flow cells, and a slightly different sample of reads could flag it.
+- **Repeat-rich plasmids are the hardest case, and the answer is always reported with its
+  doubts.** On the eight ELP repeat plasmids five come out exact, including the 22 kb p12, and
+  each of the other three gets a verdict that says why: p10 gains one 240 bp repeat unit and
+  warns that a share of its reads lack bases at that repeat; p07 is a near 50:50 mixture of two
+  repeat lengths (52% of reads lack 46 bp the delivered sequence has) and FAILs as most reads
+  disagreeing; p11 has only 34 reads of its 19 kb plasmid among a majority of another sample's
+  plasmid, and FAILs as a mixture at 5x. The same reads give the same sequence and the same
+  verdict every time. p10 and p12 were looked at in the review that led to the read-guided
+  draft's rebuild, so for that step they are not held out.
+- **Oxford Nanopore R10.4.1 reads.** The Medaka models and every threshold were set on R10.4.1
+  data; R9.4.1 reads (no longer sold) get a warning and are untested.
+- **Large tandem-repeat plasmids are slow, and on the server may not finish.** ELP p12 (22 kb,
+  82% repeat) took 73 minutes on 8 threads at the command line; the server's per-step time limits
+  can stop a plasmid like it.
 - **Mixtures are failed, not separated.** A sample holding a second plasmid FAILs with the
   majority plasmid as its sequence. The second plasmid is not assembled, and which molecule is
   delivered can change between runs (the old 3-subsample setting shipped a different one for

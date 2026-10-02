@@ -83,8 +83,9 @@
       delivered but something deserves a look before you rely on it. <b>FAIL</b> means the result should not
       be used as it stands. Each check below appears in the report's QC checklist or as a banner.</p>
     <ul class="gbul">
-      <li><b>Not a single plasmid (FAIL).</b> Fewer than about 90% of the full-length reads match the delivered
-        sequence, so the sample holds more than one plasmid, for example a second clone or a contaminant.
+      <li><b>Not a single plasmid (FAIL).</b> More than 10% of the plasmid-length reads come from a different
+        molecule: reads the delivered sequence doesn't explain, which overlap each other as reads of one plasmid
+        do. The sample holds more than one plasmid, for example a second clone or a contaminant.
         The report gives the share of reads that match. A second plasmid much smaller than the delivered one
         counts too: its whole reads, at least 1 kb long, are recognised because they overlap each other. When
         the other plasmid is another sample of the same run, the run page says which (see MIX below).</li>
@@ -142,17 +143,18 @@
         sequence. Nanopore reads often miscount long runs, especially reads basecalled with a
         <code>hac</code> model, so check these bases if they matter. Basecalling with <code>sup</code> gives
         fewer of them. Each one is listed in the report.</li>
-      <li><b>Checks switched off (WARN).</b> The configuration turned off the mixed-clone or structural
-        check, so the sample was not tested for a second plasmid, a mixed clone or circularity by the
-        reads. The verdict says which checks were off.</li>
+      <li><b>Checks switched off (WARN).</b> The configuration turned off the mixed-clone, structural or
+        tandem-repeat check, so the sample was not tested for a second plasmid, a mixed clone, circularity by the
+        reads or a concatemer. The verdict says which checks were off.</li>
       <li><b>Read diversity (WARN).</b> The replicate assemblies reused largely the same reads, so they are less
         independent than they look.</li>
       <li><b>Genes annotated (WARN).</b> A plasmid was assembled but pLannotate recognised none of its features.
         A synthetic or unusual backbone can do that while the sequence is right, so check it is the construct
         you expect. Not shown when annotation is switched off.</li>
-      <li><b>Un-polished draft (WARN).</b> If the final Medaka polishing step fails, PlasValidate still delivers
-        the read-anchored consensus, flagged with an amber <b>Un-polished draft</b> banner. That draft can
-        carry residual basecalling errors, so treat it as provisional and re-run once the issue is resolved.</li>
+      <li><b>Un-polished draft (FAIL).</b> If the final Medaka polishing step fails, PlasValidate still delivers the
+        read-anchored consensus, but the sample FAILs and the report names the cause. That draft can carry residual
+        basecalling errors, so run the sample again once the cause is fixed. When the GPU ran out of memory because
+        another job was using it, run again with the GPU free.</li>
       <li><b>Comparison to a reference (FAIL for any difference).</b> Choose <b>Compare to a design</b> for a
         finished sample (<b>Validate</b> on the run page with an account), and upload the design. With a design sequence supplied, any
         difference between it and the delivered plasmid FAILs the sample, and the report lists each one: its
@@ -211,16 +213,18 @@
     <p style="margin:0 0 12px">The figures on the front page come from one benchmark, run the same way for both
       tools.</p>
     <ul class="gbul">
-      <li><b>Data.</b> Oxford Nanopore's public <span class="mono">plasmid_2025.04</span> release: four flow cells of 96
-        barcodes, 384 clones, each with its published design, basecalled with the sup model.</li>
+      <li><b>Data.</b> Oxford Nanopore's public <span class="mono">plasmid_2025.04</span> release: 96 designs, each sequenced
+        on four flow cells (384 clones), each with its published design, basecalled with the sup model.</li>
       <li><b>Correct.</b> A sequence counts only if it is identical to the design: same length, no substitutions, no
         insertions or deletions, compared around the circle so rotation and strand don't matter.</li>
-      <li><b>Scored on 376.</b> Two clones, barcodes 02 and 19, are left out on all four flow cells (8 samples): every
-        read carries a base their published design doesn't, so the DNA sequenced is not the design and no tool can
-        reproduce it. Neither tool does. Everything else counts, including the mixed prep below.</li>
-      <li><b>PlasValidate 1.0,</b> given only the reads: 372 of 376 exact (372 of all 384). All four flow cells took 25.9
-        minutes and 4.8 CPU-hours on the benchmarked commit (three runs within a second of each other), and 26.7
-        minutes and 5.0 CPU-hours with the release's read choice, which gives the same 372.</li>
+      <li><b>Scored on 376.</b> Two designs, barcodes 02 and 19, are left out on all four flow cells (8 clones): 99.7% and
+        97% of their reads carry a difference from the published design at one position (barcode19's is a
+        homopolymer one base shorter), so we attribute it to the DNA sequenced rather than the design, and no tool can
+        reproduce the design from it (not confirmed by Sanger sequencing). Neither tool does. Everything else counts, including the mixed prep below.</li>
+      <li><b>PlasValidate 1.0,</b> given only the reads: 372 of 376 exact (372 of all 384). All four flow cells took 19.9
+        minutes and 3.3 CPU-hours (three timed runs within 5 seconds of each other, with byte-identical output),
+        about 17 times faster than EPI2ME with a fifth of its CPU time. Given each clone's expected size it delivers
+        the same sequences.</li>
       <li><b>EPI2ME wf-clone-validation,</b> in Oxford Nanopore's published configuration (Canu) and given every
         clone's expected size: 348 of 376 exact when we reran it, 345 in Oxford Nanopore's own published results. It
         took 5.6 hours and 16.7 CPU-hours.</li>
@@ -229,8 +233,9 @@
       <li><b>The 4 misses</b> are barcode51 on all four flow cells: a mixture in which about 70% of the reads carry a
         one-base variant and 30% the design. PlasValidate delivers the majority version and warns that the sample holds
         both, naming the position; EPI2ME's sequence is byte-identical to PlasValidate's.</li>
-      <li><b>hac basecalls</b> of the same run: 352 of 376 exact, against 332 in Oxford Nanopore's published EPI2ME
-        results for them.</li>
+      <li><b>hac basecalls</b> of the same run: 353 of 376 exact in 19.3 minutes, against 332 in Oxford Nanopore's
+        published EPI2ME results for them (27 clones only PlasValidate gets exact, 6 only EPI2ME). Speed was compared
+        on sup reads.</li>
     </ul>
     <p style="margin:12px 0 0">The scripts that reproduce this are in the
       <a href="https://github.com/SACGF/plasvalidate" rel="noopener" target="_blank">source code</a>

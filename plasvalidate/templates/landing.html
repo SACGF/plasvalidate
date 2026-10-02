@@ -30,7 +30,7 @@
         <a class="lp-btn lp-btn-line" href="/demo/report">See an example report</a>
       </div>
       <p class="lp-trust">Free for research use &middot; No account needed &middot; Your reads are
-        deleted after {{ retention_policy.anon_input }} &middot; <a href="/demo#sample">or run the example in one click</a></p>
+        deleted {{ retention_policy.anon_input }} after your run finishes &middot; <a href="/demo#sample">or run the example in one click</a></p>
     </div>
 
     <svg class="lp-art" viewBox="0 0 400 400" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -56,7 +56,7 @@
 <main class="lp-main">
   <section class="lp-values">
     <article class="lp-card">
-      <div class="lp-card-h">More designs exactly right</div>
+      <div class="lp-card-h">More clones exactly right</div>
       <div class="lp-big">372<small> / 376</small></div>
       <div class="lp-bars">
         <div class="lp-bar"><span class="lp-bar-name">PlasValidate</span>
@@ -73,18 +73,18 @@
     </article>
 
     <article class="lp-card">
-      <div class="lp-card-h">Over 12&times; faster</div>
-      <div class="lp-big">27<small> min</small></div>
+      <div class="lp-card-h">About 17&times; faster</div>
+      <div class="lp-big">20<small> min</small></div>
       <div class="lp-bars">
         <div class="lp-bar"><span class="lp-bar-name">PlasValidate</span>
-          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:7.9%"></span></span>
-          <span class="lp-bar-val">27 min</span></div>
+          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:5.9%"></span></span>
+          <span class="lp-bar-val">20 min</span></div>
         <div class="lp-bar lp-bar-them"><span class="lp-bar-name">EPI2ME</span>
           <span class="lp-bar-track"><span class="lp-bar-fill" style="width:100%"></span></span>
           <span class="lp-bar-val">5.6 h</span></div>
       </div>
-      <p>for all 384 plasmids, four flow cells, on one computer with 12 CPUs and nothing else
-        running. EPI2ME took 5.6 hours on the same 12 CPUs.</p>
+      <p>wall-clock for all 384 plasmids, four flow cells, on one computer with 12 CPUs and nothing
+        else running, with a fifth of EPI2ME's CPU time. EPI2ME took 5.6 hours on the same 12 CPUs.</p>
     </article>
 
     <article class="lp-card">
@@ -144,8 +144,8 @@
     </div>
   </section>
 
-  <p class="lp-note">Benchmark: Oxford Nanopore's public plasmid_2025.04 dataset (4 flow cells, 384
-    designs, sup basecalls), with EPI2ME wf-clone-validation in its published configuration on the
+  <p class="lp-note">Benchmark: Oxford Nanopore's public plasmid_2025.04 dataset (96 designs, each on 4
+    flow cells: 384 clones, sup basecalls), with EPI2ME wf-clone-validation in its published configuration on the
     same computer; <a href="/guide#benchmark">full method</a>. EPI2ME and Oxford Nanopore Technologies
     are trademarks of Oxford Nanopore Technologies plc; PlasValidate is not affiliated with it.</p>
 </main>

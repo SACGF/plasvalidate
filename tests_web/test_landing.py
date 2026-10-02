@@ -72,7 +72,7 @@ class LandingTest(PortalTest):
     def test_the_guide_has_the_full_method(self):
         html = " ".join(self.client.get("/guide").text.split())
         self.assertIn('id="benchmark"', html)
-        for fact in ("4.8", "16.7", "348", "345", "352", "332", "byte-identical"):
+        for fact in ("19.9", "3.3", "16.7", "348", "345", "353", "332", "byte-identical"):
             self.assertIn(fact, html, fact)
 
     def test_it_keeps_the_licence_and_research_use_notice(self):
