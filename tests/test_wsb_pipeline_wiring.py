@@ -91,7 +91,8 @@ class FakeStages:
         _fasta(Path(output_dir) / f"{BC}.fasta", "F" + _seq(Path(draft_dir))[1:])
 
     def polish_run(self, drafts_dir, reads_dir, output_dir, **kw):
-        self._log("polish", drafts_dir=Path(drafts_dir), output_dir=Path(output_dir))
+        self._log("polish", drafts_dir=Path(drafts_dir), output_dir=Path(output_dir),
+                  hac_hybrid=kw.get("hac_hybrid"))
         _fasta(Path(output_dir) / f"{BC}.fasta", "P" + _seq(Path(drafts_dir))[1:])
 
     def reorient_canonical(self, polish_dir, output_dir, **kw):

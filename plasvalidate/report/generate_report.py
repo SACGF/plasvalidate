@@ -1102,6 +1102,14 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             if _ps == "polish_failed":
                 _pol = [polish.get("note") or "Medaka failed - un-polished draft delivered",
                         "fail"]
+            # a pass that failed while a polished sequence was delivered (QC warns): the
+            # re-polish after rotation, or the hac strand hybrid's bacterial-model pass
+            elif getattr(rec, "repolish_failed", False):
+                _pol = [f"the re-polish after rotation failed ({rec.repolish_note}); the first "
+                        f"polish, rotated, is delivered", "warn"]
+            elif any(qc_mod.HYBRID_PASS_FAILED in r for r in warns):
+                _pol = [next(r for r in warns if qc_mod.HYBRID_PASS_FAILED in r)
+                        .partition(", so the sequence is polished")[0], "warn"]
             elif any("was applied to R9-chemistry reads" in r for r in warns):
                 _pol = ["Medaka's R10.4.1 bacterial model was applied to R9 reads", "warn"]
             elif any(r.startswith("polished with Medaka's default model") for r in warns):

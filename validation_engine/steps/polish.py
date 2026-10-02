@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..config import HYBRID_PASS_FAILED
 from ..fastq import (FASTQ_SUFFIXES, ZLIB_ERRORS, FastqRecord, even_sample, gzip_open,
                      iter_records, open_text, write_record)
 from .assemble import _kill_proc_tree
@@ -1151,12 +1152,12 @@ def _basecaller_signature(records) -> tuple:
 
 
 def _resolve_model(child: _MedakaChild, bacteria: bool, model_arg: str | None, peek: list,
-                   work_dir: Path, deadline: float | None) -> dict | None:
+                   work_dir: Path, deadline: float | None) -> dict:
     """Medaka's model for these reads, as medaka_consensus would choose it: a dict with
     ``model``, ``rle``, ``align_params`` and ``needs_dwells``, ``{"incompatible": why}`` when
-    --bacteria cannot be used with these reads, or None when it cannot be worked out here
-    (the caller then falls back to the wrapper). Cached for the process, so *child* is asked
-    only for reads from a basecaller not seen yet."""
+    --bacteria cannot be used with these reads, or ``{"error": why}`` when it cannot be worked
+    out here (the caller then falls back to the wrapper, and says so). Cached for the process,
+    so *child* is asked only for reads from a basecaller not seen yet."""
     key = (bacteria, model_arg or "", None if model_arg else _basecaller_signature(peek))
     hit = _RESOLVED.get(key)
     if hit is not None and ("incompatible" in hit or os.path.exists(hit["model"])):
@@ -1168,15 +1169,13 @@ def _resolve_model(child: _MedakaChild, bacteria: bool, model_arg: str | None, p
                 write_record(fh, rec)
         res = child.resolve(bacteria, model_arg or "", str(sample), deadline)
     except OSError as exc:
-        log.info("could not resolve the Medaka model directly (%s); using %s", exc,
-                 _MEDAKA_WRAPPER)
-        return None
+        res = {"error": f"{type(exc).__name__}: {exc}"}
     finally:
         sample.unlink(missing_ok=True)
     if "error" in res:
-        log.info("could not resolve the Medaka model directly (%s); using %s", res["error"],
-                 _MEDAKA_WRAPPER)
-        return None
+        log.warning("could not resolve the Medaka model directly (%s); using %s",
+                    res["error"], _MEDAKA_WRAPPER)
+        return res
     _RESOLVED[key] = res
     return res
 
@@ -1331,7 +1330,8 @@ def _polish_direct(barcode: str, draft_path: Path, reads_path: Path, work_dir: P
                    reuse: Path | None = None):
     """Polish without medaka_consensus, with the read alignment in *reuse* (an earlier pass's
     working dir) if it was made as this pass would make it. Returns ``(returncode, output,
-    polisher)``, or None to fall back to the wrapper (decided before anything is aligned)."""
+    polisher)``, or None to fall back to the wrapper (decided before anything is aligned; when
+    the model check failed, ``counts["model_check"]`` says why)."""
     shutil.rmtree(work_dir, ignore_errors=True)
     work_dir.mkdir(parents=True, exist_ok=True)
     records = _medaka_records(barcode, reads_path, draft_path, max_depth, counts, deadline)
@@ -1347,7 +1347,10 @@ def _polish_direct(barcode: str, draft_path: Path, reads_path: Path, work_dir: P
                      "headers); retrying with -m %s", barcode, _BACTERIAL_MODEL)
             res = _resolve_model(child, False, _BACTERIAL_MODEL, peek, work_dir, deadline)
             named_bacterial = True
-        if res is None or res["rle"] or res["needs_dwells"]:
+        if "error" in res:
+            counts["model_check"] = res["error"]
+            return None
+        if res["rle"] or res["needs_dwells"]:
             return None
         key = json.dumps([_align_command(tools, draft_path, res, threads), str(reads_path),
                           max_depth])
@@ -1589,17 +1592,28 @@ def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polishe
     """Polish hac reads with the bacterial model too, and combine the two by
     the full strand rule (steps/strand_hybrid). The combined sequence replaces *output*; the
     bacterial polish is kept in _bacterial/ for provenance. If the second pass fails, the hac
-    polish stands. *alignment*: the hac pass's working dir, whose read alignment this pass
-    takes if it would align the same. Returns (polisher, polished_length, note)."""
+    polish stands, and the note and the label say so (HYBRID_PASS_FAILED): QC warns and the
+    command line lists it, where it was dropped with a log line and the sample could pass on
+    the hac model alone. *alignment*: the hac pass's working dir, whose read alignment this
+    pass takes if it would align the same. Returns (polisher, polished_length, note)."""
     from . import strand_hybrid
     out_b = out_dir / "_bacterial"
     out_b.mkdir(parents=True, exist_ok=True)
     work_b = out_b / barcode
+
+    def failed(why: str):
+        log.warning("%s: bacterial pass for the strand hybrid failed (%s); keeping the hac "
+                    "polish", barcode, why)
+        what = f"{HYBRID_PASS_FAILED} ({why}); hac model only"
+        return f"{polisher}; hac model only", polished_length, f"{note}; {what}" if note else what
+
     try:
-        out_path_b, _, status_b, _, _, _, _ = _polish(
+        out_path_b, _, status_b, _, note_b, _, _ = _polish(
             barcode, draft_path, reads_path, out_b, work_b, model=_BACTERIAL_MODEL,
             threads=threads, medaka_cmd=medaka_cmd, max_overlap=max_overlap, bacteria=False,
             timeout=timeout, max_depth=max_depth, reuse_alignment=alignment)
+    except Exception as exc:          # noqa: BLE001 - the hac polish is still delivered
+        return failed(f"{type(exc).__name__}: {exc}")
     finally:
         for suffix in (_SAMPLE_SUFFIX, _SPLIT_SUFFIX):
             transient = out_b / f"{barcode}{suffix}"
@@ -1607,12 +1621,13 @@ def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polishe
                 transient.unlink(missing_ok=True)
         _prune_work_dir(work_b)
     if status_b != "ok" or out_path_b is None:
-        log.warning("%s: bacterial pass for the strand hybrid failed (%s); keeping the hac "
-                    "polish", barcode, status_b)
-        return polisher, polished_length, note
-    (name, a), = _read_fasta(output)
-    (_, b), = _read_fasta(Path(out_path_b))
-    seq, stats = strand_hybrid.combine(a, b, reads_path)
+        return failed(note_b or status_b)
+    try:
+        (name, a), = _read_fasta(output)
+        (_, b), = _read_fasta(Path(out_path_b))
+        seq, stats = strand_hybrid.combine(a, b, reads_path)
+    except Exception as exc:          # noqa: BLE001 - the hac polish is still delivered
+        return failed(f"combining the two polishes: {type(exc).__name__}: {exc}")
     _write_fasta(output, [(name, seq)])
     msg = (f"hac + bacterial models, strand rule: {stats['switched']} of {stats['blocks']} "
            f"differences from the bacterial model")
@@ -1675,6 +1690,11 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
     except _ReadsUnreadable as exc:
         returncode = 1
         stdout = f"ERROR: could not read the reads for Medaka ({exc})"
+    except Exception as exc:          # noqa: BLE001 - what stops Medaka running is a failed polish
+        # its Python or the wrapper missing, the portal's Medaka host raising, a full disk:
+        # these errored the whole barcode, so the cause never reached QC or the run's end
+        returncode = None
+        stdout = f"Medaka could not run: {type(exc).__name__}: {exc}"
     reads_sampled = counts["sampled"]
 
     consensus = work_dir / "consensus.fasta"
@@ -1712,10 +1732,17 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
             polished_length = length
         else:
             note = "Medaka produced an empty consensus"
+    elif returncode is None:
+        note = stdout
     elif returncode != 0:
         note = f"Medaka exit {returncode}: {_error_line(stdout)}"
     else:
         note = "Medaka produced no consensus.fasta"
+    if counts.get("model_check"):
+        # the same model through medaka_consensus, but not silently
+        fallback = (f"Medaka's model check failed ({counts['model_check']}), so it ran "
+                    f"through {_MEDAKA_WRAPPER}")
+        note = f"{note}; {fallback}" if note else fallback
 
     status = "ok"
     if output is None:
