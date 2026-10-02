@@ -958,11 +958,22 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             # leave the row green).
             return "fail" if detail == "-" else _sev(*keys)
 
+        # A check switched off in the run's settings did not run, so its row can't read as a
+        # pass: QC warns that it was off, and the row says so in amber.
+        _OFF = "not checked: switched off in this run's settings"
+        _het_off = any(r.startswith("the mixed-clone and second-plasmid checks were switched "
+                                    "off") for r in warns)
+        _sv_off = any(r.startswith("the structural-variant and read-based circularity checks "
+                                   "were switched off") for r in warns)
+        _tandem_off = any(r.startswith("the tandem-repeat (concatemer and duplicate) check was "
+                                       "switched off") for r in warns)
         _tc = getattr(rec, "tandem_copies", 1) or 1
         _tu = getattr(rec, "tandem_unit", None)
         _dc = getattr(rec, "duplicate_copies", 1) or 1       # absent before QC recorded it
         _du = getattr(rec, "duplicate_unit", None)
-        if _tc >= 2:
+        if _tandem_off:
+            dup_row = [_OFF, "warn"]
+        elif _tc >= 2:
             dup_row = [f"{_tc}× repeat of ~{_tu:,} bp" if _tu else f"{_tc}× repeat",
                        _sev("tandem repeat", "concatemer")]
         elif _dc >= 2:
@@ -997,6 +1008,14 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              _sev("outside the expected")],
             ["Reads reach target depth", depth_txt, _sev_support(depth_txt, "low depth")],
         ]
+        # A damaged read file was only partly read: the reads after the damage are lost.
+        _salv = getattr(rec, "salvaged", None) or []
+        if _salv and any("damaged read file(s) were only partly read" in r for r in warns):
+            items.append(["Read files intact",
+                          f"{len(_salv)} damaged file{'s' if len(_salv) != 1 else ''} only "
+                          f"partly read: " + ", ".join(f"{name} ({n:,} complete reads kept)"
+                                                       for name, n in _salv),
+                          "warn"])
         # Genes: only once annotation has finished (a pending one is not "none found"), and
         # never when the annotation section is off (nothing ran, so nothing failed).
         if sections["annotation"] and annotated:
@@ -1025,8 +1044,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         if any(r.startswith(f"only {rec.reads_informative} plasmid-length reads") for r in warns):
             _mix_warns.append(f"only {rec.reads_informative} plasmid-length reads, too few to "
                               f"check for a second plasmid")
-        # also without the mixed-clone check: a split-site WARN needs a row to show on
-        if het or getattr(rec, "split_sites", None):
+        # also without the mixed-clone check: a split-site WARN needs a row to show on, and a
+        # switched-off check needs one to say it did not run
+        if het or getattr(rec, "split_sites", None) or _het_off:
             split = getattr(rec, "split_sites", None) or []
             _second = next((r for r in rec.failures if r.startswith("not a single plasmid")),
                            None) if rec is not None else None
@@ -1036,14 +1056,15 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 _share = _to_float(het.get("second_species_share")) if het else None
                 detail = ("a second plasmid in " + (f"~{_share * 100:.0f}% of" if _share
                                                     else "some of") + " the plasmid-length reads")
-            elif split or _mix_warns:
-                detail = "; ".join(([f"possible second version: {'; '.join(split[:2])}"]
-                                    if split else []) + _mix_warns)
+            elif split or _mix_warns or _het_off:
+                detail = "; ".join(([_OFF] if _het_off else [])
+                                   + ([f"possible second version: {'; '.join(split[:2])}"]
+                                      if split else []) + _mix_warns)
             else:
                 detail = "one population"
             items.append(["Single clone (not mixed)", detail,
                           "fail" if (_het_mixed or _second)
-                          else ("warn" if (split or _mix_warns) else "pass")])
+                          else ("warn" if (split or _mix_warns or _het_off) else "pass")])
         # Homopolymer lengths the reads don't back (the QC reason names three; all are listed)
         _hp = getattr(rec, "uncertain_homopolymers", None) or []
         if _hp or support:
@@ -1053,7 +1074,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                           "warn" if _hp else "pass"])
         # No structural variants - FAIL (red) when a read subpopulation clearly carries a large
         # indel, on both strands; WARN (amber) when it does less clearly.
-        if sv:
+        if _sv_off:
+            items.append(["No structural variants", _OFF, "warn"])
+        elif sv:
             items.append([
                 "No structural variants",
                 ((data["structural"]["label"] +
@@ -1163,6 +1186,15 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             items.append(["Matches the reference", "the supplied reference could not be used",
                           "warn"])
             data["_reference_note"] = "unusable"
+        # Safety net: a WARN or FAIL whose reasons no row shows would read "WARN · 13/13 QC
+        # checks". Such reasons get a row of their own, listing them.
+        if rec.verdict == "FAIL" and not any(i[2] == "fail" for i in items):
+            items.append(["Other failures", "; ".join(fails) or "see the verdict's reasons",
+                          "fail"])
+        elif (rec.verdict in ("WARN", "FAIL")
+              and not any(i[2] in ("warn", "fail") for i in items)):
+            items.append(["Other warnings", "; ".join(warns) or "see the verdict's reasons",
+                          "warn"])
         data["checks"] = {"ready": True, "items": items}
     else:
         data["checks"] = {"ready": False}
