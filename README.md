@@ -472,7 +472,7 @@ when the run is.
 - **Small plasmids.** On plasmids under about 4 kb, a deletion of about 0.6 to 1.3 kb or an insertion of about 0.8 kb carried by a minority of the molecules can be missed.
 - **Below 60x** consensus depth every sample FAILs, right or wrong, and a second plasmid seen in fewer than 25 plasmid-length reads is not failed.
 - **Without a design**, a clone whose reads all agree passes even if it differs from its design.
-- **Repeat-rich plasmids** can gain or lose a repeat unit with only a WARN, and large tandem repeats are slow (a 22 kb one took 73 minutes); the same reads always give the same sequence and verdict.
+- **Repeat-rich plasmids** can gain or lose a repeat unit with only a WARN, and large tandem repeats are slow (a 22 kb one took 74 minutes); the same reads always give the same sequence and verdict.
 - **Mixtures are failed, not separated**: you get the majority plasmid and the reason. The cross-check only knows the plasmids of the same run.
 
 The full list, with the evidence for each, is in the CHANGELOG.

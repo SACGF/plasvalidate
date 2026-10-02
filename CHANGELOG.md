@@ -1009,7 +1009,7 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 - **Oxford Nanopore R10.4.1 reads.** The Medaka models and every threshold were set on R10.4.1
   data; R9.4.1 reads (no longer sold) get a warning and are untested.
 - **Large tandem-repeat plasmids are slow, and on the server may not finish.** ELP p12 (22 kb,
-  82% repeat) took 73 minutes on 8 threads at the command line; the server's per-step time limits
+  82% repeat) took 74 minutes on 8 threads at the command line; the server's per-step time limits
   can stop a plasmid like it.
 - **Mixtures are failed, not separated.** A sample holding a second plasmid FAILs with the
   majority plasmid as its sequence. The second plasmid is not assembled, and which molecule is
