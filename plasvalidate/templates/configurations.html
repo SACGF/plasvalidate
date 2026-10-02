@@ -18,7 +18,7 @@
       {% if val and val not in offered %}<option value="{{ val }}" selected>{{ val }} (not available on this server)</option>{% endif %}
       </select></label>
   {% else %}
-    <label class="cfgf"><span>{{ f.label }}{{ info(f.help) }}</span>
+    <label class="cfgf"><span>{{ f.label }}{{ info(help_text(f)) }}</span>
       <input name="{{ f.key }}" value="{{ val if val is not none else '' }}" placeholder="default"
              inputmode="{{ 'decimal' if f.kind in ('int','float') else 'text' }}"></label>
   {% endif %}

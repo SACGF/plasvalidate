@@ -813,10 +813,17 @@ because with miniasm the default usually stops after 4 subsamples.
   failed as mixed), a structural-variant fraction of 1.5 (none could be called), 0 or -3
   subsamples, a minimum plasmid size of -1 and a Medaka model of `../../etc/passwd` (Medaka
   takes any existing path as a model file) were all saved. Every numeric setting now has a
-  range (shares 0 to 1, counts from 1 and whole, sizes above 0, and an upper bound on each),
-  the Medaka model is a menu of the consensus models installed on the server (or auto), and a
-  bad value is refused with the setting and its range named. A model saved before this runs
-  the default. The consensus read choice and its reads per strand now count as QC settings,
+  range in which its check still means something: a mixed-clone purity of 0.6 to 0.99 (at
+  0.5 or less no mixed clone can be called, since the second population is at most half the
+  reads), a structural-variant share of 0.01 to 0.5, an agreement floor of 0.5 to 0.9, a
+  size window of 0.5-0.95 to 1.05-2 times the expected size, at least 20x of depth (or 0 for
+  the default rule), and at least 2 subsamples so the replicates can be compared. The QC
+  settings' ranges live in the engine (`QC_SETTING_RANGES`), and each number's help on the
+  form says what it may be. The Medaka model is a menu of the consensus models installed on
+  the server (or auto), and a bad value is refused with the setting and its range named. A
+  value saved before this runs at the nearest end of its range, and one that isn't a number
+  runs the default; either is logged. A model saved before this runs the default. The
+  structural-variant minimum length, a QC setting the form lacked, is on it. The consensus read choice and its reads per strand now count as QC settings,
   so a report made with either changed names it beside the verdict.
 - **The cross-check labels keep up with the run.** Renaming a sample left its old name in
   the other samples' labels ("barcode02 (pUC-GFP) 20%" after it became pUC-RFP): the labels

@@ -18,7 +18,7 @@ from typing import Any, Callable
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from validation_engine.config import HET_MIN_SITES
+from validation_engine.config import HET_MIN_SITES, QC_SETTING_OFF, QC_SETTING_RANGES
 
 from . import models
 
@@ -87,6 +87,7 @@ class Field:
     maximum: float | None = None  # highest value that makes sense (the form refuses more)
     group: str = ""              # heading within the Pipeline section (see GROUPS)
     choice_labels: tuple = ()    # ((value, words shown), ...) for a "choice"
+    off_value: float | None = None  # a value outside the range with a meaning of its own (0)
 
     def label_of(self, value) -> str:
         """How a value reads on the page: On/Off, a choice's words, or the value."""
@@ -99,6 +100,13 @@ class Field:
 SECTIONS = ["Report", "Pipeline", "QC"]
 GROUPS = ["Reads and sampling", "Assembly", "Consensus", "Polishing", "Read checks",
           "Orientation"]
+
+
+def _qc_range(key: str) -> dict:
+    """A QC setting's range, from the engine (QC_SETTING_RANGES), which the command line
+    holds it to as well."""
+    lo, hi = QC_SETTING_RANGES[key]
+    return {"minimum": lo, "maximum": hi, "off_value": QC_SETTING_OFF.get(key)}
 
 
 # The curated knobs a configuration may override. ``key`` matches a
@@ -151,33 +159,34 @@ FIELDS: list[Field] = [
     Field("read_consensus_min_reads", "Read-guided draft: min full-length reads", "int",
           "Minimum full-length reads required before the read-guided consensus is attempted "
           "(default 10).",
-          minimum=1, maximum=100_000),
+          minimum=3, maximum=10_000),
     Field("read_consensus_min_fraction", "Read-guided draft: min full-length fraction", "float",
           "The full-length reads must also be at least this fraction of all reads (default "
           "0.15) before the read-guided consensus is attempted.",
-          minimum=0, maximum=1),
+          minimum=0, maximum=0.9),
     Field("target_coverage", "Target coverage (×)", "float",
           "Fold depth each subsample is downsampled to (0 = keep all). The consensus-depth "
           "FAIL follows it unless the QC 'Minimum consensus depth' is set.",
-          minimum=0, maximum=10_000),
+          **_qc_range("target_coverage")),
     Field("subsamples", "Subsamples per batch", "int",
-          "How many independent subsamples to assemble per adaptive round.",
-          minimum=1, maximum=100),
+          "How many independent subsamples to assemble per adaptive round. At least 2, so "
+          "the replicate assemblies can be compared.",
+          minimum=2, maximum=24),
     Field("max_subsamples", "Max subsamples", "int",
           "Adaptive cap - stop drawing once this many are assembled.",
-          minimum=1, maximum=100),
+          minimum=2, maximum=48),
     Field("min_quality", "Min read quality (Q)", "float",
           "Reads below this mean quality are filtered before assembly.",
-          minimum=0, maximum=50),
+          minimum=0, maximum=40),
     Field("reconcile_tolerance", "Reconcile tolerance", "float",
           "Relative length tolerance for two subsamples to count as the same size.",
-          minimum=0, maximum=1),
+          minimum=0, maximum=0.1),
     Field("size_anchor_tol", "Size-anchor tolerance", "float",
           "How close a cluster must be to the expected size to be size-concordant.",
-          minimum=0, maximum=1),
+          minimum=0, maximum=0.2),
     Field("length_bias", "Length bias", "float",
           "Soft preference for longer reads in the draw (0 = uniform).",
-          minimum=0, maximum=10),
+          minimum=0, maximum=4),
     Field("hard_retry", "Hard retry on size conflict", "bool",
           "One extra high-coverage attempt when no cluster matches the expected size."),
     Field("two_pass_sketch", "Two-pass sketch re-depth", "bool",
@@ -187,7 +196,7 @@ FIELDS: list[Field] = [
     Field("sketch_redepth_coverage", "Two-pass re-depth coverage (×)", "float",
           "When two-pass sketch is on, re-depth the pool draw to this fold-coverage of the "
           "sketch length before assembly (default 100).",
-          minimum=1, maximum=10_000),
+          minimum=20, maximum=1_000),
     Field("medaka_model", "Medaka model", "choice",
           "Polishing model used only when methylation-aware polishing is off; 'auto' lets "
           "Medaka choose from the read headers. Only the models installed on this server are "
@@ -222,24 +231,24 @@ FIELDS: list[Field] = [
           "server."),
     Field("min_plasmid_size", "Min plasmid size (bp)", "int",
           "Skip barcodes whose predicted size is below this.",
-          minimum=1, maximum=1_000_000),
+          minimum=100, maximum=100_000),
     Field("refine_min_agreement", "Consensus agreement floor", "float",
           "A consensus base 'agrees' when at least this fraction of the covering reads "
-          "support it (0–1). Drives the read-anchored consensus + the agreement diagram.",
-          minimum=0, maximum=1),
+          "support it. Drives the read-anchored consensus + the agreement diagram.",
+          **_qc_range("refine_min_agreement")),
     Field("align_min_mapq", "Read alignment min MAPQ", "int",
           "Min mapping quality for a read to count toward the consensus / support pileup. "
           "0 = keep all (MAPQ is unreliable on the doubled circular reference). The consensus "
           "depth and agreement checks are measured on these reads.",
-          minimum=0, maximum=60),
+          **_qc_range("align_min_mapq")),
     Field("align_min_identity", "Read alignment min identity", "float",
-          "Min matched-bases / alignment-length for a read to count toward the consensus "
-          "(0–1). The consensus depth and agreement checks are measured on these reads.",
-          minimum=0, maximum=1),
+          "Min matched-bases / alignment-length for a read to count toward the consensus. "
+          "The consensus depth and agreement checks are measured on these reads.",
+          **_qc_range("align_min_identity")),
     Field("align_min_read_frac", "Read alignment min read fraction", "float",
-          "Min fraction of the read that must align for it to count toward the consensus "
-          "(0–1). The consensus depth and agreement checks are measured on these reads.",
-          minimum=0, maximum=1),
+          "Min fraction of the read that must align for it to count toward the consensus. "
+          "The consensus depth and agreement checks are measured on these reads.",
+          **_qc_range("align_min_read_frac")),
     Field("refine_selection", "Consensus read choice", "choice",
           "Which reads the read-anchored consensus realigns. Whole-plasmid reads first (the "
           "default): reads 0.9-1.1× the draft length come first, in a fixed random order (a "
@@ -260,7 +269,7 @@ FIELDS: list[Field] = [
     Field("refine_max_coverage", "Max consensus coverage, first-reads choice (×)", "float",
           "Only used when the consensus read choice is 'First reads in the file': cap the "
           "consensus at this fold-coverage of the draft (default 1000). 0 = no cap.",
-          minimum=0, maximum=100_000),
+          **_qc_range("refine_max_coverage")),
     Field("het_enabled", "Mixed-clone detection", "bool",
           "Fail a prep holding two versions of the plasmid (co-segregating minority SNPs) "
           "instead of averaging them into one confident-but-wrong consensus, and fail a sample "
@@ -268,22 +277,28 @@ FIELDS: list[Field] = [
           "plasmid. On by default."),
     Field("het_purity", "Mixed-clone purity threshold", "float",
           "Flag a sample 'mixed' when the majority species' purity drops below this (default 0.90 "
-          "= a second population above ~10%).",
-          minimum=0, maximum=1),
+          "= a second population above ~10%). Above 0.5: the second population is the "
+          "minority, so it can't be more than half the reads.",
+          **_qc_range("het_purity")),
     Field("het_min_variable", "Mixed-clone min variable sites", "int",
           f"Minimum co-segregating variable positions required to call a sample mixed (default "
           f"and lowest {HET_MIN_SITES}). The check needs reads that cover at least "
           f"{HET_MIN_SITES} such positions to tell two plasmids from basecalling error, so a "
           "mixture of two versions differing at only 1 or 2 bases isn't caught here.",
-          minimum=HET_MIN_SITES, maximum=1_000),
+          **_qc_range("het_min_variable")),
     Field("structural_enabled", "Structural-variant verdict", "bool",
           "Flag large deletions/insertions carried by a subpopulation of reads (a recombinant "
           "the consensus averaged away), reported with an approximate breakpoint and fraction. "
           "On by default."),
     Field("structural_min_fraction", "Structural-variant min fraction", "float",
           "A structural variant must be carried by at least this fraction of reads to be called "
-          "(default 0.15).",
-          minimum=0, maximum=1),
+          "(default 0.15). At most 0.5: a variant in more than half the reads is in the "
+          "consensus itself.",
+          **_qc_range("structural_min_fraction")),
+    Field("structural_min_len", "Structural-variant min length (bp)", "int",
+          "Only insertions and deletions at least this long count toward a structural variant "
+          "(default 50); shorter ones are the per-base checks' business.",
+          **_qc_range("structural_min_len")),
     Field("ecoli_split", "E. coli share of non-plasmid reads", "bool",
           "Split the report's non-plasmid reads into E. coli (mapped to the bundled K-12 MG1655 "
           "genome) and other DNA. Informative only: it never changes a verdict. On by "
@@ -293,12 +308,12 @@ FIELDS: list[Field] = [
           "read checks: most reads disagree, mixed clone and structural variant. Default 0.7, "
           "looser than the consensus's own. Lowering it can hide a mixture or structural "
           "variant.",
-          minimum=0, maximum=1),
+          **_qc_range("support_min_identity")),
     Field("support_min_read_frac", "Read-check min read fraction", "float",
           "Reads aligned over less than this fraction of their length (0–1) are left out of "
           "the base-support viewer and the read checks. Default 0.4. Lowering it can hide a "
           "mixture or structural variant.",
-          minimum=0, maximum=1),
+          **_qc_range("support_min_read_frac")),
     Field("canonical_rotation", "Canonical rotation (reference-free)", "bool",
           "With no reference supplied, rotate each plasmid so its origin of replication starts "
           "at base 1 on the forward strand (or into a fixed sequence-based frame when no origin "
@@ -312,17 +327,17 @@ FIELDS: list[Field] = [
     Field("qc_predict_size_warn", "Size-vs-prediction WARN", "float",
           "WARN when the assembly length differs from the read-length prediction by more "
           "than this fraction (e.g. reads predict 1.3 kb, assembly is 10 kb).", section="QC",
-          minimum=0, maximum=10),
+          **_qc_range("qc_predict_size_warn")),
     Field("qc_size_window_lo", "Expected-size window (low ×)", "float",
           "FAIL when the assembly length is below expected_size × this.", section="QC",
-          minimum=0, maximum=1),
+          **_qc_range("qc_size_window_lo")),
     Field("qc_size_window_hi", "Expected-size window (high ×)", "float",
           "FAIL when the assembly length is above expected_size × this.", section="QC",
-          minimum=1, maximum=10),
+          **_qc_range("qc_size_window_hi")),
     Field("qc_min_agree_columns", "Min agreeing columns", "float",
           "FAIL when fewer than this fraction of consensus columns clear the agreement "
-          "floor (0–1) - the reads don't broadly support the consensus.", section="QC",
-          minimum=0, maximum=1),
+          "floor - the reads don't broadly support the consensus.", section="QC",
+          **_qc_range("qc_min_agree_columns")),
     Field("qc_disable_tandem_fail", "Disable tandem-repeat FAIL", "bool",
           "When on, don't FAIL an assembly made of near-identical copies of one sequence: "
           "neither a concatemer (the reads show whole molecules of the single unit) nor a "
@@ -331,7 +346,7 @@ FIELDS: list[Field] = [
     Field("qc_min_consensus_depth", "Minimum consensus depth (×)", "float",
           "FAIL when fewer reads than this support the consensus (its read-anchored depth). "
           "0 = the target coverage, or 60× when the target is 0 (keep every read).",
-          section="QC", minimum=0.0, maximum=10_000),
+          section="QC", **_qc_range("qc_min_consensus_depth")),
     # Read support is failed on consensus DEPTH, not on an aligned-read fraction: the reads
     # that align to the consensus must reach the minimum consensus depth above. A low
     # aligned fraction is fine; too little depth from the aligned reads is the failure.
@@ -352,7 +367,7 @@ _GROUP_OF = {
     **dict.fromkeys(("medaka_bacteria", "polish_hac_hybrid", "medaka_model",
                      "medaka_max_depth", "repolish"), "Polishing"),
     **dict.fromkeys(("het_enabled", "het_purity", "het_min_variable", "structural_enabled",
-                     "structural_min_fraction", "support_min_identity",
+                     "structural_min_fraction", "structural_min_len", "support_min_identity",
                      "support_min_read_frac", "ecoli_split"), "Read checks"),
     "canonical_rotation": "Orientation",
 }
@@ -452,6 +467,22 @@ def _num(v) -> str:
     return f"{int(v):,}" if float(v).is_integer() else f"{v:g}"
 
 
+def range_text(field: Field) -> str:
+    """'between 0.6 and 0.99', or '0 or between 20 and 10,000' for a setting whose 0 has a
+    meaning of its own: what the form says a setting may be."""
+    lo, hi = value_range(field)
+    span = f"between {_num(lo)} and {_num(hi)}"
+    return f"{_num(field.off_value)} or {span}" if field.off_value is not None else span
+
+
+def help_text(field: Field) -> str:
+    """A setting's help on the form, ending with the values it may take (a server limit's
+    help already says its own)."""
+    if field.kind not in ("int", "float") or field.key in PORTAL_LIMITS:
+        return field.help
+    return f"{field.help} Allowed: {range_text(field)}."
+
+
 def coerce(field: Field, raw: str):
     """Parse a form string into the field's type, or None to unset. Raises ValueError, with
     the field named, for anything the server wouldn't run: a non-number, a number outside the
@@ -474,8 +505,8 @@ def coerce(field: Field, raw: str):
             raise ValueError(f"{field.label}: must be a whole number.")
         lo, hi = value_range(field)
         where = " on this server" if field.key in PORTAL_LIMITS else ""
-        if not lo <= v <= hi:            # every numeric field has both (test_config_ranges)
-            raise ValueError(f"{field.label}: must be between {_num(lo)} and {_num(hi)}{where}.")
+        if not lo <= v <= hi and v != field.off_value:   # every numeric field has both
+            raise ValueError(f"{field.label}: must be {range_text(field)}{where}.")
         return int(v) if field.kind == "int" else v
     if field.kind == "choice":
         offered = available_choices(field)
@@ -513,6 +544,28 @@ def merge_pipeline_config(config: "models.Configuration | None", *, threads: int
     if "medaka_model" in kw and kw["medaka_model"] not in available_choices(
             FIELDS_BY_KEY["medaka_model"]):
         del kw["medaka_model"]
+    # A value saved before its setting had a range, or before the range narrowed, runs at
+    # the nearest end of it: outside it a threshold switches its check off or breaks the run.
+    # One that isn't a number at all runs the default. Either is logged.
+    name = getattr(config, "name", None)
+    for key in list(kw):
+        f = FIELDS_BY_KEY.get(key)
+        if f is None or f.kind not in ("int", "float") or key in PORTAL_LIMITS:
+            continue
+        v = kw[key]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            log.warning("configuration %r: %s=%r is not a number, so the run uses the "
+                        "default", name, key, v)
+            del kw[key]
+            continue
+        lo, hi = value_range(f)
+        if lo <= v <= hi or v == f.off_value:
+            continue
+        held = min(max(v, lo), hi)
+        held = int(round(held)) if f.kind == "int" else float(held)
+        log.warning("configuration %r: %s=%r is outside %s-%s, so the run uses %s",
+                    name, key, v, _num(lo), _num(hi), _num(held))
+        kw[key] = held
     # The safety caps hold whatever a configuration stored, including values saved before
     # the form checked them: a configuration can lower a cap, never lift or disable it.
     for key, (lo, hi) in PORTAL_LIMITS.items():
