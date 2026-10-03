@@ -685,7 +685,9 @@ because with miniasm the default usually stops after 4 subsamples.
   memory that way and the run looked like a regression of the engine. The sample now FAILs, the
   reason names the cause (a GPU that ran out of memory: run again with it free, or hide it with
   CUDA_VISIBLE_DEVICES=''), the report's polish row is red, and the command line lists the
-  failed samples at the end and exits with status 2.
+  failed samples at the end and exits with status 2. The portal's job time limit, which the
+  job queue raises inside the job, was caught as a failed polish when it struck during Medaka,
+  so the job ran on past its limit; it now ends the job as a timed-out error.
 - **A barcode whose worker is killed is that barcode's error, not a hang.** The barcodes ran in
   a multiprocessing.Pool, which never returns a task whose worker was killed, so one
   out-of-memory barcode hung the whole run. They now go to long-lived workers one at a time:

@@ -1586,6 +1586,18 @@ def polish_barcode(
                         trimmed_overlap, note, model=polisher, reads_sampled=reads_sampled)
 
 
+def _reraise_job_timeout(exc: BaseException) -> None:
+    """Re-raise the portal job queue's time limit. RQ stops an overrunning job by raising its
+    timeout inside it, and that is an Exception: a catch-all here took it for a failed polish,
+    so the job ran on past its limit. On the command line rq is absent and nothing raises it."""
+    try:
+        from rq.timeouts import BaseTimeoutException
+    except ImportError:
+        return
+    if isinstance(exc, BaseTimeoutException):
+        raise exc
+
+
 def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polisher,
                        polished_length, note, *, threads, medaka_cmd, max_overlap, timeout,
                        max_depth, alignment=None):
@@ -1613,6 +1625,7 @@ def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polishe
             threads=threads, medaka_cmd=medaka_cmd, max_overlap=max_overlap, bacteria=False,
             timeout=timeout, max_depth=max_depth, reuse_alignment=alignment)
     except Exception as exc:          # noqa: BLE001 - the hac polish is still delivered
+        _reraise_job_timeout(exc)
         return failed(f"{type(exc).__name__}: {exc}")
     finally:
         for suffix in (_SAMPLE_SUFFIX, _SPLIT_SUFFIX):
@@ -1627,6 +1640,7 @@ def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polishe
         (_, b), = _read_fasta(Path(out_path_b))
         seq, stats = strand_hybrid.combine(a, b, reads_path)
     except Exception as exc:          # noqa: BLE001 - the hac polish is still delivered
+        _reraise_job_timeout(exc)
         return failed(f"combining the two polishes: {type(exc).__name__}: {exc}")
     _write_fasta(output, [(name, seq)])
     msg = (f"hac + bacterial models, strand rule: {stats['switched']} of {stats['blocks']} "
@@ -1691,6 +1705,7 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
         returncode = 1
         stdout = f"ERROR: could not read the reads for Medaka ({exc})"
     except Exception as exc:          # noqa: BLE001 - what stops Medaka running is a failed polish
+        _reraise_job_timeout(exc)
         # its Python or the wrapper missing, the portal's Medaka host raising, a full disk:
         # these errored the whole barcode, so the cause never reached QC or the run's end
         returncode = None
