@@ -53,7 +53,8 @@ class ReorientResult:
     coverage: float
     # reference-based: "ok" | "no_reference" | "low_coverage" | "no_alignment" | "empty"
     # reference-free: "origin" (rotated to an origin of replication, named in ``anchor``) |
-    # "sequence_canonical" (no origin recognised: a fixed sequence-based frame) | "empty"
+    # "sequence_canonical" (no origin recognised: a fixed sequence-based frame) |
+    # "sequence_unsearched" (the same frame, because the origin search could not run) | "empty"
     status: str
     seconds: float = 0.0
     anchor: str = ""
@@ -571,7 +572,10 @@ def canonical_rotate_barcode(
             log.warning("%s: origin rotation returned something other than a rotation; "
                         "using the sequence-based frame", barcode)
         seq, _ = sequence_canonical(assembly)
-        status, anchor = "sequence_canonical", ""
+        # no answer at all, or an error, means the search never ran (pLannotate or its
+        # blastn missing): not the same as searching and finding no origin
+        searched = "found" in found and "error" not in found
+        status, anchor = ("sequence_canonical" if searched else "sequence_unsearched"), ""
 
     _write_fasta(out_path, barcode, seq)
     if progress is not None:

@@ -404,6 +404,37 @@ class SwitchedOffAndOtherWarningRowTest(unittest.TestCase):
             d = _extract(het=True)
         self.assertEqual(_check(d, "Other failures")[1:], ["something no row covers", "fail"])
 
+    def test_a_warning_no_row_shows_is_listed_beside_another_amber_row(self):
+        # keyed on the verdict alone, the extra reason went unlisted once any row was amber
+        real = gr.qc_mod.run
+
+        def run(*a, **k):
+            recs = real(*a, **k)
+            for r in recs:
+                r.warnings = r.warnings + ["something no row covers"]
+                r.reasons = r.failures + r.warnings
+            return recs
+        with mock.patch.object(gr.qc_mod, "run", run):
+            d = self._warn(salvaged=[("reads_3.fastq.gz", 12)])
+        self.assertEqual(_check(d, "Read files intact")[2], "warn")
+        self.assertEqual(_check(d, "Other warnings")[1:], ["something no row covers", "warn"])
+
+    def test_a_failure_no_row_shows_is_listed_beside_another_red_row(self):
+        real = gr.qc_mod.run
+
+        def run(*a, **k):
+            recs = real(*a, **k)
+            for r in recs:
+                r.failures = r.failures + ["not a single plasmid: a second plasmid",
+                                           "something no row covers"]
+                r.reasons = r.failures + r.warnings
+                r.verdict = "FAIL"
+            return recs
+        with mock.patch.object(gr.qc_mod, "run", run):
+            d = _extract(het=True)
+        self.assertEqual(_check(d, "Single clone (not mixed)")[2], "fail")
+        self.assertEqual(_check(d, "Other failures")[1:], ["something no row covers", "fail"])
+
     def test_a_warning_a_row_already_shows_adds_no_other_row(self):
         d = self._warn(salvaged=[("reads_3.fastq.gz", 12)])
         self.assertIsNone(_check(d, "Other warnings"))

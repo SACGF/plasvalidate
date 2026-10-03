@@ -23,6 +23,7 @@ class TestRotationWording(unittest.TestCase):
         self.assertEqual(G._orientation_label("origin", "p15A ori"),
                          "origin of replication (p15A ori)")
         self.assertEqual(G._orientation_label("sequence_canonical"), "fixed sequence-based start")
+        self.assertEqual(G._orientation_label("sequence_unsearched"), "fixed sequence-based start")
 
     def test_older_runs_still_read_correctly(self):
         self.assertEqual(G._orientation_label("canonical"), "canonical start gene")
@@ -33,6 +34,12 @@ class TestRotationWording(unittest.TestCase):
         self.assertIn("origin of replication (ori) starts at base 1 on the forward strand", text)
         self.assertIn("fixed frame", _methods("sequence_canonical"))
         self.assertNotIn("dnaapler", _methods("origin", "ori"))
+
+    def test_a_search_that_could_not_run_is_not_called_no_origin(self):
+        text = _methods("sequence_unsearched")
+        self.assertIn("could not run", text)
+        self.assertIn("fixed frame", text)
+        self.assertNotIn("No origin of replication was recognised", text)
 
 
 if __name__ == "__main__":

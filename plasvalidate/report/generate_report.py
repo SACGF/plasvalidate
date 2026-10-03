@@ -100,6 +100,7 @@ def _orientation_label(reorient_status: str, anchor: str = "") -> str:
         "ok": "matched to reference",
         "origin": f"origin of replication ({anchor})" if anchor else "origin of replication",
         "sequence_canonical": "fixed sequence-based start",
+        "sequence_unsearched": "fixed sequence-based start",
         "canonical": "canonical start gene",
     }.get(reorient_status or "", "as assembled")
 
@@ -295,6 +296,22 @@ def _stage_times(run_dir: Path):
     return times, total, start
 
 
+class _Shown(str):
+    """A QC reason that remembers whether a check row's test matched it (``in`` or
+    ``startswith``), so the safety net can list the reasons no row shows."""
+    shown = False
+
+    def __contains__(self, key):
+        hit = str.__contains__(self, key)
+        self.shown = self.shown or hit
+        return hit
+
+    def startswith(self, *args):
+        hit = str.startswith(self, *args)
+        self.shown = self.shown or hit
+        return hit
+
+
 _SUPPORT_SUFFIX = "base_support.tsv"
 
 
@@ -430,6 +447,11 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
                                         "sequence was put in a fixed frame worked out from the "
                                         "sequence itself, the same for the same plasmid every "
                                         "time"),
+                 "sequence_unsearched": ("The search for an origin of replication could not run "
+                                         "(pLannotate or its blastn is not installed), so the "
+                                         "sequence was put in a fixed frame worked out from the "
+                                         "sequence itself, the same for the same plasmid every "
+                                         "time"),
                  "canonical": "The sequence was rotated to start at a canonical start gene "
                               "(dnaapler)"}.get(reorient_status,
                                                 "The sequence starts where the assembly placed "
@@ -939,15 +961,20 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         # rows take their severity from WHICH list the tripping reason is in - a soft warning
         # (e.g. assembly differs from the read-length prediction, which isn't authoritative
         # when no expected size was given) shows yellow, not a red cross.
-        fails = getattr(rec, "failures", None) or []
-        warns = getattr(rec, "warnings", None) or []
+        fails = [_Shown(r) for r in (getattr(rec, "failures", None) or [])]
+        warns = [_Shown(r) for r in (getattr(rec, "warnings", None) or [])]
 
         def _sev(*keys):
-            if any(k in r for r in fails for k in keys):
-                return "fail"
-            if any(k in r for r in warns for k in keys):
-                return "warn"
-            return "pass"
+            # every matching reason, not just the first, so each one counts as shown
+            hit_f = [r for r in fails if any([k in r for k in keys])]
+            hit_w = [r for r in warns if any([k in r for k in keys])]
+            return "fail" if hit_f else "warn" if hit_w else "pass"
+
+        def _show(*texts):
+            # a row drawn from the record, not from a reason, still shows these reasons
+            for r in fails + warns:
+                if any(str.__contains__(r, t) for t in texts):
+                    r.shown = True
 
         def _sev_support(detail, *keys):
             # A read-support metric (depth / agreement) whose value couldn't be computed shows
@@ -989,6 +1016,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         depth_txt = (f"{drawn:.0f}× per subsample / {_dtarget:.0f}× target"
                      + (f" · {sample_depth:,.0f}× available" if sample_depth else "")
                      if drawn else "-")
+        if not circular:
+            _show("assembly not circularised", "circularity not supported by the reads")
         items = [
             ["Assembly produced", "single contig recovered" if rec.assembled else "no assembly",
              "pass" if rec.assembled else "fail"],
@@ -1048,7 +1077,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         # switched-off check needs one to say it did not run
         if het or getattr(rec, "split_sites", None) or _het_off:
             split = getattr(rec, "split_sites", None) or []
-            _second = next((r for r in rec.failures if r.startswith("not a single plasmid")),
+            _second = next((r for r in fails if r.startswith("not a single plasmid")),
                            None) if rec is not None else None
             if _het_mixed:
                 detail = data["heterogeneity"]["label"] or "two populations detected"
@@ -1062,12 +1091,16 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                                       if split else []) + _mix_warns)
             else:
                 detail = "one population"
+            if split:
+                _show("possible second version of the plasmid")
             items.append(["Single clone (not mixed)", detail,
                           "fail" if (_het_mixed or _second)
                           else ("warn" if (split or _mix_warns or _het_off) else "pass")])
         # Homopolymer lengths the reads don't back (the QC reason names three; all are listed)
         _hp = getattr(rec, "uncertain_homopolymers", None) or []
         if _hp or support:
+            if _hp:
+                _show("homopolymer length uncertain at", "homopolymer lengths uncertain:")
             items.append(["Homopolymer lengths",
                           f"{len(_hp)} not backed by the reads" if _hp
                           else "every run of 6 or more backed by the reads",
@@ -1202,15 +1235,19 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             items.append(["Matches the reference", "the supplied reference could not be used",
                           "warn"])
             data["_reference_note"] = "unusable"
-        # Safety net: a WARN or FAIL whose reasons no row shows would read "WARN · 13/13 QC
-        # checks". Such reasons get a row of their own, listing them.
-        if rec.verdict == "FAIL" and not any(i[2] == "fail" for i in items):
-            items.append(["Other failures", "; ".join(fails) or "see the verdict's reasons",
-                          "fail"])
-        elif (rec.verdict in ("WARN", "FAIL")
-              and not any(i[2] in ("warn", "fail") for i in items)):
-            items.append(["Other warnings", "; ".join(warns) or "see the verdict's reasons",
-                          "warn"])
+        # Safety net: a reason no row shows gets a row of its own, listing it. Keyed on the
+        # verdict alone, a WARN whose reason had no row went unlisted whenever some other row
+        # was amber; and a WARN or FAIL with no amber or red row would read "WARN · 13/13 QC
+        # checks".
+        _unshown_f = [r for r in fails if not r.shown]
+        _unshown_w = [r for r in warns if not r.shown]
+        if _unshown_f or (rec.verdict == "FAIL" and not any(i[2] == "fail" for i in items)):
+            items.append(["Other failures",
+                          "; ".join(_unshown_f or fails) or "see the verdict's reasons", "fail"])
+        if _unshown_w or (rec.verdict in ("WARN", "FAIL")
+                          and not any(i[2] in ("warn", "fail") for i in items)):
+            items.append(["Other warnings",
+                          "; ".join(_unshown_w or warns) or "see the verdict's reasons", "warn"])
         data["checks"] = {"ready": True, "items": items}
     else:
         data["checks"] = {"ready": False}
