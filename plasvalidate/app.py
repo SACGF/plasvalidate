@@ -2195,9 +2195,10 @@ async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResp
                 f"{name}: its name starts with a dot, which marks a hidden file, and the "
                 "pipeline skips hidden files. Rename it without the leading dot and upload "
                 "it again.")
-        if len((name + ".gz").encode("utf-8")) > _MAX_NAME_BYTES:
+        stored = name if name.endswith(".gz") else name + ".gz"
+        if len(stored.encode("utf-8")) > _MAX_NAME_BYTES:
             # the filesystem can't hold the name (ENAMETOOLONG was a 500); ".gz" because a
-            # plain FASTQ may be gzipped on arrival
+            # plain FASTQ may be gzipped on arrival, a gzipped one is stored as sent
             shown = name if len(name) <= 60 else f"{name[:40]}…{name[-12:]}"
             raise _UploadRejected(
                 status.HTTP_400_BAD_REQUEST,
@@ -3009,7 +3010,7 @@ def configurations_new(request: Request, op=Depends(auth.current_user), db: Sess
     return _configs_view(request, op, db, is_new=True, prefill=prefill, prefill_approx=approx)
 
 
-@app.get("/configurations/{config_id:int}", response_class=HTMLResponse)
+@app.get("/configurations/{config_id}", response_class=HTMLResponse)
 def configurations_view(config_id: int, request: Request,
                         op=Depends(auth.current_user), db: Session = Depends(get_session)):
     sel = _owned_config(db, config_id, op)
