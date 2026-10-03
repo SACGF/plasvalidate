@@ -103,6 +103,16 @@ class DotNameTest(PortalTest):
                     self.assertNotIn(str(settings.data_dir), detail)
                     self.assertLess(len(detail), 300)
 
+    def test_a_gzipped_name_of_255_bytes_is_kept(self):
+        # a gzipped file is stored as sent, so it was charged 3 bytes of ".gz" it never gets
+        token = self.client.post("/demo/upload").json()["token"]
+        import gzip
+        name = "a" * 246 + ".fastq.gz"              # 255 bytes
+        r = self.client.post(f"/demo/upload/{token}/file", data={"relpath": "barcode01/" + name},
+                             files={"file": (name, gzip.compress(b"@r\nACGT\n+\nIIII\n"),
+                                             "application/octet-stream")})
+        self.assertEqual(r.status_code, 200, r.text[-200:])
+
     def test_a_long_name_that_fits_is_kept(self):
         token = self.client.post("/demo/upload").json()["token"]
         name = "a" * 240 + ".fastq"                 # 246 bytes, 249 if gzipped on arrival
@@ -167,19 +177,23 @@ class BadIdTest(HugeIdTest):
             for url in (f"/samples/{raw}/report", f"/runs/{raw}", f"/runs/{raw}/samplesheet",
                         f"/samples/{self.sample.id}/reference-validation/{raw}/report",
                         f"/samples/{raw}/size/6000/report",
-                        f"/samples/{self.sample.id}/size/{raw}/report"):
+                        f"/samples/{self.sample.id}/size/{raw}/report",
+                        f"/configurations/{raw}"):
                 with self.subTest(url=url[:90]):
                     self.assertEqual(self.client.get(url).status_code, 404)
-            with self.subTest(post=raw[:40]):
-                r = self.client.post(f"/samples/{raw}/set-alias", data={"alias": "x"})
-                self.assertEqual(r.status_code, 404)
+            for url in (f"/samples/{raw}/set-alias", f"/configurations/{raw}",
+                        f"/configurations/{raw}/delete"):
+                with self.subTest(post=url[:90]):
+                    r = self.client.post(url, data={"alias": "x"})
+                    self.assertEqual(r.status_code, 404)
 
     def test_a_bad_id_signed_out_is_never_a_500(self):
         webapp.app.dependency_overrides.clear()
         for raw in _BAD_IDS:
             for url in (f"/samples/{raw}/report", f"/r/{raw}", f"/r/run/{raw}",
                         f"/r/{raw}/report-data", f"/r/run/{raw}/status",
-                        f"/r/{raw}/size/6000/report", f"/r/{raw}/size/{raw}/report"):
+                        f"/r/{raw}/size/6000/report", f"/r/{raw}/size/{raw}/report",
+                        f"/configurations/{raw}"):
                 with self.subTest(url=url[:90]):
                     self.assertIn(self.client.get(url).status_code, (302, 401, 404))
             with self.subTest(post=raw[:40]):
