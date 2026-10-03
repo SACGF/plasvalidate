@@ -182,3 +182,74 @@ class TimeoutBudgetTest(PortalTest):
                       jobs.ANNOTATE_BUDGET)
         self.assertGreaterEqual(jobs.ANNOTATE_BUDGET, 30 * 60)
         self.assertGreaterEqual(jobs.STALL_TIMEOUT, longest + 5 * 60)
+
+
+class LostComparisonTest(PortalTest):
+    """A design comparison whose worker died stayed QUEUED or RUNNING for good: nothing else
+    finishes it, and a no-login visitor behind it could never start another comparison."""
+
+    def _comparison(self, status, rq_id="rq-gone", age_s=10 * 60):
+        run, [s] = self.make_run(1, job_status=models.JOB_DONE)
+        rs = models.ReferenceSet(owner_id=run.owner_id, name="designs")
+        self.db.add(rs)
+        self.db.flush()
+        v = models.RefValidation(sample_id=s.id, set_id=rs.id, status=status, rq_id=rq_id,
+                                 created_at=dt.datetime.now(dt.timezone.utc)
+                                 - dt.timedelta(seconds=age_s))
+        self.db.add(v)
+        self.db.commit()
+        return v
+
+    def test_a_comparison_its_worker_lost_is_failed(self):
+        for status in (models.JOB_QUEUED, models.JOB_RUNNING):
+            with self.subTest(status=status):
+                v = self.reload(self._comparison(status))
+                jobs.reap_stalled_jobs()
+                v = self.reload(v)
+                self.assertEqual(v.status, models.JOB_ERROR)
+                self.assertIn("lost", v.error)
+                self.assertIsNotNone(v.finished_at)
+
+    def test_a_comparison_the_queue_still_holds_is_left_alone(self):
+        v = self._comparison(models.JOB_RUNNING, rq_id="rq-live")
+        self.active.add("rq-live")
+        jobs.reap_stalled_jobs()
+        self.assertEqual(self.reload(v).status, models.JOB_RUNNING)
+
+    def test_a_comparison_just_queued_is_left_alone(self):
+        v = self._comparison(models.JOB_QUEUED, rq_id=None, age_s=5)
+        jobs.reap_stalled_jobs()
+        self.assertEqual(self.reload(v).status, models.JOB_QUEUED)
+
+    def test_nothing_is_failed_while_the_queue_cannot_be_read(self):
+        from unittest import mock
+        v = self._comparison(models.JOB_RUNNING)
+        with mock.patch.object(jobs, "_active_rq_ids", lambda: None):
+            jobs.reap_stalled_jobs()
+        self.assertEqual(self.reload(v).status, models.JOB_RUNNING)
+
+    def test_a_comparison_popped_while_the_watchdog_looks_is_left_alone(self):
+        from unittest import mock
+        v = self._comparison(models.JOB_QUEUED)
+        snapshots = [set(), {"rq-gone"}]
+        with mock.patch.object(jobs, "_active_rq_ids",
+                               lambda: snapshots.pop(0) if len(snapshots) > 1 else snapshots[0]), \
+                mock.patch.object(jobs, "ORPHAN_RECHECK_SECONDS", 0, create=True):
+            jobs.reap_stalled_jobs()
+        self.assertEqual(self.reload(v).status, models.JOB_QUEUED)
+
+    def test_a_never_queued_comparison_waits_while_the_queue_cannot_be_read(self):
+        from unittest import mock
+        v = self._comparison(models.JOB_QUEUED, rq_id=None)
+        with mock.patch.object(jobs, "_active_rq_ids", lambda: None):
+            jobs.reap_stalled_jobs()
+        self.assertEqual(self.reload(v).status, models.JOB_QUEUED)
+
+    def test_a_live_comparison_costs_no_second_look(self):
+        from unittest import mock
+        self._comparison(models.JOB_RUNNING, rq_id="rq-live")
+        looks = []
+        with mock.patch.object(jobs, "_active_rq_ids",
+                               lambda: looks.append(1) or {"rq-live"}):
+            jobs.reap_stalled_jobs()
+        self.assertEqual(len(looks), 1)
