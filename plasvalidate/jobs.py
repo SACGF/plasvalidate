@@ -766,7 +766,10 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
             select(models.Job).where(models.Job.status == models.JOB_RUNNING)).all()
         queued = db.scalars(
             select(models.Job).where(models.Job.status == models.JOB_QUEUED)).all()
-        if not running and not queued:
+        comparisons = db.scalars(
+            select(models.RefValidation).where(models.RefValidation.status.in_(
+                (models.JOB_QUEUED, models.JOB_RUNNING)))).all()
+        if not running and not queued and not comparisons:
             return 0
         now = time.time()
         active = _active_rq_ids()
@@ -851,6 +854,33 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
                         .values(status=models.JOB_PENDING, rq_id=None)
                         .execution_options(synchronize_session=False))
                 reaped += 1
+        # A design comparison whose worker died (killed, out of memory, a restart) stayed
+        # QUEUED or RUNNING for good: nothing else finishes it, and a no-login visitor behind
+        # it could never start another. Fail it once its RQ job is gone past the grace, on the
+        # same evidence and with the same second look as a lost sample job.
+        if broker_up and registry_ok:
+            lost = [v for v in comparisons
+                    if v.rq_id not in active
+                    and _epoch(v.created_at) is not None
+                    and now - _epoch(v.created_at) > LOST_GRACE]
+            if any(v.rq_id for v in lost):
+                time.sleep(ORPHAN_RECHECK_SECONDS)
+                again = _active_rq_ids()
+                lost = [v for v in lost
+                        if not v.rq_id or (again is not None and v.rq_id not in again)]
+            for v in lost:
+                won = db.execute(
+                    update(models.RefValidation)
+                    .where(models.RefValidation.id == v.id,
+                           models.RefValidation.status == v.status,
+                           (models.RefValidation.rq_id == v.rq_id) if v.rq_id
+                           else models.RefValidation.rq_id.is_(None))
+                    .values(status=models.JOB_ERROR,
+                            error="the worker running this comparison was lost; "
+                                  "start it again (auto-reaped)",
+                            finished_at=models.dt.datetime.now(models.dt.timezone.utc))
+                    .execution_options(synchronize_session=False)).rowcount
+                reaped += won
         if reaped:
             db.commit()
             log.warning("watchdog reaped/reconciled %d stalled/lost/orphaned job(s)", reaped)
