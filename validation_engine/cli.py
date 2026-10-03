@@ -279,7 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--compress", choices=COMPRESS_CHOICES, default=None,
         help="intermediate read files: 'auto' (default) writes plain .fastq while the output "
              "filesystem is under half full and .fastq.gz from half full up (plain costs 2-3x "
-             "the disk, gzip about 4%% more CPU with ISA-L), 'on' always gzips, 'off' never does",
+             "the disk, gzip costs CPU, less with ISA-L), 'on' always gzips, 'off' never does",
     )
     comp_opt.add_argument(
         "--uncompressed", action="store_true",

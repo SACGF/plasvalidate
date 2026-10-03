@@ -181,7 +181,8 @@ Checks that used to pass a wrong answer:
   reaches 10% of the reads on each strand that has the depth to judge it (a strand with too
   few reads doesn't vote). A made-up plasmid with a GATC miscall on the forward reads at six
   sites was a mixed clone and is now a single clone; a real second version, on both strands,
-  still FAILs. No verdict changes over the 384 hac clones or a set of 24 dilute Tn5 libraries.
+  still FAILs. No verdict changes over the 384 hac clones or the 24 dilute Tn5 libraries that assemble
+  given their sizes.
 - **Most reads disagreeing with the sequence now FAILs.** Where more than half the reads carry
   another base or lack bases the sequence has, outside homopolymers and Dam or Dcm sites, the
   consensus has not followed the reads, so the sequence is likely wrong there. It was reported
@@ -197,7 +198,7 @@ Checks that used to pass a wrong answer:
   and the wrong sequence PASSed (1 of 4,050 runs). Only single-base miscalls and one- or
   two-base slips are excused at a methylation site now; an insertion or deletion of 3 bases or
   more there is reported like anywhere else. Rerun directly, that sample FAILs (54% of its reads
-  carry the bases the sequence lacks), and over the release's 3,420 limits-of-detection runs no
+  carry the bases the sequence lacks), and over the release's 4,410 limits-of-detection runs no
   wrong sequence passes. The sites found on the 384 hac benchmark clones are unchanged.
 - **A second version must be on both strands.** hac reads miscall some positions on one strand
   only. Every false "possible second version" on the hac benchmark had 40-60% of one strand's
@@ -300,9 +301,10 @@ Checks that used to pass a wrong answer:
   and the stretch jumped between two of them is a deletion; and gaps a few bases apart merge on
   runs of exact matches rather than CIGAR M blocks, which count mismatches as matches, so a
   plasmid's own insert aligned against the stretch it replaces no longer splits the event.
-  Over 797 real samples (384 hac, 384 sup, 21 samples from dilute Tn5 libraries, 8 ELP) this
+  Over 797 real samples (384 hac, 384 sup, the 21 dilute Tn5 libraries that assemble from the
+  reads alone, 8 ELP) this
   finds one event, on ELP p12, which already FAILed as wrong. In the release's
-  limits-of-detection runs the 2.7 kb plasmid sharing the backbone is caught from 20% of the
+  limits-of-detection runs the 2.7 kb plasmid sharing the backbone is caught from 15-20% of the
   molecules at 500x and 2,000x (15-30% at 100x); it was missed up to 50% at 100-500x.
 - **A clear structural variant FAILs.** A structural variant was a WARN at any share. It now
   FAILs when the reads make it clear, 20% or more of the reads that span it, at least 10 reads,
@@ -393,7 +395,8 @@ Checks that used to pass a wrong answer:
 - **A thin sample is assembled from 24x of reads, not 48x.** A barcode's plasmid-length reads
   had to reach 0.8 of the 60x target (48x), as in EPI2ME, before anything was assembled. On
   copies of the benchmark thinned to 30x that assembled none of the 384 clones; from 0.4 (24x)
-  it gets 362 exactly right, and 364 instead of 350 at 50x. QC still holds every consensus to
+  it got 362 exactly right, and 364 instead of 350 at 50x (on 79cec33; the release engine gets
+  361 and 365). QC still holds every consensus to
   the 60x target, so these samples FAIL on depth: the user gets a sequence to check instead of
   none, and no wrong sequence got past a FAIL at any depth. Full-depth results are identical.
 - **The read-guided consensus runs only for a barcode the draw accepted.** It used to run on
@@ -423,8 +426,10 @@ Other fixes:
   across the four flow cells, and dnaapler, meant to fix that, found no start gene on any
   cloning vector (768 of 768 runs). The sequence now starts at its highest-ranked origin of
   replication on the forward strand (pLannotate's origin finder), in a fixed sequence-based
-  frame when none is recognised, and the smallest rotation when the origin occurs twice.
-  All 96 barcodes now come out byte-identical across the four flow cells.
+  frame when none is recognised (the report says when the search could not run because
+  pLannotate or its blastn is missing, rather than that no origin was found), and the smallest
+  rotation when the origin occurs twice. All 96 barcodes now come out byte-identical across the
+  four flow cells on sup reads (85 on hac).
 - **References are found and read the way labs name and write them.** A reference had to be
   named exactly <barcode>.fasta, so an alias-named file (EPI2ME's convention), .FASTA, .fa.gz
   or GenBank was "no reference" and the sample PASSed unchecked. A lower-case reference gave
@@ -654,14 +659,14 @@ Measured against EPI2ME `wf-clone-validation` on the same machine with the same 
 nothing else running, with PlasValidate given only the reads and EPI2ME given every clone's
 expected size: **372/384 in 20.8 min against 348/384 in 5.6 hours** (EPI2ME's published Canu
 configuration; three PlasValidate runs of 1,243-1,247 s, byte-identical). That is 3.4
-CPU-hours against 16.7. PlasValidate's polishing used the machine's GPU and EPI2ME's the CPU;
-on these plasmids Medaka takes the same time and gives the same sequence on the CPU (8-11 s a
-sample either way), so the comparison holds without a GPU. One thread per worker is fastest: on 64 barcodes with 16
-cores (on the release candidate), 16 workers x 1 thread took 199 s, 8 x 2 took 210 s and 4 x 4
+CPU-hours against 16.7. PlasValidate's polishing used the machine's GPU and EPI2ME's the CPU,
+and CPU-hours leave GPU time out; on 3 hac samples, Medaka on the CPU gave the same sequence in
+about the same time (8-11 s a sample either way). One thread per worker is fastest: on 64 barcodes with 16
+threads (on the release candidate), 16 workers x 1 thread took 199 s, 8 x 2 took 210 s and 4 x 4
 took 278 s. The read checks counting plasmid depth rather than all bases (Accuracy) cost 4.5%
 (19.9 to 20.8 min): the base-support pileup now reads its full depth on host-heavy samples.
 
-On the hardest held-out plasmid, ELP p12 (22,256 bp, 82% repeat), on the same 4 CPUs, EPI2ME's
+On ELP p12, a plasmid outside the benchmark (22,256 bp, 82% repeat), on the same 4 CPUs, EPI2ME's
 published configuration took 8.1 hours and delivered 21,954 bp, 302 bp short of the design with
 20 further differences, reported as "Completed successfully"; PlasValidate took 93 minutes and
 delivered the design exactly, with a WARN that says why it looked twice. Canu refuses to run p12
@@ -722,8 +727,8 @@ because with miniasm the default usually stops after 4 subsamples.
   for an `auto` run read them from the top of the run, found none and used the built-in
   defaults. So a consensus backed by less than the target coverage never failed, and the
   low-depth warning started at 30x instead of the 60x target. The portal was not affected. No
-  full-depth benchmark verdict changes; on a 50x copy of the benchmark all 360 WARNs become
-  FAILs, as the portal gives them.
+  full-depth benchmark verdict changes; on a 50x copy of the benchmark all 360 WARNs became
+  FAILs, as the portal gives them (on 79cec33).
 - **The optional Clair3 variant backend is removed.** Its read-level calls replaced the
   comparison of the delivered sequence with the design, so a consensus error the reads don't
   carry came out "identical" and passed. It was opt-in and command-line only. Its options
@@ -760,7 +765,8 @@ because with miniasm the default usually stops after 4 subsamples.
   design**: upload a FASTA or GenBank file, up to 1 MB, and the same check an account gets
   runs on the no-login lane, with its report under the sample's own link. One comparison runs
   at a time per sample and per visitor (by the address every no-login limit uses), up to 10
-  per sample, and a design file holds up to 100 sequences. The design is deleted with the
+  per sample, and a design file holds up to 100 sequences. A comparison whose worker is lost
+  (killed, out of memory, a restart) is failed by the watchdog, so it can't hold the slot. The design is deleted with the
   run, and a signed-in owner's shared report stays read-only. The one-click sample run's
   design can be downloaded from the demo page to try it.
 - **Retention** is now 7 days of raw reads and 30 days of results for signed-in users, and
@@ -903,7 +909,8 @@ because with miniasm the default usually stops after 4 subsamples.
   the end with an error naming the server's path. An upload whose name is too long for a file
   name (255 bytes, 252 for a FASTQ that may be gzipped on arrival) is refused the same way;
   it was a 500. An ID that isn't a whole number from 1 to the database's largest
-  (`/samples/99999999999999999999/report`, `-5`, `+5`, `5_000`, `5.0`, `²`) is a 404 like
+  (`/samples/99999999999999999999/report`, `/configurations/<4,301 digits>`, `-5`, `+5`,
+  `5_000`, `5.0`, `²`) is a 404 like
   any missing one, not a 500 or a 422, and a number too large for the database anywhere else
   is a 404 too. Every response now carries `X-Content-Type-Options: nosniff` and
   `Content-Security-Policy: frame-ancestors 'self'`; nothing in the portal frames a page.
@@ -917,8 +924,10 @@ because with miniasm the default usually stops after 4 subsamples.
   with the tandem check off its row read "unique sequence". The Single clone, No structural
   variants and Not a tandem duplication rows now say "not checked: switched off in this
   run's settings" in amber, and a "Read files intact" row names a damaged file. Any warning
-  or failure no row shows gets an "Other warnings" (or "Other failures") row listing it, so
-  the header never counts every check as passed beside a WARN or FAIL. A clean sample's
+  or failure no row shows gets an "Other warnings" (or "Other failures") row listing it, also
+  when other rows are amber or red, so the header never counts every check as passed beside a
+  WARN or FAIL and no reason goes unlisted (on 1,920 real samples every reason has a row of
+  its own). A clean sample's
   checklist is unchanged.
 
 ### Packaging and testing
@@ -955,8 +964,9 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   removed that instead (see Speed).
 - **Rotating to a start gene (dnaA, repA, terL) with dnaapler.** Cloning vectors carry none of
   them, so it rotated nothing on 768 of 768 runs, for 7% of the CPU and 0.9 GB of memory.
-- **Vectorising the per-read mean quality in trim.** 0.8 s per barcode, but it moves the
-  computed quality by ~1e-12, which could flip a read sitting exactly on the quality threshold.
+- **numpy's `.mean()` for the per-read mean quality in trim.** Its pairwise sum moves the
+  computed quality by ~1e-12, which could flip a read sitting exactly on the quality threshold;
+  the cumulative sum in Speed adds left to right like the loop and matches it to the last bit.
 
 ### Known limits
 
@@ -971,6 +981,8 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   365 and 361 of the 384 sequences are correct and all of them FAIL, so "no wrong sequence
   passes" holds there only because nothing passes. At 100x, 369 are correct and the 15 wrong
   ones warn or fail.
+- **Minorities have a floor.** Measured on mixtures of real sup and hac reads of three plasmids of 2.7 to 7.2 kb at 100x to 2,000x (15 runs per setting, 5 for the plasmid sharing the backbone), a minority under these shares of the molecules can pass: an unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a one-base second version 22-30%, a 10 bp deletion 30% (50% on sup at 100x), a mixed clone 22-25%, a 500 bp deletion 25-40% and a 1.3 kb insertion 20%. A second
+  plasmid seen in fewer than 25 plasmid-length reads is not failed.
 - **On small plasmids a mid-sized minority deletion or insertion can be missed.** On a plasmid
   under about 4 kb, a read crossing the junction of a 0.6-1.3 kb deletion, or of an insertion of
   about 0.8 kb, leaves 300-800 bp on each side, which the aligner neither aligns through nor
@@ -1009,7 +1021,7 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 - **Oxford Nanopore R10.4.1 reads.** The Medaka models and every threshold were set on R10.4.1
   data; R9.4.1 reads (no longer sold) get a warning and are untested.
 - **Large tandem-repeat plasmids are slow, and on the server may not finish.** ELP p12 (22 kb,
-  82% repeat) took 74 minutes on 8 threads at the command line; the server's per-step time limits
+  82% repeat) took 93 minutes on 4 CPUs at the command line; the server's per-step time limits
   can stop a plasmid like it.
 - **Mixtures are failed, not separated.** A sample holding a second plasmid FAILs with the
   majority plasmid as its sequence. The second plasmid is not assembled, and which molecule is
