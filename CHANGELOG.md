@@ -6,7 +6,7 @@ The first release. Everything below is measured on the public `plasmid_2025.04` 
 (96 designs, each on 4 flow cells: 384 clones, sup basecalls) unless stated otherwise.
 "Correct" means the assembly reproduces the design sequence exactly: same length, no
 substitutions, no indels, no missing or extra bases, judged circularly so rotation and strand
-don't matter. The headline numbers and times come from the release engine (995edd2): three
+don't matter. The headline numbers and times come from the release engine (6a9c192): three
 timed runs on a quiet machine, byte-identical to each other. Figures for single changes below
 were measured when the change was made, on the engine of the day.
 
