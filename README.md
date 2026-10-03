@@ -63,7 +63,7 @@ are all produced together, with no intermediate files to move between tools.
 
 | Capability | Description |
 |---|---|
-| **Reference-free de novo assembly** | Reconstructs the plasmid with no expected sequence, so unexpected outcomes (wrong plasmid, unintended size, junk) are detectable rather than silently accommodated. |
+| **Reference-free de novo assembly** | Reconstructs the plasmid with no expected sequence, so unexpected outcomes (an unintended size, a second plasmid, junk) show in the report rather than being silently accommodated; confirming that it is your design needs **Compare to a design**. |
 | **Adaptive, size-aware recovery** | Predicts plasmid size from the read-length distribution, then subsamples and assembles until independent replicates agree, rebuilding the consensus from all usable reads. Where the reads support several sizes, each candidate is assembled and the best-supported one selected. |
 | **Tandem / concatemer handling** | Detects assemblies that are *k* copies of a single unit (self-ligation) and recovers the monomer, and tells them from a plasmid built from a long repeat by how the copies differ. |
 | **Mixed-clone detection** | Fails a preparation holding two versions of a plasmid, found by testing whether minority disagreements co-segregate across the same reads, or a second, different plasmid, and flags a second version that differs at only one or two positions. A single averaged consensus of two clones is a silent failure mode that most comparable tools do not report. |
@@ -291,8 +291,9 @@ For a public deployment (NGINX, systemd, HTTPS), see [docs/deploy.md](docs/deplo
 The same settings drive the portal and the command line. In the portal they are the fields of
 a configuration (**Configs** in the menu; the built-in Default is the engine's own values);
 on the command line they are flags of `validation-engine auto` and `run-barcode`. A value
-outside a setting's range is refused on both, with the range named: outside it a threshold
-switches its check off or fails every sample. A configuration saved with a value that has
+outside a setting's range is refused, with the range named: on the portal for every setting,
+on the command line for the QC thresholds (outside its range a threshold switches its check
+off or fails every sample). The command line takes its other flags as given. A configuration saved with a value that has
 since gone out of range runs at the nearest end of the range, and the worker logs it. A report
 names any QC setting that differs from its default beside the verdict.
 
@@ -444,21 +445,22 @@ with 31% carrying the design's base.
 The 372 include barcodes 11 and 17, which are mixtures on every flow cell: about 30-55% of
 their plasmid-length reads come from a different plasmid. PlasValidate delivers the majority
 plasmid, which is the design, and fails both samples as "not a single plasmid". It warns about
-three samples holding a second version of the same plasmid in 26-32% of their reads, the same
+three samples holding a second version of the same plasmid in 28-32% of their reads, the same
 on both strands and on every flow cell: barcode51 (a single-base variant), barcode69 (a 10 bp
 deletion) and barcode30 (a 3 bp deletion); for 69 and 30 the delivered majority is the design.
-Six other designs (barcodes 20, 21, 22, 24, 25 and 91; 19 clones) warn on some flow cells for a homopolymer length
+Six other designs (barcodes 20, 21, 22, 24, 25 and 91; 18 clones) warn on some flow cells for a homopolymer length
 the reads disagree on. barcode68 carries barcode69's deletion in 16-20% of its reads, just
 under the line, and passes.
 
 Times are wall-clock on one 8-core (16-thread) Xeon w3-2435 with 12 CPUs per run, nothing else
 running: PlasValidate took 20.8 minutes for all 384 (three timed runs of 1,243-1,247 s, with
-byte-identical output), about 16 times faster than EPI2ME with a fifth of its CPU time. On the
-hardest held-out plasmid, a 22 kb repeat array (ELP p12), on the same 4 CPUs, EPI2ME took 8.1
+byte-identical output), about 16 times faster than EPI2ME with a fifth of its CPU time. On ELP
+p12, a 22 kb repeat array outside the benchmark, on the same 4 CPUs, EPI2ME took 8.1
 hours and delivered a sequence 302 bp short of the design as "Completed successfully";
 PlasValidate took 93 minutes and delivered it exactly.
-PlasValidate's polishing used the machine's GPU and EPI2ME's the CPU; on these plasmids Medaka
-takes the same time and gives the same sequence on the CPU (8-11 s per sample either way).
+PlasValidate's polishing used the machine's GPU and EPI2ME's the CPU, and CPU-hours leave GPU
+time out; on 3 hac samples, Medaka on the CPU gave the same sequence in about the same time
+(8-11 s per sample either way).
 EPI2ME is its published configuration (Canu, M13 primers, expected sizes) rerun on the
 same machine with the same 12 CPUs on all four flow cells: 85, 86, 89 and 88 of 96, 5.6 hours
 in all. Each
@@ -468,18 +470,18 @@ when the run is.
 ### Known limits
 
 - **Tested on** Oxford Nanopore R10.4.1 reads of plasmids grown in E. coli. R9.4.1 reads and plasmids grown in other hosts are untested.
-- **Minorities have a floor.** Measured on three plasmids of 2.7 to 7.2 kb at 100x to 2,000x, a second plasmid under 12-20% of the reads, a second version under 22-30%, a mixed clone under 22-25%, a 500 bp deletion under 25-40% or a 1.3 kb insertion under 20% of the molecules can pass.
+- **Minorities have a floor.** Measured on mixtures of real sup and hac reads of three plasmids of 2.7 to 7.2 kb at 100x to 2,000x (15 runs per setting, 5 for the plasmid sharing the backbone), a minority under these shares of the molecules can pass: an unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a one-base second version 22-30%, a 10 bp deletion 30% (50% on sup at 100x), a mixed clone 22-25%, a 500 bp deletion 25-40% and a 1.3 kb insertion 20%.
 - **Small plasmids.** On plasmids under about 4 kb, a deletion of about 0.6 to 1.3 kb or an insertion of about 0.8 kb carried by a minority of the molecules can be missed.
 - **Below 60x** consensus depth every sample FAILs, right or wrong, and a second plasmid seen in fewer than 25 plasmid-length reads is not failed.
 - **Without a design**, a clone whose reads all agree passes even if it differs from its design.
-- **Repeat-rich plasmids** can gain or lose a repeat unit with only a WARN, and large tandem repeats are slow (a 22 kb one took 74 minutes); the same reads always give the same sequence and verdict.
+- **Repeat-rich plasmids** can gain or lose a repeat unit with only a WARN, and large tandem repeats are slow (a 22 kb one took 93 minutes on 4 CPUs); the same reads always give the same sequence and verdict.
 - **Mixtures are failed, not separated**: you get the majority plasmid and the reason. The cross-check only knows the plasmids of the same run.
 
 The full list, with the evidence for each, is in the CHANGELOG.
 
 An older 3-subsample setting saved little time with miniasm, because the default usually stops
-after 4, and reproduced fewer designs, so PlasValidate ships one configuration. Results are reproducible: all 96 barcodes came out byte-identical across the
-four flow cells.
+after 4, and reproduced fewer designs, so PlasValidate ships one configuration. Results are reproducible: on sup reads all 96 barcodes came out byte-identical across
+the four flow cells (85 of 96 on hac).
 
 To reproduce, with the dataset laid out as Oxford Nanopore publishes it (see
 [scripts/benchmark/README.md](scripts/benchmark/README.md)):

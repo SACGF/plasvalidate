@@ -128,7 +128,7 @@ class PipelineConfig:
     # -- output encoding --------------------------------------------------
     # Intermediate read files (concat, trim, subsample draws): "auto" gzips them only when
     # the filesystem holding the barcode's subtree is at least half full (plain files cost
-    # 2-3x the disk; gzip through ISA-L costs ~4% of a run's CPU), "on" always, "off" never. True/False
+    # 2-3x the disk; gzip costs CPU, about 2.5 times less through ISA-L than Python's gzip), "on" always, "off" never. True/False
     # are accepted as on/off. pipeline.run_barcode resolves it to a bool once per barcode,
     # so every stage below it only ever sees True or False.
     compress: bool | str = "auto"

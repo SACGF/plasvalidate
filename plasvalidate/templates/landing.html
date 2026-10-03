@@ -24,7 +24,8 @@
       <h1>Validated plasmid sequences from your nanopore reads, in minutes.</h1>
       <p class="lp-sub">Upload a basecalled run. PlasValidate assembles every plasmid, checks each base
         against the reads and gives you the sequence with a clear PASS, WARN or FAIL, and the reason.
-        No reference, expected size or account needed.</p>
+        No reference, expected size or account needed. Without a design, a PASS means the reads
+        support the sequence, not that it is your design.</p>
       <div class="lp-cta">
         <a class="lp-btn lp-btn-main" href="/demo#upload">Validate your reads &rarr;</a>
         <a class="lp-btn lp-btn-line" href="/demo/report">See an example report</a>
@@ -84,7 +85,8 @@
           <span class="lp-bar-val">5.6 h</span></div>
       </div>
       <p>wall-clock for all 384 plasmids, four flow cells, on one computer with 12 CPUs and nothing
-        else running, with a fifth of EPI2ME's CPU time. EPI2ME took 5.6 hours on the same 12 CPUs.</p>
+        else running, with a fifth of EPI2ME's CPU time. EPI2ME took 5.6 hours on the same 12 CPUs.
+        PlasValidate's polishing used a GPU; EPI2ME ran on CPU.</p>
     </article>
 
     <article class="lp-card">
