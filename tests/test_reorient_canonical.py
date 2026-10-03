@@ -60,6 +60,10 @@ def runner_unavailable(seqs):
     return None
 
 
+def runner_error(seqs):
+    return [{"error": "blastn: command not found"} for s in seqs]
+
+
 def runner_corrupt(seqs):
     return [{"seq": s[:-5], "ori": "ori", "found": True} for s in seqs]    # not a rotation
 
@@ -125,10 +129,14 @@ class TestCanonicalRotateBarcode(unittest.TestCase):
         self.assertEqual((r.status, r.anchor), ("sequence_canonical", ""))
         self.assertEqual(_read(self.out), sequence_canonical(SEQ)[0])
 
-    def test_without_plannotate_uses_the_sequence_frame(self):
-        r = canonical_rotate_barcode("bc01", self.draft, self.out, runner=runner_unavailable)
-        self.assertEqual(r.status, "sequence_canonical")
-        self.assertEqual(_read(self.out), sequence_canonical(SEQ)[0])
+    def test_without_plannotate_uses_the_sequence_frame_and_says_why(self):
+        # the report said "No origin of replication was recognised" when no search ran
+        # (pLannotate or its blastn missing): the wrong reason
+        for runner in (runner_unavailable, runner_error):
+            with self.subTest(runner=runner.__name__):
+                r = canonical_rotate_barcode("bc01", self.draft, self.out, runner=runner)
+                self.assertEqual(r.status, "sequence_unsearched")
+                self.assertEqual(_read(self.out), sequence_canonical(SEQ)[0])
 
     def test_an_answer_that_is_not_a_rotation_is_refused(self):
         r = canonical_rotate_barcode("bc01", self.draft, self.out, runner=runner_corrupt)
