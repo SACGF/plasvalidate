@@ -6,7 +6,7 @@ The first release. Everything below is measured on the public `plasmid_2025.04` 
 (96 designs, each on 4 flow cells: 384 clones, sup basecalls) unless stated otherwise.
 "Correct" means the assembly reproduces the design sequence exactly: same length, no
 substitutions, no indels, no missing or extra bases, judged circularly so rotation and strand
-don't matter. The headline numbers and times come from the release engine (6a9c192): three
+don't matter. The headline numbers and times come from the release engine (bf85aba): three
 timed runs on a quiet machine, byte-identical to each other. Figures for single changes below
 were measured when the change was made, on the engine of the day.
 
@@ -395,7 +395,7 @@ Checks that used to pass a wrong answer:
 - **A thin sample is assembled from 24x of reads, not 48x.** A barcode's plasmid-length reads
   had to reach 0.8 of the 60x target (48x), as in EPI2ME, before anything was assembled. On
   copies of the benchmark thinned to 30x that assembled none of the 384 clones; from 0.4 (24x)
-  it got 362 exactly right, and 364 instead of 350 at 50x (on 79cec33; the release engine gets
+  it got 362 exactly right, and 364 instead of 350 at 50x (on 2de9cd3; the release engine gets
   361 and 365). QC still holds every consensus to
   the 60x target, so these samples FAIL on depth: the user gets a sequence to check instead of
   none, and no wrong sequence got past a FAIL at any depth. Full-depth results are identical.
@@ -730,7 +730,7 @@ because with miniasm the default usually stops after 4 subsamples.
   defaults. So a consensus backed by less than the target coverage never failed, and the
   low-depth warning started at 30x instead of the 60x target. The portal was not affected. No
   full-depth benchmark verdict changes; on a 50x copy of the benchmark all 360 WARNs became
-  FAILs, as the portal gives them (on 79cec33).
+  FAILs, as the portal gives them (on 2de9cd3).
 - **The optional Clair3 variant backend is removed.** Its read-level calls replaced the
   comparison of the delivered sequence with the design, so a consensus error the reads don't
   carry came out "identical" and passed. It was opt-in and command-line only. Its options

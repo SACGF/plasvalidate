@@ -62,7 +62,7 @@ class TestClassifyTandem(unittest.TestCase):
         self.assertEqual(qc.classify_tandem(DIMER, None), ("concatemer", 2, 2345))
 
     def test_doubled_collapse_with_reads_at_full_length_is_a_duplicate(self):
-        # the hole 3341c8f opened: this used to be cleared as read-supported and PASS
+        # the hole a3fe20d opened: this used to be cleared as read-supported and PASS
         self.assertEqual(qc.classify_tandem(DOUBLED_COLLAPSE, 4650), ("duplicate", 2, 2345))
 
     def test_a_1bp_indel_between_copies_is_still_a_concatemer(self):
