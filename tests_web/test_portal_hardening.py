@@ -236,6 +236,61 @@ class BadIdTest(HugeIdTest):
         self.assertEqual(r.status_code, 404)
 
 
+class NewerFastApiTest(HugeIdTest):
+    """The ID guard read each route's integer path parameters through FastAPI's private
+    get_flat_dependant, which FastAPI 0.142 removed: on a fresh install every page with an ID
+    in its path was a 500. It walks the route's dependencies itself now."""
+
+    def setUp(self):
+        super().setUp()
+        import fastapi.dependencies.utils as fdu
+        self._fdu = fdu
+        self._had = getattr(fdu, "get_flat_dependant", None)
+        webapp._INT_PATH_PARAMS.clear()
+        self.addCleanup(webapp._INT_PATH_PARAMS.clear)
+
+    def _without_the_private_helper(self):
+        if self._had is not None:
+            delattr(self._fdu, "get_flat_dependant")
+            self.addCleanup(setattr, self._fdu, "get_flat_dependant", self._had)
+
+    def test_ids_still_parse_without_fastapis_private_helper(self):
+        self._without_the_private_helper()
+        self.assertEqual(self.client.get(f"/runs/{self.run.id}").status_code, 200)
+        for raw in ("abc", "0", str(2 ** 31)):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.client.get(f"/runs/{raw}").status_code, 404)
+                self.assertEqual(
+                    self.client.get(f"/samples/{self.sample.id}/size/{raw}/report").status_code,
+                    404)
+
+    def test_an_id_taken_by_a_dependency_is_checked_too(self):
+        from fastapi import Depends
+
+        def _thing(thing_id: int):
+            return thing_id
+
+        @webapp.app.get("/_test_dep/{thing_id}")
+        def _route(t: int = Depends(_thing)):
+            return {"t": t}
+        self.addCleanup(webapp.app.router.routes.pop)
+        self._without_the_private_helper()
+        self.assertEqual(self.client.get("/_test_dep/7").status_code, 200)
+        self.assertEqual(self.client.get(f"/_test_dep/{2 ** 31}").status_code, 404)
+
+    def test_every_route_finds_the_same_integer_parameters_as_fastapi(self):
+        if self._had is None:
+            self.skipTest("this FastAPI has no get_flat_dependant to compare with")
+        for route in webapp.app.routes:
+            dependant = getattr(route, "dependant", None)
+            if dependant is None:
+                continue
+            expected = frozenset(p.alias for p in self._had(dependant).path_params
+                                 if p.field_info.annotation is int)
+            with self.subTest(path=route.path):
+                self.assertEqual(webapp._int_path_params(route), expected)
+
+
 class SecurityHeadersTest(PortalTest):
     def setUp(self):
         super().setUp()

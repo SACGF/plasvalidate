@@ -914,7 +914,8 @@ because with miniasm the default usually stops after 4 subsamples.
   (`/samples/99999999999999999999/report`, `/configurations/<4,301 digits>`, `-5`, `+5`,
   `5_000`, `5.0`, `²`) is a 404 like
   any missing one, not a 500 or a 422, and a number too large for the database anywhere else
-  is a 404 too. Every response now carries `X-Content-Type-Options: nosniff` and
+  is a 404 too. The check reads each route's IDs without FastAPI's private helper, which
+  FastAPI 0.142 removed: on a fresh install every page with an ID was a 500. Every response now carries `X-Content-Type-Options: nosniff` and
   `Content-Security-Policy: frame-ancestors 'self'`; nothing in the portal frames a page.
 - **The report header counts every warning.** A size conflict, a long repeat the read-guided
   draft did not rescue, polishing with Medaka's default model, and a reference that matched
