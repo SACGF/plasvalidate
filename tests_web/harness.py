@@ -102,7 +102,8 @@ class PortalTest(unittest.TestCase):
             self.active.discard(rq_id)
 
     def _patch(self, mod, name, fn):
-        self._orig[(mod, name)] = getattr(mod, name)
+        # keep the first original: patching the same name twice must still restore the real one
+        self._orig.setdefault((mod, name), getattr(mod, name))
         setattr(mod, name, fn)
 
     def _unpatch(self):

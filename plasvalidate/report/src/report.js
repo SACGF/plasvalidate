@@ -426,7 +426,7 @@
       // red when the reads make it clear (20%+ of spanning reads, 10+ reads, both strands)
       html+='<div class="svbanner'+(svv.confident?' fail':'')+'"><b>⚠ Structural variant - a read subpopulation differs.</b> '+
         esc(svv.label||'a large indel')+
-        (svv.fraction?(' is carried by ~'+(svv.fraction*100).toFixed(0)+'% of reads'):'')+
+        (svv.fraction?(' is carried by ~'+(svv.fraction*100).toFixed(0)+'% of the reads that span it'):'')+
         (svv.confident
           ?' on both strands, so the sample holds a second molecule (a recombinant, or a shorter plasmid sharing the backbone) that this single consensus does not represent.</div>'
           :', so a recombinant/rearranged molecule is present that this single consensus does not represent.</div>');
