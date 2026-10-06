@@ -12,8 +12,8 @@ were measured when the change was made, on the engine of the day.
 
 **PlasValidate 1.0 reproduces 372 of the 384 clones exactly; EPI2ME's published
 configuration, rerun on the same machine, reproduces 348** (its published outputs, 345). Leaving
-out the two designs whose cloned DNA differs from the published sequence (barcodes 02 and 19,
-8 clones, which no tool can reproduce), that is 372 of 376 against 348. The 4 it misses are
+out the two designs whose reads differ from the published sequence (barcodes 02 and 19,
+8 clones, which no tool can reproduce from their reads), that is 372 of 376 against 348. The 4 it misses are
 barcode51 on every flow cell, a mixture of about 70% a one-base variant and 30% the design,
 which it flags. All four flow cells take **20.8 minutes and 3.4 CPU-hours** with 12 CPUs,
 where EPI2ME takes 5.6 hours and 16.7 CPU-hours: about 16 times faster, with a fifth of the
@@ -356,8 +356,8 @@ Checks that used to pass a wrong answer:
   suggest (the clone carries it, the sample may hold both, or the delivered sequence may be
   wrong there). For an insertion or deletion the reads are measured one by one over the run
   it sits in: counting gaps across a noisy run double-counted reads that miss two bases and
-  turned a 20/50 split into 0/100 on hac data. On the benchmark clones that differ from their
-  design: barcode02's base is in 99.7% of reads, barcode19's one-short run of T in 97%, and
+  turned a 20/50 split into 0/100 on hac data. On the benchmark samples whose reads differ from
+  their design: barcode02's base is in 99.7% of reads, barcode19's one-short run of T in 97%, and
   barcode51's variant in 68% with 31% carrying the design's base.
 - **Homopolymer calls against a reference are flagged where they happen.** An insertion or
   deletion was checked for a homopolymer at the base VCF anchors it on, which sits outside the
@@ -975,8 +975,9 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 - **The design is not always right.** On 12 of 384 clones (barcodes 02, 19 and 51, on all four
   flow cells) our sequence is byte-identical to EPI2ME's and differs from the published design
   by a single base. For 02 and 19, 99.7% and 97% of the reads carry the difference (barcode19's
-  is a homopolymer one base shorter), so we attribute it to the clones; this is not confirmed by
-  Sanger sequencing. barcode51 is a mixture, about 70% of its reads carrying the variant and 30%
+  is a homopolymer one base shorter). We did not make or sequence these clones, and the dataset
+  does not say how its designs were checked, so we cannot say whether the clone or the published
+  design is wrong. barcode51 is a mixture, about 70% of its reads carrying the variant and 30%
   the design's base, which 1.0 flags. The 376 basis leaves out 02 and 19 and counts barcode51
   as a miss.
 - **Below 60x consensus depth every sample FAILs on depth**, right or wrong. At 50x and 30x,
@@ -992,11 +993,11 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   3 kb plasmid was found 0 of 3 times, IS1 (768 bp) 1 of 4. Re-aligning unaligned read ends
   finds them in simulation and is planned.
 - **Without a design, a clone whose reads all agree PASSes even if it differs from its
-  design.** barcode02 does so on every flow cell. Only validation against the design catches
+  design.** barcode02, whose reads differ from its design, does so on every flow cell. Only validation against the design catches
   it.
 - **`hac` reads leave more wrong sequences than `sup`.** 353 of 384 on `hac`, against 372 on
-  `sup`. Of the 31 wrong, 26 warn, 1 fails and 4 pass (barcode02, where the clone differs from
-  its design).
+  `sup`. Of the 31 wrong, 26 warn, 1 fails and 4 pass (barcode02, whose reads differ from its
+  design).
 - **`hac` reads warn on more correct sequences.** 53 of 353 correct `hac` sequences warn or
   fail, mostly for homopolymer lengths the reads disagree on; on `sup`, 34 of 372 (8 of them the
   barcode11 and barcode17 mixtures). Judging a

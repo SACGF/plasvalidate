@@ -432,8 +432,8 @@ plasmid built from two identical 2,325 bp copies) and the Flye fallback for one 
 
 The 12 clones it did not reproduce are barcodes 02, 19 and 51 on each flow cell. On all 12 its
 sequence is byte-identical to EPI2ME's and differs from the published design by a single base.
-For barcodes 02 and 19 nearly every read carries the difference, so we attribute it to the
-clones themselves (not confirmed by Sanger); the 376 basis leaves those 8 clones out, for both
+For barcodes 02 and 19 nearly every read carries the difference. We did not make or sequence
+these clones, so we cannot say whether the clone or the published design is wrong; the 376 basis leaves those 8 clones out, for both
 tools. barcode51 is a mixture: about 70% of its reads carry the variant and 30% the design's
 base, so the design is the minority version; PlasValidate flags it (below) and counts as
 missing it, leaving 372 of 376. Supplied with the design
