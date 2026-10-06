@@ -11,6 +11,9 @@ Run (web env, repo root):  python -m unittest discover -s tests_web -v
 
 from __future__ import annotations
 
+import importlib.util
+import unittest
+
 import tests_web  # noqa: F401  (first: forces the throwaway test environment before plasvalidate loads)
 
 from plasvalidate import models, references
@@ -102,6 +105,7 @@ class ReferenceTextTest(PortalTest):
         self.assertEqual(ref.full_length, 300)
         self.assertEqual(references.load_seq(ref.full_path), seq.upper())
 
+    @unittest.skipUnless(importlib.util.find_spec("Bio"), "GenBank needs Biopython (the genbank extra)")
     def test_a_genbank_file_is_read(self):
         gb = ("LOCUS       pX   24 bp    DNA     circular SYN 01-JAN-2026\n"
               "FEATURES             Location/Qualifiers\n"
