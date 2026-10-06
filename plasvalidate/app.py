@@ -69,14 +69,20 @@ _INT_PATH_PARAMS: dict[int, frozenset[str]] = {}
 
 
 def _int_path_params(route) -> frozenset[str]:
-    """The names of *route*'s integer path parameters (its dependencies' too)."""
+    """The names of *route*'s integer path parameters (its dependencies' too). Walks the
+    route's dependency tree itself: FastAPI's get_flat_dependant is private and 0.142 removed
+    it."""
     key = id(route)
     if key not in _INT_PATH_PARAMS:
-        from fastapi.dependencies.utils import get_flat_dependant
-        dependant = getattr(route, "dependant", None)
-        _INT_PATH_PARAMS[key] = frozenset(
-            p.alias for p in (get_flat_dependant(dependant).path_params if dependant else ())
-            if p.field_info.annotation is int)
+        names, todo = set(), [getattr(route, "dependant", None)]
+        while todo:
+            dependant = todo.pop()
+            if dependant is None:
+                continue
+            names.update(p.alias for p in dependant.path_params
+                         if p.field_info.annotation is int)
+            todo.extend(dependant.dependencies)
+        _INT_PATH_PARAMS[key] = frozenset(names)
     return _INT_PATH_PARAMS[key]
 
 
