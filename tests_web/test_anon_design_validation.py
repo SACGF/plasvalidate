@@ -12,9 +12,11 @@ Run (web env, repo root):  python -m unittest tests_web.test_anon_design_validat
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import random
 import shutil
+import unittest
 from collections import namedtuple
 from pathlib import Path
 
@@ -147,6 +149,7 @@ class TestRuns(_Anon):
         page = self.client.get(f"/r/{s.public_id}/validate").text
         self.assertIn(f"/r/{s.public_id}/reference-validation/{v.id}", page)
 
+    @unittest.skipUnless(importlib.util.find_spec("Bio"), "GenBank needs Biopython (the genbank extra)")
     def test_a_genbank_design_is_read(self):
         s = self._sample()
         body = "".join(f"{i * 60 + 1:>9} {DESIGN[i * 60:(i + 1) * 60]}\n"

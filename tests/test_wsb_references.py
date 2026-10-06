@@ -13,6 +13,7 @@ Run:  python -m unittest tests.test_wsb_references -v
 from __future__ import annotations
 
 import gzip
+import importlib.util
 import random
 import shutil
 import tempfile
@@ -97,6 +98,7 @@ class TestLoadReference(_Tmp):
         p = _fasta(self.tmp / "r.fasta.gz", ("r", SEQ))
         self.assertEqual(RO.load_reference(p, "barcode01"), SEQ)
 
+    @unittest.skipUnless(importlib.util.find_spec("Bio"), "GenBank needs Biopython (the genbank extra)")
     def test_genbank(self):
         from Bio import SeqIO
         from Bio.Seq import Seq

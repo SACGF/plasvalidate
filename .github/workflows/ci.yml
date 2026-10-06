@@ -30,8 +30,8 @@ jobs:
       - name: Install zlib headers for the native dependencies
         run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
 
-      - name: Install the package with its dependencies and the web extra
-        run: pip install -e ".[web]"
+      - name: Install the package with its dependencies and the web and GenBank extras
+        run: pip install -e ".[web,genbank]"
 
       - name: Both command lines start
         run: |
