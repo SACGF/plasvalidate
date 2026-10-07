@@ -19,6 +19,7 @@ COPY = [
     REPO / "plasvalidate" / "templates" / "guide.html",
     REPO / "plasvalidate" / "templates" / "privacy.html",
     REPO / "README.md",
+    *sorted((REPO / "docs").glob("*.md")),
 ]
 LAB = re.compile(r"re-?streak|single colony|confirm (it |this )?by sanger|re-?transform|"
                  r"colony pcr|new (mini)?prep|re-?extract|re-?purif", re.I)
