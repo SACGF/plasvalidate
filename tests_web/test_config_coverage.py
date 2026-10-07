@@ -1,5 +1,6 @@
-"""The configuration page offers every engine setting a user may change, and the README names
-every setting on the page and every pipeline flag.
+"""The configuration page offers every engine setting a user may change, and the settings
+documentation (docs/pipeline-settings.md, linked from the README) names every setting on the
+page and every pipeline flag.
 
 The page had no field for when a barcode is assembled (the share of the target coverage, the
 setting the A/B moved to 0.4) or for the Medaka timeout the server caps; the README listed
@@ -26,7 +27,8 @@ from validation_engine.config import (
     CLI_ONLY_SETTINGS, INTERNAL_SETTINGS, PORTAL_ONLY_SETTINGS, PipelineConfig,
 )
 
-README = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+SETTINGS_DOC = (Path(__file__).resolve().parents[1] / "docs" / "pipeline-settings.md").read_text(
+    encoding="utf-8")
 
 
 def _auto_flags() -> set[str]:
@@ -66,20 +68,19 @@ class PageCoverageTest(unittest.TestCase):
         self.assertEqual((pc.min_coverage_frac, pc.medaka_timeout), (0.8, 300))
 
 
-class ReadmeTest(unittest.TestCase):
-    def test_every_field_on_the_page_is_in_the_readme(self):
+class SettingsDocTest(unittest.TestCase):
+    def test_every_field_on_the_page_is_documented(self):
         for f in configs.FIELDS:
             with self.subTest(key=f.key):
-                self.assertIn(f.label, README)
+                self.assertIn(f.label, SETTINGS_DOC)
 
-    def test_every_pipeline_flag_is_in_the_readme(self):
-        named = set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]+", README))
+    def test_every_pipeline_flag_is_documented(self):
+        named = set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]+", SETTINGS_DOC))
         missing = sorted(_auto_flags() - named)
         self.assertEqual(missing, [])
 
-    def test_every_flag_the_readme_gives_for_a_setting_exists(self):
-        section = README[README.index("## Pipeline settings"):README.index("## Accuracy")]
-        named = set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]+", section))
+    def test_every_flag_the_doc_gives_for_a_setting_exists(self):
+        named = set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]+", SETTINGS_DOC))
         self.assertEqual(sorted(named - _auto_flags()), [])
 
 
