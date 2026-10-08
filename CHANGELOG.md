@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.1
+
+Documentation only: no change to the pipeline, the portal or any result.
+
+- **The README is a landing page.** It leads with plasvalidate.com and the example report,
+  shows a report, a plasmid map and the base-support view, gives the benchmark headline and a
+  short install, and links to the full documentation.
+- **The full documentation is in `docs/`:** `architecture.md` (the packages and each pipeline
+  stage), `running-locally.md` (install, Redis, the command line, the tests),
+  `configuration.md` (environment variables), `pipeline-settings.md` (every setting and its
+  flag) and `accuracy.md` (the benchmark, known limits, related tools), next to `deploy.md`.
+
 ## 1.0.0
 
 The first release. Everything below is measured on the public `plasmid_2025.04` dataset
