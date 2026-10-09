@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.2
+
+Portal, documentation and test fixes: no change to the pipeline or any result.
+
+- **Linking GitHub is offered only to someone with both accounts.** When "Sign in with
+  GitHub" is refused because its verified email already has a password account, signing in
+  with that account's password in the same browser shows a bar at the bottom of the page
+  (like the cookie notice) offering to link the two; "Not now" hides it. Password-only
+  accounts no longer see a "Link GitHub" button beside "New run".
+- **A barcode may run for 4 hours, not 2, before the portal stops it.** The largest repeat
+  plasmid we have (22 kb) took 3 h 14 min on one thread, so a default install stopped it
+  partway. `PLASVALIDATE_JOB_TIMEOUT` still sets it.
+- **The deploy guide covers a smaller machine** (8 cores, 16 GB: workers, scratch, memory
+  limits) and no longer quotes the 1.0.0 version in its checks.
+- **The local test runner runs every test.** It split a slow module by scanning its source,
+  which missed tests a class inherits (8 of them); it now asks unittest. CI already ran them.
+
 ## 1.0.1
 
 Documentation only: no change to the pipeline, the portal or any result.
