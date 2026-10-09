@@ -768,9 +768,25 @@ _OAUTH_LOGIN_ERRORS = {
               "Verify an email on GitHub, or sign in with a password."),
     "banned": "This account has been suspended. Contact an administrator.",
     "exists": ("That email address already has an account here. To use GitHub with it, "
-               "sign in with your password first, then choose Link GitHub on your console."),
+               "sign in with your password, then choose Link GitHub in the bar at the bottom of the page."),
 }
 _OAUTH_ERROR_FALLBACK = _OAUTH_LOGIN_ERRORS["failed"]
+
+# Offer to link GitHub only to someone with both accounts. When GitHub sign-in is refused
+# because its verified email already has a password account, the (pre-sign-in) session keeps
+# that email; a password sign-in to the same email in this browser then sets the offer flag, and
+# every page shows the bar at the bottom until "Not now" or the link. Nothing links by itself:
+# Link GitHub runs the normal owner-initiated link flow (/auth/github/link).
+_GITHUB_LINK_PENDING_EMAIL = "github_link_pending_email"
+_GITHUB_LINK_OFFER = "github_link_offer"
+
+
+def _show_github_link_bar(request: Request, user) -> bool:
+    return bool(settings.github_oauth_enabled and user is not None and not user.oauth_sub
+                and request.session.get(_GITHUB_LINK_OFFER))
+
+
+templates.env.globals["show_github_link_bar"] = _show_github_link_bar
 
 # Messages for the ?github=<outcome> flag the link flow returns to the console with.
 _GITHUB_LINK_NOTICES = {
@@ -853,9 +869,24 @@ def login(
     user.last_ip = ip
     db.commit()
     # Drop any pre-login session state before establishing the authenticated session.
+    # GitHub sign-in was just refused because this email already has a password account: now
+    # that its owner has signed in with that password, offer to link the two (the bar).
+    pending = request.session.get(_GITHUB_LINK_PENDING_EMAIL)
     request.session.clear()
     auth.login_session(request, user)
+    if (pending and pending == user.email.strip().lower()
+            and settings.github_oauth_enabled and not user.oauth_sub):
+        request.session[_GITHUB_LINK_OFFER] = True
     return RedirectResponse(_safe_next(next, "/"), status_code=302)
+
+
+@app.post("/auth/github/link/dismiss")
+def github_link_dismiss(request: Request, next: str = Form("/"), op=Depends(auth.current_user)):
+    """"Not now" on the offer to link GitHub: hide the bar until the next sign-in."""
+    if not _same_origin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin request blocked")
+    request.session.pop(_GITHUB_LINK_OFFER, None)
+    return RedirectResponse(_safe_next(next, "/"), status_code=303)
 
 
 @app.post("/logout")
@@ -1015,6 +1046,8 @@ async def github_callback(request: Request, db: Session = Depends(get_session)):
         return RedirectResponse("/login?oauth_error=failed", status_code=302)
     email = _github_primary_verified_email(emails)
     user, reason = _find_or_create_github_user(db, gh_sub, email)
+    if reason == "exists" and email:
+        request.session[_GITHUB_LINK_PENDING_EMAIL] = email.strip().lower()
     if user is None:
         return RedirectResponse(f"/login?oauth_error={reason or 'failed'}", status_code=302)
     if user.banned:
@@ -1616,7 +1649,6 @@ def dashboard(request: Request, page: int = 1, github: str = "", op=Depends(auth
          "expiry": {r.id: _run_expiry_iso(r) for r in runs},
          "input_expiry": {r.id: _input_expiry_iso(r) for r in runs},
          "resources": settings.resources,
-         "github_link_offer": settings.github_oauth_enabled and not op.oauth_sub,
          "github_notice": _GITHUB_LINK_NOTICES.get(github)},
     )
 

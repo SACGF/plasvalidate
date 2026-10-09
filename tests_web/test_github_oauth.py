@@ -170,6 +170,7 @@ class GitHubOAuthTest(PortalTest):
         html = self.client.get("/login?oauth_error=exists").text
         self.assertIn("already has an account", html)
         self.assertIn("sign in with your password", html)
+        self.assertIn("bottom of the page", html)                 # where the offer to link now is
 
     # -- a signed-in owner links GitHub themselves ---------------------------
     def _password_sign_in(self, email="owner@example.com", password="Owner-Pw-123"):
@@ -226,14 +227,112 @@ class GitHubOAuthTest(PortalTest):
         r = self.client.get("/auth/github/link", headers={"accept": "application/json"})
         self.assertEqual(r.status_code, 401)
 
-    def test_dashboard_offers_linking_only_while_unlinked(self):
-        u = self._password_sign_in()
+    # -- the offer to link: only when one person has both a GitHub and a password account ----
+    # GitHub sign-in finds a password account with the same verified email and refuses it; when
+    # that person then signs in with the password for THAT email, a bar at the bottom of the page
+    # offers to link the two. A password account on its own never sees it.
+    _BAR = 'id="github-link-bar"'
+
+    def _make_password_account(self, email="owner@example.com", password="Owner-Pw-123"):
+        u = models.User(email=email, password_hash=auth.hash_password(password))
+        self.db.add(u)
+        self.db.commit()
+        return u
+
+    def _github_attempt(self, email):
+        """Sign in with GitHub, whose verified email is *email*; an existing password account
+        with that email is refused."""
+        self._patch_provider(profile={"id": 777001, "login": "both"},
+                             emails=[{"email": email, "primary": True, "verified": True}])
+        r = self.client.get("/auth/github/callback?code=abc&state=xyz")
+        self.assertEqual(r.headers["location"], "/login?oauth_error=exists")
+
+    def _sign_in(self, email="owner@example.com", password="Owner-Pw-123"):
+        r = self.client.post("/login", data={"email": email, "password": password})
+        self.assertEqual(r.status_code, 302)
+
+    def test_password_account_alone_is_never_offered_linking(self):
         self._enable_github()
-        self.assertIn("/auth/github/link", self.client.get("/dashboard").text)
+        self._password_sign_in()
+        for page in ("/dashboard", "/runs/new"):
+            html = self.client.get(page).text
+            self.assertNotIn(self._BAR, html, page)
+            self.assertNotIn("/auth/github/link", html, page)     # and no button by "+ New run"
+
+    def test_matching_github_and_password_accounts_are_offered_linking_until_dismissed(self):
+        u = self._make_password_account()
+        self._github_attempt("owner@example.com")
+        self._sign_in()
+        for page in ("/dashboard", "/runs/new"):                   # any signed-in page
+            html = self.client.get(page).text
+            self.assertIn(self._BAR, html, page)
+            self.assertIn("/auth/github/link", html, page)
+        r = self.client.post("/auth/github/link/dismiss", data={"next": "/runs/new"})
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/runs/new")
+        self.assertNotIn(self._BAR, self.client.get("/dashboard").text)
+        self.assertTrue(self._session_established())               # "Not now" doesn't sign out
+        # a later password sign-in, with no GitHub attempt, doesn't offer it again
+        self.client.post("/logout")
+        self._sign_in()
+        self.assertNotIn(self._BAR, self.client.get("/dashboard").text)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(models.User, u.id).oauth_sub)   # nothing linked by itself
+
+    def test_no_offer_when_the_github_email_is_another_accounts(self):
+        self._make_password_account("other@example.com")
+        self._make_password_account()
+        self._github_attempt("other@example.com")
+        self._sign_in()                                            # owner@, not other@
+        self.assertNotIn(self._BAR, self.client.get("/dashboard").text)
+
+    def test_the_email_match_ignores_case(self):
+        self._make_password_account()
+        self._github_attempt("Owner@Example.com")
+        self._sign_in()
+        self.assertIn(self._BAR, self.client.get("/dashboard").text)
+
+    def test_no_bar_once_linked(self):
+        u = self._make_password_account()
+        self._github_attempt("owner@example.com")
+        self._sign_in()
         u = self.db.get(models.User, u.id)
         u.oauth_provider, u.oauth_sub = "github", "5"
         self.db.commit()
-        self.assertNotIn("/auth/github/link", self.client.get("/dashboard").text)
+        html = self.client.get("/dashboard").text
+        self.assertNotIn(self._BAR, html)
+        self.assertNotIn("/auth/github/link", html)
+
+    def test_no_bar_when_github_is_turned_off(self):
+        self._make_password_account()
+        self._github_attempt("owner@example.com")
+        self._sign_in()
+        settings.github_oauth_client_id = ""
+        html = self.client.get("/dashboard").text
+        self.assertNotIn(self._BAR, html)
+
+    def test_dismiss_is_same_origin_only_and_never_redirects_off_site(self):
+        self._make_password_account()
+        self._github_attempt("owner@example.com")
+        self._sign_in()
+        r = self.client.post("/auth/github/link/dismiss", data={"next": "/"},
+                             headers={"origin": "https://evil.example"})
+        self.assertEqual(r.status_code, 403)
+        self.assertIn(self._BAR, self.client.get("/dashboard").text)
+        r = self.client.post("/auth/github/link/dismiss", data={"next": "https://evil.example/"})
+        self.assertEqual(r.status_code, 303)
+        self.assertFalse(r.headers["location"].startswith("https://evil"))
+
+    def test_the_offered_link_attaches_github_to_the_account(self):
+        u = self._make_password_account()
+        self._github_attempt("owner@example.com")
+        self._sign_in()
+        self.client.get("/auth/github/link")
+        r = self.client.get("/auth/github/callback?code=abc&state=xyz")
+        self.assertEqual(r.headers["location"], "/dashboard?github=linked")
+        self.db.expire_all()
+        self.assertEqual(self.db.get(models.User, u.id).oauth_sub, "777001")
+        self.assertNotIn(self._BAR, self.client.get("/dashboard").text)
 
     # -- unverified email: no matching, no creation, no session --------------
     def test_unverified_email_does_nothing(self):
