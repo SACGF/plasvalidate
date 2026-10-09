@@ -65,7 +65,7 @@ still point at another copy of the code:
 
 ```bash
 /opt/conda/envs/plasvalidate/bin/plasvalidate --version
-#   plasvalidate 1.0.0
+#   plasvalidate 1.0.2  (the release you installed)
 /opt/conda/envs/plasvalidate/bin/python -c "import plasvalidate; print(plasvalidate.__file__)"
 #   /opt/plasvalidate/plasvalidate/__init__.py
 ```
@@ -294,6 +294,18 @@ workers the `plasvalidate` group from step 1.
   barcode at a time. Set `PLASVALIDATE_PIPELINE_WORKERS` for fewer. Each worker keeps a Medaka
   helper with medaka and torch loaded, about 0.6 GB resident when it starts and 0.9 GB once it
   has polished; budget 1 GB per worker for it, or set `PLASVALIDATE_MEDAKA_HELPER=0`.
+- **A smaller machine.** The unit above is for a large host. Measured on the benchmark, a
+  pipeline worker with its Medaka helper peaks at about 2.3 GB, and a barcode at 0.7-1.0 GB
+  (1.7 GB for the 22 kb repeat plasmid). For 8 cores and 16 GB:
+  `Environment=PLASVALIDATE_PIPELINE_WORKERS=5` (memory, not cores, is the limit),
+  `Environment=PLASVALIDATE_SCRATCH_DIR=/var/lib/plasvalidate/scratch` (scratch on disk, so it
+  doesn't take RAM; create it owned by `plasvalidate`, mode 0750), and `MemoryHigh=13G`,
+  `MemoryMax=14.5G`. Leave Flye's cap alone: the portal gives Flye 16 GB of address space,
+  which is not memory (it reserves 4.6-4.9 GB but uses 0.2-1.1 GB), and a lower cap makes it
+  fail.
+- **Job time limit.** A barcode may run for 4 hours before it is stopped
+  (`PLASVALIDATE_JOB_TIMEOUT`, seconds). The largest repeat plasmid we have took 3 h 14 min on
+  one thread; most barcodes take a minute or two.
 - **What the privacy page promises.** It says runs are deleted after the retention period, data
   goes to no other service, and internet addresses are held briefly and expire on their own.
   Three things on the host can quietly break that, so settle them before launch:
@@ -312,7 +324,7 @@ workers the `plasvalidate` group from step 1.
 ```bash
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://plasvalidate.com/    # 301 https://plasvalidate.com/
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://plasvalidate.com/   # 302 https://plasvalidate.com/demo
-curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.0.0"}
+curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.0.2"}
 curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://plasvalidate.com/demo | grep -i '^content-encoding'   # gzip
 curl -s https://plasvalidate.com/demo | grep -c 'id="anon-paused"'                   # 0: no-login uploads are open
 ```

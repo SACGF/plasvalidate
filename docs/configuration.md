@@ -32,7 +32,8 @@ defaults.
 | `PLASVALIDATE_ANNOTATE_CACHE_DAYS` | drop annotation cache entries unused this long | the longer result retention (30) |
 | `PLASVALIDATE_ANNOTATE_CACHE_PER_USER` | one annotation cache per user instead of one shared | off |
 
-Additional tuning variables (`PLASVALIDATE_JOB_TIMEOUT`, `_STALL_TIMEOUT`, `_LOST_GRACE`,
+Additional tuning variables (`PLASVALIDATE_JOB_TIMEOUT`, how long a barcode may run before it is
+stopped, default 4 hours; `_STALL_TIMEOUT`, `_LOST_GRACE`,
 `_MONITOR_INTERVAL`, `_WEB_TIMEOUT`, `_COMPRESS_UPLOADS`, `_COMPRESS_ABOVE_PCT`,
 `_XACCEL_PREFIX`, `_MAX_REF_SET_MB`, `_SHARE_MAX_LOOKUPS`, `_SHARE_WINDOW_SECONDS`,
 `_LOGIN_IP_MAX_ATTEMPTS`, `_LOGIN_IP_WINDOW_SECONDS`) are read in `plasvalidate/`
