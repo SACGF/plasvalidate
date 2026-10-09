@@ -20,7 +20,6 @@ mutation checks, for example).
 from __future__ import annotations
 
 import argparse
-import ast
 import json
 import os
 import re
@@ -54,12 +53,21 @@ def order(modules: list[str], timings: dict[str, float], *, size) -> list[str]:
 
 
 def tests_in(mod: str) -> list[str]:
-    """``module.Class.test_name`` for every test method of every class in *mod*'s source."""
-    tree = ast.parse((REPO / (mod.replace(".", "/") + ".py")).read_text(encoding="utf-8"))
-    return [f"{mod}.{cls.name}.{fn.name}"
-            for cls in tree.body if isinstance(cls, ast.ClassDef)
-            for fn in cls.body
-            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith("test")]
+    """``module.Class.test_name`` for every test unittest runs in *mod*, inherited ones included
+    (a scan of the source missed classes that only inherit their tests: 2,235 run, not 2,243).
+    Asked of a fresh interpreter, as each test then runs, so the import has no side effects here.
+    Empty if the module can't be loaded; it then runs whole, and reports why."""
+    code = ("import sys, unittest\n"
+            "def walk(s):\n"
+            "    for t in s:\n"
+            "        yield from (walk(t) if isinstance(t, unittest.TestSuite) else [t])\n"
+            "for t in walk(unittest.defaultTestLoader.loadTestsFromName(sys.argv[1])):\n"
+            "    print(t.id())\n")
+    proc = subprocess.run([sys.executable, "-c", code, mod], cwd=REPO,
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        return []
+    return [line for line in proc.stdout.splitlines() if line.startswith(mod + ".")]
 
 
 def units(modules: list[str], timings: dict[str, float], *, tests_in=tests_in) -> list[str]:
