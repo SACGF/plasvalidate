@@ -50,6 +50,30 @@ class TestSplit(unittest.TestCase):
                       "test_a_module_that_was_slow_runs_as_separate_tests", ids)
         self.assertNotIn("tests.test_run_tests.TestParse.parse", ids)
 
+    def test_inherited_tests_are_found_too(self):
+        # A class that only inherits its tests has no test methods in its own source; a source
+        # scan missed them (2,235 tests run instead of 2,243 when test_portal_hardening split).
+        ids = R.tests_in("tests.test_run_tests")
+        self.assertIn("tests.test_run_tests.TestSplitAgain."
+                      "test_a_module_that_was_slow_runs_as_separate_tests", ids)
+
+    def test_finds_exactly_what_unittest_runs(self):
+        ids = R.tests_in("tests.test_run_tests")
+        suite = unittest.defaultTestLoader.loadTestsFromName("tests.test_run_tests")
+        self.assertEqual(sorted(ids), sorted(t.id() for t in _flatten(suite)))
+
+
+class TestSplitAgain(TestSplit):
+    """Inherits every TestSplit test, as BadIdTest does HugeIdTest's."""
+
+
+def _flatten(suite):
+    for t in suite:
+        if isinstance(t, unittest.TestSuite):
+            yield from _flatten(t)
+        else:
+            yield t
+
 
 if __name__ == "__main__":
     unittest.main()
