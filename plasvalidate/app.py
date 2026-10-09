@@ -1395,7 +1395,7 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
         return RedirectResponse("/demo?busy=1", status_code=303)
 
     # Everything from here until the run is queued gives the slot back if it fails (a full
-    # disk while copying, say), or the placeholder would lock the client out for 2 h.
+    # disk while copying, say), or the placeholder would lock the client out for the job timeout (4 h).
     try:
         su = _sample_user(db)
         settings.ensure_user_dirs(su.id)
