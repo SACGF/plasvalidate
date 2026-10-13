@@ -49,6 +49,26 @@ ANON_OWNER_EMAIL = "sample@plasvalidate.internal"
 INTERNAL_EMAIL_DOMAIN = "@plasvalidate.internal"
 
 
+def redact_url(url: str | None) -> str:
+    """*url* with any password replaced by ``***``, for messages and logs:
+    ``redis://:secret@127.0.0.1:6379/0`` becomes ``redis://:***@127.0.0.1:6379/0``."""
+    from urllib.parse import urlsplit, urlunsplit
+    if not url:
+        return ""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "<url>"
+    if parts.password is None:
+        return url
+    user = parts.username or ""
+    host = parts.hostname or ""
+    if ":" in host:                                  # an IPv6 literal goes back in brackets
+        host = f"[{host}]"
+    netloc = f"{user}:***@{host}" + (f":{parts.port}" if parts.port else "")
+    return urlunsplit(parts._replace(netloc=netloc))
+
+
 def is_internal_email(email: str | None) -> bool:
     """An address on the portal's own internal domain. No person may hold one: whoever
     registered the no-login owner's address would own every visitor's run."""

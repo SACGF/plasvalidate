@@ -37,8 +37,8 @@ def _apply_env(res) -> None:
 def cmd_initdb(args) -> int:
     from .db import init_db
     init_db()
-    from .config import settings
-    print(f"initialised database: {settings.database_url}")
+    from .config import redact_url, settings
+    print(f"initialised database: {redact_url(settings.database_url)}")
     print(f"data dir: {settings.data_dir}   scratch: {settings.scratch_dir}")
     return 0
 
@@ -241,7 +241,7 @@ def cmd_worker(args) -> int:
 
     from validation_engine.steps.polish import start_medaka_host
 
-    from .config import settings
+    from .config import redact_url, settings
     # parks while the queue is suspended, so a drain before a redeploy holds idle workers too
     from .queue_drain import ParkingWorker as Worker
 
@@ -258,7 +258,7 @@ def cmd_worker(args) -> int:
     # queues in order, so a signed-in user's job is always taken before an anonymous sample run.
     worker = Worker([Queue("plasvalidate", connection=conn),
                      Queue("plasvalidate-low", connection=conn)], connection=conn)
-    print(f"pipeline worker {worker.name} - queues 'plasvalidate','plasvalidate-low' @ {url}")
+    print(f"pipeline worker {worker.name} - queues 'plasvalidate','plasvalidate-low' @ {redact_url(url)}")
     worker.work(with_scheduler=False)
     return 0
 
