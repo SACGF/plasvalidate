@@ -4,59 +4,109 @@ Most people should just use [plasvalidate.com](https://plasvalidate.com). If you
 own copy, it needs Linux or WSL, because `mappy` (minimap2's Python binding) does not build
 on Windows Python.
 
+## Install
+
 ```bash
 mamba env create -f environment.yml     # or: conda env create -f environment.yml
 conda activate plasvalidate
 pip install -e ".[web]"
 plannotate setupdb                      # download pLannotate's databases (once)
 
-plasvalidate initdb                     # create the SQLite schema
+plasvalidate initdb                     # create the database
 plasvalidate createuser --email you@lab.org --superuser    # prompts for the password
 plasvalidate serve                      # web tier plus pipeline workers
 ```
 
-That serves the portal on `http://127.0.0.1:8000`. Sign in with the account you just
-created, then choose **+ New run → Generate example run** to exercise the whole workflow on
-bundled ONT data without uploading anything.
+That serves the portal on `http://127.0.0.1:8000` (`--host` and `--port` change it). Sign in
+with the account you just created, then choose **+ New run → Generate example run** to try
+the whole workflow on bundled Oxford Nanopore data without uploading anything.
 
 `environment.lock.yml` pins the exact tool versions behind the published numbers; use it
-instead of `environment.yml` to reproduce them.
+instead of `environment.yml` to reproduce them. `pip install -e .` without `[web]` installs
+the pipeline alone, for the command line.
+
+## Redis
 
 Redis is required for the job queue. `plasvalidate serve` starts a private one if none is
-running, but that keeps nothing across a restart, so for anything beyond a trial run install a
-system Redis (`apt install redis-server`) and point `REDIS_URL` at it. For a public server (NGINX in
-front, systemd, HTTPS, the settings that matter), see [deploy.md](deploy.md).
+running, but that keeps nothing across a restart. For anything beyond a trial run, install a
+system Redis (`apt install redis-server`) and point `REDIS_URL` at it. For a public server
+(NGINX in front, systemd, HTTPS, the settings that matter), see [deploy.md](deploy.md).
 
-**Storage and retention.** Raw reads are kept after a run finishes so a sample can be
-requeued without re-uploading: 7 days with an account, 24 hours for a no-login run. Results
-are kept for 30 days with an account and 7 days without one (all configurable). A per-run upload cap and a per-user quota apply, and uploads pause
-automatically when the server runs low on disk.
+## Storage and retention
+
+Raw reads are kept after a run finishes, so a sample can be requeued without re-uploading:
+7 days with an account, 24 hours for a no-login run. Results are kept for 30 days with an
+account and 7 days without one. A per-run upload cap and a per-user quota apply, and uploads
+pause when the server runs low on disk. All of these are set by environment variables; see
+[Configuration](configuration.md).
 
 ## Command line
 
-The portal is the product, but the engine is usable directly for headless or scripted runs.
-Two console scripts are installed:
+The portal is the main way in, but the pipeline also runs on its own, for headless or
+scripted runs. Two console scripts are installed:
 
 | Command | Purpose | Subcommands |
 |---|---|---|
 | `plasvalidate` | the web portal | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `drain`, `resume` |
-| `validation-engine` | the pipeline directly | `auto`, `run-barcode`, `benchmark`, `qc`, `export`, plus each individual stage |
+| `validation-engine` | the pipeline | `auto`, `run-barcode`, `qc`, `export`, `benchmark`, plus each stage on its own |
 
-Pipeline-wide flags (for example `-p` for parallelism) are parsed by the top-level parser
-and must be given **before** the subcommand:
+`python -m plasvalidate` and `python -m validation_engine` do the same. Pipeline-wide flags
+(`-p` for the number of barcodes run at once, `-v` for more logging) belong to the top-level
+command and must come **before** the subcommand:
 
 ```bash
-python -m validation_engine -p 6 auto <fastq_pass_dir> -o <out_dir>
+validation-engine -p 6 auto <fastq_pass folder> -o <output folder>
+validation-engine auto plasvalidate/example_data/fastq_pass -o example_out   # the bundled example
 ```
+
+The input is a run's `fastq_pass` folder (or the MinKNOW run folder above it), with one
+sub-folder per barcode of plain or gzipped FASTQ. `--sample-sheet` takes an EPI2ME-style CSV
+(`barcode,alias,approx_size`) to name the samples and give expected sizes; without one, each
+size is predicted from the reads. `--references` takes a design FASTA, or a folder of
+`<barcode>.fasta` files, to compare each plasmid with its design (GenBank designs need the
+`genbank` extra: `pip install -e ".[genbank]"`). `-s` resumes a run at a
+stage, reusing the stages before it. `run-barcode` runs one barcode into a flat folder.
 
 Every pipeline setting and its flag is in [Pipeline settings](pipeline-settings.md);
 `validation-engine auto --help` gives the same with each flag's default.
 
-The tests are plain `unittest`. Run the portal suite with the repo root as the top-level
-directory, so every module goes through its throwaway test database:
+### Outputs
+
+An `auto` run writes, in its output folder:
+
+| Path | What it holds |
+|---|---|
+| `qc_summary.tsv` | one row per barcode: the verdict, its reasons, the length, circularity, depth and read make-up |
+| `barcodes/<barcode>/` | each barcode's own stage folders (`01_concat` to `15_structural`), `provenance.json` (versions of PlasValidate and its tools) and `_timings.json` |
+| `03_trim/` to `15_structural/` | each stage's summary table for all barcodes, and the final files: the sequence in `10_reorient/<barcode>.fasta` (`10b_polish/` with `--repolish`), the annotation in `11_annotate/<barcode>_pLann.gbk` and its map in `_pLann.html` |
+| `run_crosscheck.tsv`, `run_same_plasmid.tsv` | the run-level matches between samples (MIX and SAME; see [How it works](architecture.md)) |
+
+`auto` exits with a non-zero status when any barcode failed to run; that barcode's folder
+holds `_error.json` with the step and the error, and QC FAILs it with that reason.
+
+To collect the deliverables under each sample's name, and to build a sample's HTML report
+(the same report the portal shows):
 
 ```bash
-python scripts/run_tests.py                         # both suites in parallel (16 processes, ~20 s)
-python -m unittest discover -s tests               # engine, one at a time
-python -m unittest discover -s tests_web -t .      # portal (needs the web extra)
+validation-engine export --run <output folder> --sample-sheet <sheet.csv>
+python -m plasvalidate.report.generate_report --run <output folder> --barcode barcode01 -o barcode01.html
 ```
+
+`export` writes `<alias>.final.fasta`, `<alias>.annotations.gbk`, `<alias>.annotations.csv`
+and `<alias>.plasmid_map.html` to `<output folder>/export/`.
+
+## Tests
+
+The tests are plain `unittest`. Run them from the repository root, so every portal module
+goes through its own throwaway test database:
+
+```bash
+python scripts/run_tests.py                        # both suites in parallel, 16 processes
+python scripts/run_tests.py -j 4 tests             # one suite, 4 processes
+python scripts/run_tests.py -k crosscheck          # only modules whose name contains this
+python -m unittest discover -s tests               # the engine suite, one module at a time
+python -m unittest discover -s tests_web -t .      # the portal suite (needs the web extra)
+```
+
+The engine suite needs no bioinformatics tools or network. `git config core.hooksPath
+.githooks` turns on a pre-commit hook that runs the tests before each commit.

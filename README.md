@@ -1,30 +1,37 @@
 # PlasValidate
 
-Plasmid validation from Oxford Nanopore reads, in your browser. Upload a basecalled run and
-get a PASS, WARN or FAIL report for every sample. No command line, reference or expected
-size needed.
+Plasmid reconstruction and quality control from Oxford Nanopore reads, in your browser.
+Upload a basecalled run and get a sequence, a plasmid map and a PASS, WARN or FAIL verdict
+for every sample, with the reason. No command line, design or expected size needed.
 
 ### Use it at **[plasvalidate.com](https://plasvalidate.com)** · [see an example report](https://plasvalidate.com/demo)
 
-Free for research use, and no account needed to try it. You only need this repository to run
-your own copy or to see how it works.
+Free for research use, and no account needed. You only need this repository to run your own
+copy or to see how it works.
 
-![A PlasValidate report: barcode01, a 6,361 bp circular plasmid, PASS on 15 of 15 QC checks](docs/images/report.png)
+![PlasValidate in one picture. A run's FASTQ reads, one run with many barcodes, go through five steps: size, assemble, consensus, annotate and checks, with no design, expected size or command line needed. Out comes a report per sample: the sequence, a PASS, WARN or FAIL verdict and the reason. On the benchmark, 372 of 376 samples were exact (EPI2ME 348), and 384 samples took 21 minutes (EPI2ME 5.6 hours).](docs/images/graphical_abstract.png)
 
 ## What it does
 
-Every barcode is assembled from scratch, polished, started at its origin of replication,
-annotated and checked against its own reads. Each sample gets its own report: the verdict and
-the reason for it, a plasmid map, the reads behind every base, and FASTA and GenBank files.
+Every barcode is assembled from its own reads, polished, started at its origin of
+replication, annotated and checked against its reads. Each sample gets its own report as soon
+as its analysis ends: the verdict and the reason for it, a plasmid map, the reads behind every
+base, and FASTA and GenBank files.
 
-- **No reference needed.** The verdict comes from the reads alone, so an unexpected size or a
-  mixed prep shows in the report instead of being fitted to a design. Without a design, a
-  PASS means the reads support the sequence, not that it is your design: add the design to
-  compare against it.
-- **Mixed preps fail.** A prep holding two versions of a plasmid fails, found by testing
-  whether the minority differences sit on the same reads, and so does one holding a second,
-  different plasmid. A second version at one or two positions is flagged.
-- **Every check explains itself.** Each QC check shows the value it measured and its threshold.
+- **No design or expected size needed.** The plasmid is reconstructed from the reads alone,
+  so an unexpected size or a mixed prep shows in the report instead of being fitted to a
+  design. Without a design, a PASS means the reads support the sequence, not that it is the
+  plasmid you designed. Add the design (FASTA or GenBank) to check the match: any difference
+  FAILs and is listed with the feature it falls in.
+- **The whole sample is checked, not just the consensus.** A second plasmid in more than 10%
+  of the plasmid-length reads FAILs the sample, and so does a mixed clone (differences at
+  three or more positions that travel together on the same reads). A second version at one or
+  two positions, in 20% or more of the reads, WARNs. So does a deletion or insertion carried
+  by part of the molecules; from 20% of the reads it FAILs.
+- **Every check explains itself.** Each QC check shows the value it measured beside its
+  threshold.
+
+![A PlasValidate report: barcode01, a 6,361 bp circular plasmid, PASS on 15 of 15 QC checks](docs/images/report.png)
 
 ![The plasmid map: p15A ori, AmpR and its promoter, lacZα and attB1 on a 6,361 bp circle](docs/images/plasmid-map.png)
 
@@ -32,21 +39,39 @@ the reason for it, a plasmid map, the reads behind every base, and FASTA and Gen
 
 ## How well it works
 
-On Oxford Nanopore's public plasmid benchmark (96 designs, each on four flow cells):
+Scored on Oxford Nanopore's public `plasmid_2025.04` benchmark: the same 96 clones on four
+flow cells, 384 samples. Barcodes 02 and 19 are left out on all four flow cells (8 samples),
+because their reads and their published design differ at one base, so 376 samples are
+scored.
 
-| | Exact to the design | All four flow cells, 12 CPUs |
-|---|---|---|
-| PlasValidate, from the reads alone | **372 of 376** | **20.8 min** |
-| EPI2ME wf-clone-validation, given each expected size | 348 of 376 | 5.6 hours |
+| | Exact to the design, SUP | Exact, HAC | Wall time, all 384 SUP samples |
+|---|---|---|---|
+| PlasValidate, from the reads alone | **372 of 376** | **353 of 376** | **20.8 min** |
+| EPI2ME wf-clone-validation, given each expected size | 348 of 376 | 332 of 376 | 5.6 hours |
 
-In brief, the known limits: it is tested on R10.4.1 reads of plasmids grown in E. coli; a
-minority under about 15-30% of the molecules can pass; below 60x every sample fails; and a
-mixture is failed, not separated. The full results, the clones it misses and why, `hac`
-reads and every limit are in [docs/accuracy.md](docs/accuracy.md).
+Times are wall-clock on one workstation, each tool on 12 CPU threads; PlasValidate also
+polished on the workstation's GPU. EPI2ME's SUP result is its published configuration rerun
+on the same machine; its HAC result is Oxford Nanopore's published outputs. The 4 SUP samples
+that differed from the design are barcode51 on each flow cell, a mixed prep in which the design
+is the minority version; all 4 WARN. Among the scored samples, no assembly that differed from
+the design received a PASS.
 
-## Run your own copy
+**Known limitations, in brief.** It is tested on R10.4.1 reads of plasmids grown in E. coli.
+A minority under about 15-30% of the molecules, depending on the problem, can pass. Below 60x
+consensus depth every sample FAILs. Without a design, a sample whose reads all agree passes
+even if it differs from its design. Mixtures are failed, not separated. The full results and
+every limit are in [docs/accuracy.md](docs/accuracy.md#known-limits), with the evidence for
+each in the [CHANGELOG](CHANGELOG.md).
 
-Linux or WSL:
+## Quick start
+
+**On the web.** Go to [plasvalidate.com/demo](https://plasvalidate.com/demo). Open the example
+report, choose **Run sample data** to watch a real run, or upload your own run's `fastq_pass`
+folder (one sub-folder per barcode, plain or gzipped FASTQ). No account is needed. Signing in
+keeps your runs in one list, keeps them for longer, and lets you set expected sizes and
+pipeline settings.
+
+**Your own copy** (Linux or WSL):
 
 ```bash
 mamba env create -f environment.yml && conda activate plasvalidate
@@ -56,29 +81,84 @@ plasvalidate createuser --email you@lab.org --superuser
 plasvalidate serve                     # http://127.0.0.1:8000
 ```
 
-Redis, storage and the command-line pipeline are in
-[docs/running-locally.md](docs/running-locally.md); a public server is in
-[docs/deploy.md](docs/deploy.md).
+Sign in, then choose **+ New run → Generate example run** to try the whole workflow on bundled
+data. To run the pipeline without the portal:
+
+```bash
+validation-engine -p 6 auto <fastq_pass folder> -o <output folder>
+```
+
+[docs/running-locally.md](docs/running-locally.md) covers Redis, storage, the command line
+and its outputs; [docs/deploy.md](docs/deploy.md) covers a public server.
+
+## Requirements
+
+- Linux, or Windows through WSL. `mappy` (minimap2's Python binding) does not build on
+  Windows Python.
+- conda or mamba. `environment.yml` installs Python 3.10 and the tools from conda-forge and
+  bioconda: miniasm, minipolish, Flye, Medaka, pLannotate, minimap2 and Redis.
+  `environment.lock.yml` pins the exact versions behind the published numbers.
+- A GPU is optional: Medaka uses one when it can, and runs on the CPU otherwise.
+- For a server, the [deploy guide](docs/deploy.md) gives memory and core counts, down to 8
+  cores and 16 GB.
+
+## Tests
+
+The tests are plain `unittest`. From the repository root, with the environment active:
+
+```bash
+python scripts/run_tests.py            # both suites, 16 processes at a time
+python scripts/run_tests.py -j 4       # fewer processes
+```
+
+The engine suite needs no bioinformatics tools or network; the portal suite needs the `web`
+extra. More options are in [docs/running-locally.md](docs/running-locally.md#tests).
 
 ## Documentation
 
 | Page | What's in it |
 |---|---|
 | [How it works](docs/architecture.md) | the two packages and each pipeline stage |
-| [Running your own copy](docs/running-locally.md) | install, Redis, the command line and the tests |
+| [Running your own copy](docs/running-locally.md) | install, Redis, the command line, its outputs and the tests |
 | [Configuration](docs/configuration.md) | the portal's environment variables |
 | [Pipeline settings](docs/pipeline-settings.md) | every setting, its command-line flag and its range |
 | [Accuracy](docs/accuracy.md) | the benchmark, known limits and related tools |
 | [Deploying](docs/deploy.md) | NGINX, systemd, HTTPS and the settings that matter |
+| [Benchmark scripts](scripts/benchmark/README.md) | reproduce the published numbers |
+| [The portal package](plasvalidate/README.md) | module map, access model and sharing |
 | [CHANGELOG](CHANGELOG.md) | every change, with the evidence for it |
 
-## License
+## How to cite
+
+A paper describing PlasValidate is in preparation for the *Nucleic Acids Research* Web Server
+issue. Until it is published, please cite:
+
+> Pooley A, et al. PlasValidate: a web server for reference-free plasmid reconstruction and
+> whole-sample quality control from Oxford Nanopore reads. Manuscript in preparation.
+> Software: https://github.com/SACGF/plasvalidate, version 1.0.2.
+
+Please also cite the tools PlasValidate runs: miniasm and minipolish, Flye, Medaka,
+pLannotate, minimap2 and abPOA (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
+
+## Licence
 
 Licensed under the **Creative Commons Attribution-NonCommercial 4.0 International Licence
 (CC BY-NC 4.0)**. See [LICENSE](LICENSE). For research use only.
 
-Academic, research and educational use is free. Commercial use requires a separate licence;
-contact the copyright holder.
+Academic, research and educational use is free. Commercial use needs a separate licence from
+the copyright holder, SACGF; ask at contact@plasvalidate.com.
 
-Third-party components, meaning the external tools the pipeline invokes as subprocesses, are
-listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+The external tools and libraries PlasValidate uses keep their own licences, listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## Security
+
+Please do not report a security problem in a public issue. [SECURITY.md](SECURITY.md) says
+how to report one privately: through GitHub's private vulnerability reporting, or by email to
+contact@plasvalidate.com with "Security" in the subject.
+
+## Support
+
+Questions, bugs and suggestions: open an issue on
+[GitHub](https://github.com/SACGF/plasvalidate/issues), or email contact@plasvalidate.com.
+Please do not send unpublished or patient-derived sequencing data.

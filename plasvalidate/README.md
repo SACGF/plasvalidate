@@ -4,11 +4,12 @@ The web/product layer over the `validation_engine` pipeline. A user uploads a
 sequencing run; the portal fans each barcode out to pipeline workers as an isolated
 job and returns a standalone validation report per sample.
 
-> **The root [README.md](../README.md) is the canonical documentation** (what the
-> product does, the pipeline, how to run it yourself), and
-> [docs/deploy.md](../docs/deploy.md) covers running the public server, with every
-> environment variable the portal reads. This file is the module-level map for people
-> working in this package.
+> The root [README.md](../README.md) and the [docs/](../docs/) folder are the main
+> documentation: what PlasValidate does, [how the pipeline works](../docs/architecture.md)
+> and [how to run your own copy](../docs/running-locally.md).
+> [docs/configuration.md](../docs/configuration.md) lists the portal's environment
+> variables and [docs/deploy.md](../docs/deploy.md) covers running a public server. This
+> file is the module map for people working in this package.
 
 ## Architecture
 
@@ -23,8 +24,9 @@ User ─▶ NGINX ─▶ FastAPI (gunicorn, N=web_workers)
 
 The machine's cores are split by `plasvalidate.resources`: **all cores** →
 **`web_workers` (default 2)** + **the rest as pipeline workers** (one tool-thread each
-by default). On a small host this is tuned down via the `PLASVALIDATE_WEB_WORKERS` /
-`_PIPELINE_WORKERS` / `_PIPELINE_THREADS` variables documented in docs/deploy.md.
+by default). On a small host, tune it with the `PLASVALIDATE_WEB_WORKERS` /
+`_PIPELINE_WORKERS` / `_PIPELINE_THREADS` variables (see
+[docs/configuration.md](../docs/configuration.md) and [docs/deploy.md](../docs/deploy.md)).
 
 ## Module map
 
@@ -35,14 +37,17 @@ by default). On a small host this is tuned down via the `PLASVALIDATE_WEB_WORKER
 | `services.py` | Run/sample registration, retention and purging |
 | `references.py` | Reference sets and reference-validation job dispatch |
 | `refreport.py` | Renders the reference-validation comparison report |
-| `models.py` | SQLAlchemy models (User, Run, Sample, Job, Configuration) |
+| `models.py` | SQLAlchemy models (User, Run, Sample, Job, Configuration, reference sets and design comparisons) |
 | `configs.py` | Named pipeline/QC configurations, merged over engine defaults, and the portal's safety caps |
 | `auth.py` | Sessions, access control, login and share-link throttling; pluggable backend |
 | `db.py` | Engine/session setup and the additive schema updates |
 | `config.py` | Settings, paths, secrets, quotas |
 | `resources.py` | Core split: web workers vs pipeline workers vs tool threads |
 | `reporting.py` | Wraps `plasvalidate/report/generate_report.py` to build the sample report |
-| `cli.py` | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `--version` |
+| `report/` | The self-contained HTML report: its sources and build (see [report/README.md](report/README.md)) |
+| `queue_drain.py` | `drain` and `resume`: let running barcodes finish before a redeploy |
+| `cli.py` | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `drain`, `resume`, `--version` |
+| `templates/`, `static/` | Jinja page templates, styles and scripts |
 | `example_data/` | Bundled ONT sample behind **Generate example run** and **Run sample data**, plus the report and deliverables served by the public `/demo` |
 
 ## Run
@@ -75,9 +80,10 @@ service. Postgres is optional (SQLite is the default).
   **run owner**.
 - **No login.** `/demo` runs the bundled sample, or the visitor's own reads, without an
   account. These runs belong to an internal account (`sample@plasvalidate.internal`),
-  wait behind signed-in work on a lower-priority queue, and are limited per client (see
-  docs/deploy.md). An upload lands on its own run page, and that link is the only way back
-  to the results.
+  wait behind signed-in work on a lower-priority queue, use the Default configuration, and
+  are limited per client: one run at a time, up to 96 barcodes (see
+  [docs/deploy.md](../docs/deploy.md)). An upload lands on its own run page, and that link
+  is the only way back to the results.
 - **Share links.** Every run has a read-only run page at `/r/run/<token>`, listing its
   samples with live status, and every report has its own link at `/r/<token>`. The tokens
   are long and random. Anyone with a link can view and download what it points to and
@@ -87,9 +93,9 @@ service. Postgres is optional (SQLite is the default).
 - **GitHub sign-in.** A GitHub sign-in never enters an existing password account.
   Registration doesn't verify email addresses, so matching on email could hand an account
   to whoever holds the GitHub address while someone else still knows its password. When an
-  account already has the GitHub account's email, sign-in is refused, and the owner signs
-  in with their password and chooses **Link GitHub** on their console; from then on either
-  way works. A GitHub identity with no account gets a new GitHub-only account, matched from
+  account already has the GitHub account's email, sign-in is refused. When the owner then
+  signs in with their password in the same browser, a bar at the bottom of the page offers
+  **Link GitHub**; from then on either way works. A GitHub identity with no account gets a new GitHub-only account, matched from
   then on by GitHub's stable user id, and only a verified GitHub email is ever used.
 
 ## Flow

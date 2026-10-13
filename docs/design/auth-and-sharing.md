@@ -6,11 +6,11 @@
 > claimed; GitHub is the only social sign-in, and it never attaches itself to an existing
 > account by email; there are no Alembic migrations. For what is implemented, see
 > [plasvalidate/README.md](../../plasvalidate/README.md) (access model) and
-> [docs/deploy.md](../deploy.md) (running the server, every setting).
+> [docs/deploy.md](../deploy.md) (running the server) and
+> [docs/configuration.md](../configuration.md) (every setting). Section 6 explains
+> the security headers the share-link pages still send.
 
-Status: draft for review (Chung)
-Author: Ashton Pooley
-Scope: design only, no application code changes in this document
+Scope: design only, no application code changes in this document.
 
 ## 1. Problem and requirement
 
@@ -31,8 +31,8 @@ Two goals follow from this, and they pull in slightly different directions:
   "my runs" list so they do not lose them, and can come back to them later. Sign-in must
   never be a precondition for (a).
 
-The common pattern for reconciling the two, and the one a colleague pointed at from the
-SACGF `pededit` app, is: put each run behind an **unguessable URL** (a long random token)
+The common pattern for reconciling the two, used for example by the SACGF `pededit` app, is:
+put each run behind an **unguessable URL** (a long random token)
 so it is private-by-URL and shareable, and layer **optional social login** on top so
 signed-in users get grouping and retention. This document works that pattern into the
 PlasValidate codebase as it actually stands.
@@ -124,10 +124,8 @@ time of writing.
 
 `pededit` (SACGF) is the cited reference implementation for this pattern. Its public
 README documents account setup and standard sign-in but does not spell out the
-token-sharing mechanism, so this design follows the *pattern* our colleague described
-(unguessable per-resource URL plus optional social auth) rather than transcribing
-pededit's exact code. If we want to mirror it closely, someone with repo access should
-confirm pededit's token field, entropy, and route shape before we finalise Phase 1.
+token-sharing mechanism, so this design follows the *pattern* (unguessable per-resource
+URL plus optional social auth) rather than transcribing pededit's exact code.
 
 ## 3. Proposed model: an unguessable public token per run
 
@@ -152,9 +150,9 @@ Introduce a dedicated **capability token** on `Run` that is safe to put in a sha
 Add a token-addressed route family alongside the existing integer-id routes, rather than
 rewriting them:
 
-- `GET /r/{public_id}` — the run view (the anonymous equivalent of `/runs/{run_id}` /
+- `GET /r/{public_id}`: the run view (the anonymous equivalent of `/runs/{run_id}` /
   dashboard-scoped view).
-- `GET /r/{public_id}/s/{sample_id}/report` — a sample's report within that run.
+- `GET /r/{public_id}/s/{sample_id}/report`: a sample's report within that run.
 - `GET /r/{public_id}/s/{sample_id}/report.html`, `.../export`, `.../report-data`,
   `.../size/{size}/report`, `.../size/{size}/export`, and `GET /r/{public_id}/export` for
   the whole-run bundle.
@@ -168,9 +166,9 @@ run, so the token, not the guessable integer, is the thing that grants access.
 
 Add token-based authorisers in `auth.py` that mirror the owner-based ones:
 
-- `resolve_run_public(db, public_id) -> Run` — 404 if no row (constant-shape response, no
+- `resolve_run_public(db, public_id) -> Run`: 404 if no row (constant-shape response, no
   hint about which ids exist).
-- `authorize_sample_public(sample, public_id) -> Sample` — 404 unless
+- `authorize_sample_public(sample, public_id) -> Sample`: 404 unless
   `sample.run.public_id == public_id`.
 
 Then generalise the existing report/download handlers so the same body is reachable two
@@ -209,9 +207,9 @@ no owner:
 
 `owner_id` stays nullable. A run is:
 
-- **anonymous** when `owner_id IS NULL` — reachable only by `public_id`, counted against
+- **anonymous** when `owner_id IS NULL`: reachable only by `public_id`, counted against
   anonymous quota/retention, not shown in any dashboard.
-- **owned** when `owner_id` is set — shown in the owner's dashboard, reachable by
+- **owned** when `owner_id` is set: shown in the owner's dashboard, reachable by
   `public_id` *and* by the owner's session.
 
 `public_id` is minted for **every** run, owned or not, so any run is shareable by link and
@@ -240,7 +238,7 @@ into their account and their "my runs" list:
 New nullable columns, all additive:
 
 - `run.public_id` VARCHAR(32) (or wider for a 192-bit token), later a UNIQUE index.
-- Optionally `run.is_anonymous` is **not** needed — `owner_id IS NULL` already expresses it.
+- Optionally `run.is_anonymous` is **not** needed: `owner_id IS NULL` already expresses it.
 - Optionally `run.claimed_at` TIMESTAMP for audit, and `run.expires_at` if we want
   per-run expiry independent of the global retention window (see section 6).
 
@@ -329,7 +327,7 @@ forced login", and it needs to be said plainly in the UI and the paper.
 
 ## 7. Rollout / phasing
 
-**Phase 1 — anonymous shareable runs (no social login yet).**
+**Phase 1: anonymous shareable runs (no social login yet).**
 
 - Schema: add `run.public_id` (additive column + backfill + unique index), key anonymous
   storage on `public_id` via `settings.anon_root` / `run_storage_root`.
@@ -341,7 +339,7 @@ forced login", and it needs to be said plainly in the UI and the paper.
 - This is mostly **route + storage-dispatch changes plus one schema migration**. It is
   enough on its own to satisfy the "no forced login" requirement.
 
-**Phase 2 — optional social login and claiming.**
+**Phase 2: optional social login and claiming.**
 
 - Wire the `oauth` backend (Authlib, `/auth/{provider}/callback` -> `login_session`),
   add `user.oauth_provider` / `user.oauth_sub`.
@@ -357,35 +355,16 @@ optional `run.expires_at` / `run.claimed_at`, and the Phase 2 `user.oauth_*` col
 Everything else, the `/r/...` routes, the token authorisers, the storage dispatcher, the
 security headers, the OAuth callback handlers, is application code, no schema change.
 
-### Open questions for Chung
-
-- Publishing venue and its exact "no login" wording. NAR is the assumed target; if it is a
-  different venue, confirm the requirement text before we lock scope.
-- Do anonymous runs expire, and after how long? Reuse the 7-day retention, a shorter
-  anonymous-only window, or an explicit per-run `expires_at`?
-- Data retention and PII: are we comfortable holding anonymous uploads (real sequences)
-  behind an emailed link for the retention window? Do we need a stated privacy notice and a
-  "revoke link" control for launch?
-- Sharing granularity: is the shareable unit the **run** (recommended, simplest) or do we
-  also need per-sample share links?
-- Social providers: Google, GitHub, or both for launch? Any institutional (SSO/LDAP)
-  requirement that should come first?
-- Migration mechanism: adopt Alembic now (dependency already present), or keep using the
-  existing `_ensure_columns` + backfill pattern for this change?
-- Do we widen the shareable token to 192 bits, and do we want a user-facing "revoke /
-  rotate link" action in Phase 1 or defer it?
-
 ## 8. References
 
-- **pededit (SACGF)** — cited reference implementation for the "unguessable per-run URL plus
-  optional social login" pattern: https://github.com/SACGF/pededit . The public README
-  documents account setup and sign-in but not the token-sharing internals, so confirm its
-  exact token field and route shape from the source if we want to mirror it closely.
-- **NAR Web Server author requirements** — the *Nucleic Acids Research* Web Server issue
+- **pededit (SACGF):** an example of the "unguessable per-run URL plus optional social
+  login" pattern: https://github.com/SACGF/pededit . Its public README documents account
+  setup and sign-in but not the token-sharing internals.
+- **NAR Web Server author requirements**: the *Nucleic Acids Research* Web Server issue
   requires a submitted web application to be openly usable without mandatory registration
   or login (a reviewer or reader must be able to run it and see output without creating an
   account). This design exists to meet that requirement while preserving optional accounts.
-- Internal: `plasvalidate/models.py` (`Run.token`, `Run.owner_id`), `plasvalidate/auth.py`
+- Code at the time: `plasvalidate/models.py` (`Run.token`, `Run.owner_id`), `plasvalidate/auth.py`
   (`authenticate`, `login_session`, `owns_run`, `authorize_sample`, the `oauth` seam),
   `plasvalidate/config.py` (`auth_backend`, `user_root` / `user_deliverables_dir`,
   `USER_QUOTA_BYTES`, retention), `plasvalidate/db.py` (`_ensure_columns`,
