@@ -180,7 +180,7 @@ resume_queue() {
   done
   if [ "$ok" != 1 ]; then
     warn "the site is not answering, so the pipeline workers stay suspended and queued"
-    warn "barcodes wait. Fix it, then run: REDIS_URL=$REDIS_URL $PV resume"
+    warn "barcodes wait. Fix it, then run: REDIS_URL=$(redis_url_shown) $PV resume"
     exit 1
   fi
   if [ -n "$PV" ]; then
@@ -191,10 +191,13 @@ resume_queue() {
   DRAINED=0
 }
 
+# REDIS_URL for a message, with any password masked.
+redis_url_shown() { printf '%s' "$REDIS_URL" | sed -E 's#(://[^:/@]*:)[^@]*@#\1***@#'; }
+
 on_exit() {
   if [ "$DRAINED" = 1 ]; then
     warn "stopped after draining: the pipeline workers are still suspended. Once the site is"
-    warn "up, run: REDIS_URL=$REDIS_URL $PV resume"
+    warn "up, run: REDIS_URL=$(redis_url_shown) $PV resume"
   fi
 }
 

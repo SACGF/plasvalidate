@@ -114,6 +114,8 @@ def ensure_redis(timeout: float = 6.0) -> bool:
         return False
 
     port = urlparse(settings.redis_url).port or 6379
+    # Listen on loopback only, never on every interface: the queue's jobs run as this user.
+    bind = "::1" if host == "::1" else "127.0.0.1"
     # Loud, because it matters on a server: this broker keeps nothing on disk, and under
     # systemd it lives in the service's cgroup, so every restart empties the queue. The
     # watchdog re-queues lost QUEUED jobs, but a RUNNING one is lost with its worker.
@@ -123,7 +125,7 @@ def ensure_redis(timeout: float = 6.0) -> bool:
                 "persistence (and set REDIS_URL) instead.", port)
     try:
         subprocess.Popen(
-            [exe, "--port", str(port), "--save", "", "--appendonly", "no"],
+            [exe, "--bind", bind, "--port", str(port), "--save", "", "--appendonly", "no"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True,      # detach: survives the portal, immune to its Ctrl+C
         )
