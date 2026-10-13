@@ -10,12 +10,13 @@
 <div class="guide">
   <div class="card">
     <p style="margin:0 0 16px">A complete PlasValidate report for a real Oxford Nanopore
-      plasmid run - no account needed. It is the same report the pipeline produces for
+      plasmid run, with no account needed. It is the same report the pipeline produces for
       every sample: plasmid map, annotated features, the QC checklist with each check
-      shown against its threshold, and the per-base read-support viewer.</p>
+      shown against its threshold, and the per-base read-support viewer. The example is
+      barcode01 of Oxford Nanopore's public plasmid_2025.04 dataset.</p>
     {% if report_available %}
       <a class="btn" href="/demo/report">Open the example report</a>
-      <p class="hint" style="margin:16px 0 0">The report is a single self-contained file -
+      <p class="hint" style="margin:16px 0 0">The report is a single self-contained file:
         <a href="/demo/report?download=1">download it</a> and it opens offline in any browser.</p>
     {% else %}
       <p class="hint" style="margin:0">The example report is not bundled in this
@@ -28,7 +29,7 @@
   <div class="card" id="sample">
     <p style="margin:0 0 14px"><strong>Run it yourself, no account.</strong> Assemble a real
       Oxford Nanopore plasmid through the live pipeline in one click. The run is queued at the
-      lowest priority so it never delays other users; a live progress page opens straight away
+      lowest priority, so signed-in users' runs go first; a live progress page opens straight away
       and becomes the finished report, at its own shareable link, once the run completes.</p>
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
       <form method="post" action="/demo/run" onsubmit="return startSampleRun(this)" style="margin:0">
@@ -59,8 +60,9 @@
       folder of Oxford Nanopore FASTQ files (the <span class="mono">fastq_pass</span> folder, or
       a single barcode) and PlasValidate assembles them through the live pipeline at the lowest
       priority, with no reference or expected size needed. You land on your run's own shareable,
-      login-free page, which lists every sample and opens each report as it finishes. For larger
-      sets, <a href="/register">create a free account</a>.</p>
+      login-free page, which lists every sample and opens each report as it finishes. Without an
+      account a run can hold up to 96 barcodes and 5 GB of reads, and one run at a time can be in
+      progress from each internet address. For larger sets, <a href="/register">create a free account</a>.</p>
     {% if anon_paused %}
     <p class="hint" id="anon-paused" role="status" style="margin:0"><strong>{{ anon_paused }}</strong></p>
     {% else %}
@@ -164,8 +166,8 @@
     <p class="hint" style="margin:0">PlasValidate also runs entirely from the command line,
       with no portal and no account, via the <span class="mono">validation-engine</span>
       command. Installation and usage are in the
-      <a href="https://github.com/SACGF/plasvalidate#command-line" rel="noopener" target="_blank">Command
-      line section of the README</a>.</p>
+      <a href="https://github.com/SACGF/plasvalidate/blob/main/docs/running-locally.md#command-line" rel="noopener" target="_blank">Command
+      line section of the documentation</a>.</p>
   </div>
 </div>
 {% endblock %}

@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: >-
+  If you use PlasValidate, please cite this software as below. A paper describing
+  PlasValidate is in preparation; this file will name it once it is published.
+type: software
+title: "PlasValidate: a web server for reference-free plasmid reconstruction and whole-sample quality control from Oxford Nanopore reads"
+abstract: >-
+  PlasValidate assembles each plasmid from Oxford Nanopore reads with no reference
+  or expected size, polishes and annotates it, and gives each sample a PASS, WARN or
+  FAIL verdict with the reason, checking for a second plasmid, a mixed clone, a
+  deletion or insertion in part of the molecules and repeat artefacts. It runs as a
+  web portal or from the command line.
+authors:
+  - given-names: Ashton
+    family-names: Pooley
+  - given-names: Stuart
+    family-names: Webb
+  - given-names: John
+    family-names: Toubia
+  - given-names: Christopher
+    family-names: Hahn
+  - given-names: Hamish S
+    family-names: Scott
+  - given-names: Chung Hoow
+    family-names: Kok
+version: 1.0.2
+date-released: "2026-10-09"
+repository-code: "https://github.com/SACGF/plasvalidate"
+url: "https://plasvalidate.com"
+license: CC-BY-NC-4.0
+keywords:
+  - plasmid
+  - Oxford Nanopore
+  - sequence validation
+  - long-read sequencing
+  - bioinformatics

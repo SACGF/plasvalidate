@@ -1,11 +1,12 @@
 # Third-party notices
 
 PlasValidate is licensed under CC BY-NC 4.0 (see [LICENSE](LICENSE)). The components below
-are **not** covered by that licence and keep their own terms. Apart from the reference genome
-and example data listed at the end, none of them is copied into this repository or its
+are **not** covered by that licence and keep their own terms. Apart from the example data and
+the reference genome listed at the end, none of them is copied into this repository or its
 packages: each is installed separately (by pip, or by conda from
 `environment.yml`) and remains subject to its own licence. Versions are the ones the 1.0
-benchmark was run with; licences are as declared by each package's own metadata.
+benchmark was run with (`environment.lock.yml`); licences are as declared by each package's own
+metadata or licence file.
 
 ## Python libraries imported by PlasValidate
 
@@ -17,7 +18,9 @@ for the portal) and imported unmodified.
 | mappy (minimap2's Python binding) | 2.31 | MIT | read alignment: host filter, refine, polish, support, reconcile, scorer |
 | numpy | 2.2.6 | BSD-3-Clause | per-base pileup counting in refine and support; read mean quality |
 | pyabpoa (abPOA's Python binding) | 1.5.6 | MIT | read-guided consensus |
+| edlib | 1.3.9 (not pinned in `environment.lock.yml`) | MIT | aligning the reference ends minimap2 clips; the `hac` strand hybrid |
 | python-isal (Python binding to Intel's ISA-L) | 1.8.0 (added after the 1.0 benchmark) | PSF-2.0; the ISA-L library under it is BSD-3-Clause | faster gzip reading and writing of read files |
+| Biopython (optional, the `genbank` extra) | 1.86 (not pinned in `environment.lock.yml`) | Biopython License Agreement; some files also under BSD-3-Clause | reading designs and references supplied as GenBank |
 | FastAPI | 0.139.2 | MIT | portal web framework |
 | Starlette | 1.3.1 | BSD-3-Clause | portal web framework (under FastAPI) |
 | AnyIO | 4.14.2 | MIT | portal upload writes, off the event loop |
@@ -66,8 +69,10 @@ GSL 2.7 (GPL-3.0-or-later); `environment.yml` names both so the two stay compati
 PlasValidate does not call bcftools itself.
 
 pLannotate's reference databases (downloaded by `plannotate setupdb`, not shipped here) carry
-their own terms; see pLannotate's documentation. The plasmid maps pLannotate draws load the
-BokehJS library (BSD-3-Clause) from `cdn.bokeh.org` in the viewer's browser.
+their own terms; see pLannotate's documentation. pLannotate draws its interactive plasmid maps
+with Bokeh (3.9.1, BSD-3-Clause, installed with pLannotate), and each map loads the BokehJS
+library from `cdn.bokeh.org` in the viewer's browser; BokehJS is not copied into this
+repository.
 
 Because these run as separate processes rather than linked libraries, their licences do not
 propagate to PlasValidate's own source. That changes if the project is ever redistributed as
@@ -75,9 +80,22 @@ a bundled environment or container image, so review each tool's licence before d
 
 ## Bundled example data
 
-`plasvalidate/example_data/` contains reads and a generated report for `barcode01` of the
-public ONT `plasmid_2025.04` dataset, published by Oxford Nanopore Technologies at
-<https://epi2me.nanoporetech.com/plasmid_2025.04/>.
+`plasvalidate/example_data/` holds data from `barcode01` (`sup` basecalls) of Oxford Nanopore
+Technologies' public `plasmid_2025.04` dataset, published at
+<https://epi2me.nanoporetech.com/plasmid_2025.04/>:
+
+- two subsets of its reads (`fastq_pass/barcode01/` and `sample/`);
+- its published design (`sample/barcode01.design.fasta`: the same bases, with a descriptive header).
+
+The same folder holds files PlasValidate generated from those reads: the example report
+(`demo_report.html`) and its deliverables (`demo/`). The feature annotations in them come from
+pLannotate and its databases (above), and the interactive map loads BokehJS from
+`cdn.bokeh.org`. The screenshots in `docs/images/` and `plasvalidate/static/landing/` show
+reports made from the same reads.
+
+Terms: Oxford Nanopore's open-data index says its datasets "are provided without restriction on
+availability or use" (https://epi2me.nanoporetech.com/dataindex/, checked 13 October 2026). It names no
+formal licence. The dataset is distributed through the Registry of Open Data on AWS.
 
 ## Bundled reference genome
 

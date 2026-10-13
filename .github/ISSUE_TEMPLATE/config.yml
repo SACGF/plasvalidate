@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: User guide
+    url: https://plasvalidate.com/guide
+    about: How to run PlasValidate, read a report and understand each check and its limits.
+  - name: Report a security problem
+    url: https://github.com/SACGF/plasvalidate/blob/main/SECURITY.md
+    about: Please report security problems privately, as SECURITY.md describes, not as a public issue.
