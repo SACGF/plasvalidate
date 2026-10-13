@@ -61,10 +61,10 @@ dependencies:
       # portal / web tier
       - fastapi>=0.110
       - uvicorn[standard]>=0.29
-      - gunicorn>=21
+      - gunicorn>=23
       - zipstream-ng>=1.7         # streamed download-zip archives (export endpoints):
                                   #   fast first byte + bounded server RAM vs building in memory
-      - jinja2>=3.1
+      - jinja2>=3.1.6
       - python-multipart>=0.0.18  # form / file-upload parsing (the python_multipart module name)
       - itsdangerous>=2.1         # signed session cookies
       - sqlalchemy>=2.0
@@ -79,5 +79,5 @@ dependencies:
       # OAuth ("Sign in with GitHub", additive to the email/password backend). Enabled at
       # runtime when PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID + _SECRET are set; the callback routes
       # (/auth/github/login, /auth/github/callback) live in app.py.
-      - authlib>=1.3              # OAuth redirect-flow client (state/CSRF handling)
+      - authlib>=1.6.5            # OAuth redirect-flow client (state/CSRF handling)
       - httpx>=0.27              # async HTTP client Authlib uses for token + API calls

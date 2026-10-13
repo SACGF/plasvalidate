@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-Website wording and security hardening: no change to the pipeline or any result.
+Website wording and security hardening. No result changes on plasmid data; the only change in the pipeline is that
+a read over 1,000,000 bases is skipped.
 
 - **The front page and guide count benchmark samples, not clones or plasmids** (384 samples: 96 clones on four
   flow cells), and give the machine as 12 CPU threads on one workstation, matching the manuscript.
