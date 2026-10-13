@@ -1,61 +1,151 @@
 # Configuration
 
-The portal is configured through environment variables. All are optional and have working
-defaults.
+The portal reads its settings from environment variables when it starts. All are optional and
+have working defaults. This page lists every one, with its default and units; a public server
+sets only a few, in the systemd unit and `/etc/plasvalidate.env` (see [deploy.md](deploy.md),
+steps 4 and 5).
 
-| Variable | Purpose | Default |
+- Settings are read once, at start-up, so a change takes effect at the next restart.
+- Give whole numbers unless a row says a decimal works. Some settings stop the portal from
+  starting on a value that isn't a whole number and others fall back to the default, so check
+  the journal after a change.
+- On/off settings are turned on with `1` and off with `0`.
+- GB and MB mean 1024³ and 1024² bytes.
+
+**Paths and services**
+
+| Variable | Default | Notes |
 |---|---|---|
-| `PLASVALIDATE_DATA_DIR` | persistent storage (uploads, deliverables, database) | `data/plasvalidate` |
-| `PLASVALIDATE_SCRATCH_DIR` | transient pipeline scratch | tmpfs (`/dev/shm`) if present |
-| `DATABASE_URL` | SQLite or PostgreSQL | SQLite in the data dir |
-| `REDIS_URL` | job-queue broker | `redis://127.0.0.1:6379/0` |
-| `PLASVALIDATE_SECRET_KEY` | session-cookie signing key | generated and persisted per data dir |
-| `PLASVALIDATE_CORES` | total cores to plan against | auto-detected |
-| `PLASVALIDATE_WEB_WORKERS` / `_PIPELINE_WORKERS` / `_PIPELINE_THREADS` | resource split | 2 / remainder / 1 |
-| `PLASVALIDATE_AUTH_BACKEND` | `local` \| `ldap` \| `oauth` | `local` |
-| `PLASVALIDATE_HTTPS_ONLY` | mark the session cookie `Secure` and send Strict-Transport-Security | off |
-| `PLASVALIDATE_HSTS_MAX_AGE` | Strict-Transport-Security max-age (seconds), only with `PLASVALIDATE_HTTPS_ONLY` | 86400 |
-| `PLASVALIDATE_BASE_URL` | scheme and host for the GitHub sign-in callback, behind a proxy that rewrites them | from the request |
-| `PLASVALIDATE_MAX_RUN_GB` | per-run upload cap | 20 |
-| `PLASVALIDATE_MAX_ANON_RUN_GB` | no-login upload cap, per client across its open uploads | 5 |
-| `PLASVALIDATE_MAX_ANON_BARCODES` | barcodes in one no-login run | 96 |
-| `PLASVALIDATE_USER_QUOTA_BYTES` | per-user storage quota | 50 GB |
-| `PLASVALIDATE_MAX_DISK_PCT` | pause signed-in uploads above this % full | 90 |
-| `PLASVALIDATE_ANON_MAX_DISK_PCT` | pause no-login uploads above this % full (the sample run stays on) | 75 |
-| `PLASVALIDATE_RETENTION_DAYS` | retain a signed-in user's results for this many days | 30 |
-| `PLASVALIDATE_INPUT_RETENTION_HOURS` | retain a signed-in user's raw reads for this many hours | 168 |
-| `PLASVALIDATE_ANON_RETENTION_DAYS` | retain a no-login run's results for this many days | 7 |
-| `PLASVALIDATE_ANON_INPUT_RETENTION_HOURS` | retain a no-login run's raw reads for this many hours | 24 |
-| `PLASVALIDATE_LOGIN_MAX_ATTEMPTS` / `_LOGIN_WINDOW_SECONDS` | failed-login lockout | 3 / 24h |
-| `PLASVALIDATE_REGISTER_MAX_PER_IP` / `_REGISTER_WINDOW_SECONDS` | accounts one client (an IPv4 address, or an IPv6 /64) can create; `0` turns the limit off | 5 / 24h |
-| `PLASVALIDATE_ANNOTATE_CACHE` | copy an already-annotated plasmid's annotation from a cache (`0` turns it off) | on |
-| `PLASVALIDATE_ANNOTATE_CACHE_DIR` | where the annotation cache lives | `cache/plannotate` in the data dir |
-| `PLASVALIDATE_ANNOTATE_CACHE_GB` | annotation cache size cap, least recently used entries first | 2 |
-| `PLASVALIDATE_ANNOTATE_CACHE_DAYS` | drop annotation cache entries unused this long | the longer result retention (30) |
-| `PLASVALIDATE_ANNOTATE_CACHE_PER_USER` | one annotation cache per user instead of one shared | off |
+| `PLASVALIDATE_DATA_DIR` | `data/plasvalidate`, under the working directory | Uploads, results, the SQLite database, the session key and the annotation cache. Always set it on a server. |
+| `PLASVALIDATE_SCRATCH_DIR` | `/dev/shm/plasvalidate`, or `<data dir>/scratch` without a writable `/dev/shm` | Per-barcode working files, removed when the barcode finishes. |
+| `DATABASE_URL` | `sqlite:///<data dir>/plasvalidate.db` | SQLite runs in WAL mode and suits a single host; a `postgresql+psycopg2://` URL also works. |
+| `REDIS_URL` | `redis://127.0.0.1:6379/0` | The job queue, plus the sign-in, sign-up and share-link throttles and the no-login guards. With a Redis password: `redis://:<password>@127.0.0.1:6379/0`. |
+| `PLASVALIDATE_SECRET_KEY` | generated once, kept in `<data dir>/.secret_key` | Session signing key. Set it only to keep it out of the data directory. |
+| `PLASVALIDATE_HTTPS_ONLY` | off | 1 behind TLS: marks the session cookie Secure and sends Strict-Transport-Security. The app does not work this out from the proxy's headers. |
+| `PLASVALIDATE_HSTS_MAX_AGE` | 86400 (one day) | Strict-Transport-Security max-age, in seconds, sent only with `PLASVALIDATE_HTTPS_ONLY=1` and never with `includeSubDomains` or `preload`. Raise it (31536000, a year) once HTTPS has run without trouble for a while. |
+| `PLASVALIDATE_XACCEL_PREFIX` | unset: the app streams downloads itself | `/protected`, to match the NGINX internal location in [deploy.md](deploy.md). |
+| `PLASVALIDATE_BASE_URL` | unset: built from each request | Scheme and host for the GitHub callback URL. Set it (`https://plasvalidate.com`) only if the proxy rewrites the host. |
+| `PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID`, `PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET` | unset: GitHub sign-in off | Both set turns on "Sign in with GitHub", alongside passwords. The older `PLASVALIDATE_GITHUB_CLIENT_ID` and `PLASVALIDATE_GITHUB_CLIENT_SECRET` are read too. |
+| `PLASVALIDATE_AUTH_BACKEND` | `local` | The password backend. Only `local` (email and password) is implemented; `ldap` and `oauth` are reserved names, and with either the sign-in page says password sign-in is not configured. GitHub sign-in is separate from this setting. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Read by gunicorn, not the portal: the addresses whose `X-Forwarded-For` and `X-Forwarded-Proto` are trusted. Set it to the proxy's address only if NGINX runs on another machine. |
 
-Additional tuning variables (`PLASVALIDATE_JOB_TIMEOUT`, how long a barcode may run before it is
-stopped, default 4 hours; `_STALL_TIMEOUT`, `_LOST_GRACE`,
-`_MONITOR_INTERVAL`, `_WEB_TIMEOUT`, `_COMPRESS_UPLOADS`, `_COMPRESS_ABOVE_PCT`,
-`_XACCEL_PREFIX`, `_MAX_REF_SET_MB`, `_MAX_UPLOAD_FILES`, `_MAX_ANON_UPLOAD_FILES`,
-`_SHARE_MAX_LOOKUPS`, `_SHARE_WINDOW_SECONDS`,
-`_LOGIN_IP_MAX_ATTEMPTS`, `_LOGIN_IP_WINDOW_SECONDS`) are read in `plasvalidate/`
-(`config.py`, `app.py`, `jobs.py`, `auth.py`, `references.py`, `cli.py`); the engine reads
-`PLASVALIDATE_FALLBACK_TIMEOUT`, `_ANNOTATE_TIMEOUT`, `_MEDAKA_WRAPPER`, `_MEDAKA_HELPER`,
-`_MEDAKA_HELPER_REQUESTS` and `_MAX_READ_BASES`. Only
-`PLASVALIDATE_AUTH_BACKEND=local` is implemented; `ldap` and `oauth` are reserved and
-currently raise `NotImplementedError`. "Sign in with GitHub" is separate from that setting:
-it is additive, and goes live when `PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID` and
-`PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET` are set (the `PLASVALIDATE_GITHUB_CLIENT_*`
-spellings work too).
+**Workers and jobs**
 
-The portal's annotation cache is shared by every user by default. The same sequence always
-gives the same annotation, so a shared entry tells no one anything about another user's
-plasmid, except through timing: an annotation that comes back in a fraction of a second shows
-that someone has annotated that exact sequence on this server before. Setting
-`PLASVALIDATE_ANNOTATE_CACHE_PER_USER=1` keys the cache by owner as well, which closes that at
-the cost of no hits between users. An entry holds the annotated sequence, so deleting a run
-does not remove it; it goes once unused for `PLASVALIDATE_ANNOTATE_CACHE_DAYS`. The Guide and
-the privacy statement say so.
+| Variable | Default | Notes |
+|---|---|---|
+| `PLASVALIDATE_CORES` | the cores this process may use | Cores to plan for. |
+| `PLASVALIDATE_WEB_WORKERS` | 2 | gunicorn workers; at least one core is always left for the pipeline. |
+| `PLASVALIDATE_PIPELINE_WORKERS` | one per remaining core | Barcodes that run at once. |
+| `PLASVALIDATE_PIPELINE_THREADS` | 1 | Tool threads per pipeline worker; the worker count drops to keep workers × threads within the remaining cores. |
+| `PLASVALIDATE_WEB_TIMEOUT` | 3600 | gunicorn's worker timeout, in seconds. Uploads and large exports take minutes. |
+| `PLASVALIDATE_JOB_TIMEOUT` | 14400 | Longest one barcode may run, in seconds (4 hours). |
+| `PLASVALIDATE_STALL_TIMEOUT` | 2400 | A running barcode with no file activity for this long, in seconds, is stopped. Keep it above the longest step that can write nothing while it runs: pLannotate's first attempt and its retry (30 minutes together), or an assembly at the 30-minute cap. Lower, and the watchdog can stop a step its own time limit still allows. |
+| `PLASVALIDATE_LOST_GRACE` | 90 | Seconds before a running barcode whose worker has gone is marked lost, and before a queued one missing from the queue is queued again. |
+| `PLASVALIDATE_MONITOR_INTERVAL` | 60 | How often the watchdog and the retention clean-up run, in seconds. |
+| `PLASVALIDATE_PARK_SECONDS` | 5 | How often an idle pipeline worker checks whether a drain has suspended the queue, in seconds. A drain of an idle queue takes about this long. |
 
-For a public deployment (NGINX, systemd, HTTPS), see [deploy.md](deploy.md).
+`plasvalidate serve --cores`, `--web-workers`, `--pipeline-workers` and `--pipeline-threads`
+override the first four.
+
+**Uploads and storage**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `PLASVALIDATE_MAX_RUN_GB` | 20 | Upload cap per run, signed in, in GB. Keep NGINX's `client_max_body_size` at least this large. |
+| `PLASVALIDATE_MAX_ANON_RUN_GB` | 5 | No-login cap per client, in GB, across all of that client's unfinished uploads. |
+| `PLASVALIDATE_MAX_ANON_BARCODES` | 96 | Barcodes per no-login run. |
+| `PLASVALIDATE_MAX_UPLOAD_FILES` | 20000 | Files in one signed-in upload. |
+| `PLASVALIDATE_MAX_ANON_UPLOAD_FILES` | 100 × `PLASVALIDATE_MAX_ANON_BARCODES` (9600) | Files in one no-login upload. |
+| `PLASVALIDATE_USER_QUOTA_BYTES` | 53687091200 (50 GB) | Everything one signed-in user may keep, in bytes. |
+| `PLASVALIDATE_MAX_DISK_PCT` | 90 | Signed-in uploads pause at this disk use (%). |
+| `PLASVALIDATE_ANON_MAX_DISK_PCT` | 75 | No-login uploads pause at this disk use (%). The one-click sample run stays on. |
+| `PLASVALIDATE_COMPRESS_ABOVE_PCT` | 50 | Plain FASTQ uploads are gzipped on arrival once the disk is this full (%). |
+| `PLASVALIDATE_COMPRESS_UPLOADS` | off | 1 gzips every plain FASTQ upload. |
+| `PLASVALIDATE_MAX_REF_SET_MB` | 32 | Text per reference set, in MB, and the size of the upload request that carries it. A set also holds at most 100 sequences, as a no-login design does. |
+| `PLASVALIDATE_MAX_REF_SETS` | 100 | Reference sets one account may keep. |
+
+**Retention**, counted from when a run's last sample finishes. The privacy page and the guide
+quote these same settings.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `PLASVALIDATE_RETENTION_DAYS` | 30 | Signed-in results, in days. |
+| `PLASVALIDATE_INPUT_RETENTION_HOURS` | 168 | Signed-in raw reads, kept for re-runs, in hours. |
+| `PLASVALIDATE_ANON_RETENTION_DAYS` | 7 | No-login results, in days. |
+| `PLASVALIDATE_ANON_INPUT_RETENTION_HOURS` | 24 | No-login raw reads, in hours. |
+
+**Sign-in and share links**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `PLASVALIDATE_LOGIN_MAX_ATTEMPTS`, `PLASVALIDATE_LOGIN_WINDOW_SECONDS` | 3, 86400 | Failed sign-ins an account may have in the window; after that a wrong password gets "Too many failed attempts". The right password still signs in, so a stranger can't lock the owner out. |
+| `PLASVALIDATE_LOGIN_IP_MAX_ATTEMPTS`, `PLASVALIDATE_LOGIN_IP_WINDOW_SECONDS` | 50, 900 | Failed sign-ins per client (an IPv4 address, or an IPv6 /64) in the window. |
+| `PLASVALIDATE_REGISTER_MAX_PER_IP`, `PLASVALIDATE_REGISTER_WINDOW_SECONDS` | 5, 86400 | Accounts one client (an IPv4 address, or an IPv6 /64) may create in the window. 0 = no limit. |
+| `PLASVALIDATE_SHARE_MAX_LOOKUPS`, `PLASVALIDATE_SHARE_WINDOW_SECONDS` | 600, 60 | Share-link requests per address in the window. 0 = no limit. |
+
+`plasvalidate unblock-login` lists and clears sign-in lockouts (see [deploy.md](deploy.md),
+step 5).
+
+**Annotation cache**
+
+| Variable | Default | Notes |
+|---|---|---|
+| `PLASVALIDATE_ANNOTATE_CACHE` | on | Copy an already-annotated plasmid's annotation from the cache instead of running pLannotate again. 0 turns it off. |
+| `PLASVALIDATE_ANNOTATE_CACHE_DIR` | `<data dir>/cache/plannotate` | Where the cache lives. |
+| `PLASVALIDATE_ANNOTATE_CACHE_GB` | 2 | Size cap, in GB (a decimal works); the least recently used entries go first. |
+| `PLASVALIDATE_ANNOTATE_CACHE_DAYS` | the longer result retention (30) | Entries unused this long, in days (a decimal works), are dropped. |
+| `PLASVALIDATE_ANNOTATE_CACHE_PER_USER` | off | 1 keeps one cache per user instead of one shared cache. |
+
+The cache is shared by every user by default. The same sequence always gives the same
+annotation, so a shared entry tells no one anything about another user's plasmid, except
+through timing: an annotation that comes back in a fraction of a second shows that someone has
+annotated that exact sequence on this server before. `PLASVALIDATE_ANNOTATE_CACHE_PER_USER=1`
+keys the cache by owner as well, which closes that at the cost of no hits between users. An
+entry holds the annotated sequence, so deleting a run does not remove it; it goes once unused
+for `PLASVALIDATE_ANNOTATE_CACHE_DAYS`. The guide and the privacy statement say so.
+
+**Pipeline**, read by the workers
+
+| Variable | Default | Notes |
+|---|---|---|
+| `PLASVALIDATE_ANNOTATE_TIMEOUT` | 300 | pLannotate limit per barcode, in seconds, for the first attempt; a barcode that hits it is tried once more. 0 = no limit and no retry. |
+| `PLASVALIDATE_ANNOTATE_RETRY_TIMEOUT` | 1500 | The limit for that one retry, in seconds; a barcode that hits it too is reported unannotated (a WARN). |
+| `PLASVALIDATE_FALLBACK_TIMEOUT` | 1800 | Limit, in seconds, for a miniasm or Canu run that has no assembly timeout. Portal jobs always have one (below), so it only applies on the command line with `--flye-timeout 0`. 0 = no limit. |
+| `PLASVALIDATE_FLYE_MAX_GB` | 0 (off) | Older assembly memory cap in GB (either assembler), used only when none is configured; portal jobs always have one. |
+| `PLASVALIDATE_MEDAKA_WRAPPER` | off | 1 runs Medaka through `medaka_consensus` instead of calling its steps directly. |
+| `PLASVALIDATE_MEDAKA_HELPER` | on | 0 starts Medaka's Python afresh for every polish instead of keeping one helper per worker (saves its ~0.9 GB, costs ~2.5 CPU-s per polish). |
+| `PLASVALIDATE_MEDAKA_HELPER_REQUESTS` | 50 | Polishes a Medaka helper runs before it is restarted. |
+| `PLASVALIDATE_MAX_READ_BASES` | 1000000 | Longest read the pipeline loads, in bases; a longer one is skipped and counted in the log. A plasmid read, concatemers included, is far shorter. |
+
+Each pipeline worker sets `PLASVALIDATE_MEDAKA_HELPER_SOCKET` for its own jobs, to reach its
+Medaka helper; leave it unset. `scripts/redeploy.sh` has its own overrides, listed under
+[Redeploying](deploy.md#redeploying).
+
+## Limits built into the code
+
+Every portal job runs within these limits, whatever its configuration asks. A configuration can
+tighten them but not lift or remove them, and a 0 (the engine's "no limit") runs at the top of
+the range. The assembly caps apply to each assembly, whichever assembler runs it (miniasm as
+the primary, Flye as the fallback); their configuration keys still carry the older `flye_`
+names. The command line keeps the engine's own defaults. To change the limits, edit
+`PORTAL_DEFAULTS` and `PORTAL_LIMITS` in `plasvalidate/configs.py`.
+
+| Limit | Configuration key | Range | Default |
+|---|---|---|---|
+| Assembly memory cap, per assembly | `flye_max_gb` | 1 to 16 GB | 16 GB |
+| Assembly timeout, per assembly | `flye_timeout` | 60 to 1800 s | 600 s |
+| Medaka timeout, per pass | `medaka_timeout` | 60 to 600 s | 600 s (10 minutes) |
+| Medaka depth limit | `medaka_max_depth` | 50 to 1000× | 400× |
+| Consensus reads per strand | `refine_strand_x` | 50 to 1200× | 600× |
+
+No-login use (`/demo`), per client:
+
+- up to 96 barcodes a run (`PLASVALIDATE_MAX_ANON_BARCODES`);
+- 5 GB across all of the client's unfinished uploads (`PLASVALIDATE_MAX_ANON_RUN_GB`), and at
+  most three unfinished uploads at once; an upload abandoned before it is submitted is removed
+  after 6 hours;
+- one run at a time: the next is refused until the previous one finishes;
+- the runs wait behind signed-in work, on a lower-priority queue.
+
+A client is an IPv4 address, or an IPv6 /64, since IPv6 hosts rotate through their /64. Everyone
+behind one NAT address shares one client's limits.

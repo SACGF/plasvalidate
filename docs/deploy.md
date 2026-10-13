@@ -2,11 +2,12 @@
 
 How the public server at [plasvalidate.com](https://plasvalidate.com) is meant to run: NGINX
 terminating TLS in front, the portal behind it as a systemd service, and Redis, running as its
-own system service, holding the job queue. The commands are for Debian or Ubuntu, where NGINX
-runs as `www-data` and Redis as `redis-server.service`; adjust those names on other systems.
+own system service, holding the job queue. To run your own, replace `plasvalidate.com` with
+your host name throughout.
 
 The portal is a normal ASGI app, so none of this is compulsory. It is the set-up the code is
-written to expect, in the order a fresh host needs it.
+written to expect, in the order a fresh host needs it. Every portal setting it mentions is
+described in [configuration.md](configuration.md).
 
 ## The pieces
 
@@ -25,19 +26,39 @@ the web tier exits, `serve` stops with an error so systemd restarts the service.
 reach a local Redis it starts a private one, but that one keeps nothing on disk, and it logs a
 warning saying so. On a server, run Redis as its own service (step 4).
 
+## Before you start
+
+- **A Debian or Ubuntu server** with a DNS name that points at it. The commands use Debian's
+  packages, where NGINX runs as `www-data` and Redis as `redis-server.service`; adjust those
+  names on other systems.
+- **NGINX 1.25.1 or newer** (`nginx -v`), for the `http2 on;` lines in step 6. Debian 13 and
+  Ubuntu 24.10 or later ship one; on older releases, use nginx.org's packages (which run NGINX
+  as `nginx`, not `www-data`, and read `/etc/nginx/conf.d/`), or write `listen 443 ssl http2;`
+  and leave out `http2 on;`.
+- **conda** (Miniforge, for example) for your admin user.
+- **Memory.** The unit in step 5 is sized for a large host; for 8 cores and 16 GB, see "A
+  smaller machine" in step 7.
+
+Install the system packages:
+
+```bash
+sudo apt install git nginx redis-server certbot python3-certbot-nginx sqlite3 curl
+```
+
 ## 1. Service user and data directory
 
 ```bash
 sudo useradd --system --home-dir /var/lib/plasvalidate --shell /usr/sbin/nologin plasvalidate
 sudo install -d -o plasvalidate -g plasvalidate -m 0750 /var/lib/plasvalidate
-sudo usermod -aG plasvalidate www-data      # NGINX streams finished files from here
+sudo usermod -aG plasvalidate www-data      # NGINX streams finished files from here (nginx.org: nginx)
 ```
 
 The data directory holds uploads, results and the SQLite database. It is also the service
 user's home, where Medaka keeps any model it can't store in the environment (step 3). The unit
 in step 5 runs the portal with `UMask=0027`, so everything it writes is readable by its group
-(which is how NGINX reads the deliverables it serves) and by no other user. The session key file, `.secret_key`, is
-written 0600. Pipeline scratch goes to `/dev/shm/plasvalidate` (RAM) by default.
+(which is how NGINX reads the deliverables it serves) and by no other user. The session key
+file, `.secret_key`, is written 0600. Pipeline scratch goes to `/dev/shm/plasvalidate` (RAM) by
+default.
 
 For a data directory that already exists, bring it into line once:
 `sudo chmod -R g+rX,o-rwx /var/lib/plasvalidate`, then
@@ -48,7 +69,7 @@ For a data directory that already exists, bring it into line once:
 As your admin user. The service user only needs to read the code and the environment.
 
 ```bash
-sudo install -d -o "$USER" /opt/plasvalidate
+sudo install -d -o "$USER" /opt/plasvalidate /opt/conda/envs
 git clone https://github.com/SACGF/plasvalidate.git /opt/plasvalidate
 cd /opt/plasvalidate
 conda env create -f environment.lock.yml -p /opt/conda/envs/plasvalidate
@@ -57,8 +78,9 @@ conda env create -f environment.lock.yml -p /opt/conda/envs/plasvalidate
 
 `environment.lock.yml` pins the exact toolchain the 1.0 benchmark ran with (`environment.yml`
 lists the same tools with minimum versions, for a fresh solve). `-p` puts the environment at the
-path the unit uses. GenBank references need Biopython (the `genbank` extra); pLannotate already
-brings it into this environment, so there is nothing to add.
+path the unit uses, whichever conda creates it. GenBank references need Biopython (the
+`genbank` extra); pLannotate already brings it into this environment, so there is nothing to
+add.
 
 Check that the commands run this checkout. An environment reused from an earlier install can
 still point at another copy of the code:
@@ -87,9 +109,9 @@ The bacterial methylation model is the one the portal polishes sup reads with by
 sup model is used when a configuration turns methylation-aware polishing off. Reads basecalled
 with a hac model are polished with the hac model Medaka picks from their headers:
 `r1041_e82_400bps_hac_v5.0.0` for reads from Dorado's hac v5.0.0 model (the benchmark's). Reads
-from another hac version get their own model, fetched the first time it's needed. Without this step the first
-jobs download the model themselves, which needs outbound internet access, and Medaka stores it
-in the service user's home when it can't write to the environment.
+from another hac version get their own model, fetched the first time it's needed. Without this
+step the first jobs download the model themselves, which needs outbound internet access, and
+Medaka stores it in the service user's home when it can't write to the environment.
 
 Then check that the service user sees both:
 
@@ -102,27 +124,37 @@ sudo -u plasvalidate /opt/conda/envs/plasvalidate/bin/python -c \
 
 ## 4. Redis
 
+The queue lives in Redis, so set it up to survive a restart and to stay private. In
+`/etc/redis/redis.conf`:
+
+- **`appendonly yes`.** Debian's Redis snapshots to disk; the append-only file as well means a
+  crash or restart loses at most a second of queue changes. When a Redis without persistence
+  restarts, every queued job is gone from it. The portal notices and queues its waiting
+  barcodes again within a few minutes, but anything running at the time is lost.
+- **`bind 127.0.0.1 -::1` and `protected-mode yes`** (Debian's defaults), so Redis listens on
+  this machine only.
+- **`requirepass`** set to a long random value, for example from `openssl rand -hex 32` (hex
+  needs no escaping in the URL below). The queue stores jobs in a form that runs as the
+  `plasvalidate` user when a worker picks them up, so any local account that can reach Redis
+  could run code as that user.
+
+Restart Redis and check that it now asks for the password:
+
 ```bash
-sudo apt install redis-server
+sudo systemctl restart redis-server
+redis-cli ping                     # (error) NOAUTH Authentication required.
 ```
 
-Debian's Redis listens on localhost only and snapshots to disk. Turn on its append-only file as
-well, so a crash or restart loses at most a second of queue changes: set `appendonly yes` in
-`/etc/redis/redis.conf`, then `sudo systemctl restart redis-server`. The unit below points the
-portal at it with `REDIS_URL` and starts after it.
-
-This matters because the queue lives in Redis. When a Redis without persistence restarts, every
-queued job is gone from it. The portal notices and queues its waiting barcodes again within a
-few minutes, but anything running at the time is lost.
-
-Keep Redis to this machine, and give it a password. Check that `/etc/redis/redis.conf` has
-`bind 127.0.0.1 -::1` and `protected-mode yes` (Debian's defaults). The queue stores jobs in a form
-that runs as the `plasvalidate` user when a worker picks them up, so any local account that can
-reach Redis could run code as that user. Set `requirepass` to a long random value in
-`/etc/redis/redis.conf`, restart Redis, and put the matching URL in `/etc/plasvalidate.env`
-(step 5), which overrides the unit's `REDIS_URL`:
+The portal finds Redis through `REDIS_URL`, which carries the password, so it goes in
+`/etc/plasvalidate.env`, the file for the service's secrets, not in the unit. systemd reads that
+file before switching to the service user, so it can stay readable by root only:
 
 ```bash
+sudo install -m 0600 /dev/null /etc/plasvalidate.env
+sudoedit /etc/plasvalidate.env
+```
+
+```
 REDIS_URL=redis://:<the password>@127.0.0.1:6379/0
 ```
 
@@ -146,9 +178,10 @@ WorkingDirectory=/opt/plasvalidate
 # the environment's bin directory must come first; without it no barcode assembles.
 Environment=PATH=/opt/conda/envs/plasvalidate/bin:/usr/local/bin:/usr/bin:/bin
 Environment=PLASVALIDATE_DATA_DIR=/var/lib/plasvalidate
-Environment=REDIS_URL=redis://127.0.0.1:6379/0
 Environment=PLASVALIDATE_XACCEL_PREFIX=/protected
 Environment=PLASVALIDATE_HTTPS_ONLY=1
+# REDIS_URL and the other secrets (step 4). The unit won't start without this file, and its
+# values override the Environment= lines above.
 EnvironmentFile=/etc/plasvalidate.env
 ExecStart=/opt/conda/envs/plasvalidate/bin/plasvalidate serve
 Restart=on-failure
@@ -156,7 +189,7 @@ RestartSec=5
 
 # The pipeline is memory-hungry (Flye peaks hard on some barcodes). Keep it in its own
 # cgroup so a runaway assembly can't take the machine down with it. Scratch files in
-# /dev/shm count towards this limit too.
+# /dev/shm count towards this limit too. These suit a large host; see step 7 for 16 GB.
 MemoryHigh=48G
 MemoryMax=56G
 MemorySwapMax=0
@@ -170,9 +203,9 @@ from the proxy's headers. It also makes the app send `Strict-Transport-Security:
 (one day), so a browser that has visited goes straight to HTTPS. Once HTTPS has run without
 trouble for a while, raise it with `Environment=PLASVALIDATE_HSTS_MAX_AGE=31536000` (a year).
 
-**Sandboxing (recommended).** systemd can confine the service to what it needs. Add these lines to
-`[Service]`, then check the score with `systemd-analyze security plasvalidate` and run the sample
-data once (step 8) before relying on it:
+**Sandboxing (recommended).** systemd can confine the service to what it needs. Add these lines
+to `[Service]`, then check the score with `systemd-analyze security plasvalidate` and run the
+sample data once (step 8) before relying on it:
 
 ```ini
 NoNewPrivileges=yes
@@ -197,16 +230,11 @@ SystemCallArchitectures=native
 
 `/dev/shm` (the default scratch) stays writable. If `PLASVALIDATE_SCRATCH_DIR` or
 `PLASVALIDATE_ANNOTATE_CACHE_DIR` points outside `/var/lib/plasvalidate`, add it to
-`ReadWritePaths`. Don't add `MemoryDenyWriteExecute`: Medaka's PyTorch needs to write and run code.
+`ReadWritePaths`. Don't add `MemoryDenyWriteExecute`: Medaka's PyTorch needs to write and run
+code.
 
-Secrets go in `/etc/plasvalidate.env`, not in the unit. Create it even if it stays empty, since
-the unit won't start without it; systemd reads it before switching to the service user, so it
-can stay readable by root only:
-
-```bash
-sudo install -m 0600 /dev/null /etc/plasvalidate.env
-sudoedit /etc/plasvalidate.env
-```
+**GitHub sign-in (optional).** Add both keys to `/etc/plasvalidate.env`
+(`sudoedit /etc/plasvalidate.env`):
 
 ```
 PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID=...
@@ -215,12 +243,12 @@ PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET=...
 
 Both come from a GitHub OAuth app whose authorisation callback URL is
 `https://plasvalidate.com/auth/github/callback`. Leave them out and the sign-in page offers
-passwords only. (The older names `PLASVALIDATE_GITHUB_CLIENT_ID` and `_SECRET` are still read.)
+passwords only.
 
 The session signing key needs no setting: the portal generates one on first start and keeps it
 in `/var/lib/plasvalidate/.secret_key`, so sign-ins survive restarts. Set
-`PLASVALIDATE_SECRET_KEY` in this file only if you would rather keep it out of the data
-directory; `python3 -c 'import secrets; print(secrets.token_hex(32))'` makes one.
+`PLASVALIDATE_SECRET_KEY` in `/etc/plasvalidate.env` only if you would rather keep it out of the
+data directory; `python3 -c 'import secrets; print(secrets.token_hex(32))'` makes one.
 
 Start it:
 
@@ -241,14 +269,33 @@ sudo -u plasvalidate env PLASVALIDATE_DATA_DIR=/var/lib/plasvalidate \
 
 It asks for the password twice. A script can pipe it in with `--password-stdin`; `createuser`
 refuses a password on the command line, where other users can read it in `ps`. Everyone else
-registers from the sign-in page. `plasvalidate unblock-login --all`, run the same way, clears
-sign-in lockouts.
+registers from the sign-in page.
+
+Sign-in lockouts are kept in Redis, so clearing them needs the service's `REDIS_URL`. Run
+`unblock-login` through systemd, which reads the same file the service does:
+
+```bash
+sudo systemd-run --quiet --pipe --wait --collect --uid=plasvalidate --gid=plasvalidate \
+    -p EnvironmentFile=/etc/plasvalidate.env -E PLASVALIDATE_DATA_DIR=/var/lib/plasvalidate \
+    /opt/conda/envs/plasvalidate/bin/plasvalidate unblock-login --all
+```
+
+With no option it lists the lockouts instead; `--ip` or `--account` clears one of them.
 
 ## 6. NGINX and TLS
 
-Get the certificate before adding the block below (NGINX won't start while a certificate file is
-missing), for example with certbot while only the plain port 80 block is enabled:
-`sudo certbot certonly --nginx -d plasvalidate.com`. certbot's timer renews it.
+NGINX won't start while a certificate file it names is missing, so this takes two passes.
+
+1. Remove Debian's default site, whose `listen 80 default_server` clashes with the one below:
+   `sudo rm /etc/nginx/sites-enabled/default`.
+2. Save the configuration below as `/etc/nginx/sites-available/plasvalidate` without its first
+   `server` block (the one that names the certificate), and enable it:
+   `sudo ln -s /etc/nginx/sites-available/plasvalidate /etc/nginx/sites-enabled/`, then
+   `sudo nginx -t && sudo systemctl reload nginx`. (With nginx.org's packages, save it as
+   `/etc/nginx/conf.d/plasvalidate.conf` instead.)
+3. Get the certificate: `sudo certbot certonly --nginx -d plasvalidate.com`. certbot's timer
+   renews it.
+4. Add the first `server` block, then test and reload again.
 
 ```nginx
 server {
@@ -321,36 +368,41 @@ server {
     return 444;
 }
 
-server {                                   # plain HTTP redirects; NAR requires HTTPS on 443
+server {                                   # plain HTTP redirects to HTTPS
     listen 80;
     server_name plasvalidate.com;
     return 301 https://$host$request_uri;
 }
 ```
 
-The location goes with `PLASVALIDATE_XACCEL_PREFIX=/protected`, which the unit sets. Leave the
-variable unset and the app streams files itself, which works but ties up a worker per download.
+If the host name also has an IPv6 address (an AAAA record), give each `listen` a twin for IPv6
+with the same options, for example `listen [::]:443 ssl;` beside `listen 443 ssl;`.
 
-The two forwarded headers matter. The app takes each visitor's address from `X-Forwarded-For`
-(set to the address NGINX itself sees, so a visitor can't add addresses of its own) and the scheme
-from `X-Forwarded-Proto`, trusting them only from 127.0.0.1 (gunicorn's
+The X-Accel location goes with `PLASVALIDATE_XACCEL_PREFIX=/protected`, which the unit sets.
+Leave the variable unset and the app streams files itself, which works but ties up a worker per
+download.
+
+The forwarded headers matter. The app takes each visitor's address from `X-Forwarded-For` (set
+to the address NGINX itself sees, so a visitor can't add addresses of its own) and the scheme
+from `X-Forwarded-Proto`, trusting them only from this machine (gunicorn's
 `FORWARDED_ALLOW_IPS`; set it to the proxy's address if NGINX runs on another machine). Without
 the first, every visitor shares NGINX's address, which the per-client limits and the sign-in
-throttle are keyed on. Without the second, the app sees plain http: sign-in fails its
-same-origin check ("cross-origin login blocked") and the GitHub callback URL is wrong.
+throttle are keyed on. Without the second, or without `Host`, the app sees a different origin
+from the browser's: it refuses every form and upload as cross-site (403, "cross-site request
+refused"), and the GitHub callback URL is wrong.
 
 Test and reload: `sudo nginx -t && sudo systemctl reload nginx`. The reload also gives NGINX's
 workers the `plasvalidate` group from step 1.
 
 ## 7. Before going live
 
-- **Firewall.** Only SSH, HTTP and HTTPS need to be reachable; the app (port 8000) and Redis listen
-  on localhost only. For example:
+- **Firewall.** Only SSH, HTTP and HTTPS need to be reachable; the app (port 8000) and Redis
+  listen on localhost only. For example:
   `sudo ufw default deny incoming && sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable`.
 - **Disk.** `df -h /var/lib/plasvalidate` must show under 75% used. No-login uploads pause at
   75% (`PLASVALIDATE_ANON_MAX_DISK_PCT`) and signed-in uploads at 90%
   (`PLASVALIDATE_MAX_DISK_PCT`). While no-login uploads are paused, `/demo` shows a notice in
-  place of its upload button, so reviewers can't try their own reads. Free space, or raise the
+  place of its upload button, so visitors can't try their own reads. Free space, or raise the
   threshold deliberately. Plain FASTQ uploads are gzipped on arrival once the disk is half full,
   and the pipeline gzips its scratch files once scratch is half full.
 - **Scratch.** `/dev/shm` is RAM (half of it, by default). Budget about 300 MB per barcode
@@ -379,8 +431,8 @@ workers the `plasvalidate` group from step 1.
   - NGINX's access log records every visitor's address and the share-link URLs they open, so
     rotate it within a week (`daily` and `rotate 7` in `/etc/logrotate.d/nginx`);
   - the portal's own log, the systemd journal, names the client address of each no-login
-    sample run, and journald keeps up to 4 GB by default, which can be months: set
-    `MaxRetentionSec=7day` in `/etc/systemd/journald.conf`.
+    sample run, and journald keeps up to 10% of the filesystem (at most 4 GB) by default,
+    which can be months: set `MaxRetentionSec=7day` in `/etc/systemd/journald.conf`.
 
   If any of these has to be kept longer, change the privacy page first.
 
@@ -388,7 +440,7 @@ workers the `plasvalidate` group from step 1.
 
 ```bash
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://plasvalidate.com/    # 301 https://plasvalidate.com/
-curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://plasvalidate.com/   # 302 https://plasvalidate.com/demo
+curl -s -o /dev/null -w '%{http_code}\n' https://plasvalidate.com/                  # 200 (the landing page)
 curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.0.2"}
 curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://plasvalidate.com/demo | grep -i '^content-encoding'   # gzip
 curl -s https://plasvalidate.com/demo | grep -c 'id="anon-paused"'                   # 0: no-login uploads are open
@@ -401,8 +453,8 @@ The app answers HEAD like GET, so `curl -I` and uptime monitors that send HEAD w
 
 Then, in a browser, with no account:
 
-1. `/` sends you to `/demo`, which offers **Upload & validate** rather than a notice that
-   uploads are paused.
+1. `/` shows the landing page, and **Validate your reads** opens `/demo`, which offers
+   **Upload & validate** rather than a notice that uploads are paused.
 2. **Run sample data** starts a run and opens its live report, which becomes the finished report.
 3. **Upload & validate** with a small FASTQ folder lands on the run's own page (`/r/run/...`),
    listing every barcode.
@@ -410,9 +462,9 @@ Then, in a browser, with no account:
    a 403 there means NGINX can't read the data directory (step 1's group change, then reload
    NGINX); a 404 usually means `PLASVALIDATE_XACCEL_PREFIX` doesn't match the location.
 
-The no-login path is the one NAR reviewers will use, so it is the one to check first. Then sign
-in with the admin account: the **Workers** page lists the pipeline workers, and with GitHub
-configured the sign-in page shows its button.
+Most visitors, reviewers included, use the no-login path, so check it first. Then sign in with
+the admin account: the **Workers** page lists the pipeline workers, and with GitHub configured
+the sign-in page shows its button.
 
 ## Redeploying
 
@@ -425,39 +477,60 @@ configured the sign-in page shows its button.
    on the benchmark); the site stays up and new runs queue. If one is still running after 20
    minutes (`PLASVALIDATE_DRAIN_TIMEOUT`), the workers are resumed and nothing is stopped.
 3. It stops the service, kills any stray portal processes, pulls the code and starts the
-   service again.
+   service again (after `systemctl daemon-reload`, so unit edits apply too).
 4. Once `http://127.0.0.1:8000/demo` answers (`PLASVALIDATE_HEALTH_URL`), it resumes the
    workers (`plasvalidate resume`) and the queued barcodes run on the new code. If the site
    doesn't answer, the workers stay suspended, so a broken release holds the queue instead of
-   failing every barcode in it: fix it, then run `plasvalidate resume`.
+   failing every barcode in it: fix it, then run `plasvalidate resume` (the script prints the
+   command).
 
 ```bash
 ./scripts/redeploy.sh           # the usual way
 ./scripts/redeploy.sh --now     # emergency: no drain; running barcodes end as errored
 ```
 
-Run it as a user who can `sudo`. It reads the service's `plasvalidate` command and Redis from
-the unit (`ExecStart`, `Environment=` and `EnvironmentFile=`), so the drain talks to the queue
-the workers use; `PLASVALIDATE_BIN` and `REDIS_URL` override them. If the drain finds no workers
-in that Redis it stops rather than assume the queue is empty. The suspension is kept in Redis,
-so the restarted workers wait until they are resumed.
+Run it as the checkout's owner, who must be able to `sudo`. It reads the service's
+`plasvalidate` command and Redis from the unit (`ExecStart`, `Environment=` and
+`EnvironmentFile=`), so the drain talks to the queue the workers use. If the drain finds no
+workers in that Redis it stops rather than assume the queue is empty. The suspension is kept in
+Redis, so the restarted workers wait until they are resumed. These override what it works out:
 
-- `redeploy.sh` only updates the code. Before you start, see whether the release changes the
-  dependencies:
-  `git -C /opt/plasvalidate fetch && git -C /opt/plasvalidate diff --stat HEAD @{u} -- pyproject.toml environment.lock.yml`.
-  If it does, do the same steps by hand so the environment changes while nothing runs:
-  `plasvalidate drain`, `sudo systemctl stop plasvalidate`, `git pull --ff-only`, then for a
-  Python dependency `pip install -e ".[web]"`, or for a tool change rebuild the environment
-  (steps 2 and 3); then `sudo systemctl start plasvalidate`, the checks above, and
-  `plasvalidate resume`.
+| Variable | Default | Notes |
+|---|---|---|
+| `PLASVALIDATE_SERVICE` | `plasvalidate` | The systemd unit. |
+| `PLASVALIDATE_REPO_DIR` | the checkout the script is in | The checkout to update. |
+| `PLASVALIDATE_BRANCH` | the current branch | A branch to check out and deploy. |
+| `PLASVALIDATE_BIN` | the unit's `ExecStart` | The `plasvalidate` command used to drain and resume. |
+| `REDIS_URL` | the unit's, else `redis://127.0.0.1:6379/0` | The queue's Redis. |
+| `PLASVALIDATE_DRAIN_TIMEOUT` | 1200 | Seconds to wait for running barcodes. |
+| `PLASVALIDATE_HEALTH_URL` | `http://127.0.0.1:8000/demo` | The page that must answer before the workers resume. |
+
+`redeploy.sh` only updates the code. Before you start, see whether the release changes the
+dependencies:
+`git -C /opt/plasvalidate fetch && git -C /opt/plasvalidate diff --stat HEAD @{u} -- pyproject.toml environment.lock.yml`.
+If it does, do the same steps by hand, so the environment changes while nothing runs:
+
+```bash
+export REDIS_URL="$(sudo sed -n 's/^REDIS_URL=//p' /etc/plasvalidate.env)"
+PV=/opt/conda/envs/plasvalidate/bin/plasvalidate
+$PV drain                          # go on only if it exits 0; otherwise the workers are resumed
+sudo systemctl stop plasvalidate
+git -C /opt/plasvalidate pull --ff-only
+/opt/conda/envs/plasvalidate/bin/pip install -e "/opt/plasvalidate[web]"
+sudo systemctl start plasvalidate
+$PV resume                         # after the checks in step 8
+```
+
+For a tool change, rebuild the environment in place of the `pip` line:
+`conda env remove -p /opt/conda/envs/plasvalidate`, then the `conda env create` and `pip install`
+lines of step 2, and step 3.
 
 ## Backups
 
 Back up daily:
 
 - **The database.** SQLite runs in WAL mode, so copy it with SQLite's own backup command, not
-  `cp`. Run it as the service user so the database files keep their owner (it needs the
-  `sqlite3` package):
+  `cp`. Run it as the service user so the database files keep their owner:
 
   ```bash
   sudo -u plasvalidate sqlite3 /var/lib/plasvalidate/plasvalidate.db \
@@ -473,133 +546,29 @@ Back up daily:
   for re-runs; leave them out if space is short, at the cost of re-uploading to re-run a
   restored sample.
 
+Keep the backups on machines you run and expire them within the results retention (step 7).
 Redis needs no backup: the portal queues its waiting barcodes again when it finds them missing
 from the queue. To restore, stop the service, put the files back owned by
 `plasvalidate:plasvalidate` (the database from its `.bak` copy, renamed to `plasvalidate.db`),
 and start it.
 
-The privacy page tells users that runs are deleted after the retention period and that their
-data is not sent to any other service. Keep backups on machines you run and expire them within
-the results retention (30 days by default), or change what that page says.
-
 ## Logs
 
 - The portal and its pipeline workers log to standard output, which systemd keeps in the
   journal: `journalctl -u plasvalidate`. The journal rotates itself; its size cap is
-  `SystemMaxUse=` in `/etc/systemd/journald.conf` (by default 10% of the filesystem, at most
-  4 GB).
-- NGINX's access and error logs are rotated by `/etc/logrotate.d/nginx`. The access log records
-  each visitor's address and the full share-link URLs they open, while the privacy page says
-  addresses are kept only briefly, so keep that rotation short.
+  `SystemMaxUse=` and its age cap `MaxRetentionSec=`, both in `/etc/systemd/journald.conf`.
+- NGINX's access and error logs are rotated by `/etc/logrotate.d/nginx`.
 - Redis logs to `/var/log/redis/`, rotated by its package.
+
+Step 7 says how long the journal and the access log may keep visitors' addresses.
 
 ## Settings
 
-Every variable the portal reads, with its default. The unit in step 5 sets the ones a public
-server needs.
+The unit in step 5 sets what a public server needs: `PATH`, `PLASVALIDATE_DATA_DIR`,
+`PLASVALIDATE_XACCEL_PREFIX` and `PLASVALIDATE_HTTPS_ONLY`, with `REDIS_URL` and the secrets in
+`/etc/plasvalidate.env`. Every other setting, with its default and units, and the limits built
+into the code are in [configuration.md](configuration.md). Add a setting to the unit as another
+`Environment=` line, or to `/etc/plasvalidate.env` if it is a secret.
 
-**Paths and services**
-
-| Variable | Default | Notes |
-|---|---|---|
-| `PLASVALIDATE_DATA_DIR` | `data/plasvalidate`, under the working directory | Uploads, results, the SQLite database and the session key. Always set it. |
-| `PLASVALIDATE_SCRATCH_DIR` | `/dev/shm/plasvalidate`, or `<data dir>/scratch` without a writable `/dev/shm` | Per-barcode working files, removed when the barcode finishes. |
-| `DATABASE_URL` | `sqlite:///<data dir>/plasvalidate.db` | SQLite runs in WAL mode and suits a single host; a `postgresql+psycopg2://` URL also works. |
-| `REDIS_URL` | `redis://127.0.0.1:6379/0` | The job queue, plus the sign-in throttle and the no-login guards. |
-| `PLASVALIDATE_SECRET_KEY` | generated once, kept in `<data dir>/.secret_key` | Session signing key. Set it only to keep it out of the data directory. |
-| `PLASVALIDATE_HTTPS_ONLY` | off | 1 behind TLS: marks the session cookie Secure and sends Strict-Transport-Security. |
-| `PLASVALIDATE_HSTS_MAX_AGE` | `86400` (one day) | Strict-Transport-Security max-age in seconds, sent only with `PLASVALIDATE_HTTPS_ONLY=1`. Raise it (`31536000`) once HTTPS has run without trouble for a while. |
-| `PLASVALIDATE_XACCEL_PREFIX` | unset: the app streams downloads itself | `/protected`, to match the NGINX internal location. |
-| `PLASVALIDATE_BASE_URL` | unset: built from each request | The GitHub callback URL's scheme and host. Set it (`https://plasvalidate.com`) only if the proxy rewrites the host. |
-| `PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID`, `PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET` | unset: GitHub sign-in off | Both set turns on "Sign in with GitHub". The `PLASVALIDATE_GITHUB_CLIENT_*` names are read too. |
-| `PLASVALIDATE_AUTH_BACKEND` | `local` | Only `local` (email and password) is implemented. |
-
-**Workers and jobs**
-
-| Variable | Default | Notes |
-|---|---|---|
-| `PLASVALIDATE_CORES` | detected | Cores to plan for. |
-| `PLASVALIDATE_WEB_WORKERS` | 2 | gunicorn workers. |
-| `PLASVALIDATE_PIPELINE_WORKERS` | one per remaining core | Barcodes that run at once. |
-| `PLASVALIDATE_PIPELINE_THREADS` | 1 | Tool threads per pipeline worker; the worker count drops to keep workers × threads within the remaining cores. |
-| `PLASVALIDATE_WEB_TIMEOUT` | 3600 | gunicorn's worker timeout, in seconds. Uploads and large exports take minutes. |
-| `PLASVALIDATE_JOB_TIMEOUT` | 14400 | Longest one barcode may run, in seconds (4 hours). |
-| `PLASVALIDATE_STALL_TIMEOUT` | 2400 | A running barcode with no file activity for this long is stopped. Keep it above the Medaka limit (600 s), or the watchdog can stop a Medaka pass still within its time. |
-| `PLASVALIDATE_LOST_GRACE` | 90 | Seconds before a running barcode whose worker has gone is marked lost, and before a queued one missing from the queue is queued again. |
-| `PLASVALIDATE_MONITOR_INTERVAL` | 60 | How often the watchdog and the retention clean-up run, in seconds. |
-
-**Uploads and storage**
-
-| Variable | Default | Notes |
-|---|---|---|
-| `PLASVALIDATE_MAX_RUN_GB` | 20 | Upload cap per run, signed in. Keep NGINX's `client_max_body_size` at least this large. |
-| `PLASVALIDATE_MAX_ANON_RUN_GB` | 5 | No-login cap per client, across all of that client's unfinished uploads. |
-| `PLASVALIDATE_MAX_ANON_BARCODES` | 96 | Barcodes per no-login run. |
-| `PLASVALIDATE_MAX_UPLOAD_FILES` | 20000 | Files in one signed-in upload. |
-| `PLASVALIDATE_MAX_ANON_UPLOAD_FILES` | 100 × the no-login barcode limit (9600) | Files in one no-login upload. |
-| `PLASVALIDATE_USER_QUOTA_BYTES` | 53687091200 (50 GB) | Everything one signed-in user may keep, in bytes. |
-| `PLASVALIDATE_MAX_DISK_PCT` | 90 | Signed-in uploads pause at this disk use (%). |
-| `PLASVALIDATE_ANON_MAX_DISK_PCT` | 75 | No-login uploads pause at this disk use (%). The one-click sample run stays on. |
-| `PLASVALIDATE_COMPRESS_ABOVE_PCT` | 50 | Plain FASTQ uploads are gzipped on arrival once the disk is this full (%). |
-| `PLASVALIDATE_COMPRESS_UPLOADS` | off | 1 gzips every plain FASTQ upload. |
-| `PLASVALIDATE_MAX_REF_SET_MB` | 32 | Text per reference set, and the size of the upload request that carries it. A set also holds at most 100 sequences, as a no-login design does. |
-
-**Retention**, counted from when a run's last sample finishes. The privacy page and the guide
-quote these same settings.
-
-| Variable | Default | Notes |
-|---|---|---|
-| `PLASVALIDATE_RETENTION_DAYS` | 30 | Signed-in results. |
-| `PLASVALIDATE_INPUT_RETENTION_HOURS` | 168 | Signed-in raw reads, kept for re-runs. |
-| `PLASVALIDATE_ANON_RETENTION_DAYS` | 7 | No-login results. |
-| `PLASVALIDATE_ANON_INPUT_RETENTION_HOURS` | 24 | No-login raw reads. |
-
-**Sign-in and share links**
-
-| Variable | Default | Notes |
-|---|---|---|
-| `PLASVALIDATE_LOGIN_MAX_ATTEMPTS`, `PLASVALIDATE_LOGIN_WINDOW_SECONDS` | 3, 86400 | Failed sign-ins an account may have in the window; after that a wrong password gets "Too many failed attempts". The right password still signs in, so a stranger can't lock the owner out. |
-| `PLASVALIDATE_LOGIN_IP_MAX_ATTEMPTS`, `PLASVALIDATE_LOGIN_IP_WINDOW_SECONDS` | 50, 900 | Failed sign-ins per client (an IPv4 address, or an IPv6 /64) in the window. |
-| `PLASVALIDATE_REGISTER_MAX_PER_IP`, `PLASVALIDATE_REGISTER_WINDOW_SECONDS` | 5, 86400 | Accounts one client (an IPv4 address, or an IPv6 /64) may create in the window. 0 = no limit. |
-| `PLASVALIDATE_SHARE_MAX_LOOKUPS`, `PLASVALIDATE_SHARE_WINDOW_SECONDS` | 600, 60 | Share-link requests per address in the window. |
-
-**Pipeline**, read by the workers
-
-| Variable | Default | Notes |
-|---|---|---|
-| `PLASVALIDATE_ANNOTATE_TIMEOUT` | 300 | pLannotate limit per barcode, in seconds, for the first attempt; a barcode that hits it is tried once more. 0 = no limit and no retry. |
-| `PLASVALIDATE_ANNOTATE_RETRY_TIMEOUT` | 1500 | The limit for that one retry; a barcode that hits it too is reported unannotated (a WARN). |
-| `PLASVALIDATE_FALLBACK_TIMEOUT` | 1800 | Limit for a miniasm or Canu run that has no assembly timeout. Portal jobs always have one (below), so it only applies on the command line with `--flye-timeout 0`. |
-| `PLASVALIDATE_FLYE_MAX_GB` | 0 (off) | Older assembly memory cap (either assembler), used only when none is configured; portal jobs always have one. |
-| `PLASVALIDATE_MEDAKA_WRAPPER` | off | 1 runs Medaka through `medaka_consensus` instead of calling its steps directly. |
-| `PLASVALIDATE_MEDAKA_HELPER` | on | 0 starts Medaka's Python afresh for every polish instead of keeping one helper per worker (saves its ~0.9 GB, costs ~2.5 CPU-s per polish). |
-| `PLASVALIDATE_MEDAKA_HELPER_REQUESTS` | 50 | Polishes a Medaka helper runs before it is restarted. |
-| `PLASVALIDATE_MAX_READ_BASES` | 1000000 | Longest read the pipeline loads; a longer one is skipped and counted in the log. A plasmid read, concatemers included, is far shorter. |
-
-## Limits built into the code
-
-Every portal job runs within these limits, whatever its configuration asks. A configuration can
-tighten them but not lift or remove them, and a 0 (the engine's "no limit") runs at the top of
-the range. The assembly caps apply to each assembly, whichever assembler runs it (miniasm as
-the primary, Flye as the fallback); their configuration keys still carry the older `flye_`
-names. The command line keeps the engine's own defaults. To change the limits, edit
-`PORTAL_DEFAULTS` and `PORTAL_LIMITS` in `plasvalidate/configs.py`.
-
-| Limit | Configuration key | Range | Default |
-|---|---|---|---|
-| Assembly memory cap, per assembly | `flye_max_gb` | 1 to 16 GB | 16 GB |
-| Assembly timeout, per assembly | `flye_timeout` | 60 to 1800 s | 600 s |
-| Medaka timeout, per pass | `medaka_timeout` | 60 to 600 s | 600 s (10 minutes) |
-| Medaka depth limit | `medaka_max_depth` | 50 to 1000× | 400× |
-
-No-login use (`/demo`), per client:
-
-- up to 96 barcodes a run (`PLASVALIDATE_MAX_ANON_BARCODES`);
-- 5 GB across all of the client's unfinished uploads (`PLASVALIDATE_MAX_ANON_RUN_GB`), and at
-  most three unfinished uploads at once; an upload abandoned before it is submitted is removed
-  after 6 hours;
-- one run at a time: the next is refused until the previous one finishes;
-- the runs wait behind signed-in work, on a lower-priority queue.
-
-A client is an IPv4 address, or an IPv6 /64, since IPv6 hosts rotate through their /64. Everyone
-behind one NAT address shares one client's limits.
+Settings are read at start-up. To apply a change without killing running barcodes, run
+`./scripts/redeploy.sh`: with no new commits it drains, restarts the service and resumes.
