@@ -10,13 +10,17 @@ stream in the engine and portal goes through :func:`gzip_open` (or
 from __future__ import annotations
 
 import gzip
+import logging
 import math
+import os
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Iterator
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 
 def _gzip_backend():
@@ -59,6 +63,24 @@ def gzip_decompressor():
 
 # Recognised FASTQ file extensions (order matters for the ``.gz`` variants).
 FASTQ_SUFFIXES: tuple[str, ...] = (".fastq.gz", ".fq.gz", ".fastq", ".fq")
+
+
+def _max_read_bases(default: int = 1_000_000) -> int:
+    """PLASVALIDATE_MAX_READ_BASES, or *default* when it is unset, not a number or below 1."""
+    try:
+        value = int(os.environ.get("PLASVALIDATE_MAX_READ_BASES", ""))
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+# The longest read iter_records loads. A plasmid read, a concatemer of a large plasmid
+# included, is far shorter (tens of kb); a line of millions of bases is not sequencing data.
+# Held whole, a read costs about 17 bytes of RAM per base (the strings, then mean_error_prob's
+# float64 per base), so one 1 Gb "read" ran a worker out of memory. A longer read is skipped,
+# read in pieces so it is never held whole, and counted. Read at call time, so tests can set it.
+MAX_READ_BASES = _max_read_bases()
+_SKIP_PIECE = 1 << 18           # characters read at a time while skipping an over-long line
 
 # Phred offset for Sanger/Illumina 1.8+/ONT FASTQ.
 _QUAL_OFFSET = 33
@@ -160,25 +182,72 @@ def open_text(path: Path, mode: str = "rt", *, compresslevel: int = 1) -> IO[str
     return open(path, mode, encoding="utf-8")
 
 
-def iter_records(path: Path) -> Iterator[FastqRecord]:
+def _rest_of_line(readline) -> int:
+    """Read past the rest of an over-long line, a piece at a time so it is never held whole.
+    Returns how many characters that rest had, its newline not counted."""
+    n = 0
+    while True:
+        piece = readline(_SKIP_PIECE)
+        if not piece:
+            return n
+        if piece[-1] == "\n":
+            return n + len(piece) - 1
+        n += len(piece)
+
+
+def iter_records(path: Path, *, too_long: "list[int] | None" = None) -> Iterator[FastqRecord]:
     """Yield :class:`FastqRecord` objects from a FASTQ file.
 
     Raises :class:`FastqFormatError` (a ``ValueError``) on a truncated final record or an
     obviously malformed header/separator line, so problems surface loudly rather than
     silently corrupting downstream steps.
+
+    A record with a line longer than :data:`MAX_READ_BASES` (a read longer than that, in
+    practice) is checked the same way but not yielded: each line is read at most that long,
+    and the rest of an over-long one is passed over in pieces, so it is never held whole.
+    Its read length is appended to *too_long* when given, for the caller to report;
+    otherwise a warning gives their number once the file has been read.
     """
+    cap = MAX_READ_BASES + 1        # a longer line fills a read of cap without its newline
+    skipped = 0
     with open_text(path, "rt") as fh:
+        readline = fh.readline
         while True:
-            header = fh.readline()
+            header = readline(cap)
             if not header:  # clean EOF
-                return
-            if not header.strip():  # stray blank line (trailing/between records): skip, not truncation
+                break
+            long_header = len(header) == cap and header[-1] != "\n"
+            if long_header:
+                _rest_of_line(readline)
+            elif not header.strip():  # stray blank line (trailing/between records): skip, not truncation
                 continue
-            seq = fh.readline()
-            plus = fh.readline()
-            qual = fh.readline()
+            seq = readline(cap)
+            seq_len = cap + _rest_of_line(readline) if len(seq) == cap and seq[-1] != "\n" else None
+            plus = readline(cap)
+            long_plus = len(plus) == cap and plus[-1] != "\n"
+            if long_plus:
+                _rest_of_line(readline)
+            qual = readline(cap)
+            qual_len = cap + _rest_of_line(readline) if len(qual) == cap and qual[-1] != "\n" else None
             if not qual:
                 raise FastqFormatError(f"Truncated FASTQ record at end of {path}")
+
+            if long_header or long_plus or seq_len is not None or qual_len is not None:
+                # the same checks as a record that is kept, on what was read of it
+                if not header.startswith("@"):
+                    raise FastqFormatError(f"Malformed FASTQ header in {path}: {header[:40]!r}")
+                if not plus.startswith("+"):
+                    raise FastqFormatError(f"Malformed FASTQ separator in {path}: {plus[:40]!r}")
+                n_seq = len(seq.rstrip("\n")) if seq_len is None else seq_len
+                n_qual = len(qual.rstrip("\n")) if qual_len is None else qual_len
+                if n_seq != n_qual:
+                    raise FastqFormatError(
+                        f"Sequence/quality length mismatch in {path} for {header[:40]!r}"
+                    )
+                skipped += 1
+                if too_long is not None:
+                    too_long.append(n_seq)
+                continue
 
             header = header.rstrip("\n")
             seq = seq.rstrip("\n")
@@ -195,6 +264,9 @@ def iter_records(path: Path) -> Iterator[FastqRecord]:
                 )
 
             yield FastqRecord(header, seq, plus, qual)
+    if skipped and too_long is None:
+        log.warning("%s: skipped %d read(s) longer than %s bases (PLASVALIDATE_MAX_READ_BASES)",
+                    path, skipped, f"{cap - 1:,}")
 
 
 def write_record(fh: IO[str], record: FastqRecord) -> None:

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .. import fastq
 from ..fastq import find_barcode_files, iter_records, open_text, write_record
 
 if TYPE_CHECKING:
@@ -41,6 +42,8 @@ class BarcodeStats:
     seconds: float = 0.0
     # Read-length histogram of the KEPT reads: bin_start -> count.
     length_hist: dict[int, int] = field(default_factory=dict)
+    # Reads longer than fastq.MAX_READ_BASES, skipped unread (in none of the counts above).
+    reads_too_long: int = 0
 
     @property
     def mean_len_in(self) -> float:
@@ -87,9 +90,10 @@ def stats_barcode(
     bases_in = bases_out = 0
     sum_q_in = sum_q_out = 0.0
     length_hist: dict[int, int] = {}
+    too_long: list[int] = []
 
     with open_text(out_path, "wt") as out:
-        for record in iter_records(in_path):
+        for record in iter_records(in_path, too_long=too_long):
             length = record.length
             quality = record.mean_quality
             reads_in += 1
@@ -114,10 +118,14 @@ def stats_barcode(
     elapsed = time.perf_counter() - start
     if progress is not None:
         progress.finish()
+    if too_long:
+        log.warning("%s: skipped %d read(s) longer than %s bases (the longest %s bases): not "
+                    "plasmid reads, and too long to load (PLASVALIDATE_MAX_READ_BASES)",
+                    barcode, len(too_long), f"{fastq.MAX_READ_BASES:,}", f"{max(too_long):,}")
 
     return BarcodeStats(
         barcode, out_path, reads_in, reads_out, bases_in, bases_out,
-        sum_q_in, sum_q_out, elapsed, length_hist,
+        sum_q_in, sum_q_out, elapsed, length_hist, reads_too_long=len(too_long),
     )
 
 

@@ -29,6 +29,11 @@ from .config import settings
 MAX_REF_SET_BYTES = int(os.environ.get("PLASVALIDATE_MAX_REF_SET_MB", "32")) * 1024**2
 # Sets are kept until their owner deletes them, so cap how many one account can hold.
 MAX_REF_SETS_PER_USER = int(os.environ.get("PLASVALIDATE_MAX_REF_SETS", "100"))
+# Sequences in one set (and in a no-login design, app._ANON_DESIGN_MAX_RECORDS). Every record
+# is a file and a database row, written while the request waits, and is scored against the
+# sample in every validation: a plasmid design is one record, a library of constructs a
+# plate's worth. 32 MB of ">\n" used to become 16 million of each.
+MAX_REF_RECORDS = 100
 
 
 def _safe(name: str) -> str:
@@ -67,6 +72,34 @@ def parse_fasta(text: str) -> list[tuple[str, str]]:
     if name is not None:
         recs.append((name, "".join(seq)))
     return recs
+
+
+# The line breaks str.splitlines() splits on, so count_records counts the records
+# parse_fasta would make (any of them starts a new line there, not only "\n").
+_LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+_FASTA_HEADER = re.compile(rf"(?:\A|[{_LINE_BREAKS}])[^\S{_LINE_BREAKS}]*>")
+_GENBANK_LOCUS = re.compile(rf"(?:\A|[{_LINE_BREAKS}])LOCUS")
+
+
+def count_records(text: str, stop_after: int | None = None) -> int:
+    """How many records an uploaded FASTA or GenBank text holds, counted without parsing it
+    (so a refusal costs no memory): its '>' header lines, as parse_fasta finds them, or its
+    LOCUS lines. Stops counting past *stop_after*, returning stop_after + 1."""
+    text = text or ""
+    pattern = _GENBANK_LOCUS if text.lstrip().startswith("LOCUS") else _FASTA_HEADER
+    n = 0
+    for _ in pattern.finditer(text):
+        n += 1
+        if stop_after is not None and n > stop_after:
+            break
+    return n
+
+
+def check_record_count(text: str | None, label: str) -> None:
+    """A ValueError naming *label* when *text* holds more than MAX_REF_RECORDS records."""
+    if text and count_records(text, MAX_REF_RECORDS) > MAX_REF_RECORDS:
+        raise ValueError(f"The {label} holds more than {MAX_REF_RECORDS} sequences, the most one "
+                         "reference set can. Split it into several sets.")
 
 
 def read_sequences(text: str, label: str) -> list[tuple[str, str]]:
@@ -119,10 +152,17 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
             f"Reference upload is too large ({total / 1024**2:.1f} MB); the limit is "
             f"{MAX_REF_SET_BYTES // 1024**2} MB per set."
         )
+    # Count the records before parsing any, and refuse a set of too many before a file or a
+    # row is made; the count after parsing catches a GenBank file the line count misjudged.
+    check_record_count(full_text, "full-reference file")
+    check_record_count(insert_text, "insert file")
     full_records = read_sequences(full_text, "full-reference file")
     if not full_records:
         raise ValueError("The full-reference FASTA had no sequences.")
     inserts = dict(read_sequences(insert_text, "insert file")) if insert_text else {}
+    if len(full_records) > MAX_REF_RECORDS or len(inserts) > MAX_REF_RECORDS:
+        raise ValueError(f"A reference set can hold up to {MAX_REF_RECORDS} sequences; this one "
+                         f"has {max(len(full_records), len(inserts)):,}. Split it into several sets.")
 
     # Names are unique PER USER now (not globally), so two users can each have "MyRefs".
     dup = (db.query(models.ReferenceSet)

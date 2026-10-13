@@ -26,6 +26,16 @@ Website wording and security hardening: no change to the pipeline or any result.
 - **Small encoding fixes.** The report escapes quotes as well, the portal's own scripts quote values as
   JavaScript strings, and an alias starting with `=`, `+`, `-` or `@` is written with a leading `'` in
   the downloadable `qc_summary.tsv`, so a spreadsheet doesn't run it as a formula.
+- **Limits that keep one upload from taking the server down.** An upload session may decompress to at most
+  20 times the bytes it sent plus 64 MB (a small file may expand to 4 MB on its own); real FASTQ compresses
+  about 3:1. A read longer than 1,000,000 bases (`PLASVALIDATE_MAX_READ_BASES`) is skipped and counted
+  rather than loaded, which changes nothing for plasmid reads. A reference set may hold at most 100 records,
+  as a no-login design already could. An upload session may hold at most 20,000 files signed in and 9,600
+  without an account. An expected size must be 500 to 500,000 bp. A malformed sample-sheet cell, a NUL in a
+  file name or a barcode folder name over 50 characters is refused with a message instead of an error.
+- **Sign-in and sign-up.** The failed-sign-in limit per client counts an IPv6 client by its /64, as the
+  no-login limits do; one client may create 5 accounts a day (`PLASVALIDATE_REGISTER_MAX_PER_IP`); and a
+  form post or other change sent from another website is refused.
 
 ## 1.0.2
 

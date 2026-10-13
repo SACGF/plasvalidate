@@ -12,6 +12,7 @@ import csv
 import datetime as dt
 import io
 import logging
+import math
 import shutil
 import time
 import uuid
@@ -99,13 +100,49 @@ def _present_barcodes(fastq_pass: Path) -> set[str]:
 # approx_size cells that mean "no size, predict it from the reads"
 _NO_SIZE = {"", "predict", "auto", "-", "na", "n/a", "none"}
 
+# The expected (approx) plasmid sizes the portal takes, wherever one is entered: the sample
+# sheet, the run page (one sample, or many at once), the tandem-repeat re-run and a
+# configuration's default. The engine ignores reads shorter than 500 bp (min_size), and a
+# BAC is a few hundred kb; a size outside this range is a typo. Nothing bounded it, so a
+# negative or astronomical size was stored and handed to the pipeline.
+APPROX_SIZE_MIN = 500
+APPROX_SIZE_MAX = 500_000
+APPROX_SIZE_RANGE = f"between {APPROX_SIZE_MIN:,} and {APPROX_SIZE_MAX:,} bp"
+
+
+def check_approx_size(size: int, what: str = "The expected size") -> int:
+    """*size* when it is within APPROX_SIZE_MIN..APPROX_SIZE_MAX, else a ValueError that
+    says the range."""
+    if not APPROX_SIZE_MIN <= size <= APPROX_SIZE_MAX:
+        raise ValueError(f"{what} must be {APPROX_SIZE_RANGE}, not {size:,} (leave it blank "
+                         "to predict the size from the reads).")
+    return size
+
+
+def parse_approx_size(raw: str, what: str = "The expected size") -> int | None:
+    """An expected size typed on the run page: None when blank (the engine predicts it),
+    else a whole number of bp in range ('3,000' and '3000.0' are 3000), or a ValueError
+    saying what is wrong. int(float('inf')) used to be a 500, and '-5' was stored."""
+    text = (raw or "").strip().replace(",", "").replace(" ", "")
+    if not text:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value != int(value):
+        raise ValueError(f"{what} must be a whole number of bp, {APPROX_SIZE_RANGE}, not "
+                         f"'{raw.strip()[:40]}' (leave it blank to predict the size from the reads).")
+    return check_approx_size(int(value), what)
+
 
 def _sheet_size(barcode: str, raw: str) -> int | None:
     """An approx_size cell as a whole number of bp, read the way the engine reads it ('3,000'
     and '3000.0' are 3000), or None for a blank or a 'predict' placeholder. Anything else is
     refused with the barcode and value named: 'inf' used to raise OverflowError (a 500), and
     a size the operator typed but the portal quietly dropped would silently change what the
-    size checks test against."""
+    size checks test against. 0 is no size, as it always was (a 0 size was stored and the
+    pipeline predicted the size); any other size must be in the portal's range."""
     from validation_engine.samplesheet import _parse_approx
     if raw.strip().lower() in _NO_SIZE:
         return None
@@ -113,6 +150,11 @@ def _sheet_size(barcode: str, raw: str) -> int | None:
     if size is None:
         raise ValueError(f"sample sheet: approx_size '{raw}' for {barcode} isn't a whole number "
                          "of base pairs (leave it blank to predict the size from the reads)")
+    if size == 0:
+        return None
+    if not APPROX_SIZE_MIN <= size <= APPROX_SIZE_MAX:
+        raise ValueError(f"sample sheet: approx_size '{raw}' for {barcode} must be "
+                         f"{APPROX_SIZE_RANGE} (leave it blank to predict the size from the reads)")
     return size
 
 
@@ -128,11 +170,22 @@ def _read_sheet(path: Path, barcodes=None) -> dict[str, dict]:
     whatever its case or zero-padding ('barcode1' is barcode01). A barcode on two rows is
     refused (ValueError): the last row used to win silently, and the live reports went blank.
     """
-    from validation_engine.samplesheet import _delimiter, _read_text, barcode_key
-    rows: dict[str, dict] = {}
+    from validation_engine.samplesheet import _read_text
     if not path or not Path(path).exists():
-        return rows
+        return {}
     text = _read_text(Path(path))
+    try:
+        return _sheet_rows(text, barcodes)
+    except csv.Error as exc:
+        # a cell over the csv module's field limit, or a NUL byte: csv.Error is not a
+        # ValueError, so the upload routes let it through as a 500
+        raise ValueError(f"sample sheet: it couldn't be read as a CSV file ({exc})") from exc
+
+
+def _sheet_rows(text: str, barcodes=None) -> dict[str, dict]:
+    """_read_sheet's rows from the sheet's text (which see)."""
+    from validation_engine.samplesheet import _delimiter, barcode_key
+    rows: dict[str, dict] = {}
     folder_for = {barcode_key(b): b for b in (barcodes or ())}
     seen: dict[str, list[str]] = {}
     reader = csv.DictReader(io.StringIO(text, newline=None), delimiter=_delimiter(text))
@@ -471,7 +524,10 @@ def set_sample_alias(db: Session, sample_id: int, alias: str) -> models.Sample:
 
 
 def set_sample_approx(db: Session, sample_id: int, approx_size: int | None) -> models.Sample:
-    """Set/clear a single sample's expected size (blank → engine predicts it)."""
+    """Set/clear a single sample's expected size (blank → engine predicts it). A size
+    outside APPROX_SIZE_MIN..APPROX_SIZE_MAX is a ValueError."""
+    if approx_size is not None:
+        check_approx_size(approx_size)
     s = db.get(models.Sample, sample_id)
     if s is None:
         raise ValueError("sample not found")
@@ -971,7 +1027,10 @@ def bulk_assign(db: Session, sample_ids: list[int], client_name: str) -> int:
 
 
 def bulk_set_size(db: Session, sample_ids: list[int], approx_size: int | None) -> int:
-    """Set the expected (approx) plasmid size for many samples at once."""
+    """Set the expected (approx) plasmid size for many samples at once (a ValueError when
+    it is outside APPROX_SIZE_MIN..APPROX_SIZE_MAX)."""
+    if approx_size is not None:
+        check_approx_size(approx_size)
     n = 0
     for sid in sample_ids:
         s = db.get(models.Sample, sid)
