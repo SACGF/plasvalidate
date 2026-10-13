@@ -3,11 +3,13 @@
 The same settings drive the portal and the command line. In the portal they are the fields of
 a configuration (**Configs** in the menu; the built-in Default is the engine's own values);
 on the command line they are flags of `validation-engine auto` and `run-barcode`. A value
-outside a setting's range is refused, with the range named: on the portal for every setting,
-on the command line for the QC thresholds (outside its range a threshold switches its check
-off or fails every sample). The command line takes its other flags as given. A configuration saved with a value that has
-since gone out of range runs at the nearest end of the range, and the worker logs it. A report
-names any QC setting that differs from its default beside the verdict.
+outside a setting's range is refused, with the range named. The portal checks every setting.
+The command line checks the settings the verdict depends on: the target coverage, the QC
+thresholds, the consensus and read-check filters, and the mixed-clone and structural-variant
+settings (outside its range such a setting switches its check off or fails every sample). It
+takes its other flags as given. A configuration saved with a value that has since gone out
+of range runs at the nearest end of the range, and the worker logs it. A report names any QC
+setting that differs from its default beside the verdict.
 
 | Setting (configuration page) | Command line | Default | Allowed |
 |---|---|---|---|
@@ -20,7 +22,7 @@ names any QC setting that differs from its default beside the verdict.
 | Min read quality (Q) | `--min-quality` | 9 | 0 to 40 |
 | Length bias | `--length-bias` | 0 | 0 to 4 |
 | Min plasmid size (bp) | `--min-plasmid-size` | 1000 | 100 to 100,000 |
-| Default approx size (bp) | `--sample-sheet` (`approx_size`) | predicted from the reads | 1 to 1,000,000 |
+| Default approx size (bp) | `--sample-sheet` (`approx_size`) | predicted from the reads | 500 to 500,000 on the portal |
 | Assembler | `--assembler` | miniasm | miniasm, flye, canu (where installed) |
 | Fallback assembler | `--fallback-assembler` | flye | flye, miniasm, canu, none |
 | Read-guided draft (when assembly fails) | `--no-read-consensus` | on | on / off |
@@ -64,9 +66,10 @@ names any QC setting that differs from its default beside the verdict.
 | Disable tandem-repeat FAIL | `--qc-disable-tandem-fail` | off | on / off |
 | Minimum consensus depth (×) | `--qc-min-consensus-depth` | 0 (the target coverage, or 60× when that is 0) | 0 or 20 to 10,000 |
 
-On the portal, cross-checking a run's samples against each other is a switch on the new-run
-page (`--no-crosscheck` on the command line), and the annotation cache is the server's, set
-by its operator (see [Configuration](configuration.md)).
+On the portal, cross-checking a run's samples against each other is the **Cross-check
+samples** switch on the run's configure screen, beside **Submit to queue** (`--no-crosscheck`
+on the command line). The annotation cache is the server's, set by its operator (see
+[Configuration](configuration.md)).
 
 **Command line only.** These are set by the portal's operator, tied to inputs the portal
 doesn't take, or assembly details the A/B of every setting found nothing in:
@@ -81,7 +84,7 @@ doesn't take, or assembly details the A/B of every setting found nothing in:
 | `--annotate-cache-gb` | 2 | annotation cache size cap (0 = none) |
 | `--annotate-cache-days` | 0 (keep) | drop cache entries unused this long |
 | `--host-min-coverage` | 0.5 | with `-r`, drop reads whose host alignment covers this share of the read |
-| `--references` | none | reference FASTA (or folder) to rotate and compare to |
+| `--references` | none | the design, as FASTA or GenBank, or a folder of `<barcode>.fasta` designs, to rotate to and compare with |
 | `--reorient-min-coverage` | 0.5 | skip rotation to a reference covering less than this share |
 | `--min-length` / `--max-length` | 0 (off) | read length filters, as EPI2ME has |
 | `--min-size` | 500 | read lengths below this are ignored when predicting the size |
@@ -104,5 +107,5 @@ Run options of `auto`: the run folder, `-o/--output`, `-r/--host-reference` (tur
 filtering on), `-s/--start` (resume at a stage), `--sample-sheet` (alias and `approx_size` per
 barcode), `--include-unclassified`, `--no-crosscheck` and `--no-progress`. A few knobs are
 set by the pipeline itself and offered nowhere (the hard retry's own length bias, the
-homopolymer re-call that lost clones at scale, the minority band a variable position must
+homopolymer re-call that lost exact matches at scale, the minority band a variable position must
 fall in); `validation_engine/config.py` lists them with the reason for each.
