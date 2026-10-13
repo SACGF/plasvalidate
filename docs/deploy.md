@@ -115,6 +115,17 @@ This matters because the queue lives in Redis. When a Redis without persistence 
 queued job is gone from it. The portal notices and queues its waiting barcodes again within a
 few minutes, but anything running at the time is lost.
 
+Keep Redis to this machine, and give it a password. Check that `/etc/redis/redis.conf` has
+`bind 127.0.0.1 -::1` and `protected-mode yes` (Debian's defaults). The queue stores jobs in a form
+that runs as the `plasvalidate` user when a worker picks them up, so any local account that can
+reach Redis could run code as that user. Set `requirepass` to a long random value in
+`/etc/redis/redis.conf`, restart Redis, and put the matching URL in `/etc/plasvalidate.env`
+(step 5), which overrides the unit's `REDIS_URL`:
+
+```bash
+REDIS_URL=redis://:<the password>@127.0.0.1:6379/0
+```
+
 ## 5. systemd
 
 Save as `/etc/systemd/system/plasvalidate.service`:
@@ -154,8 +165,37 @@ MemorySwapMax=0
 WantedBy=multi-user.target
 ```
 
-`PLASVALIDATE_HTTPS_ONLY=1` is what marks the session cookie Secure; the app does not work it out
-from the proxy's headers.
+`PLASVALIDATE_HTTPS_ONLY=1` is what marks the session cookie Secure, and makes the app send
+`Strict-Transport-Security`; the app does not work either out from the proxy's headers.
+
+**Sandboxing (recommended).** systemd can confine the service to what it needs. Add these lines to
+`[Service]`, then check the score with `systemd-analyze security plasvalidate` and run the sample
+data once (step 8) before relying on it:
+
+```ini
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/plasvalidate
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+```
+
+`/dev/shm` (the default scratch) stays writable. If `PLASVALIDATE_SCRATCH_DIR` or
+`PLASVALIDATE_ANNOTATE_CACHE_DIR` points outside `/var/lib/plasvalidate`, add it to
+`ReadWritePaths`. Don't add `MemoryDenyWriteExecute`: Medaka's PyTorch needs to write and run code.
 
 Secrets go in `/etc/plasvalidate.env`, not in the unit. Create it even if it stays empty, since
 the unit won't start without it; systemd reads it before switching to the service user, so it
@@ -210,11 +250,14 @@ missing), for example with certbot while only the plain port 80 block is enabled
 
 ```nginx
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
     server_name plasvalidate.com;
+    server_tokens off;                     # no NGINX version in headers or error pages
 
     ssl_certificate     /etc/letsencrypt/live/plasvalidate.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/plasvalidate.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
 
     # 1. UPLOAD SIZE. NGINX's default (1 MB) rejects every real upload. Files arrive one per
     #    request, and the portal checks each request against the run's cap, the user's quota
@@ -245,7 +288,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host              $host;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For   $remote_addr;   # NGINX is the only proxy
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
@@ -254,10 +297,26 @@ server {
     #    inside the run owner's deliverables folder (user/<id>/deliverables/...), so this
     #    location covers user/ and nothing else: the database and the session key stay out of
     #    its reach. The alias is PLASVALIDATE_DATA_DIR plus user/; trailing slashes required.
+    #    NGINX doesn't pass the app's security headers on to a file it serves this way, so they
+    #    are set here: a downloaded file can't run as a page on this site.
     location /protected/user/ {
         internal;
         alias /var/lib/plasvalidate/user/;
+        add_header X-Content-Type-Options  "nosniff" always;
+        add_header Content-Security-Policy "sandbox; default-src 'none'" always;
+        add_header Referrer-Policy         "no-referrer" always;
+        add_header X-Robots-Tag            "noindex, nofollow" always;
     }
+}
+
+server {                                   # requests for any other host name are dropped
+    listen 443 ssl default_server;
+    http2 on;
+    ssl_reject_handshake on;
+}
+server {
+    listen 80 default_server;
+    return 444;
 }
 
 server {                                   # plain HTTP redirects; NAR requires HTTPS on 443
@@ -271,7 +330,8 @@ The location goes with `PLASVALIDATE_XACCEL_PREFIX=/protected`, which the unit s
 variable unset and the app streams files itself, which works but ties up a worker per download.
 
 The two forwarded headers matter. The app takes each visitor's address from `X-Forwarded-For`
-and the scheme from `X-Forwarded-Proto`, trusting them only from 127.0.0.1 (gunicorn's
+(set to the address NGINX itself sees, so a visitor can't add addresses of its own) and the scheme
+from `X-Forwarded-Proto`, trusting them only from 127.0.0.1 (gunicorn's
 `FORWARDED_ALLOW_IPS`; set it to the proxy's address if NGINX runs on another machine). Without
 the first, every visitor shares NGINX's address, which the per-client limits and the sign-in
 throttle are keyed on. Without the second, the app sees plain http: sign-in fails its
@@ -282,6 +342,9 @@ workers the `plasvalidate` group from step 1.
 
 ## 7. Before going live
 
+- **Firewall.** Only SSH, HTTP and HTTPS need to be reachable; the app (port 8000) and Redis listen
+  on localhost only. For example:
+  `sudo ufw default deny incoming && sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable`.
 - **Disk.** `df -h /var/lib/plasvalidate` must show under 75% used. No-login uploads pause at
   75% (`PLASVALIDATE_ANON_MAX_DISK_PCT`) and signed-in uploads at 90%
   (`PLASVALIDATE_MAX_DISK_PCT`). While no-login uploads are paused, `/demo` shows a notice in
@@ -327,6 +390,7 @@ curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://plasvalidate.co
 curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.0.2"}
 curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://plasvalidate.com/demo | grep -i '^content-encoding'   # gzip
 curl -s https://plasvalidate.com/demo | grep -c 'id="anon-paused"'                   # 0: no-login uploads are open
+curl -sI https://plasvalidate.com/demo | grep -i -E '^(strict-transport|content-security|server):'   # HSTS and CSP set; "server: nginx" with no version
 ```
 
 The app answers HEAD like GET, so `curl -I` and uptime monitors that send HEAD work too.
@@ -454,8 +518,8 @@ server needs.
 | `PLASVALIDATE_PIPELINE_WORKERS` | one per remaining core | Barcodes that run at once. |
 | `PLASVALIDATE_PIPELINE_THREADS` | 1 | Tool threads per pipeline worker; the worker count drops to keep workers × threads within the remaining cores. |
 | `PLASVALIDATE_WEB_TIMEOUT` | 3600 | gunicorn's worker timeout, in seconds. Uploads and large exports take minutes. |
-| `PLASVALIDATE_JOB_TIMEOUT` | 7200 | Longest one barcode may run, in seconds. |
-| `PLASVALIDATE_STALL_TIMEOUT` | 900 | A running barcode with no file activity for this long is stopped. Keep it above the Medaka limit (600 s), or the watchdog can stop a Medaka pass still within its time. |
+| `PLASVALIDATE_JOB_TIMEOUT` | 14400 | Longest one barcode may run, in seconds (4 hours). |
+| `PLASVALIDATE_STALL_TIMEOUT` | 2400 | A running barcode with no file activity for this long is stopped. Keep it above the Medaka limit (600 s), or the watchdog can stop a Medaka pass still within its time. |
 | `PLASVALIDATE_LOST_GRACE` | 90 | Seconds before a running barcode whose worker has gone is marked lost, and before a queued one missing from the queue is queued again. |
 | `PLASVALIDATE_MONITOR_INTERVAL` | 60 | How often the watchdog and the retention clean-up run, in seconds. |
 
