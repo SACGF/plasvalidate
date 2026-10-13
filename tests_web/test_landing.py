@@ -54,7 +54,7 @@ class LandingTest(PortalTest):
         self.assertIn("from the reads alone", html)
         self.assertIn("given each clone's expected size", html)
         self.assertIn("345", html)                     # ONT's own published EPI2ME result
-        self.assertIn("same 12 CPUs", html)
+        self.assertIn("same 12 CPU threads", html)
         self.assertIn('href="/guide#benchmark"', html)
         self.assertIn("trademarks of Oxford Nanopore Technologies", html)
         self.assertNotIn("minute or two", html)        # not measured
