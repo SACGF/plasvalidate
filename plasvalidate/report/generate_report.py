@@ -1333,7 +1333,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
 # --------------------------------------------------------------------------- #
 # HTML template (renders entirely from a DATA object; see TEMPLATE + render JS)
 # --------------------------------------------------------------------------- #
-def _json_for_script(data: dict | None) -> str:
+def _json_for_script(data: object) -> str:
     """``json.dumps`` for embedding inside an inline ``<script>``.
 
     ``json.dumps`` does NOT escape ``<``, ``>``, ``&`` or the JS line terminators
@@ -1349,9 +1349,10 @@ def _json_for_script(data: dict | None) -> str:
 
 def build_html(data: dict | None, live_url: str | None = None) -> str:
     if live_url:
-        boot = ("(function p(){fetch(%r,{cache:'no-store'}).then(r=>r.json())"
+        # a JS string literal, not Python's repr: the two quote and escape differently
+        boot = ("(function p(){fetch(%s,{cache:'no-store'}).then(r=>r.json())"
                 ".then(d=>{render(d);if(!d._done)setTimeout(p,1500);})"
-                ".catch(()=>setTimeout(p,2000));})();" % live_url)
+                ".catch(()=>setTimeout(p,2000));})();" % _json_for_script(live_url))
     else:
         boot = "render(%s);" % _json_for_script(data)
     return TEMPLATE.replace("/*__BOOT__*/", boot)

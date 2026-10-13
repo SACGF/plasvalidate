@@ -2,13 +2,30 @@
 
 ## Unreleased
 
-Website wording only: no change to the pipeline or any result.
+Website wording and security hardening: no change to the pipeline or any result.
 
 - **The front page and guide count benchmark samples, not clones or plasmids** (384 samples: 96 clones on four
   flow cells), and give the machine as 12 CPU threads on one workstation, matching the manuscript.
 - **The guide's MIX definition is complete:** another sample's plasmid at 2% or more of the plasmid-length reads,
   from at least three reads and above the run's background level. A match shows that another sample holds the
   same plasmid, not where it came from; the front page now says "which other sample they match".
+- **Stricter security headers on every page.** The Content-Security-Policy now lets pages load scripts,
+  styles, images, fonts and data only from the portal itself, post forms only to it, and use no frames,
+  plugins or `<base>`. Pages also send `Referrer-Policy: same-origin` (share links keep `no-referrer`, now
+  also on a refused design upload, whose address holds the share token), a `Permissions-Policy`,
+  `Cross-Origin-Opener-Policy: same-origin`, and `Cache-Control: no-store`, so a signed-out console or a
+  report doesn't come back from the browser's cache. With `PLASVALIDATE_HTTPS_ONLY=1` the portal sends
+  `Strict-Transport-Security` (max-age one day, `PLASVALIDATE_HSTS_MAX_AGE` to raise it). A page can now
+  set its own policy without the portal overwriting it.
+- **The example plasmid map downloads** instead of opening in the portal, like your own maps: it loads
+  its plotting library from cdn.bokeh.org, and that script no longer runs on the portal's address.
+- **Error messages hide server paths.** A failed run's error, shown in its report, on share links and in
+  a design comparison, gives `<path>` in place of a folder on the server; administrators still see the
+  whole text in the console, and it is still logged. A full disk while starting a design comparison
+  without an account gives a plain message.
+- **Small encoding fixes.** The report escapes quotes as well, the portal's own scripts quote values as
+  JavaScript strings, and an alias starting with `=`, `+`, `-` or `@` is written with a leading `'` in
+  the downloadable `qc_summary.tsv`, so a spreadsheet doesn't run it as a formula.
 
 ## 1.0.2
 

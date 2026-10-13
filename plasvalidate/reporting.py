@@ -30,6 +30,14 @@ def build_static(data: dict) -> str:
     return _gr.build_html(data)
 
 
+def js_literal(value) -> str:
+    """*value* (a string, number, list or dict) as a JavaScript literal that is safe inside an
+    inline ``<script>``: JSON, with ``< > &`` and the JS line terminators escaped. For values
+    the portal writes into the scripts it builds itself; ``html.escape`` is the wrong
+    encoding there."""
+    return _gr._json_for_script(value)
+
+
 def with_crosscheck(html: str, crosscheck: str | None) -> str:
     """Add a sample's run-level second-plasmid labels (``Sample.crosscheck`` JSON) to its
     baked report, which report.js draws. The check runs after the report was baked (it waits

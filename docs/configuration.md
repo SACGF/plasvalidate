@@ -13,7 +13,8 @@ defaults.
 | `PLASVALIDATE_CORES` | total cores to plan against | auto-detected |
 | `PLASVALIDATE_WEB_WORKERS` / `_PIPELINE_WORKERS` / `_PIPELINE_THREADS` | resource split | 2 / remainder / 1 |
 | `PLASVALIDATE_AUTH_BACKEND` | `local` \| `ldap` \| `oauth` | `local` |
-| `PLASVALIDATE_HTTPS_ONLY` | mark the session cookie `Secure` | off |
+| `PLASVALIDATE_HTTPS_ONLY` | mark the session cookie `Secure` and send Strict-Transport-Security | off |
+| `PLASVALIDATE_HSTS_MAX_AGE` | Strict-Transport-Security max-age (seconds), only with `PLASVALIDATE_HTTPS_ONLY` | 86400 |
 | `PLASVALIDATE_BASE_URL` | scheme and host for the GitHub sign-in callback, behind a proxy that rewrites them | from the request |
 | `PLASVALIDATE_MAX_RUN_GB` | per-run upload cap | 20 |
 | `PLASVALIDATE_MAX_ANON_RUN_GB` | no-login upload cap, per client across its open uploads | 5 |

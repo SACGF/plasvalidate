@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -38,6 +39,29 @@ queue = Queue("plasvalidate", connection=_redis)
 # introspection below spans both lanes via QUEUES.
 queue_low = Queue("plasvalidate-low", connection=_redis)
 QUEUES = [queue, queue_low]
+
+# An absolute server path inside an error message: a "/" that starts a token (so not the one
+# in "1/2", "and/or" or "./x"), running up to whitespace, a quote, a colon, a comma or a
+# bracket, and not taking a full stop that ends the sentence. A URL with a host is matched
+# first and kept as it is.
+_ERROR_PATH = re.compile(
+    r"(?P<url>\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/'\"<>][^\s'\"<>]*)"
+    r"|(?<![\w./~-])/[^\s'\"`:,;()\[\]{}<>]*[^\s'\"`:,;()\[\]{}<>.]")
+
+
+def public_error(msg: str | None) -> str | None:
+    """A stored job error as someone other than an administrator may see it.
+
+    Job errors are stored as ``"<ExceptionType>: <message>"`` and the message often names a
+    server path (``Malformed FASTQ header in /var/lib/plasvalidate/user/1/uploads/...``, a
+    tool's stderr, ``No space left on device: '/var/...'``), which shows the data layout,
+    internal user ids and upload tokens to whoever opens a shared report. Every absolute
+    path becomes ``<path>``; the rest of the text, which says what went wrong, is kept. The
+    full text stays in the job row, the log and the admin views."""
+    if not msg:
+        return msg
+    return _ERROR_PATH.sub(lambda m: m.group("url") or "<path>", msg)
+
 
 # Pipelines take minutes (Flye + Medaka); give jobs plenty of headroom. The largest repeat
 # plasmid we have (22 kb, ELP p12) took 3 h 14 min on one thread, so 4 h, not 2.
@@ -500,10 +524,10 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
         stem = sanitize_alias(sample.alias) or sample.barcode
         shutil.copyfile(vcf, deliv / f"{stem}.variants.vcf")
 
-    # QC summary row
+    # QC summary row (the alias cell made safe to open in a spreadsheet)
     qc = subtree / "qc_summary.tsv"
     if qc.exists():
-        shutil.copyfile(qc, deliv / "qc_summary.tsv")
+        _export_qc_summary(qc, deliv / "qc_summary.tsv")
 
     _keep_support(subtree, sample.barcode, deliv)
 
@@ -518,11 +542,42 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     return deliv
 
 
+# A cell a spreadsheet reads as a formula. (An alias never starts with a tab or CR: it is
+# stripped wherever it is set.)
+_FORMULA_START = ("=", "+", "-", "@")
+
+
+def _export_qc_summary(src: Path, dest: Path) -> None:
+    """Copy the engine's ``qc_summary.tsv`` into the deliverables, with a ``'`` put in front
+    of an alias that a spreadsheet would run as a formula (``=HYPERLINK(...)``). The alias
+    is the only cell that starts with text the run's owner typed (other cells that quote
+    an alias start with fixed words), and the file can be downloaded from a share link and
+    opened in Excel by someone else. Only this downloadable copy changes: the engine's own
+    file, which nothing here reads back, stays byte for byte as written."""
+    with open(src, encoding="utf-8", newline="") as fh:       # newline="": bytes as written
+        lines = fh.read().split("\n")
+    header = lines[0].split("\t") if lines else []
+    if "alias" not in header:
+        shutil.copyfile(src, dest)
+        return
+    col = header.index("alias")
+    for i in range(1, len(lines)):
+        cells = lines[i].split("\t")
+        if len(cells) > col and cells[col].startswith(_FORMULA_START):
+            cells[col] = "'" + cells[col]
+            lines[i] = "\t".join(cells)
+    with open(dest, "w", encoding="utf-8", newline="") as fh:
+        fh.write("\n".join(lines))
+
+
 def _flush_partial_report(sample: "models.Sample", error_msg: str) -> Path | None:
     """Bake a PARTIAL report from a failed run's scratch subtree, so the operator can open
-    the report and see how far the pipeline got and exactly what failed. Returns the
-    deliverables dir (or None if nothing could be written)."""
+    the report and see how far the pipeline got and what failed. The report can be shared
+    by link, so its error text has server paths hidden (see :func:`public_error`). Returns
+    the deliverables dir (or None if nothing could be written)."""
     from . import reporting
+
+    error_msg = public_error(error_msg)
 
     job = sample.job
     subtree = Path(job.subtree_path) if (job and job.subtree_path) else None

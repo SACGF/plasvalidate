@@ -2,13 +2,15 @@
    Shared by the dashboard, the single-run page, and the read-only Archive. Status cells
    carry stable ids so console.js live-updates them by poll without wiping inputs; the
    summary cells + donut carry ids too so the minimised view stays live.
-   Params: readonly=True drops mutating controls (archive); expanded=False starts minimised. #}
+   Params: readonly=True drops mutating controls (archive); expanded=False starts minimised.
+   Import it "with context": an error pill shows the stored error whole only to a superuser
+   (`user` from the page), with server paths hidden for anyone else. #}
 
 {% macro status_pill(job, st) %}
 {%- if st == 'pending' -%}<span class="pl pend">Pending</span>
 {%- elif st == 'queued' -%}<span class="pl pend">Queued</span>
 {%- elif st == 'running' -%}<span class="pl run"><span class="sp-ring"></span>Running</span>
-{%- elif st == 'error' -%}<span class="pl fail err-pill" title="click for the error" data-err="{{ job.error or '' }}">Error ⓘ</span>
+{%- elif st == 'error' -%}<span class="pl fail err-pill" title="click for the error" data-err="{{ shown_error(job.error, user) or '' }}">Error ⓘ</span>
 {%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}"{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} title="{{ job.verdict_reason }}"{% endif %}>{{ job.verdict or 'Done' }}{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} ⓘ{% endif %}</span>
 {%- if second_plasmid(job.sample) -%}<span class="mixflag" title="{{ mix_tip(job.sample) }}">MIX</span>{%- endif -%}
 {%- if same_as(job.sample) -%}<span class="sameflag" title="{{ same_as(job.sample)[:1]|upper }}{{ same_as(job.sample)[1:] }}">SAME</span>{%- endif -%}
