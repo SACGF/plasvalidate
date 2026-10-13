@@ -146,7 +146,18 @@ templates.env.globals.update(
     mix_summary=lambda sample: _mix_summary(sample),
     same_as=lambda sample: _same_as(sample),
     same_group=lambda sample: _same_group(sample),
+    # a stored job/comparison error as this viewer may see it
+    shown_error=lambda text, viewer=None: _shown_error(text, viewer),
 )
+
+
+def _shown_error(text: str | None, viewer=None) -> str | None:
+    """A stored job or comparison error for a page: whole for a superuser (the admin views),
+    for anyone else with server paths hidden (:func:`jobs.public_error`)."""
+    if viewer is not None and getattr(viewer, "is_superuser", False):
+        return text
+    return jobs.public_error(text)
+
 
 # --- "Sign in with GitHub" OAuth ------------------------------------------------------- #
 # This COEXISTS with the email/password backend - it is not selected by PLASVALIDATE_AUTH_BACKEND.
@@ -188,8 +199,10 @@ class _ShareLinkHardening:
 
     Every response under ``/r/`` - including the opaque 404s - is marked un-indexable and
     strips the Referer, so a shared link can't leak into a search index or bleed its token
-    to anything the report links out to (see the auth-and-sharing design, section 6). Cheap
-    prefix check; no effect on any other route.
+    to anything the report links out to (see the auth-and-sharing design, section 6). The
+    no-login design upload (``POST /demo/compare/<public_id>``) carries the same token in its
+    path and renders a page with off-site footer links on every refusal, so it gets the same
+    headers. Cheap prefix check; no effect on any other route.
 
     Plain ASGI, not ``@app.middleware("http")``: that runs the app in a task group, which
     wrapped a 413 raised while a chunked body arrived into an ExceptionGroup, so an oversized
@@ -200,9 +213,13 @@ class _ShareLinkHardening:
     def __init__(self, app):
         self.app = app
 
+    @staticmethod
+    def applies(path: str) -> bool:
+        return path == "/r" or path.startswith(("/r/", "/demo/compare/"))
+
     async def __call__(self, scope, receive, send):
         p = scope.get("path", "") if scope["type"] == "http" else ""
-        if not (p == "/r" or p.startswith("/r/")):
+        if not self.applies(p):
             await self.app(scope, receive, send)
             return
 
@@ -262,28 +279,77 @@ class _CrossSiteGuard:
 app.add_middleware(_CrossSiteGuard)
 
 
+# The portal's Content-Security-Policy. Every script, style, image and fetch the portal
+# uses is its own (inline <script>/<style> and style= attributes included, hence
+# 'unsafe-inline'); the only data: image is the select chevron in app.css. No fonts, frames,
+# plugins or workers come from anywhere, no form posts off-site, and GitHub sign-in is a
+# link and a redirect, not a form. So an injected <script src>, a fetch or beacon to another
+# host, a <base> hijack or an off-site form post is refused even if escaping ever slips.
+# Inline script is still allowed: closing that needs nonces (no inline handlers) first.
+# frame-ancestors keeps the old rule: only this origin may frame a page (none does).
+_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+        "font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
+        "frame-src 'none'; frame-ancestors 'self'")
+_PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=()"
+
+
 class _SecurityHeaders:
-    """On every response: no MIME sniffing (a download is never run as a script or style),
-    and no framing by another site. Nothing in the portal frames a page (the report draws its
-    plasmid map inline), so frames are allowed from this origin only. Plain ASGI, like
-    _ShareLinkHardening."""
+    """Default security headers on every response. Each is added only when the response
+    doesn't already carry it, so a route can set its own (a stricter CSP for one page, its
+    own Cache-Control). The share routes' ``no-referrer`` comes from _ShareLinkHardening,
+    which sits inside this layer, so it is already there and stays.
+
+    - ``X-Content-Type-Options: nosniff``: a download is never run as a script or style.
+    - ``Content-Security-Policy``: see ``_CSP`` above.
+    - ``Referrer-Policy: same-origin``: a link to another site carries no Referer.
+    - ``Permissions-Policy``: no page may ask for the camera, microphone, location or payment.
+    - ``Cross-Origin-Opener-Policy: same-origin``: a page opened from another site can't
+      reach this one through ``window.opener`` (GitHub sign-in is a redirect, not a popup).
+    - ``Cache-Control: no-store`` on everything but ``/static``: pages, JSON and downloads
+      can name share links, reports and runs, and must not come back from the browser's
+      cache on a shared machine after sign-out. The bundled demo files set their own
+      ``public`` caching and keep it.
+    - ``Strict-Transport-Security: max-age=N`` only when the portal runs HTTPS-only
+      (``PLASVALIDATE_HTTPS_ONLY=1``), N from ``PLASVALIDATE_HSTS_MAX_AGE`` (default one
+      day; raise it once HTTPS is known to be stable). Never ``includeSubDomains`` or
+      ``preload``: the portal can't speak for other hosts on its domain.
+
+    Plain ASGI, like _ShareLinkHardening."""
 
     _HEADERS = [(b"x-content-type-options", b"nosniff"),
-                (b"content-security-policy", b"frame-ancestors 'self'")]
+                (b"content-security-policy", _CSP.encode()),
+                (b"referrer-policy", b"same-origin"),
+                (b"permissions-policy", _PERMISSIONS_POLICY.encode()),
+                (b"cross-origin-opener-policy", b"same-origin")]
+    _NO_STORE = (b"cache-control", b"no-store")
 
     def __init__(self, app):
         self.app = app
+
+    @classmethod
+    def defaults(cls, path: str) -> list[tuple[bytes, bytes]]:
+        """The headers this layer gives a response for *path*, where it lacks them."""
+        headers = list(cls._HEADERS)
+        if not (path == "/static" or path.startswith("/static/")):
+            headers.append(cls._NO_STORE)
+        if settings.session_https_only:
+            headers.append((b"strict-transport-security",
+                            f"max-age={settings.hsts_max_age}".encode()))
+        return headers
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        path = scope.get("path", "")
 
         async def with_headers(message):
             if message["type"] == "http.response.start":
-                drop = {k for k, _v in self._HEADERS}
-                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() not in drop]
-                message = dict(message, headers=headers + self._HEADERS)
+                headers = list(message.get("headers", []))
+                present = {k.lower() for k, _v in headers}
+                headers += [(k, v) for k, v in self.defaults(path) if k not in present]
+                message = dict(message, headers=headers)
             await send(message)
 
         await self.app(scope, receive, with_headers)
@@ -527,7 +593,10 @@ def _elapsed(start, end) -> float | None:
 
 
 def _job_row(sample: models.Sample, positions: dict | None = None,
-             expiry: "tuple[str | None, str | None] | None" = None) -> dict:
+             expiry: "tuple[str | None, str | None] | None" = None, *,
+             full_error: bool = False) -> dict:
+    """One console row. ``full_error`` (a superuser's console) keeps the stored error text
+    whole; anyone else gets it with server paths hidden (:func:`jobs.public_error`)."""
     job = sample.job
     stage = ""
     elapsed = None
@@ -560,7 +629,7 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         "elapsed": elapsed,
         "eta": None,
         "viewable": bool(job and job.is_viewable),
-        "error": job.error if job else None,
+        "error": (job.error if full_error else jobs.public_error(job.error)) if job else None,
         # Passed in by the caller, computed ONCE per run: both walk every sample of the run,
         # so computing them per sample made the console poll quadratic in run size.
         "expires": expiry[0] if expiry else _run_expiry_iso(sample.run),
@@ -1170,10 +1239,8 @@ def demo_report(request: Request, download: int = 0):
         # Only reachable if the package was built without its data files.
         raise HTTPException(status.HTTP_404_NOT_FOUND, "example report not bundled")
     if download:
-        return FileResponse(
-            _DEMO_REPORT, media_type="text/html",
-            filename="plasvalidate_example_report.html",
-        )
+        return _static_file_response(request, _DEMO_REPORT, "text/html",
+                                     filename="plasvalidate_example_report.html")
     return _static_file_response(request, _DEMO_REPORT, "text/html")
 
 
@@ -1189,7 +1256,7 @@ _DEMO_FILES = {
 
 
 @app.get("/demo/download/{kind}")
-def demo_download(kind: str):
+def demo_download(kind: str, request: Request):
     entry = _DEMO_FILES.get(kind)
     if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown example file")
@@ -1197,10 +1264,10 @@ def demo_download(kind: str):
     path = _HERE / "example_data" / "demo" / name
     if not path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "example file not bundled")
-    # The interactive map is meant to render in the browser; the rest download.
-    if kind == "map":
-        return HTMLResponse(path.read_text(encoding="utf-8"))
-    return FileResponse(path, media_type=media_type, filename=name)
+    # Every file downloads, the interactive map included, as a user's own map does: the map
+    # loads Bokeh from cdn.bokeh.org, and rendered here that script would run on the
+    # portal's origin, with the signed-in visitor's cookies.
+    return _static_file_response(request, path, media_type, filename=name)
 
 
 # One-click, no-account SAMPLE RUN: assemble a bundled real barcode through the actual
@@ -2515,7 +2582,8 @@ def api_jobs(op=Depends(auth.current_user), db: Session = Depends(get_session)):
     for s in samples:                                   # once per RUN, not once per sample
         if s.run_id not in expiry:
             expiry[s.run_id] = (_run_expiry_iso(s.run), _input_expiry_iso(s.run))
-    rows = [_job_row(s, positions, expiry.get(s.run_id)) for s in samples]
+    rows = [_job_row(s, positions, expiry.get(s.run_id), full_error=op.is_superuser)
+            for s in samples]
     eta = _augment_eta(rows, settings.resources.pipeline_workers)
     summary = {
         "total": len(rows),
@@ -3338,8 +3406,11 @@ def _ref_live_shell(sample_id: int, validation_id: int, alias: str, barcode: str
     steps = "".join(f'<div class="rs-step" data-i="{i}"><i class="rs-node"></i>'
                     f'<span class="rs-lbl">{escape(s)}</span></div>'
                     for i, s in enumerate(_REF_STEPS))
-    errbox = (f'<div class="rs-err">Validation failed: {escape(error or "unknown error")}</div>'
+    errbox = (f'<div class="rs-err">Validation failed: '
+              f'{escape(jobs.public_error(error) or "unknown error")}</div>'
               if status_ == models.JOB_ERROR else "")
+    # values inside the script below are JS string literals, not HTML
+    st_js, url_js = reporting.js_literal(status_), reporting.js_literal(data_url)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Validating · {escape(alias)}</title>
 <style>body{{margin:0;background:#F5F8F7;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#12201E}}
@@ -3372,14 +3443,14 @@ function paint(st){{
   document.getElementById('rs-status').textContent=st;
   if(st==='done'||st==='error')document.getElementById('rs-spin').style.display='none';
 }}
-paint('{escape(status_)}');
-function poll(){{fetch('{data_url}',{{cache:'no-store'}}).then(function(r){{return r.json();}}).then(function(d){{
+paint({st_js});
+function poll(){{fetch({url_js},{{cache:'no-store'}}).then(function(r){{return r.json();}}).then(function(d){{
   paint(d.status);
   if(d.status==='done'){{window.location.reload();return;}}
   if(d.status==='error'){{return;}}
   setTimeout(poll,1500);
 }}).catch(function(){{setTimeout(poll,2500);}});}}
-if('{escape(status_)}'!=='done'&&'{escape(status_)}'!=='error')poll();
+if({st_js}!=='done'&&{st_js}!=='error')poll();
 </script></body></html>"""
 
 
@@ -3457,7 +3528,8 @@ def ref_validation_report_data(sample_id: int, validation_id: int,
     if v is None or v.sample_id != sample_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
     return JSONResponse({
-        "status": v.status, "done": v.status == models.JOB_DONE, "error": v.error,
+        "status": v.status, "done": v.status == models.JOB_DONE,
+        "error": jobs.public_error(v.error),
         "verdict": v.verdict, "identity": v.identity,
         "reference": v.reference.name if v.reference else None,
     })
@@ -3828,14 +3900,14 @@ def _report_data_payload(db: Session, sample: models.Sample, *,
             else:
                 data["eta"] = None
             if job and job.status == models.JOB_ERROR:      # stop polling + show the error
-                data["error"] = job.error
+                data["error"] = jobs.public_error(job.error)
                 data["_done"] = True
             return JSONResponse(data)
         except Exception as exc:
             log.warning("report-data extract failed: %s", exc)
     errored = bool(job and job.status == models.JOB_ERROR)
     return JSONResponse({"sample": {"barcode": sample.barcode, "alias": sample.alias},
-                         "progress": [], "error": job.error if errored else None,
+                         "progress": [], "error": jobs.public_error(job.error) if errored else None,
                          "_done": bool(job and job.status in (models.JOB_DONE, models.JOB_ERROR))})
 
 
@@ -4221,9 +4293,16 @@ async def public_design_run(public_id: str, request: Request,
             (settings.user_references_dir(su.id) / str(rs.id) / _ANON_KEY_FILE).write_text(
                 key, encoding="utf-8")
             v = references_mod.start_set_validation(db, sample.id, rs.id, low_priority=True)
-        except (ValueError, OSError) as exc:
+        except ValueError as exc:            # fixed text: set not found, queue down
             references_mod.delete_set(db, rs.id)
             return _err(f"The comparison couldn't be started: {exc}",
+                        status.HTTP_503_SERVICE_UNAVAILABLE)
+        except OSError:
+            # names a server path (a full disk, a permissions slip): the log has it
+            log.exception("no-login comparison for sample %s could not start", sample.id)
+            references_mod.delete_set(db, rs.id)
+            return _err("The comparison couldn't be started because of a problem on the "
+                        "server. Please try again later.",
                         status.HTTP_503_SERVICE_UNAVAILABLE)
     return RedirectResponse(f"/r/{public_id}/reference-validation/{v.id}",
                             status_code=status.HTTP_303_SEE_OTHER)
@@ -4264,7 +4343,8 @@ def public_design_report_data(public_id: str, validation_id: int, request: Reque
     sample = _anon_sample_or_404(db, public_id, request)
     v = _anon_validation_or_404(db, sample, validation_id)
     return JSONResponse({
-        "status": v.status, "done": v.status == models.JOB_DONE, "error": v.error,
+        "status": v.status, "done": v.status == models.JOB_DONE,
+        "error": jobs.public_error(v.error),
         "verdict": v.verdict, "identity": v.identity,
         "reference": v.reference.name if v.reference else None,
     })

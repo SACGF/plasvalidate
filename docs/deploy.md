@@ -165,8 +165,10 @@ MemorySwapMax=0
 WantedBy=multi-user.target
 ```
 
-`PLASVALIDATE_HTTPS_ONLY=1` is what marks the session cookie Secure, and makes the app send
-`Strict-Transport-Security`; the app does not work either out from the proxy's headers.
+`PLASVALIDATE_HTTPS_ONLY=1` is what marks the session cookie Secure; the app does not work it out
+from the proxy's headers. It also makes the app send `Strict-Transport-Security: max-age=86400`
+(one day), so a browser that has visited goes straight to HTTPS. Once HTTPS has run without
+trouble for a while, raise it with `Environment=PLASVALIDATE_HSTS_MAX_AGE=31536000` (a year).
 
 **Sandboxing (recommended).** systemd can confine the service to what it needs. Add these lines to
 `[Service]`, then check the score with `systemd-analyze security plasvalidate` and run the sample
@@ -390,7 +392,9 @@ curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://plasvalidate.co
 curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.0.2"}
 curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://plasvalidate.com/demo | grep -i '^content-encoding'   # gzip
 curl -s https://plasvalidate.com/demo | grep -c 'id="anon-paused"'                   # 0: no-login uploads are open
-curl -sI https://plasvalidate.com/demo | grep -i -E '^(strict-transport|content-security|server):'   # HSTS and CSP set; "server: nginx" with no version
+curl -sI https://plasvalidate.com/demo | grep -i '^strict-transport-security'        # max-age=86400 (or what you set)
+curl -sI https://plasvalidate.com/demo | grep -i '^content-security-policy'          # default-src 'self'; ...
+curl -sI https://plasvalidate.com/demo | grep -i '^server:'                           # "server: nginx", no version
 ```
 
 The app answers HEAD like GET, so `curl -I` and uptime monitors that send HEAD work too.
@@ -503,7 +507,8 @@ server needs.
 | `DATABASE_URL` | `sqlite:///<data dir>/plasvalidate.db` | SQLite runs in WAL mode and suits a single host; a `postgresql+psycopg2://` URL also works. |
 | `REDIS_URL` | `redis://127.0.0.1:6379/0` | The job queue, plus the sign-in throttle and the no-login guards. |
 | `PLASVALIDATE_SECRET_KEY` | generated once, kept in `<data dir>/.secret_key` | Session signing key. Set it only to keep it out of the data directory. |
-| `PLASVALIDATE_HTTPS_ONLY` | off | 1 behind TLS: marks the session cookie Secure. |
+| `PLASVALIDATE_HTTPS_ONLY` | off | 1 behind TLS: marks the session cookie Secure and sends Strict-Transport-Security. |
+| `PLASVALIDATE_HSTS_MAX_AGE` | `86400` (one day) | Strict-Transport-Security max-age in seconds, sent only with `PLASVALIDATE_HTTPS_ONLY=1`. Raise it (`31536000`) once HTTPS has run without trouble for a while. |
 | `PLASVALIDATE_XACCEL_PREFIX` | unset: the app streams downloads itself | `/protected`, to match the NGINX internal location. |
 | `PLASVALIDATE_BASE_URL` | unset: built from each request | The GitHub callback URL's scheme and host. Set it (`https://plasvalidate.com`) only if the proxy rewrites the host. |
 | `PLASVALIDATE_OAUTH_GITHUB_CLIENT_ID`, `PLASVALIDATE_OAUTH_GITHUB_CLIENT_SECRET` | unset: GitHub sign-in off | Both set turns on "Sign in with GitHub". The `PLASVALIDATE_GITHUB_CLIENT_*` names are read too. |

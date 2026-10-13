@@ -180,6 +180,10 @@ class Settings:
     annotate_cache_per_user: bool = False
     annotate_cache_gb: float = 2.0
     annotate_cache_days: float = 30.0
+    # Strict-Transport-Security max-age (seconds), sent only when session_https_only. One day
+    # by default, so a broken certificate can't lock browsers out for long; raise it once
+    # HTTPS is known to be stable.
+    hsts_max_age: int = 86400
 
     # Persistent storage is now namespaced PER USER: data_dir/user/<uid>/{uploads,
     # deliverables, samplesheets, references, refvalidations}. A user only ever reads or
@@ -277,6 +281,8 @@ def load_settings() -> Settings:
     # so local/HTTP testing works; set PLASVALIDATE_HTTPS_ONLY=1 once TLS is in front.
     session_https_only = _env("PLASVALIDATE_HTTPS_ONLY", "").strip().lower() in (
         "1", "true", "yes", "on")
+    # Strict-Transport-Security is sent only when HTTPS-only is on (see app._SecurityHeaders).
+    hsts_max_age = max(0, _env_int("PLASVALIDATE_HSTS_MAX_AGE", 86400))
 
     # "Sign in with GitHub" credentials - read from the environment, never hard-coded. Both
     # must be set for GitHub login to switch on (see Settings.github_oauth_enabled).
@@ -302,6 +308,7 @@ def load_settings() -> Settings:
         secret_is_ephemeral=ephemeral,
         auth_backend=auth_backend,
         session_https_only=session_https_only,
+        hsts_max_age=hsts_max_age,
         github_oauth_client_id=github_oauth_client_id,
         github_oauth_client_secret=github_oauth_client_secret,
         base_url=base_url,

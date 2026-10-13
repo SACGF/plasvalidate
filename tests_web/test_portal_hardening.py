@@ -8,6 +8,7 @@
   OverflowError binding it); it is now the 404 any missing ID gets.
 - Pages carried no X-Content-Type-Options or frame-ancestors policy. Nothing in the portal
   frames a page (the report's plasmid map is drawn inline), so frames are same-origin only.
+  (The CSP has since grown into a full policy: tests_web.test_security_headers.)
 
 Run:  python -m unittest tests_web.test_portal_hardening -v
 """
@@ -303,8 +304,12 @@ class SecurityHeadersTest(PortalTest):
                     "/r/not-a-real-link"):
             r = self.client.get(url)
             self.assertEqual(r.headers.get("x-content-type-options"), "nosniff", url)
-            self.assertEqual(r.headers.get("content-security-policy"),
-                             "frame-ancestors 'self'", url)
+            # the full policy is pinned in tests_web.test_security_headers
+            self.assertEqual(r.headers.get("content-security-policy"), (
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+                "font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
+                "frame-src 'none'; frame-ancestors 'self'"), url)
 
     def test_the_share_routes_keep_their_own_headers(self):
         r = self.client.get("/r/not-a-real-link")

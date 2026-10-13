@@ -25,7 +25,7 @@
           {%- if v.ref_set %}<div class="bc sub">{{ v.ref_set.name }}{% if v.n_candidates and v.n_candidates > 1 %} · best of {{ v.n_candidates }}{% endif %}</div>{% endif %}</td>
         <td>
           {%- if v.status == 'done' -%}<span class="pl pass">done</span>
-          {%- elif v.status == 'error' -%}<span class="pl fail" title="{{ v.error }}">error</span>
+          {%- elif v.status == 'error' -%}<span class="pl fail" title="{{ shown_error(v.error, user) }}">error</span>
           {%- elif v.status == 'running' -%}<span class="pl run"><span class="sp-ring"></span>running</span>
           {%- else -%}<span class="pl pend">{{ v.status }}</span>{%- endif -%}
         </td>
