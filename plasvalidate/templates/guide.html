@@ -22,9 +22,9 @@
       live pipeline, with no sign-in and no email. You get a private, bookmarkable link to your run,
       listing every sample with a link to its report.</p>
     <p style="margin:0 0 10px"><b>No-login limits.</b> By default a run without an account can hold up to
-      <b>96 barcodes</b> and <b>5 GB</b> of reads, and each internet address can have <b>one run at a time</b>
-      in progress. A whole flow cell of sup reads is often 11 to 13 GB, so upload only the barcodes you need.
-      No-login uploads also pause while the server is short of storage.</p>
+      <b>96 barcodes</b>, 9,600 files and <b>5 GB</b> of reads, and each internet address (for IPv6, each /64
+      network) can have <b>one run at a time</b> in progress. A whole flow cell of sup reads is often 11 to 13 GB,
+      so upload only the barcodes you need. No-login uploads also pause while the server is short of storage.</p>
     <p style="margin:0 0 10px"><b>Prefer an account?</b> <a href="/register">Registering</a> is optional.
       It keeps a dashboard of your runs, keeps results and raw reads for longer, allows larger uploads, lets you
       reuse configurations, and restricts access to your own data.</p>
@@ -46,7 +46,7 @@
         as a single barcode. A sample sheet is optional (columns: barcode, alias, approx_size, client,
         config) and simply names and routes your samples.</li>
       <li><b>Configure.</b> You then land on the configure screen. Give each sample an <b>expected size</b>
-        (leave it blank to let the engine predict it) and a <b>configuration</b>, or use <b>Apply to all</b>
+        of 500 to 500,000 bp (leave it blank to let the engine predict it) and a <b>configuration</b>, or use <b>Apply to all</b>
         to set them in one go. Note that leaving this screen discards the upload.</li>
       <li><b>Submit.</b> Click <b>Submit to queue</b>. Every sample is queued and processing begins, and you
         can follow progress live on the run page and the console.</li>
@@ -67,7 +67,7 @@
         with zoom and a marker that tracks onto the map.</li>
       <li><b>Sequencing summary.</b> The reads behind the sample: how many passed the filter, their quality and length, the yield, the predicted size, and what they
         are made of. <i>Plasmid purity</i> is the share of plasmid-length reads the delivered sequence explains end
-        to end; <i>non-plasmid reads</i> is the share of all reads that barely align to it, such as host DNA or
+        to end; <i>non-plasmid reads</i> is the share of the reads checked that barely align to it, such as host DNA or
         debris, with the part that is E. coli given separately. Both are for information and don't change the verdict.</li>
       <li><b>Multiple sizes.</b> If no expected size was given and the reads suggest several plasmid sizes,
         each is assembled and the strongest is shown, with the alternatives listed.</li>
@@ -86,29 +86,36 @@
       a clone whose reads all agree passes even if it differs from its design, so compare it with the design
       when you have one.</p>
     <ul class="gbul">
-      <li><b>Not a single plasmid (FAIL).</b> More than 10% of the plasmid-length reads come from a different
+      <li><b>Not a single plasmid (FAIL).</b> More than 10% of the plasmid-length reads (reads at least 0.3 times
+        the plasmid's length) come from a different
         molecule: reads the delivered sequence doesn't explain, which overlap each other as reads of one plasmid
         do. The sample holds more than one plasmid, for example a second clone or a contaminant.
         The report gives the share of reads that match. A second plasmid much smaller than the delivered one
-        counts too: its whole reads, at least 1 kb long, are recognised because they overlap each other. When
-        the other plasmid is another sample of the same run, the run page says which (see MIX below).</li>
+        counts too: its whole reads, at least 1 kb long, are recognised because they overlap each other. With
+        25 to 49 plasmid-length reads the sample FAILs only when the share is clearly above 10%, and otherwise
+        WARNs that a second plasmid is possible; with fewer than 25 the report says there are too few reads to
+        check. When the other plasmid is another sample of the same run, the run page says which (see MIX below).</li>
       <li><b>MIX (label, not a verdict).</b> Beside a sample's verdict on the run page. Once every sample of the
         run has finished, PlasValidate checks the reads each sample's plasmid doesn't explain against the other
         plasmids in the run. A sample is flagged when another sample's plasmid makes up 2% or more of its plasmid-length reads, from at
         least three reads and above the run's background level; a match shows that another sample holds the same
-        plasmid, not where it came from. The
+        plasmid, not where it came from. MIX is separate from the 10% FAIL rule: it can appear below that line,
+        and a FAIL need not match any sample. The
         Cross-contamination card above the table lists each one, for example "barcode11 contains 2 other plasmids";
-        hover to see which. Plasmids too alike for the reads to tell apart are named together. You can turn the
-        check off on the run's configure screen.</li>
+        hover to see which. Plasmids too alike for the reads to tell apart are named together. With an account
+        you can turn the check off on the run's configure screen.</li>
       <li><b>SAME (label, not a verdict).</b> Beside a sample's verdict on the run page when another sample of the run
         delivered the same plasmid (differing at no more than 0.1% of its bases), for example replicate wells, or a
         sample that came out as its neighbour's plasmid. Hover for which sample and how many bases apart. The labels
         are cleared when you re-run, clear or remove a sample, and come back once every sample has finished.</li>
-      <li><b>Mixed clone (FAIL).</b> The reads split into two populations that differ at several of the same
-        positions, so the consensus averages two closely related plasmids and is a faithful copy of neither.</li>
+      <li><b>Mixed clone (FAIL).</b> The reads split into two populations whose differences travel together on
+        the same reads at three or more positions, so the consensus averages two closely related plasmids and is
+        a faithful copy of neither. A position counts only if the other version is in at least 10% of the reads
+        of each strand.</li>
       <li><b>Possible second version (WARN).</b> Shown in the single-clone row. At a position where nanopore reads
-        don't usually go wrong (not a homopolymer reading a few bases short or long, and not a one- or two-base slip at a methylation site), 20% to 50% of the reads carry a
-        different base or miss a few bases, and so do at least 10% of the reads of each strand. A change on one
+        don't usually go wrong (not a homopolymer reading a few bases short or long, and not a single-base miscall
+        or a one- or two-base slip at a Dam or Dcm methylation site), 20% to 50% of the reads carry a
+        different base, miss a few bases or carry extra ones, and so do at least 10% of the reads of each strand. A change on one
         strand only is a basecalling error, common with <code>hac</code> models, not a second molecule. The
         sample may hold two versions of the plasmid that differ there, such as a mutagenesis clone and its
         parent. The report names each position and the share of reads.</li>
@@ -116,31 +123,37 @@
         reads don't usually go wrong, more than half the reads carry a different base or lack bases the sequence
         has. The sequence should follow the reads, so it is likely wrong there. The report names each position
         and the share of reads.</li>
-      <li><b>Structural variant (FAIL or WARN).</b> At least 15% of the reads that reach the site carry a large
-        deletion or insertion that the consensus does not include: a recombined or rearranged plasmid, or a
-        second, shorter plasmid that shares the backbone. It FAILs when the reads make it clear (20% or more of
-        them, at least 10 reads, on both strands) and WARNs otherwise.</li>
-      <li><b>Tandem repeat (FAIL).</b> The sequence is two or more copies of one shorter unit and the reads show
-        molecules of the unit's size: a concatemer or self-ligation, not a real plasmid of the doubled size.
-        The portal re-runs the sample at the unit size and shows that result.</li>
-      <li><b>Two near-identical copies (FAIL).</b> The sequence is two or more near-identical copies, but the
-        reads show whole molecules of the doubled size. Either the prep carries a two-copy form of the plasmid,
-        or the assembly collapsed a long repeat and doubled it. Supplying the design as a reference tells the
-        two apart. A plasmid designed with a long repeat whose copies differ is not flagged.</li>
+      <li><b>Structural variant (FAIL or WARN).</b> At least 15% of the reads that span the site carry a
+        deletion or insertion of 50 bp or more that the consensus does not include: a recombined or rearranged
+        plasmid, or a second, shorter plasmid that shares the backbone. It FAILs when the reads make it clear
+        (20% or more of them, at least 10 reads, each strand carrying at least a fifth of them) and WARNs
+        otherwise.</li>
+      <li><b>Tandem repeat (FAIL).</b> The sequence is two or more copies of one shorter unit, differing by no
+        more than 5 bases (or 0.1% of the unit), and the reads show molecules of the unit's size: a concatemer
+        or self-ligation, not a real plasmid of the doubled size. The portal re-runs the sample at the unit size
+        and shows that result.</li>
+      <li><b>Two near-identical copies (FAIL or WARN).</b> The sequence is two or more copies that differ by
+        no more than 5 bases (or 0.1% of a copy), but the reads show whole molecules of the full length. When at
+        least 5 reads run across the whole molecule and agree with it, the copies are real and the sample WARNs.
+        Otherwise it FAILs: either the prep carries a two-copy form of the plasmid, or the assembly collapsed a
+        long repeat and doubled it, and supplying the design as a reference tells the two apart. A plasmid
+        designed with a long repeat whose copies differ by more is not flagged. These checks find a duplicated
+        sequence; they do not count the units of a repeat array within the plasmid.</li>
       <li><b>Size conflict (WARN).</b> The replicate assemblies did not settle on a length that matches the size
         the reads indicate (or the expected size, if you gave one), so the sequence's length is uncertain. The
         report gives the size the reads point to. If you didn't give an expected size, running again with it
         anchors the assembly to that size.</li>
-      <li><b>Size checks.</b> <b>Size within expected</b> (FAIL outside the expected-size window) and
-        <b>Read length supports size</b> (WARN or FAIL when the read lengths disagree with the expected size)
-        apply only when you gave an expected size. <b>Size matches read prediction</b> is a WARN when the
-        assembly and the size predicted from the reads differ by more than 30%.</li>
+      <li><b>Size checks.</b> <b>Size within expected</b> (FAIL outside 0.8 to 1.5 times the expected size,
+        unless a configuration sets another window) and <b>Read length supports size</b> (WARN when the size the
+        read lengths show is more than 15% off the expected size, FAIL at more than 30%) apply only when you gave
+        an expected size. <b>Size matches read prediction</b> is a WARN when the assembly and the size predicted
+        from the reads differ by more than 30%.</li>
       <li><b>Not circularised (WARN).</b> The pipeline could not confirm that the recovered sequence closes into
-        a circle.</li>
+        a circle, for example because too few reads run from its end straight into its start.</li>
       <li><b>Reads reach target depth (WARN).</b> The sample does not hold enough reads to draw the target depth
         for each replicate assembly. The report also shows the sample's own depth over all passing reads.</li>
-      <li><b>Consensus depth (FAIL).</b> Too few reads aligned to the final consensus to support it at the
-        minimum consensus depth (60x unless a configuration sets another).</li>
+      <li><b>Consensus depth (FAIL).</b> Too few reads aligned to the read-anchored consensus to support it at
+        the minimum consensus depth (60x unless a configuration sets another).</li>
       <li><b>Consensus agreement (FAIL).</b> At more than 10% of positions, fewer than 70% of the reads agree
         with the consensus base (both thresholds can be changed in a configuration).</li>
       <li><b>Homopolymer length uncertain (WARN).</b> In a run of 6 or more of the same base, the reads
@@ -149,8 +162,11 @@
         <code>hac</code> model, so check these bases if they matter. Basecalling with <code>sup</code> gives
         fewer of them. Each one is listed in the report.</li>
       <li><b>Checks switched off (WARN).</b> The configuration turned off the mixed-clone, structural or
-        tandem-repeat check, so the sample was not tested for a second plasmid, a mixed clone, circularity by the
-        reads or a concatemer. The verdict says which checks were off.</li>
+        tandem-repeat check, so the sample was not tested for a second plasmid or a mixed clone, for a structural
+        variant or circularity by the reads, or for a concatemer. The verdict says which checks were off.</li>
+      <li><b>Too few reads to check (WARN).</b> When too few reads aligned for the mixed-clone or structural
+        check to judge, or too few span the positions that vary, the report says which check could not be made
+        instead of passing it.</li>
       <li><b>Read diversity (WARN).</b> The replicate assemblies reused largely the same reads, so they are less
         independent than they look.</li>
       <li><b>Genes annotated (WARN).</b> A plasmid was assembled but pLannotate recognised none of its features.
@@ -159,7 +175,13 @@
       <li><b>Un-polished draft (FAIL).</b> If the final Medaka polishing step fails, PlasValidate still delivers the
         read-anchored consensus, but the sample FAILs and the report names the cause. That draft can carry residual
         basecalling errors, so run the sample again once the cause is fixed. When the GPU ran out of memory because
-        another job was using it, run again with the GPU free.</li>
+        another job was using it, run again with the GPU free. A second polishing pass that fails while a polished
+        sequence is still delivered (the second model for <code>hac</code> reads, or a re-polish) is a WARN.</li>
+      <li><b>Default polishing model (WARN).</b> The reads' headers don't name the basecaller model, so Medaka
+        polished with its default R10.4.1 bacterial model. Check that it suits your chemistry; the flag says
+        nothing about the plasmid itself.</li>
+      <li><b>Damaged read files (WARN).</b> A truncated or corrupt FASTQ was read up to the damage. The report
+        names each file and how many complete reads were kept from it.</li>
       <li><b>Comparison to a reference (FAIL for any difference).</b> Choose <b>Compare to a design</b> for a
         finished sample (<b>Validate</b> on the run page with an account), and upload the design. With a design sequence supplied, any
         difference between it and the delivered plasmid FAILs the sample, and the report lists each one: its
@@ -186,11 +208,17 @@
         sample in place, either by <b>requeuing</b> it or by changing its size or configuration and
         confirming the re-run, without uploading again. After that the raw reads are removed, so a later
         re-run means uploading once more.</li>
-      <li><b>Results are kept for {{ retention_policy.results }}</b> with an account, or
+      <li><b>Results are kept for {{ retention_policy.results }}</b> after a run finishes with an account, or
         {{ retention_policy.anon_results }} without one, after which the run and its deliverables are
-        removed automatically. Download anything you want to keep before then.</li>
-      <li><b>Each run has an upload limit,</b> and uploads pause automatically if the server is running low
-        on space.</li>
+        removed automatically. Download anything you want to keep before then. An upload that is never
+        submitted is removed within 12 hours.</li>
+      <li><b>Each run has an upload limit:</b> by default 20 GB and 20,000 files with an account, and 5 GB and
+        9,600 files without one. A gzipped file may expand to at most about 20 times its size (nanopore FASTQ
+        compresses about 3 to 1), so a FASTQ with the same quality character throughout, made from a FASTA,
+        may need to be uploaded uncompressed. A read longer than 1,000,000 bases is skipped; no plasmid read
+        is that long. Uploads pause automatically if the server is running low on space.</li>
+      <li><b>Each sample may run for up to 4 hours.</b> One that reaches the limit is stopped and reported as
+        failed, with the cause. Large tandem-repeat plasmids come closest (see <a href="#limits">Limits</a>).</li>
       {% if retention_policy.annotate_cache_on %}
       <li><b>Annotations are also kept in an annotation cache,</b> so a plasmid that has been annotated before
         is not annotated again (6 to 9 seconds saved a sample). An entry holds the annotated sequence and goes
@@ -220,8 +248,9 @@
     <ul class="gbul">
       <li><b>Data.</b> Oxford Nanopore's public <span class="mono">plasmid_2025.04</span> release: 96 designs, each sequenced
         on four flow cells (384 samples), each with its published design, basecalled with the sup model.</li>
-      <li><b>Correct.</b> A sequence counts only if it is identical to the design: same length, no substitutions, no
-        insertions or deletions, compared around the circle so rotation and strand don't matter.</li>
+      <li><b>Exact.</b> A sequence counts only if it is identical to the design: same length, no substitutions, no
+        insertions or deletions, compared around the circle so rotation and strand don't matter. No design or
+        expected size was given to PlasValidate; the designs were used only afterwards, to score the sequences.</li>
       <li><b>Scored on 376.</b> Two designs, barcodes 02 and 19, are left out on all four flow cells (8 samples): 99.7% and
         97% of their reads carry a difference from the published design at one position (barcode19's is a
         homopolymer one base shorter), so no tool can reproduce the design from these reads, and neither tool does.
@@ -230,16 +259,19 @@
         minutes and 3.4 CPU-hours (three timed runs within 5 seconds of each other, with byte-identical output),
         about 16 times faster than EPI2ME with a fifth of its CPU time. Given each clone's expected size it delivers
         the same sequences.</li>
-      <li><b>EPI2ME wf-clone-validation,</b> in Oxford Nanopore's published configuration (Canu) and given every
+      <li><b>EPI2ME wf-clone-validation</b> v1.8.4, in Oxford Nanopore's published configuration (Canu) and given every
         clone's expected size: 348 of 376 exact when we reran it, 345 in Oxford Nanopore's own published results. It
         took 5.6 hours and 16.7 CPU-hours.</li>
       <li><b>Same machine.</b> Both ran on the same workstation with the same 12 CPU threads and nothing else running. Wall time
         differs more than CPU time because the two tools use the CPUs differently. PlasValidate's polishing used the
         machine's GPU, which EPI2ME's does not, and CPU-hours leave GPU time out; on 3 hac samples, Medaka on the
-        CPU gave the same sequence in about the same time (8-11 s each).</li>
-      <li><b>The 4 misses</b> are barcode51 on all four flow cells: a mixture in which about 70% of the reads carry a
+        CPU gave the same sequence in about the same time (8-11 s each). In the timed runs each sample's annotation
+        was copied from a cache filled by earlier runs of the same sequences; annotating afresh adds about 6 to 9
+        seconds a sample.</li>
+      <li><b>The 4 that differ from the design</b> are barcode51 on all four flow cells: a mixture in which about 70% of the reads carry a
         one-base variant and 30% the design. PlasValidate delivers the majority version and warns that the sample holds
-        both, naming the position; EPI2ME's sequence is byte-identical to PlasValidate's.</li>
+        both, naming the position; EPI2ME's sequence is byte-identical to PlasValidate's. Among the 376 scored
+        samples, no sequence that differed from the design received a PASS, on sup or hac reads.</li>
       <li><b>hac basecalls</b> of the same run: 353 of 376 exact in 20.7 minutes, against 332 in Oxford Nanopore's
         published EPI2ME results for them (27 samples only PlasValidate gets exact, 6 only EPI2ME). Speed was compared
         on sup reads.</li>
@@ -254,12 +286,15 @@
   <div class="card">
     <ul class="gbul">
       <li><b>Tested on</b> Oxford Nanopore R10.4.1 reads of plasmids grown in E. coli. R9.4.1 reads and plasmids grown in other hosts are untested.</li>
-      <li><b>Minorities have a floor.</b> Measured on mixtures of real sup and hac reads of three plasmids of 2.7 to 7.2 kb at 100x to 2,000x (15 runs per setting, 5 for the plasmid sharing the backbone), a minority under these shares of the molecules can pass: an unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a one-base second version 22-30%, a 10 bp deletion 30% (50% on sup at 100x), a mixed clone 22-25%, a 500 bp deletion 25-40% and a 1.3 kb insertion 20%.</li>
+      <li><b>One benchmark.</b> The checks and their thresholds were set on Oxford Nanopore's public benchmark, four flow cells of the same 96 clones, so its samples are replicates, not independent clones. The only data from another laboratory are eight repeat-rich plasmids.</li>
+      <li><b>Minorities have a floor.</b> A minority below about 15-30% of the molecules, depending on the problem, can pass. Measured on mixtures of real sup and hac reads of three plasmids of 2.7 to 7.2 kb at 100x to 2,000x (15 runs per setting, 5 for the plasmid sharing the backbone), the floors are: an unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a one-base second version 22-30%, a 10 bp deletion 30% (50% on sup at 100x), a mixed clone 22-25%, a 500 bp deletion 25-40% and a 1.3 kb insertion 20%. A second version near 20% of the reads sits on the line: one benchmark sample carries another's 10 bp deletion in 16-20% of its reads and passes.</li>
       <li><b>Small plasmids.</b> On plasmids under about 4 kb, a deletion of about 0.6 to 1.3 kb or an insertion of about 0.8 kb carried by a minority of the molecules can be missed.</li>
-      <li><b>Below 60x</b> consensus depth every sample FAILs, right or wrong, and a second plasmid seen in fewer than 25 plasmid-length reads is not failed.</li>
-      <li><b>Without a design</b>, a clone whose reads all agree passes even if it differs from its design.</li>
-      <li><b>Repeat-rich plasmids</b> can gain or lose a repeat unit with only a WARN, and large tandem repeats are slow (a 22 kb one took 93 minutes on 4 CPUs); the same reads always give the same sequence and verdict.</li>
-      <li><b>Mixtures are failed, not separated</b>: you get the majority plasmid and the reason. The cross-check only knows the plasmids of the same run.</li>
+      <li><b>Homopolymers in <code>hac</code> reads.</b> Their lengths are flagged, not corrected, and a one-base error in a homopolymer is not always flagged. <code>sup</code> basecalls give the most exact sequences.</li>
+      <li><b>Repeat copy number</b> can be missed when few reads span the whole repeat. On a repeat-rich 11.9 kb plasmid from another laboratory, only 3 reads ran across the whole plasmid, and PlasValidate delivered one 240 bp repeat unit more than the design without a check pointing to it. The same reads always give the same sequence and verdict.</li>
+      <li><b>Large tandem-repeat plasmids are slow</b>: a 22 kb one took 93 minutes on 4 CPU threads and 3 h 14 min on one, close to the 4-hour limit per sample.</li>
+      <li><b>Below 60x</b> consensus depth every sample FAILs, even one that matches its design, and a second plasmid seen in fewer than 25 plasmid-length reads is not failed.</li>
+      <li><b>Without a design</b>, a clone whose reads all agree passes even if it differs from its design. Only comparing it with the design shows the difference.</li>
+      <li><b>Mixtures are failed, not separated</b>: you get the majority plasmid and the reason. The cross-check only knows the plasmids of the same run, and a match names another sample, not where the plasmid came from.</li>
     </ul>
   </div>
 

@@ -70,17 +70,17 @@ Documentation only: no change to the pipeline, the portal or any result.
 ## 1.0.0
 
 The first release. Everything below is measured on the public `plasmid_2025.04` dataset
-(96 designs, each on 4 flow cells: 384 clones, sup basecalls) unless stated otherwise.
+(96 designs, each on 4 flow cells: 384 samples, sup basecalls) unless stated otherwise.
 "Correct" means the assembly reproduces the design sequence exactly: same length, no
 substitutions, no indels, no missing or extra bases, judged circularly so rotation and strand
 don't matter. The headline numbers and times come from the release engine (bf85aba): three
 timed runs on a quiet machine, byte-identical to each other. Figures for single changes below
 were measured when the change was made, on the engine of the day.
 
-**PlasValidate 1.0 reproduces 372 of the 384 clones exactly; EPI2ME's published
+**PlasValidate 1.0 reproduces 372 of the 384 samples exactly; EPI2ME's published
 configuration, rerun on the same machine, reproduces 348** (its published outputs, 345). Leaving
 out the two designs whose reads differ from the published sequence (barcodes 02 and 19,
-8 clones, which no tool can reproduce from their reads), that is 372 of 376 against 348. The 4 it misses are
+8 samples, which no tool can reproduce from their reads), that is 372 of 376 against 348. The 4 that differ from the design are
 barcode51 on every flow cell, a mixture of about 70% a one-base variant and 30% the design,
 which it flags. All four flow cells take **20.8 minutes and 3.4 CPU-hours** with 12 CPUs,
 where EPI2ME takes 5.6 hours and 16.7 CPU-hours: about 16 times faster, with a fifth of the
@@ -185,7 +185,7 @@ different 20 bp junctions, exposed five more:
 Checks that used to pass a wrong answer:
 
 - **A sample that is two plasmids now FAILs.** barcodes 11 and 17 are mixtures on every flow
-  cell: barcode17 is 67% its own plasmid and 31% sample_24's, and barcode11 holds three
+  cell: barcode17 is 67% its own plasmid and 31% barcode24's, and barcode11 holds three
   species. On one flow cell Flye shipped the other plasmid as barcode11 with a PASS. The
   mixed-clone check could not see them, because it only phases reads that already align to
   the consensus, and a different insert's reads don't. Every read of at least 0.3x the
@@ -461,7 +461,7 @@ Checks that used to pass a wrong answer:
   come to Flye's 1,000 bp floor.
 - **A thin sample is assembled from 24x of reads, not 48x.** A barcode's plasmid-length reads
   had to reach 0.8 of the 60x target (48x), as in EPI2ME, before anything was assembled. On
-  copies of the benchmark thinned to 30x that assembled none of the 384 clones; from 0.4 (24x)
+  copies of the benchmark thinned to 30x that assembled none of the 384 samples; from 0.4 (24x)
   it got 362 exactly right, and 364 instead of 350 at 50x (on 2de9cd3; the release engine gets
   361 and 365). QC still holds every consensus to
   the 60x target, so these samples FAIL on depth: the user gets a sequence to check instead of
@@ -548,7 +548,7 @@ On `hac` reads:
 - **`hac` reads are polished with Medaka's `hac` model.** The bacterial model was used for
   every read set. Reads whose headers say they were basecalled with a `hac` model now get
   Medaka's matching `hac` model; `sup` reads are unchanged. On the `hac` basecalls of the same
-  384 clones this takes PlasValidate from 339 to 343 (EPI2ME's published outputs: 332).
+  384 samples this takes PlasValidate from 339 to 343 (EPI2ME's published outputs: 332).
 - **`hac` reads are polished with both models and combined by strand.** Each model gets clones
   the other misses: the hac model long C/G runs, the bacterial model the Dam/Dcm sites. `hac`
   reads now get a second Medaka pass with the bacterial model, and where the two polishes
@@ -1040,7 +1040,7 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 
 ### Known limits
 
-- **The design is not always right.** On 12 of 384 clones (barcodes 02, 19 and 51, on all four
+- **Some samples differ from their published design.** On 12 of 384 samples (barcodes 02, 19 and 51, on all four
   flow cells) our sequence is byte-identical to EPI2ME's and differs from the published design
   by a single base. For 02 and 19, 99.7% and 97% of the reads carry the difference (barcode19's
   is a homopolymer one base shorter). We did not make or sequence these clones, and the dataset
@@ -1048,10 +1048,10 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
   design is wrong. barcode51 is a mixture, about 70% of its reads carrying the variant and 30%
   the design's base, which 1.0 flags. The 376 basis leaves out 02 and 19 and counts barcode51
   as a miss.
-- **Below 60x consensus depth every sample FAILs on depth**, right or wrong. At 50x and 30x,
-  365 and 361 of the 384 sequences are correct and all of them FAIL, so "no wrong sequence
-  passes" holds there only because nothing passes. At 100x, 369 are correct and the 15 wrong
-  ones warn or fail.
+- **Below 60x consensus depth every sample FAILs on depth**, whether or not it matches the design. At 50x and 30x,
+  365 and 361 of the 384 sequences match the design and all of them FAIL, so "no sequence that
+  differs from the design passes" holds there only because nothing passes. At 100x, 369 match
+  and the 15 that differ warn or fail.
 - **Minorities have a floor.** Measured on mixtures of real sup and hac reads of three plasmids of 2.7 to 7.2 kb at 100x to 2,000x (15 runs per setting, 5 for the plasmid sharing the backbone), a minority under these shares of the molecules can pass: an unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a one-base second version 22-30%, a 10 bp deletion 30% (50% on sup at 100x), a mixed clone 22-25%, a 500 bp deletion 25-40% and a 1.3 kb insertion 20%. A second
   plasmid seen in fewer than 25 plasmid-length reads is not failed.
 - **On small plasmids a mid-sized minority deletion or insertion can be missed.** On a plasmid
@@ -1063,10 +1063,10 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 - **Without a design, a clone whose reads all agree PASSes even if it differs from its
   design.** barcode02, whose reads differ from its design, does so on every flow cell. Only validation against the design catches
   it.
-- **`hac` reads leave more wrong sequences than `sup`.** 353 of 384 on `hac`, against 372 on
-  `sup`. Of the 31 wrong, 26 warn, 1 fails and 4 pass (barcode02, whose reads differ from its
-  design).
-- **`hac` reads warn on more correct sequences.** 53 of 353 correct `hac` sequences warn or
+- **`hac` reads leave more sequences that differ from the design than `sup`.** 353 of 384 match
+  on `hac`, against 372 on `sup`. Of the 31 that differ, 26 warn, 1 fails and 4 pass (barcode02,
+  whose reads differ from its design).
+- **`hac` reads warn on more sequences that match the design.** 53 of 353 such `hac` sequences warn or
   fail, mostly for homopolymer lengths the reads disagree on; on `sup`, 34 of 372 (8 of them the
   barcode11 and barcode17 mixtures). Judging a
   run by the strand that reads it cleanly would clear some of them, but on the benchmark it
@@ -1080,20 +1080,21 @@ Kept here so they aren't re-tried. All were measured on real data, not reasoned 
 - **A second version near 20% of the reads sits on the line.** barcode68 carries barcode69's
   10 bp deletion in 16-20% of its reads; with reads sampled by their ID it now passes on all four
   flow cells, and a slightly different sample of reads could flag it.
-- **Repeat-rich plasmids are the hardest case, and the answer is always reported with its
-  doubts.** On the eight ELP repeat plasmids five come out exact, including the 22 kb p12, and
-  each of the other three gets a verdict that says why: p10 gains one 240 bp repeat unit and
-  warns that a share of its reads lack bases at that repeat; p07 is a near 50:50 mixture of two
-  repeat lengths (52% of reads lack 46 bp the delivered sequence has) and FAILs as most reads
-  disagreeing; p11 has only 34 reads of its 19 kb plasmid among a majority of another sample's
-  plasmid, and FAILs as a mixture at 5x. The same reads give the same sequence and the same
-  verdict every time. p10 and p12 were looked at in the review that led to the read-guided
-  draft's rebuild, so for that step they are not held out.
+- **Repeat-rich plasmids are the hardest case, and repeat copy number can be missed.** On the
+  eight ELP repeat plasmids five come out exact, including the 22 kb p12. Of the other three, two
+  get a verdict that says why: p07 is a near 50:50 mixture of two repeat lengths (52% of reads
+  lack 46 bp the delivered sequence has) and FAILs as most reads disagreeing; p11 has only 34
+  reads of its 19 kb plasmid among a majority of another sample's plasmid, and FAILs as a
+  mixture at 5x. The third, p10, gains one 240 bp repeat unit, and no check points to it: only 3
+  reads span the whole 11.9 kb plasmid, and its WARN is for Medaka's default model and read
+  errors in the shared backbone, which p08, matching its design, carries too. The same reads
+  give the same sequence and the same verdict every time. p10 and p12 were looked at in the
+  review that led to the read-guided draft's rebuild, so for that step they are not held out.
 - **Oxford Nanopore R10.4.1 reads.** The Medaka models and every threshold were set on R10.4.1
   data; R9.4.1 reads (no longer sold) get a warning and are untested.
 - **Large tandem-repeat plasmids are slow, and on the server may not finish.** ELP p12 (22 kb,
-  82% repeat) took 93 minutes on 4 CPUs at the command line; the server's per-step time limits
-  can stop a plasmid like it.
+  82% repeat) took 93 minutes on 4 CPUs at the command line; the server's time limit per sample
+  (2 hours in 1.0.0, 4 hours from 1.0.2) can stop a plasmid like it.
 - **Mixtures are failed, not separated.** A sample holding a second plasmid FAILs with the
   majority plasmid as its sequence. The second plasmid is not assembled, and which molecule is
   delivered can change between runs (the old 3-subsample setting shipped a different one for

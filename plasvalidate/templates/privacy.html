@@ -18,13 +18,16 @@
     <ul class="gbul">
       <li><b>Your reads and results.</b> The FASTQ files you upload, and anything you add to a run (a sample
         sheet, expected sizes, configurations, and design sequences you compare a sample against), together with the
-        sequences, annotations and reports the pipeline produces from them.</li>
+        sequences, annotations and reports the pipeline produces from them. With an account, also the reference
+        sets you save.</li>
       <li><b>An account, if you make one.</b> Your email address and a hash of your password (never the
-        password itself), or the email address from GitHub if you sign in with GitHub, plus the time and
-        internet address of your last sign-in.</li>
-      <li><b>Internet addresses, briefly.</b> The server holds your internet address for a short time to limit
-        no-login runs to one at a time per address, to slow repeated failed sign-ins, and to rate-limit
-        share-link lookups. These records expire on their own.</li>
+        password itself), or, if you sign in with GitHub, your GitHub account's ID and verified email address,
+        plus the time and internet address of your last sign-in.</li>
+      <li><b>Internet addresses, briefly.</b> The server holds your internet address (for IPv6, its /64 network)
+        for a short time to limit no-login runs to one at a time per address, to slow repeated failed sign-ins,
+        to limit how many accounts one address can create (5 a day), and to rate-limit share-link lookups.
+        These records expire on their own. For a no-login run, the address is kept with the run's raw reads
+        and deleted with them.</li>
     </ul>
   </div>
 
@@ -33,9 +36,11 @@
     <p style="margin:0 0 10px">Every step of the analysis runs on the server that hosts this site. Your reads
       and results are not sent to any other service.</p>
     <p style="margin:0">One file makes a request elsewhere: the interactive plasmid map
-      (<span class="mono">.plasmid_map.html</span>) loads its plotting library from the Bokeh project's
-      servers (<span class="mono">cdn.bokeh.org</span>) when you open it, so your browser contacts that site.
-      Signing in with GitHub goes through GitHub's own sign-in page.</p>
+      (<span class="mono">.plasmid_map.html</span>), yours or the example's, downloads rather than opening on
+      this site. When you open the downloaded file, it loads its plotting library from the Bokeh project's
+      servers (<span class="mono">cdn.bokeh.org</span>), so your browser contacts that site; the map's data stay
+      in the file. Reports and every other page load nothing from other sites. Signing in with GitHub goes
+      through GitHub's own sign-in page.</p>
   </div>
 
   <h2 class="gh"><span class="gnum">3</span> How long it is kept</h2>
@@ -45,7 +50,10 @@
         and results for {{ retention_policy.results }}.</li>
       <li><b>Without an account:</b> raw reads are kept for {{ retention_policy.anon_input }} after a run
         finishes, and results for {{ retention_policy.anon_results }}.</li>
+      <li>An upload that is never submitted is deleted within 12 hours.</li>
       <li>A design you upload to compare a no-login sample against is kept with that run and deleted with it.</li>
+      <li>Reference sets and configurations saved to an account are kept until you delete them, and the
+        account until you ask for it to be removed.</li>
       {% if retention_policy.annotate_cache_on %}
       <li><b>The annotation cache</b> keeps pLannotate's output for each plasmid sequence, so the same
         plasmid is not annotated twice. An entry holds the annotated sequence and is deleted once it has gone
@@ -55,8 +63,8 @@
         your plasmid through it, but a sample that annotates unusually quickly shows that this exact sequence
         has been annotated here before.{% endif %}</li>
       {% endif %}
-      <li>After that, the run and its files are deleted automatically. You can delete your own runs
-        sooner from the console.</li>
+      <li>When its results period ends, a run and its files are deleted automatically. With an account, you
+        can delete your own runs sooner from the console.</li>
     </ul>
   </div>
 
@@ -64,7 +72,8 @@
   <div class="card">
     <ul class="gbul">
       <li><b>Share links.</b> Every run and every report has its own share link. The links are long and
-        random, so they cannot be guessed, but anyone you pass one to can open what it points to.</li>
+        random, so they cannot be guessed, but anyone you pass one to can open what it points to, until the
+        run is deleted.</li>
       <li><b>With an account,</b> your runs are listed only in your own console; other people can see a run
         or report only through a share link you give them.</li>
       <li><b>Without an account,</b> your run page is itself a share link: keep it private if the data is.</li>
@@ -74,9 +83,9 @@
 
   <h2 class="gh"><span class="gnum">5</span> Cookies and tracking</h2>
   <div class="card">
-    <p style="margin:0">If you sign in, one essential cookie keeps you signed in. Your browser also remembers
-      that you dismissed the cookie notice. There are no analytics, advertising or other third-party
-      trackers.</p>
+    <p style="margin:0">If you sign in, one essential cookie keeps you signed in, for up to 30 days. Your
+      browser also remembers that you dismissed the cookie notice. There are no analytics, advertising or
+      other third-party trackers.</p>
   </div>
 
   <h2 class="gh"><span class="gnum help">?</span> Questions</h2>

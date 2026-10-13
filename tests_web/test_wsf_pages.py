@@ -43,8 +43,10 @@ class PublicPagesTest(PortalTest):
         self.assertIn("computed in advance", text)
         self.assertIn("no account", text)
 
-    def test_demo_points_the_command_line_at_the_readme_section(self):
-        self.assertIn(f"{CANONICAL}#command-line", self._get("/demo"))
+    def test_demo_points_the_command_line_at_the_docs_section(self):
+        # the README became a landing page in 1.0.1; the command line moved to docs/
+        self.assertIn(f"{CANONICAL}/blob/main/docs/running-locally.md#command-line",
+                      self._get("/demo"))
 
     # -- /guide -----------------------------------------------------------------------
     def test_guide_does_not_claim_processing_happens_in_the_browser(self):
