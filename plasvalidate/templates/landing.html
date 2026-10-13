@@ -57,7 +57,7 @@
 <main class="lp-main">
   <section class="lp-values">
     <article class="lp-card">
-      <div class="lp-card-h">More clones exactly right</div>
+      <div class="lp-card-h">More samples exactly right</div>
       <div class="lp-big">372<small> / 376</small></div>
       <div class="lp-bars">
         <div class="lp-bar"><span class="lp-bar-name">PlasValidate</span>
@@ -67,7 +67,7 @@
           <span class="lp-bar-track"><span class="lp-bar-fill" style="width:92.6%"></span></span>
           <span class="lp-bar-val">348</span></div>
       </div>
-      <p>clones reproduced base for base on Oxford Nanopore's public plasmid benchmark, from the reads
+      <p>samples reproduced base for base on Oxford Nanopore's public plasmid benchmark, from the reads
         alone. EPI2ME, given each clone's expected size: 348 (345 in Oxford Nanopore's own published
         results). The 4 misses are one clone, on four flow cells, that is a mixture in which the
         design is the minority version.</p>
@@ -84,8 +84,8 @@
           <span class="lp-bar-track"><span class="lp-bar-fill" style="width:100%"></span></span>
           <span class="lp-bar-val">5.6 h</span></div>
       </div>
-      <p>wall-clock for all 384 plasmids, four flow cells, on one computer with 12 CPUs and nothing
-        else running, with a fifth of EPI2ME's CPU time. EPI2ME took 5.6 hours on the same 12 CPUs.
+      <p>wall-clock for all 384 samples, four flow cells, on one workstation with 12 CPU threads and nothing
+        else running, with a fifth of EPI2ME's CPU time. EPI2ME took 5.6 hours on the same 12 CPU threads.
         PlasValidate's polishing used a GPU; EPI2ME ran on CPU.</p>
     </article>
 
@@ -93,7 +93,7 @@
       <div class="lp-card-h">More in every report</div>
       <ul class="lp-ticks">
         <li>A PASS, WARN or FAIL without a reference</li>
-        <li>Mixed clones, second plasmids and which sample they came from</li>
+        <li>Mixed clones, second plasmids and which other sample they match</li>
         <li>The reads behind every base, Sanger-style</li>
         <li>Annotated map, FASTA and GenBank to download</li>
         <li>Shareable by link, readable on a phone</li>
@@ -147,7 +147,7 @@
   </section>
 
   <p class="lp-note">Benchmark: Oxford Nanopore's public plasmid_2025.04 dataset (96 designs, each on 4
-    flow cells: 384 clones, sup basecalls), with EPI2ME wf-clone-validation in its published configuration on the
+    flow cells: 384 samples, sup basecalls), with EPI2ME wf-clone-validation in its published configuration on the
     same computer; <a href="/guide#benchmark">full method</a>. EPI2ME and Oxford Nanopore Technologies
     are trademarks of Oxford Nanopore Technologies plc; PlasValidate is not affiliated with it.</p>
 </main>

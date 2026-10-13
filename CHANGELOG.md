@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Website wording only: no change to the pipeline or any result.
+
+- **The front page and guide count benchmark samples, not clones or plasmids** (384 samples: 96 clones on four
+  flow cells), and give the machine as 12 CPU threads on one workstation, matching the manuscript.
+- **The guide's MIX definition is complete:** another sample's plasmid at 2% or more of the plasmid-length reads,
+  from at least three reads and above the run's background level. A match shows that another sample holds the
+  same plasmid, not where it came from; the front page now says "which other sample they match".
+
 ## 1.0.2
 
 Portal, documentation and test fixes: no change to the pipeline or any result.

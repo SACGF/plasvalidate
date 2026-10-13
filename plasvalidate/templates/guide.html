@@ -94,7 +94,9 @@
         the other plasmid is another sample of the same run, the run page says which (see MIX below).</li>
       <li><b>MIX (label, not a verdict).</b> Beside a sample's verdict on the run page. Once every sample of the
         run has finished, PlasValidate checks the reads each sample's plasmid doesn't explain against the other
-        plasmids in the run. A sample holding 2% or more of another sample's plasmid is flagged, and the
+        plasmids in the run. A sample is flagged when another sample's plasmid makes up 2% or more of its plasmid-length reads, from at
+        least three reads and above the run's background level; a match shows that another sample holds the same
+        plasmid, not where it came from. The
         Cross-contamination card above the table lists each one, for example "barcode11 contains 2 other plasmids";
         hover to see which. Plasmids too alike for the reads to tell apart are named together. You can turn the
         check off on the run's configure screen.</li>
@@ -217,10 +219,10 @@
       tools.</p>
     <ul class="gbul">
       <li><b>Data.</b> Oxford Nanopore's public <span class="mono">plasmid_2025.04</span> release: 96 designs, each sequenced
-        on four flow cells (384 clones), each with its published design, basecalled with the sup model.</li>
+        on four flow cells (384 samples), each with its published design, basecalled with the sup model.</li>
       <li><b>Correct.</b> A sequence counts only if it is identical to the design: same length, no substitutions, no
         insertions or deletions, compared around the circle so rotation and strand don't matter.</li>
-      <li><b>Scored on 376.</b> Two designs, barcodes 02 and 19, are left out on all four flow cells (8 clones): 99.7% and
+      <li><b>Scored on 376.</b> Two designs, barcodes 02 and 19, are left out on all four flow cells (8 samples): 99.7% and
         97% of their reads carry a difference from the published design at one position (barcode19's is a
         homopolymer one base shorter), so no tool can reproduce the design from these reads, and neither tool does.
         We did not make or sequence these clones, so we cannot say whether the clone or the published design is wrong. Everything else counts, including the mixed prep below.</li>
@@ -231,7 +233,7 @@
       <li><b>EPI2ME wf-clone-validation,</b> in Oxford Nanopore's published configuration (Canu) and given every
         clone's expected size: 348 of 376 exact when we reran it, 345 in Oxford Nanopore's own published results. It
         took 5.6 hours and 16.7 CPU-hours.</li>
-      <li><b>Same machine.</b> Both ran on the same computer with the same 12 CPUs and nothing else running. Wall time
+      <li><b>Same machine.</b> Both ran on the same workstation with the same 12 CPU threads and nothing else running. Wall time
         differs more than CPU time because the two tools use the CPUs differently. PlasValidate's polishing used the
         machine's GPU, which EPI2ME's does not, and CPU-hours leave GPU time out; on 3 hac samples, Medaka on the
         CPU gave the same sequence in about the same time (8-11 s each).</li>
@@ -239,7 +241,7 @@
         one-base variant and 30% the design. PlasValidate delivers the majority version and warns that the sample holds
         both, naming the position; EPI2ME's sequence is byte-identical to PlasValidate's.</li>
       <li><b>hac basecalls</b> of the same run: 353 of 376 exact in 20.7 minutes, against 332 in Oxford Nanopore's
-        published EPI2ME results for them (27 clones only PlasValidate gets exact, 6 only EPI2ME). Speed was compared
+        published EPI2ME results for them (27 samples only PlasValidate gets exact, 6 only EPI2ME). Speed was compared
         on sup reads.</li>
     </ul>
     <p style="margin:12px 0 0">The scripts that reproduce this are in the
