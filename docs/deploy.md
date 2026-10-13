@@ -551,8 +551,9 @@ quote these same settings.
 
 | Variable | Default | Notes |
 |---|---|---|
-| `PLASVALIDATE_LOGIN_MAX_ATTEMPTS`, `PLASVALIDATE_LOGIN_WINDOW_SECONDS` | 3, 86400 | Failed sign-ins an account may have in the window before it is locked out. |
-| `PLASVALIDATE_LOGIN_IP_MAX_ATTEMPTS`, `PLASVALIDATE_LOGIN_IP_WINDOW_SECONDS` | 50, 900 | Sign-in attempts per address in the window. |
+| `PLASVALIDATE_LOGIN_MAX_ATTEMPTS`, `PLASVALIDATE_LOGIN_WINDOW_SECONDS` | 3, 86400 | Failed sign-ins an account may have in the window; after that a wrong password gets "Too many failed attempts". The right password still signs in, so a stranger can't lock the owner out. |
+| `PLASVALIDATE_LOGIN_IP_MAX_ATTEMPTS`, `PLASVALIDATE_LOGIN_IP_WINDOW_SECONDS` | 50, 900 | Failed sign-ins per client (an IPv4 address, or an IPv6 /64) in the window. |
+| `PLASVALIDATE_REGISTER_MAX_PER_IP`, `PLASVALIDATE_REGISTER_WINDOW_SECONDS` | 5, 86400 | Accounts one client (an IPv4 address, or an IPv6 /64) may create in the window. 0 = no limit. |
 | `PLASVALIDATE_SHARE_MAX_LOOKUPS`, `PLASVALIDATE_SHARE_WINDOW_SECONDS` | 600, 60 | Share-link requests per address in the window. |
 
 **Pipeline**, read by the workers
