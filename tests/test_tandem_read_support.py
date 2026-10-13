@@ -135,7 +135,7 @@ class TestQcRun(unittest.TestCase):
         self.assertEqual(rec.duplicate_copies, 2)
         self.assertTrue(any("near-identical copies" in r for r in rec.reasons), rec.reasons)
 
-    # -- a real k-copy molecule the reads resolve (Ashi, consult 20260925-150722-6f9e #8) --
+    # -- a real k-copy molecule the reads resolve --
     def _dup_run(self, full_span, disagree="", split=""):
         run = _run_dir(DOUBLED_COLLAPSE, 4650)
         (run / "15_structural").mkdir()

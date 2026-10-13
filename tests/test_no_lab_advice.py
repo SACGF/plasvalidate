@@ -1,7 +1,7 @@
 """Product copy states what the data shows and never tells the user what to do in the lab.
 
 The only advice PlasValidate gives is about PlasValidate itself (for example, run again with the
-expected size given). Ashi, 29 Sep 2026.
+expected size given).
 
 Run:  python -m unittest tests.test_no_lab_advice -v
 """

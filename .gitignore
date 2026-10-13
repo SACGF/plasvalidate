@@ -61,3 +61,16 @@ dump.rdb
 # Keep the bundled E. coli K-12 genome (the data/ rule above is for the portal's data folder).
 !validation_engine/data/
 !validation_engine/data/**
+
+# ---- Secrets and local state: never commit ----
+*.env
+.env
+.env.*
+*.pem
+*.key
+.secret_key
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+.claude/

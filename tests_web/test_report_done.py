@@ -13,6 +13,7 @@ from __future__ import annotations
 import tests_web.harness  # noqa: F401  - sets the temp-DB env BEFORE plasvalidate imports
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +22,8 @@ from plasvalidate.report import generate_report as G
 
 
 class ReportDoneTest(unittest.TestCase):
-    SRC = Path("/home/ashton/bench_head/sup_default/out_FBC24981_default/barcodes/barcode09")
+    # A finished benchmark barcode (FBC24981 barcode09, sup) on the local machine, if any.
+    SRC = Path(os.environ.get("PLASVALIDATE_BENCH_BARCODE", "/nonexistent"))
 
     def setUp(self):
         if not self.SRC.is_dir():
