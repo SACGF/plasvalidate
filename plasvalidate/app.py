@@ -1604,7 +1604,7 @@ async def demo_upload_file(token: str, request: Request, db: Session = Depends(g
             f"upload paused - the server is at its {_ANON_MAX_DISK_PCT}% no-login storage "
             f"limit, or your no-login uploads reached their "
             f"{MAX_ANON_RUN_BYTES // 1024**3} GB cap.")
-    return await _receive_fastq(request, base, granted)
+    return await _receive_fastq(request, base, granted, MAX_ANON_UPLOAD_FILES)
 
 
 @app.post("/demo/upload/{token}/cancel")
@@ -1846,6 +1846,13 @@ MAX_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_RUN_GB", "20")) * 1024**3
 # and a hard barcode ceiling. Tunable via env; defaults chosen for the public NAR deployment.
 MAX_ANON_RUN_BYTES = int(os.environ.get("PLASVALIDATE_MAX_ANON_RUN_GB", "5")) * 1024**3
 MAX_ANON_BARCODES = int(os.environ.get("PLASVALIDATE_MAX_ANON_BARCODES", "96"))
+# Files in one upload session. The disk ceiling counts bytes, not inodes, and 5 GB of tiny
+# files is millions of them. MinKNOW writes a barcode's reads as a file per few thousand
+# reads, so a big run has a few hundred files per barcode at most: 20,000 for a signed-in
+# upload, and 100 per barcode at the no-login barcode limit (9,600 at 96).
+MAX_UPLOAD_FILES = int(os.environ.get("PLASVALIDATE_MAX_UPLOAD_FILES", "20000"))
+MAX_ANON_UPLOAD_FILES = int(os.environ.get("PLASVALIDATE_MAX_ANON_UPLOAD_FILES",
+                                           str(100 * MAX_ANON_BARCODES)))
 # Sample sheets are tiny CSVs; cap them hard so a giant ".csv" can't fill the disk.
 _MAX_SHEET_BYTES = 5 * 1024**2
 # Reference sets are small FASTA/TSV text (a handful of constructs). The whole upload is capped
@@ -1962,6 +1969,57 @@ def _release_session_bytes(session_dir: Path, n: int) -> None:
         pass
 
 
+# What an upload session has received, beside its .uploaded_bytes counter and under that
+# counter's lock: "<decoded> <received> <files>", the bytes its FASTQs unpack to, the bytes
+# that arrived for them (actual bytes, not the reservations .uploaded_bytes also holds), and
+# how many files it holds.
+_TALLY_FILE = ".upload_tally"
+
+
+def _tally_session(session_dir: Path, *, decoded: int = 0, received: int = 0, files: int = 0,
+                   max_files: int | None = None) -> None:
+    """Add to the session's tally, or raise _UploadRejected (adding nothing) when the
+    session's FASTQs would unpack to more than _MAX_GZ_EXPANSION times the bytes received
+    plus _GZ_SESSION_FLOOR once, or hold more than *max_files* files. Negative amounts give
+    back what a refused or removed file had added, without a check.
+
+    The expansion bound is per session: checked per file, as it was, any number of small
+    .gz files could each unpack 64 MB, about 1000-fold in all. It counts the bytes actually
+    received rather than the reservations: a request without a Content-Length reserves the
+    whole remaining budget, which would otherwise lend its own expansion allowance."""
+    import fcntl
+    try:
+        with open(session_dir / ".uploaded_bytes", "a+", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            tally = session_dir / _TALLY_FILE
+            try:
+                cur = [int(x) for x in tally.read_text(encoding="utf-8").split()][:3]
+            except (OSError, ValueError):
+                cur = []
+            cur += [0] * (3 - len(cur))
+            new = [max(0, cur[0] + decoded), max(0, cur[1] + received), max(0, cur[2] + files)]
+            if decoded > 0 and new[0] > _MAX_GZ_EXPANSION * new[1] + _GZ_SESSION_FLOOR:
+                raise _UploadRejected(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"together, this upload's files unpack to more than {_MAX_GZ_EXPANSION} "
+                    f"times the size they were sent at ({_fmt_bytes(new[0])} from "
+                    f"{_fmt_bytes(new[1])}), far more than sequencing reads do (they gzip "
+                    "about 3-fold), so it was refused. If the reads have one quality score "
+                    "throughout (made from a FASTA), upload them uncompressed (.fastq) instead")
+            if files > 0 and max_files is not None and new[2] > max_files:
+                raise _UploadRejected(
+                    status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    f"this upload already holds {max_files:,} files, the most one upload can. "
+                    "Join each barcode's files into one (for example, cat *.fastq.gz > "
+                    "barcode01.fastq.gz) and upload again")
+            tally.write_text(" ".join(map(str, new)), encoding="utf-8")
+    except OSError:
+        if decoded > 0 or received > 0 or files > 0:
+            raise _UploadRejected(status.HTTP_409_CONFLICT,
+                                  "the upload session is gone or the server could not record "
+                                  "this file; start the upload again")
+
+
 def _upload_session_dir(uid: int, token: str) -> Path:
     if not _TOKEN_RE.match(token or ""):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad upload token")
@@ -1977,10 +2035,16 @@ class _UploadSink:
     is opened on the first byte, so an empty part leaves nothing behind, and writes run off
     the event loop (gzip at level 1 is ~10-15 ms per MiB, which inline would stall every other
     request the worker is serving). ``abort`` removes the partial file; ``written`` is the
-    number of source bytes kept."""
+    number of source bytes kept.
+
+    With ``session`` (an upload session's dir) the file is counted in the session's tally
+    (_tally_session): a new file against ``max_files`` before it is created, and the bytes it
+    unpacks to against the session's expansion bound as they arrive, a few MB at a time.
+    ``abort`` gives back what it had added."""
 
     def __init__(self, dest: Path, *, compress: bool = False, input_gz: bool = False,
-                 max_bytes: int | None = None, require_first: bytes | None = None):
+                 max_bytes: int | None = None, require_first: bytes | None = None,
+                 session: Path | None = None, max_files: int | None = None):
         self.dest = dest
         self.compress = compress
         self.max_bytes = max_bytes
@@ -1990,6 +2054,24 @@ class _UploadSink:
         self._raw = None
         self._out = None
         self._inflate = _GzipCheck() if input_gz else None
+        self.session = session
+        self.max_files = max_files
+        self._tallied = [0, 0, 0]          # decoded, received, files added to the session
+
+    def _decoded(self) -> int:
+        """Bytes this file unpacks to so far: its gzip output, or a plain file's own bytes."""
+        return self._inflate._out if self._inflate is not None else self.written
+
+    def _tally(self, *, final: bool = False) -> None:
+        """Add this file's new decoded and received bytes to the session's tally: once a few
+        MB have built up, and at the end."""
+        decoded = self._decoded() - self._tallied[0]
+        if decoded < _DECODED_STEP and not (final and (decoded or self.written > self._tallied[1])):
+            return
+        received = self.written - self._tallied[1]
+        _tally_session(self.session, decoded=decoded, received=received)
+        self._tallied[0] += decoded
+        self._tallied[1] += received
 
     async def write(self, chunk: bytes) -> None:
         if chunk:
@@ -2009,12 +2091,17 @@ class _UploadSink:
                                   "upload would exceed your available storage")
         if self._raw is None:
             from validation_engine.fastq import gzip_open
+            if self.session is not None and not self.dest.exists():
+                _tally_session(self.session, files=1, max_files=self.max_files)
+                self._tallied[2] = 1
             self.dest.parent.mkdir(parents=True, exist_ok=True)
             self._raw = self.dest.open("wb")
             self._out = (gzip_open(self._raw, "wb", compresslevel=1)
                          if self.compress else self._raw)
         self._out.write(chunk)
         self.written += len(chunk)
+        if self.session is not None:
+            self._tally()
 
     async def finish(self) -> None:
         """Flush and close; a gzip source must also have ended cleanly."""
@@ -2024,6 +2111,8 @@ class _UploadSink:
         self._close()
         if self._inflate is not None and self.written:
             self._inflate.finish()
+        if self.session is not None:
+            self._tally(final=True)
 
     def _close(self) -> None:
         # Close the gzip wrapper (writing its trailer) THEN the file, each independently, so a
@@ -2044,6 +2133,10 @@ class _UploadSink:
             pass
         self.dest.unlink(missing_ok=True)
         self.written = 0
+        if self.session is not None and any(self._tallied):
+            decoded, received, files = self._tallied
+            self._tallied = [0, 0, 0]
+            _tally_session(self.session, decoded=-decoded, received=-received, files=-files)
 
 
 # Nanopore FASTQ gzips to roughly a third or a quarter of its size. Anything that expands far
@@ -2052,8 +2145,13 @@ class _UploadSink:
 # without qualities) of a small plasmid gzip up to about 50-fold at -9 and are refused too:
 # 20 keeps a 5 GB upload from unpacking past 100 GB, so the refusal points them at the
 # uncompressed file instead, which counts in full against the quota.
+# The bound is kept per upload session (_tally_session): the session's files may unpack to
+# 20 times the bytes received, plus 64 MB once, so a small upload is never refused on its
+# ratio alone. Each file is also checked on its own, past a few MB, for the clearer message.
 _MAX_GZ_EXPANSION = 20
-_GZ_EXPANSION_FLOOR = 64 * 1024**2      # a small file is never refused on its ratio alone
+_GZ_EXPANSION_FLOOR = 4 * 1024**2       # per file
+_GZ_SESSION_FLOOR = 64 * 1024**2        # per session, allowed once
+_DECODED_STEP = 4 * 1024**2             # decoded bytes a file adds to the session's tally at once
 
 
 class _GzipCheck:
@@ -2342,16 +2440,27 @@ def _reserve_for_request(request: Request, base: Path, cap: int, *, disk_pct: in
 
 # The longest file name, in bytes, the filesystems the portal runs on take (ext4, xfs, tmpfs).
 _MAX_NAME_BYTES = 255
+# The longest barcode folder name: a sample's barcode is stored in a 50-character column
+# (models.Sample.barcode), and names every file the pipeline writes for it. A real one is
+# barcode01 to barcode96; a 300-digit one was a 500 (ENAMETOOLONG).
+_MAX_BARCODE_CHARS = 50
 
 
-async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResponse:
+async def _receive_fastq(request: Request, base: Path, granted: int,
+                         max_files: int | None = None) -> JSONResponse:
     """Stream one uploaded FASTQ into the session, placed by its barcode. Shared by the
     signed-in and no-login upload routes, which have already checked the session and reserved
-    ``granted`` bytes; whatever isn't written is given back."""
+    ``granted`` bytes; whatever isn't written is given back. The session holds at most
+    ``max_files`` files, and its files' expansion is bounded as a whole (_tally_session)."""
     placed: dict = {}
 
     def open_sink(fields: dict, filename: str):
         relpath = (fields.get("relpath") or filename).replace("\\", "/")
+        if "\x00" in relpath or "\x00" in (filename or ""):
+            # open() raises ValueError on an embedded NUL, which was a 500
+            raise _UploadRejected(status.HTTP_400_BAD_REQUEST,
+                                  "a file or folder name contains a NUL character; rename it "
+                                  "and upload it again")
         if not _FASTQ_RE.search(filename or relpath or ""):
             return None                     # not a FASTQ: skipped, not an error
         if _FAIL_DIR_RE.search(relpath):
@@ -2381,6 +2490,11 @@ async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResp
         # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
         # flat folder of FASTQs is ONE sample ("barcode01"), which finalize checks.
         barcode = _barcode_of(relpath)
+        if barcode is not None and len(barcode) > _MAX_BARCODE_CHARS:
+            raise _UploadRejected(
+                status.HTTP_400_BAD_REQUEST,
+                f"{barcode[:20]}…: a barcode folder name can be at most {_MAX_BARCODE_CHARS} "
+                "characters (barcode01, barcode02, ...). Rename the folder and upload again.")
         if barcode is None:
             barcode = "barcode01"
             _note_flat_sample(base, relpath, name)
@@ -2392,7 +2506,7 @@ async def _receive_fastq(request: Request, base: Path, granted: int) -> JSONResp
         placed["barcode"] = barcode
         return _UploadSink(base / "fastq_pass" / barcode / (name + ".gz" if compress else name),
                            compress=compress, input_gz=already_gz, max_bytes=granted,
-                           require_first=b"@")
+                           require_first=b"@", session=base, max_files=max_files)
 
     sink = None
     try:
@@ -2430,7 +2544,7 @@ async def upload_run_file(token: str, request: Request, op=Depends(auth.current_
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit, this run "
             f"hit the {MAX_RUN_BYTES // 1024**3} GB cap, or your storage quota is used up.")
-    return await _receive_fastq(request, base, granted)
+    return await _receive_fastq(request, base, granted, MAX_UPLOAD_FILES)
 
 
 @app.post("/runs/upload/{token}/sheet")
@@ -2927,14 +3041,11 @@ def bulk_size_route(
     if all.strip():                       # "Apply to all" - every sample in the run
         sample_ids = [s.id for s in run.samples]
     sample_ids = _scope_to_run(run, sample_ids)   # never act on samples outside this run (IDOR guard)
-    raw = approx_size.strip()
-    if raw:
-        try:
-            size = int(float(raw))
-        except ValueError:
-            return _run_detail_error(request, op, db, run_id, "Approx size must be a number (bp).")
-    else:
-        size = None  # empty clears it -> the engine predicts the size
+    try:
+        # empty clears it -> the engine predicts the size
+        size = services.parse_approx_size(approx_size, "Approx size")
+    except ValueError as exc:
+        return _run_detail_error(request, op, db, run_id, str(exc))
     services.bulk_set_size(db, sample_ids, size)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
@@ -3045,14 +3156,10 @@ def set_sample_approx_route(
     sample = _owned_sample(db, sample_id, op)
     if sample.run.is_archived:
         return JSONResponse({"ok": False, "error": "run is archived (read-only)"}, status_code=400)
-    raw = approx_size.strip()
-    if raw:
-        try:
-            size = int(float(raw))
-        except ValueError:
-            return JSONResponse({"ok": False, "error": "size must be a number (bp)"}, status_code=400)
-    else:
-        size = None
+    try:
+        size = services.parse_approx_size(approx_size)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     services.set_sample_approx(db, sample_id, size)
     if rerun.strip():
         err = _rerun_after_edit(db, sample)
@@ -3070,6 +3177,10 @@ def rerun_sample_at_size(sample_id: int, size: int, op=Depends(auth.current_user
     sample = _owned_sample(db, sample_id, op)
     if sample.run.is_archived:
         return JSONResponse({"ok": False, "error": "run is archived (read-only)"}, status_code=400)
+    try:
+        services.check_approx_size(int(size))
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     services.set_sample_approx(db, sample_id, int(size))
     err = _rerun_after_edit(db, sample)
     if err is not None:
@@ -3131,8 +3242,8 @@ def _config_form_values(form) -> tuple[dict, int | None]:
             raise ValueError
     except (ValueError, OverflowError):
         raise ValueError(f"Default approx size must be a whole number of bp, got '{approx_raw}'.")
-    if not 1 <= approx <= 1_000_000:
-        raise ValueError("Default approx size must be between 1 and 1,000,000 bp (leave it "
+    if not services.APPROX_SIZE_MIN <= approx <= services.APPROX_SIZE_MAX:
+        raise ValueError(f"Default approx size must be {services.APPROX_SIZE_RANGE} (leave it "
                          "blank to predict the size from the reads).")
     return overrides, int(approx)
 
@@ -4164,7 +4275,8 @@ _ANON_DESIGN_MAX_BYTES = 1 << 20      # a plasmid FASTA is a few kB; GenBank wit
 _ANON_DESIGNS_PER_SAMPLE = 10
 # Every record of a design is scored against the sample, so a design file of thousands of short
 # records is thousands of alignments: a plasmid design is one record, a few variants a handful.
-_ANON_DESIGN_MAX_RECORDS = 100
+# The same limit as a signed-in reference set (references.MAX_REF_RECORDS).
+_ANON_DESIGN_MAX_RECORDS = references_mod.MAX_REF_RECORDS
 
 
 def _anon_comparison_running(db: Session, key: str) -> bool:
@@ -4266,10 +4378,14 @@ async def public_design_run(public_id: str, request: Request,
                         status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
         chunks.append(chunk)
     text = b"".join(chunks).decode("utf-8", "replace")
-    try:
-        n_records = len(references_mod.read_sequences(text, "design file"))
-    except ValueError as exc:
-        return _err(f"That file couldn't be read as a design: {exc}", status.HTTP_400_BAD_REQUEST)
+    # counted before parsing: 1 MB of ">\n" parsed is half a million records
+    n_records = references_mod.count_records(text)
+    if n_records <= _ANON_DESIGN_MAX_RECORDS:
+        try:
+            n_records = len(references_mod.read_sequences(text, "design file"))
+        except ValueError as exc:
+            return _err(f"That file couldn't be read as a design: {exc}",
+                        status.HTTP_400_BAD_REQUEST)
     if n_records > _ANON_DESIGN_MAX_RECORDS:
         return _err(f"The design file holds {n_records:,} sequences; a comparison without an "
                     f"account takes up to {_ANON_DESIGN_MAX_RECORDS}. Upload just the "

@@ -535,12 +535,14 @@ server needs.
 | `PLASVALIDATE_MAX_RUN_GB` | 20 | Upload cap per run, signed in. Keep NGINX's `client_max_body_size` at least this large. |
 | `PLASVALIDATE_MAX_ANON_RUN_GB` | 5 | No-login cap per client, across all of that client's unfinished uploads. |
 | `PLASVALIDATE_MAX_ANON_BARCODES` | 96 | Barcodes per no-login run. |
+| `PLASVALIDATE_MAX_UPLOAD_FILES` | 20000 | Files in one signed-in upload. |
+| `PLASVALIDATE_MAX_ANON_UPLOAD_FILES` | 100 × the no-login barcode limit (9600) | Files in one no-login upload. |
 | `PLASVALIDATE_USER_QUOTA_BYTES` | 53687091200 (50 GB) | Everything one signed-in user may keep, in bytes. |
 | `PLASVALIDATE_MAX_DISK_PCT` | 90 | Signed-in uploads pause at this disk use (%). |
 | `PLASVALIDATE_ANON_MAX_DISK_PCT` | 75 | No-login uploads pause at this disk use (%). The one-click sample run stays on. |
 | `PLASVALIDATE_COMPRESS_ABOVE_PCT` | 50 | Plain FASTQ uploads are gzipped on arrival once the disk is this full (%). |
 | `PLASVALIDATE_COMPRESS_UPLOADS` | off | 1 gzips every plain FASTQ upload. |
-| `PLASVALIDATE_MAX_REF_SET_MB` | 32 | Text per reference set, and the size of the upload request that carries it. |
+| `PLASVALIDATE_MAX_REF_SET_MB` | 32 | Text per reference set, and the size of the upload request that carries it. A set also holds at most 100 sequences, as a no-login design does. |
 
 **Retention**, counted from when a run's last sample finishes. The privacy page and the guide
 quote these same settings.
@@ -572,6 +574,7 @@ quote these same settings.
 | `PLASVALIDATE_MEDAKA_WRAPPER` | off | 1 runs Medaka through `medaka_consensus` instead of calling its steps directly. |
 | `PLASVALIDATE_MEDAKA_HELPER` | on | 0 starts Medaka's Python afresh for every polish instead of keeping one helper per worker (saves its ~0.9 GB, costs ~2.5 CPU-s per polish). |
 | `PLASVALIDATE_MEDAKA_HELPER_REQUESTS` | 50 | Polishes a Medaka helper runs before it is restarted. |
+| `PLASVALIDATE_MAX_READ_BASES` | 1000000 | Longest read the pipeline loads; a longer one is skipped and counted in the log. A plasmid read, concatemers included, is far shorter. |
 
 ## Limits built into the code
 
