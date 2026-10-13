@@ -219,6 +219,49 @@ class _ShareLinkHardening:
 app.add_middleware(_ShareLinkHardening)
 
 
+_UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _cross_site(request: Request) -> bool:
+    """True when the browser says this request came from another site: ``Sec-Fetch-Site:
+    cross-site``, or an Origin (or, without one, a Referer) that isn't this request's own
+    scheme and host, built as ``_same_origin`` builds it (behind nginx, uvicorn's proxy headers
+    set the scheme). ``Origin: null`` names no site: a form on a page served with
+    ``Referrer-Policy: no-referrer`` sends it (the design form under /r/ does), and so do a
+    sandboxed frame and a page elsewhere that asks for it. It passes only when the browser
+    also says ``Sec-Fetch-Site: same-origin``. A request with none of these headers (a
+    non-browser client) passes."""
+    fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if fetch_site == "cross-site":
+        return True
+    if request.headers.get("origin", "").strip().lower() == "null":
+        return fetch_site != "same-origin"
+    return not _same_origin(request)
+
+
+class _CrossSiteGuard:
+    """Refuse a state-changing request (POST, PUT, PATCH, DELETE) that another site's page
+    made the browser send: 403 before any route runs. SameSite=Lax keeps the session cookie
+    off a cross-site POST, but not off one from a sibling subdomain (same site), nor in a
+    browser without SameSite, and the no-login routes need no cookie at all. Nothing is
+    exempt: no route has to accept a cross-site POST (the GitHub OAuth callback is a GET, and
+    there are no webhooks). Plain ASGI, like _ShareLinkHardening."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] == "http" and scope["method"] in _UNSAFE_METHODS
+                and _cross_site(Request(scope))):
+            await JSONResponse({"detail": "cross-site request refused"},
+                               status_code=status.HTTP_403_FORBIDDEN)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(_CrossSiteGuard)
+
+
 class _SecurityHeaders:
     """On every response: no MIME sniffing (a download is never run as a script or style),
     and no framing by another site. Nothing in the portal frames a page (the report draws its
@@ -422,7 +465,8 @@ def _same_origin(request: Request) -> bool:
     NOT stop login CSRF -- a top-level cross-site form POST still carries the cookie -- but a
     cross-origin form submission always sends an Origin header, so we can reject it. If
     neither Origin nor Referer is present (rare, e.g. a strict referrer policy) we allow, to
-    avoid breaking legitimate same-origin clients that omit both."""
+    avoid breaking legitimate same-origin clients that omit both. _CrossSiteGuard applies the
+    same test to every state-changing request."""
     src = request.headers.get("origin") or request.headers.get("referer")
     if not src:
         return True
@@ -826,11 +870,14 @@ def login(
     if not _same_origin(request):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-origin login blocked")
     ip = _client_ip(request)
+    # The address counter covers an IPv6 client's whole /64, as the no-login limits do: an
+    # IPv6 client holds the /64 and could otherwise take a fresh address for every guess.
+    client = _anon_client_key(ip)
     # Pre-auth gate: throttle the SOURCE IP only, so one address cannot hammer the
     # password check. The account counter is deliberately NOT a pre-auth gate -- checking
     # it before the password would let anyone lock a victim out by burning the account's
     # counter with wrong guesses (a lock-out DoS on someone who knows only the email).
-    if auth.login_blocked_ip(ip):
+    if auth.login_blocked_ip(client):
         return _login_view(
             request,
             error="Too many failed attempts from this address. Try again in a few minutes.", next=next,
@@ -845,7 +892,7 @@ def login(
             request, error="Password login is not configured on this deployment.", next=next,
             status_code=status.HTTP_400_BAD_REQUEST)
     if user is None:
-        auth.record_login_failure(ip, email)
+        auth.record_login_failure(client, email)
         # Account-dimension throttle applies ONLY to genuine failures: a valid password is
         # verified above and always logs in, so it is never blocked by the account counter.
         if auth.login_blocked_account(email):
@@ -858,7 +905,7 @@ def login(
             request, error="Invalid email or password.", next=next,
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
-    auth.reset_login_failures(ip, email)
+    auth.reset_login_failures(client, email)
     if user.banned:
         return _login_view(
             request, error="This account has been suspended. Contact an administrator.", next=next,
@@ -1242,9 +1289,10 @@ def _anon_busy_response() -> JSONResponse:
 
 
 def _anon_client_key(ip: str) -> str:
-    """Who a no-login limit applies to: the IPv4 address, or an IPv6 address's /64. An IPv6
+    """Who a per-client limit applies to: the IPv4 address, or an IPv6 address's /64. An IPv6
     client typically holds a whole /64 and rotates through it (privacy addresses), so a
-    per-address limit would not bind it at all."""
+    per-address limit would not bind it at all. Used by the no-login limits, the failed sign-in
+    throttle and the sign-up throttle."""
     import ipaddress
     try:
         addr = ipaddress.ip_address(ip)
@@ -1573,6 +1621,10 @@ def _register_view(request: Request, error: str | None = None, email: str = "",
         status_code=status_code)
 
 
+_REGISTER_THROTTLED = ("Too many accounts have been created from this network recently. "
+                       "Try again later.")
+
+
 @app.get("/register", response_class=HTMLResponse)
 def register_form(request: Request, user=Depends(auth.optional_user)):
     if user is not None:
@@ -1599,16 +1651,31 @@ def register(request: Request, email: str = Form(""), password: str = Form(""),
         return _register_view(request, "Password must be at least 8 characters.", email, 400)
     if password != confirm:
         return _register_view(request, "The two passwords don't match.", email, 400)
-    if db.scalar(select(models.User).where(models.User.email == email)) is not None:
-        return _register_view(request, "An account with that email already exists.", email, 400)
-
-    user = models.User(email=email, password_hash=auth.hash_password(password), is_superuser=False)
-    db.add(user)
+    # Sign-up throttle: a few accounts per client (IPv4 address, IPv6 /64) per window. The
+    # slot is taken before the account is made and handed back if none is.
+    client = _anon_client_key(_client_ip(request))
+    if not auth.take_register_slot(client):
+        return _register_view(request, _REGISTER_THROTTLED, email,
+                              status.HTTP_429_TOO_MANY_REQUESTS)
+    created = False
     try:
-        db.commit()
-    except IntegrityError:                    # lost a race on the unique email
-        db.rollback()
-        return _register_view(request, "An account with that email already exists.", email, 400)
+        if db.scalar(select(models.User).where(models.User.email == email)) is not None:
+            return _register_view(request, "An account with that email already exists.",
+                                  email, 400)
+
+        user = models.User(email=email, password_hash=auth.hash_password(password),
+                           is_superuser=False)
+        db.add(user)
+        try:
+            db.commit()
+        except IntegrityError:                # lost a race on the unique email
+            db.rollback()
+            return _register_view(request, "An account with that email already exists.",
+                                  email, 400)
+        created = True
+    finally:
+        if not created:
+            auth.release_register_slot(client)
 
     log.info("registered new user %s (uid %s)", user.email, user.id)
     request.session.clear()
@@ -2546,7 +2613,8 @@ def logs_page(request: Request, op=Depends(auth.require_superuser),
     return templates.TemplateResponse(
         request, "logs.html",
         {"user": op, "resources": settings.resources, "users": _user_stats(db),
-         "throttles": auth.list_login_throttles(), "my_ip": _client_ip(request)},
+         "throttles": auth.list_login_throttles(),
+         "my_ip": _anon_client_key(_client_ip(request))},
     )
 
 

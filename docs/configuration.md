@@ -26,6 +26,7 @@ defaults.
 | `PLASVALIDATE_ANON_RETENTION_DAYS` | retain a no-login run's results for this many days | 7 |
 | `PLASVALIDATE_ANON_INPUT_RETENTION_HOURS` | retain a no-login run's raw reads for this many hours | 24 |
 | `PLASVALIDATE_LOGIN_MAX_ATTEMPTS` / `_LOGIN_WINDOW_SECONDS` | failed-login lockout | 3 / 24h |
+| `PLASVALIDATE_REGISTER_MAX_PER_IP` / `_REGISTER_WINDOW_SECONDS` | accounts one client (an IPv4 address, or an IPv6 /64) can create; `0` turns the limit off | 5 / 24h |
 | `PLASVALIDATE_ANNOTATE_CACHE` | copy an already-annotated plasmid's annotation from a cache (`0` turns it off) | on |
 | `PLASVALIDATE_ANNOTATE_CACHE_DIR` | where the annotation cache lives | `cache/plannotate` in the data dir |
 | `PLASVALIDATE_ANNOTATE_CACHE_GB` | annotation cache size cap, least recently used entries first | 2 |

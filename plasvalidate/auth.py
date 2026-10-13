@@ -49,7 +49,10 @@ _DUMMY_HASH = bcrypt.hashpw(b"timing-equalizer", bcrypt.gensalt()).decode("utf-8
 #     the bcrypt check). On a shared-NAT deployment a whole institution egresses from
 #     ONE address, so this MUST be a short-window rate limit with a generous cap, not a
 #     day-long ban - otherwise a few fumbled passwords from one workstation lock every
-#     co-located user out of the sign-in page for the whole window.
+#     co-located user out of the sign-in page for the whole window. The caller passes the
+#     client KEY, not the raw address: an IPv4 address, or an IPv6 address's /64 (see
+#     app._anon_client_key), because an IPv6 client holds a whole /64 and could otherwise
+#     rotate to a fresh address for every guess.
 # A success resets both so an honest typo-then-success never locks anyone out.
 # --------------------------------------------------------------------------- #
 LOGIN_MAX_ATTEMPTS = int(os.environ.get("PLASVALIDATE_LOGIN_MAX_ATTEMPTS", "3"))
@@ -85,10 +88,11 @@ def _key_blocked(key: str, limit: int) -> bool:
 
 
 def login_blocked_ip(ip: str) -> bool:
-    """True once this SOURCE IP has burned its attempts. Used as a PRE-auth gate so one
+    """True once this SOURCE client has burned its attempts. Used as a PRE-auth gate so one
     address cannot hammer the password check (online brute force / bcrypt CPU). Uses the
     generous IP cap over a short window, not the tight per-account lockout, so a shared-NAT
-    egress IP isn't day-banned by a few co-located fumbles."""
+    egress IP isn't day-banned by a few co-located fumbles. *ip* is the client key: the IPv4
+    address, or the IPv6 /64."""
     return _key_blocked(_login_keys(ip, "")[0], LOGIN_IP_MAX_ATTEMPTS)
 
 
@@ -198,6 +202,58 @@ def clear_all_login_throttles() -> int:
         return int(_login_redis.delete(*keys)) if keys else 0
     except Exception:
         return 0
+
+
+# --------------------------------------------------------------------------- #
+# Sign-up throttle - caps how many accounts one client can create per window, with the same
+# Redis counter as the login throttle. The caller passes the client key (an IPv4 address, or
+# an IPv6 address's /64). Every account costs a bcrypt hash and brings its own storage quota
+# and run limits, so unlimited sign-ups multiply both. A slot is taken BEFORE the account is
+# made (INCR, then compare), so concurrent sign-ups can't overshoot the cap, and is handed
+# back when no account results. Fails OPEN if Redis is unreachable, as the login throttle
+# does; a cap <= 0 turns it off.
+# --------------------------------------------------------------------------- #
+REGISTER_MAX_PER_IP = int(os.environ.get("PLASVALIDATE_REGISTER_MAX_PER_IP", "5"))
+REGISTER_WINDOW_SECONDS = int(os.environ.get("PLASVALIDATE_REGISTER_WINDOW_SECONDS",
+                                             str(24 * 3600)))
+_REGISTER_PREFIX = "pv:register:"
+
+
+def _register_key(client: str) -> str:
+    return f"{_REGISTER_PREFIX}ip:{client}"
+
+
+def take_register_slot(client: str) -> bool:
+    """Reserve one account creation for *client*. False once it has created
+    ``REGISTER_MAX_PER_IP`` accounts in the window (fixed, from its first sign-up). Hand the
+    slot back with :func:`release_register_slot` if no account is created after all."""
+    if REGISTER_MAX_PER_IP <= 0:
+        return True
+    key = _register_key(client)
+    try:
+        n = _incr_within_window(key, REGISTER_WINDOW_SECONDS)
+    except Exception:
+        log.warning("sign-up rate-limit check skipped - Redis unreachable")
+        return True
+    if n > REGISTER_MAX_PER_IP:
+        release_register_slot(client)          # a refusal isn't an account
+        log.warning("sign-up throttle: %s (%d accounts in the window)", key, REGISTER_MAX_PER_IP)
+        return False
+    return True
+
+
+def release_register_slot(client: str) -> None:
+    """Give back a slot :func:`take_register_slot` took, when no account came of it (the email
+    was taken, or the insert failed). A counter at or below zero is removed rather than left
+    without a TTL (it can drop below zero if its window ran out in between). Best-effort."""
+    if REGISTER_MAX_PER_IP <= 0:
+        return
+    key = _register_key(client)
+    try:
+        if _login_redis.decr(key) <= 0:
+            _login_redis.delete(key)
+    except Exception:
+        pass
 
 
 # --------------------------------------------------------------------------- #

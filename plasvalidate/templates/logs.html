@@ -59,7 +59,7 @@
   {% endif %}
 </h2>
 <p class="hint" style="margin-top:-6px;margin-bottom:12px">
-  Sign-ins are throttled per IP and per account; {{ throttles[0].max if throttles else 3 }} failed attempts lock that
+  Sign-ins are throttled per IP (an IPv6 client per /64) and per account; {{ throttles[0].max if throttles else 3 }} failed attempts lock that
   IP/account out of the sign-in page until the counter expires. Reset one to let a locked-out user - or yourself - back in.
   From the server you can also run <code>plasvalidate unblock-login --all</code>.
 </p>
