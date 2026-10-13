@@ -26,7 +26,7 @@ from validation_engine.fastq import is_fastq
 
 from . import configs as configs_mod, jobs, models
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
-                     INPUT_RETENTION_HOURS, RETENTION_DAYS, settings)
+                     INPUT_RETENTION_HOURS, RETENTION_DAYS, redact_url, settings)
 
 log = logging.getLogger("plasvalidate")
 
@@ -362,7 +362,7 @@ def _launch(db: Session, run_id: int, samples, *, force: bool, low_priority: boo
     """
     if not jobs.queue_available():
         raise ValueError(
-            f"job queue (Redis) is not reachable at {settings.redis_url} - "
+            f"job queue (Redis) is not reachable at {redact_url(settings.redis_url)} - "
             "start redis-server (or set REDIS_URL)"
         )
     queued = []

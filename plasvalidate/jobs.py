@@ -26,7 +26,7 @@ from rq import Queue
 from validation_engine.samplesheet import sanitize_alias
 
 from . import models
-from .config import settings
+from .config import redact_url, settings
 
 log = logging.getLogger("plasvalidate.jobs")
 
@@ -104,7 +104,7 @@ def ensure_redis(timeout: float = 6.0) -> bool:
 
     host = (urlparse(settings.redis_url).hostname or "localhost").lower()
     if host not in ("localhost", "127.0.0.1", "::1", ""):
-        log.warning("Redis not reachable at %s - it's not local, start it there.", settings.redis_url)
+        log.warning("Redis not reachable at %s - it's not local, start it there.", redact_url(settings.redis_url))
         return False
 
     exe = shutil.which("redis-server")
