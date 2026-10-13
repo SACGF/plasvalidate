@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.3
 
 Website wording and security hardening. No result changes on plasmid data; the only change in the pipeline is that
 a read over 1,000,000 bases is skipped.
@@ -32,11 +32,18 @@ a read over 1,000,000 bases is skipped.
   about 3:1. A read longer than 1,000,000 bases (`PLASVALIDATE_MAX_READ_BASES`) is skipped and counted
   rather than loaded, which changes nothing for plasmid reads. A reference set may hold at most 100 records,
   as a no-login design already could. An upload session may hold at most 20,000 files signed in and 9,600
-  without an account. An expected size must be 500 to 500,000 bp. A malformed sample-sheet cell, a NUL in a
-  file name or a barcode folder name over 50 characters is refused with a message instead of an error.
+  without an account. An expected size must be 500 to 500,000 bp. A sample sheet with an over-long cell or a
+  NUL byte, a NUL in a file name or a barcode folder name over 50 characters is refused with a message instead
+  of an error.
 - **Sign-in and sign-up.** The failed-sign-in limit per client counts an IPv6 client by its /64, as the
   no-login limits do; one client may create 5 accounts a day (`PLASVALIDATE_REGISTER_MAX_PER_IP`); and a
   form post or other change sent from another website is refused.
+- **For whoever runs a server.** The web dependencies have higher minimum versions (Starlette 0.49.1, Gunicorn 23,
+  Jinja2 3.1.6, Authlib 1.6.5), each clearing published security flaws, so redeploy with the environment update
+  in [docs/deploy.md](docs/deploy.md#redeploying), not `redeploy.sh` alone. The Redis and database passwords
+  are masked wherever their addresses are shown or logged, and the Redis the portal starts for itself, when
+  none is configured, listens only on the machine's own address. The deploy guide now hardens Redis, systemd
+  and NGINX, and docs/configuration.md lists every setting.
 
 ## 1.0.2
 
