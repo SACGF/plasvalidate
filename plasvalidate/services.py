@@ -174,11 +174,14 @@ def _read_sheet(path: Path, barcodes=None) -> dict[str, dict]:
     if not path or not Path(path).exists():
         return {}
     text = _read_text(Path(path))
+    if "\x00" in text:
+        # Python 3.10's csv refuses a NUL byte; 3.11 and later read it into the cell
+        raise ValueError("sample sheet: it couldn't be read as a CSV file (line contains NUL)")
     try:
         return _sheet_rows(text, barcodes)
     except csv.Error as exc:
-        # a cell over the csv module's field limit, or a NUL byte: csv.Error is not a
-        # ValueError, so the upload routes let it through as a 500
+        # a cell over the csv module's field limit: csv.Error is not a ValueError, so the
+        # upload routes let it through as a 500
         raise ValueError(f"sample sheet: it couldn't be read as a CSV file ({exc})") from exc
 
 
