@@ -2037,6 +2037,11 @@ class _UploadSink:
     request the worker is serving). ``abort`` removes the partial file; ``written`` is the
     number of source bytes kept.
 
+    Each attempt writes to its own hidden ``.upload-<id>.part`` beside *dest* and renames it
+    over *dest* only once it has validated and been counted, so a resent file (the upload pages
+    retry a dropped connection) replaces the old copy whole, and a late ``abort`` from an
+    earlier, cut-off attempt deletes only its own part file, never the copy a retry committed.
+
     With ``session`` (an upload session's dir) the file is counted in the session's tally
     (_tally_session): a new file against ``max_files`` before it is created, and the bytes it
     unpacks to against the session's expansion bound as they arrive, a few MB at a time.
@@ -2046,6 +2051,7 @@ class _UploadSink:
                  max_bytes: int | None = None, require_first: bytes | None = None,
                  session: Path | None = None, max_files: int | None = None):
         self.dest = dest
+        self._part = dest.parent / f".upload-{uuid.uuid4().hex}.part"   # short: a name may be 255 bytes
         self.compress = compress
         self.max_bytes = max_bytes
         self.require_first = require_first
@@ -2095,7 +2101,7 @@ class _UploadSink:
                 _tally_session(self.session, files=1, max_files=self.max_files)
                 self._tallied[2] = 1
             self.dest.parent.mkdir(parents=True, exist_ok=True)
-            self._raw = self.dest.open("wb")
+            self._raw = self._part.open("wb")
             self._out = (gzip_open(self._raw, "wb", compresslevel=1)
                          if self.compress else self._raw)
         self._out.write(chunk)
@@ -2113,6 +2119,8 @@ class _UploadSink:
             self._inflate.finish()
         if self.session is not None:
             self._tally(final=True)
+        if self._part.exists():                 # nothing is written for an empty part
+            os.replace(self._part, self.dest)   # last: a refusal above leaves no file behind
 
     def _close(self) -> None:
         # Close the gzip wrapper (writing its trailer) THEN the file, each independently, so a
@@ -2131,7 +2139,7 @@ class _UploadSink:
             self._close()
         except OSError:
             pass
-        self.dest.unlink(missing_ok=True)
+        self._part.unlink(missing_ok=True)      # its own attempt only: never a committed copy
         self.written = 0
         if self.session is not None and any(self._tallied):
             decoded, received, files = self._tallied

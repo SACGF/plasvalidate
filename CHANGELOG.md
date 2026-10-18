@@ -6,8 +6,10 @@
   the demo page) now send each file through one helper that retries a failure with no message from the portal (a
   network error, or the web server in front of the portal refusing the request) twice, after 2 s and 5 s, and shows
   "trying again" meanwhile. The portal's own refusals, such as a file that isn't FASTQ or an upload over the storage
-  limit, still stop the upload at once with their message. A retry is safe: the server removes a partial file, and
-  a resent file replaces it. If all three tries fail, the message names the file and suggests waiting until a folder
+  limit, still stop the upload at once with their message. A retry is safe: each attempt now writes to its own
+  hidden part file, renamed into place only once the file has validated and been counted, so a resent file
+  replaces the old copy whole and the clean-up of an earlier, cut-off attempt can no longer delete the copy a retry
+  committed (and a half-written file is never visible under its real name). If all three tries fail, the message names the file and suggests waiting until a folder
   that is still syncing (for example from OneDrive) or being written by MinKNOW has finished. Prompted by a live
   upload on 16 October, where three files at once came back with empty errors and the page cancelled 413 uploaded
   files.
