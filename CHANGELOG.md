@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **A dropped connection no longer loses the whole upload.** Both upload pages (New run, and Upload & validate on
+  the demo page) now send each file through one helper that retries a failure with no message from the portal (a
+  network error, or the web server in front of the portal refusing the request) twice, after 2 s and 5 s, and shows
+  "trying again" meanwhile. The portal's own refusals, such as a file that isn't FASTQ or an upload over the storage
+  limit, still stop the upload at once with their message. A retry is safe: the server removes a partial file, and
+  a resent file replaces it. If all three tries fail, the message names the file and suggests waiting until a folder
+  that is still syncing (for example from OneDrive) or being written by MinKNOW has finished. Prompted by a live
+  upload on 16 October, where three files at once came back with empty errors and the page cancelled 413 uploaded
+  files.
+
 ## 1.0.3
 
 Website wording and security hardening. No result changes on plasmid data; the only change in the pipeline is that

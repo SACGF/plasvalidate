@@ -127,11 +127,16 @@
             if (done >= files.length && active === 0){ resolve(); return; }
             while (active < N && i < files.length){
               var f = files[i++]; active++;
-              var fd = new FormData();
-              fd.append('relpath', anonPath(f));
-              fd.append('file', f, f.name);
-              fetch('/demo/upload/' + token + '/file', {method:'POST', body:fd})
-                .then(function(r){ return r.ok ? r.json() : asErr(r); })
+              (function(f){
+                return pvSendFile('/demo/upload/' + token + '/file', function(){
+                  var fd = new FormData();
+                  fd.append('relpath', anonPath(f));
+                  fd.append('file', f, f.name);
+                  return fd;
+                }, anonPath(f), function(name, n){
+                  status.textContent = 'Connection dropped on ' + name + '; trying again (' + n + ')…';
+                });
+              })(f)
                 .then(function(){
                   active--; done++;
                   if (stopped) return;
