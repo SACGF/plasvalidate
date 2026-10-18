@@ -57,3 +57,24 @@ class PagesUseItTest(PortalTest):
         self.assertIn('/static/dropfiles.js', html)
         self.assertTrue(re.search(r"pvDropZone\(anonPicker\.closest\('\.card'\)", html))
         self.assertIn("fd.append('relpath', anonPath(f))", html)
+
+
+class RetryTest(PortalTest):
+    """A dropped connection is retried instead of losing the whole upload (16 Oct 2026: three
+    files at once came back 400 with an empty body from the web server in front of the portal,
+    and the page cancelled an upload of 413 files). Checked in headless Chrome with a fake server,
+    19 Oct 2026: first try OK; two empty 400s then OK; the portal's own refusal fails at once; a
+    502 is retried; a connection that never recovers stops after 3 tries with the message below."""
+
+    def test_the_helper_retries_only_failures_without_a_portal_message(self):
+        self.assertIn("window.pvSendFile = function (url, makeForm, name, onRetry)", JS)
+        self.assertIn("var RETRY_WAITS = [2000, 5000];", JS)
+        self.assertIn("if (msg && !RETRY_STATUS[r.status]) throw { final: true, message: msg };", JS)
+        self.assertIn("the connection dropped while uploading it", JS)
+
+    def test_both_upload_pages_send_files_through_it(self):
+        for page, url in (("new_run.html", "'/runs/upload/' + token + '/file'"),
+                          ("demo.html", "'/demo/upload/' + token + '/file'")):
+            html = (PKG / "templates" / page).read_text(encoding="utf-8")
+            self.assertIn("pvSendFile(" + url, html, page)
+            self.assertNotRegex(html, r"fetch\('/(runs|demo)/upload/' \+ token \+ '/file'", page)

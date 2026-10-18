@@ -136,16 +136,14 @@
   pvDropZone(document.getElementById('up-drop'), onFiles);
 
   function uploadOne(token, file) {
-    var fd = new FormData();
-    fd.append('relpath', pathOf(file));
-    fd.append('file', file, file.name);
-    return fetch('/runs/upload/' + token + '/file', { method: 'POST', body: fd })
-      .then(function (r) {
-        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) {
-          throw new Error((j && (j.detail || j.error)) || ('upload failed (' + r.status + ')'));
-        });
-        return r.json();
-      });
+    return pvSendFile('/runs/upload/' + token + '/file', function () {
+      var fd = new FormData();
+      fd.append('relpath', pathOf(file));
+      fd.append('file', file, file.name);
+      return fd;
+    }, pathOf(file), function (name, n) {
+      statusEl.textContent = 'Connection dropped on ' + name + '; trying again (' + n + ')…';
+    });
   }
 
   // small concurrency pool so a big run uploads a few parts at once without a stampede
