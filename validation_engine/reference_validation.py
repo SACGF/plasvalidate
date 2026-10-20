@@ -98,6 +98,10 @@ class ReferenceCheck:
     warnings: list[str] = field(default_factory=list)
     differences: list[dict] = field(default_factory=list)   # describe() dicts, plus "reading"
     read_shares: bool = False             # a support track for this sequence was used
+    # what the differences do, in one or two sentences (consequence.summary), and the
+    # stretch of the plasmid the reference was compared over (1-based, may cross base 1)
+    summary: str = ""
+    plasmid_span: tuple | None = None
 
     @property
     def reasons(self) -> list[str]:
@@ -108,7 +112,9 @@ class ReferenceCheck:
                 "ref_len": self.ref_len, "plasmid_len": self.plasmid_len,
                 "ref_covered": self.ref_covered, "plasmid_covered": self.plasmid_covered,
                 "failures": self.failures, "warnings": self.warnings,
-                "differences": self.differences, "read_shares": self.read_shares}
+                "differences": self.differences, "read_shares": self.read_shares,
+                "summary": self.summary,
+                "plasmid_span": list(self.plasmid_span) if self.plasmid_span else None}
 
 
 def _rows(variants) -> list[dict]:
@@ -152,6 +158,17 @@ def reference_verdict(assembly: str, reference: str, *, features=None,
     for d, r in zip(differences, rows):
         d["reading"] = interpret(d)
         d["bases"] = max(1, abs(len(r["alt"]) - len(r["ref"])))   # bases changed
+        if d.get("plasmid_share") is None:
+            # why the reads behind it aren't given
+            d["share_note"] = (
+                "the read support wasn't kept for this sequence" if not use_track else
+                "not measured: an insertion or deletion is measured read by read only for "
+                "the reference the run was checked against, and in runs of 6 or more of one "
+                "base" if d["kind"] != "SNP" else "no reads cover this base")
+    # what each difference does (the validation report's deep dive)
+    from .consequence import describe_all, summary as _summary
+    if aligned and differences:
+        differences = describe_all(assembly, differences, features)
     fail, warn = reference_reasons(
         status=status, identity=identity, n_differences=len(differences) if aligned else None,
         ref_len=len(reference), plasmid_len=len(assembly),
@@ -164,7 +181,9 @@ def reference_verdict(assembly: str, reference: str, *, features=None,
         ref_covered=cmp.ref_covered if aligned else None,
         plasmid_covered=cmp.plasmid_covered if aligned else None,
         failures=fail, warnings=warn, differences=differences if aligned else [],
-        read_shares=use_track)
+        read_shares=use_track,
+        summary=_summary(differences) if aligned and differences else "",
+        plasmid_span=cmp.plasmid_span if aligned else None)
 
 
 _STATUS_WORDS = {"reference_not_found": "no reference matched this barcode",

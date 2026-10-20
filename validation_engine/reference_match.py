@@ -123,7 +123,22 @@ def all_records(references: Path) -> list[tuple[str, str]]:
             out.append((name, _clean_sequence(raw, f"{path.name} record {name}")))
     if not out:
         raise ReferenceError(f"{references.name}: no sequence records")
-    return out
+    # a name picks one sequence: a second "pX" is "pX_2" (the portal names a set the same way)
+    seen: dict[str, int] = {}
+    taken = {name for name, _ in out}
+    named = []
+    for name, seq in out:
+        if name in seen:
+            k = seen[name] + 1
+            while f"{name}_{k}" in taken:
+                k += 1
+            seen[name] = k
+            taken.add(f"{name}_{k}")
+            named.append((f"{name}_{k}", seq))
+        else:
+            seen[name] = 1
+            named.append((name, seq))
+    return named
 
 
 def resolve(references: Path | None, barcode: str, assembly: str, out_dir: Path, *,

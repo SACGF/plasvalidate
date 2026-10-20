@@ -146,6 +146,28 @@ def load_seq(path: Path | str | None) -> str:
 # --------------------------------------------------------------------------- #
 # reference-set CRUD
 # --------------------------------------------------------------------------- #
+def _distinct_names(records: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Records with a name no other record has: a second "pX" becomes "pX_2". A name picks
+    one sequence everywhere (the closest-match ranking, a sample's chosen reference, the
+    report), and two records called alike used to resolve to whichever came last."""
+    seen: dict[str, int] = {}
+    taken = {name for name, _ in records}
+    out = []
+    for name, seq in records:
+        if name in seen:
+            k = seen[name] + 1
+            while f"{name}_{k}" in taken:
+                k += 1
+            seen[name] = k
+            new = f"{name}_{k}"
+            taken.add(new)
+            out.append((new, seq))
+        else:
+            seen[name] = 1
+            out.append((name, seq))
+    return out
+
+
 def _texts(value) -> list[str]:
     """One uploaded text or a list of them (one per file), as a list."""
     if value is None:
@@ -179,7 +201,7 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
         if sum(count_records(t, MAX_REF_RECORDS) for t in texts) > MAX_REF_RECORDS:
             raise ValueError(f"The {label} holds more than {MAX_REF_RECORDS} sequences, the "
                              "most one reference set can. Split it into several sets.")
-    full_records = read_texts(full_texts, "full-reference file")
+    full_records = _distinct_names(read_texts(full_texts, "full-reference file"))
     if not full_records:
         raise ValueError("The full-reference FASTA had no sequences.")
     inserts = dict(read_texts(insert_texts, "insert file"))

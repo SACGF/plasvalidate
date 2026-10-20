@@ -3829,11 +3829,13 @@ def _ref_report_nav(sample_id: int, alias: str, validation_id: int | None = None
     back = f"/r/{share}/validate" if share else base
     save = (f'<a href="{base}/{validation_id}/report.html">Save HTML</a>'
             if validation_id is not None else '')
+    assembly = f"/r/{share}" if share else f"/samples/{sample_id}/report"
     return (
         '<div class="pv-rnav">'
         f'<a class="pv-back" href="{back}">&larr; Validations</a>'
         f'<span class="pv-name">{escape(alias)}</span>'
         '<span class="pv-sp"></span>'
+        f'<a href="{assembly}">Open the assembly report</a>'
         '<button type="button" onclick="window.print()">Print / PDF</button>'
         f'{save}</div>'
         '<style>.pv-rnav{position:sticky;top:0;z-index:9999;display:flex;align-items:center;gap:12px;'
@@ -3847,7 +3849,7 @@ def _ref_report_nav(sample_id: int, alias: str, validation_id: int | None = None
 
 
 _REF_STEPS = ["Locate assembly", "Align to references", "Score & pick best match",
-              "Insert QC & variants", "Build report"]
+              "What each difference does", "Build report"]
 
 
 def _ref_live_shell(sample_id: int, validation_id: int, alias: str, barcode: str,
@@ -3940,16 +3942,21 @@ def _ref_report_html(sample: models.Sample, v: "models.RefValidation") -> str:
             check = json.loads(v.details)
         except ValueError:
             check = None
+    anonymous = services.is_anonymous_run(sample.run)
     return refreport.build_ref_report({
         "check": check,
         "sample_alias": sample.alias, "sample_barcode": sample.barcode,
         "reference_name": ref.name if ref else "-", "verdict": v.verdict,
-        "set_name": v.ref_set.name if v.ref_set else None,
+        "set_name": None if anonymous or not v.ref_set else v.ref_set.name,
         "identity": v.identity, "assembly_len": None,
         "reference_len": ref.full_length if ref else None,
-        "snps": v.n_snp, "indel_bp": v.indel_bp, "redundancy_bp": v.redundancy_bp,
-        "unaligned_bp": None,
+        "snps": v.n_snp, "indel_bp": v.indel_bp,
         "created_at": v.created_at.strftime("%Y-%m-%d %H:%M UTC") if v.created_at else "",
+        "candidates": [{"name": c.reference.name if c.reference else "-",
+                        "identity": c.identity, "chosen": c.is_best, "kind": "",
+                        "differences": None, "more": None, "ref_covered": None,
+                        "length": c.reference.full_length if c.reference else None}
+                       for c in v.candidates],
     })
 
 
@@ -3969,6 +3976,41 @@ def ref_validation_report_html(sample_id: int, validation_id: int,
         _ref_report_html(sample, v),
         headers={"Content-Disposition": _attachment(fn)},
     )
+
+
+# A validation's downloads, written beside its report (jobs._bake_validation):
+# route name -> (file suffix, download suffix, media type).
+_REF_DOWNLOADS = {
+    "differences.csv": (".differences.csv", "differences.csv", "text/csv"),
+    "variants.vcf": (".vcf", "variants.vcf", "text/plain"),
+    "marked.gbk": (".gbk", "differences.gbk", "text/plain"),
+}
+
+
+def _ref_download(sample: models.Sample, v: "models.RefValidation", name: str) -> Response:
+    if name not in _REF_DOWNLOADS or v.status != models.JOB_DONE:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    suffix, out, media = _REF_DOWNLOADS[name]
+    path = settings.user_refval_dir(sample.run.owner_id) / f"{v.id}{suffix}"
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    ref = _safe_filename(v.reference.name) if v.reference else "reference"
+    fn = f"{_safe_filename(sample.alias or sample.barcode)}.{ref}.{out}"
+    return Response(path.read_text(encoding="utf-8"), media_type=media,
+                    headers={"Content-Disposition": _attachment(fn)})
+
+
+@app.get("/samples/{sample_id}/reference-validation/{validation_id}/download/{name}")
+def ref_validation_download(sample_id: int, validation_id: int, name: str,
+                            op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """A validation's differences as a CSV, its VCF, or the clone's GenBank with them marked."""
+    if name not in _REF_DOWNLOADS:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    sample = _owned_sample(db, sample_id, op)
+    v = db.get(models.RefValidation, validation_id)
+    if v is None or v.sample_id != sample_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "validation not found")
+    return _ref_download(sample, v, name)
 
 
 @app.get("/samples/{sample_id}/reference-validation/{validation_id}/report-data")
@@ -4177,6 +4219,12 @@ def _run_reference_validation(sample: models.Sample) -> "models.RefValidation | 
     else:
         q = q.filter(models.RefValidation.set_id == run.ref_set_id)
     vals = q.order_by(models.RefValidation.created_at.desc()).all()
+    # one made before the sample's latest run validated the assembly that run replaced
+    started = sample.job.started_at if sample.job else None
+    if started is not None:
+        def _aware(t):
+            return t if t is None or t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+        vals = [x for x in vals if x.created_at is None or _aware(x.created_at) >= _aware(started)]
     live = (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
     return (next((v for v in vals if v.status == models.JOB_DONE), None)
             or next((v for v in vals if v.status in live), None))
@@ -4213,7 +4261,8 @@ def _start_run_validation(db: Session, sample: models.Sample) -> "models.RefVali
             and references_mod.assembly_path(sample) is not None):
         raise ValueError("This sample hasn't finished, so there is no sequence to validate yet.")
     low = services.is_anonymous_run(run)
-    if sample.reference_mode == models.REF_CHOSEN and sample.reference_id:
+    if (sample.reference_mode == models.REF_CHOSEN and sample.reference is not None
+            and sample.reference.set_id == run.ref_set_id):
         return references_mod.start_reference_validation(db, sample.id, sample.reference_id,
                                                          low_priority=low)
     return references_mod.start_set_validation(db, sample.id, run.ref_set_id, low_priority=low)
@@ -4936,7 +4985,8 @@ def public_design_report(public_id: str, validation_id: int, request: Request,
     if v.status != models.JOB_DONE:
         return HTMLResponse(_ref_live_shell(sample.id, validation_id, alias, sample.barcode,
                                             v.status, v.error, share=public_id))
-    html = _ref_report_html(sample, v)
+    html = _ref_report_html(sample, v).replace(
+        f"/samples/{sample.id}/reference-validation/", f"/r/{public_id}/reference-validation/")
     nav = ('<meta name="robots" content="noindex, nofollow">'
            + _ref_report_nav(sample.id, alias, validation_id, share=public_id))
     return HTMLResponse(html.replace("<body>", "<body>" + nav, 1) if "<body>" in html
@@ -4954,6 +5004,16 @@ def public_design_report_html(public_id: str, validation_id: int, request: Reque
     fn = f"{_safe_filename(sample.alias or sample.barcode)}.reference_validation.html"
     return HTMLResponse(_ref_report_html(sample, v),
                         headers={"Content-Disposition": _attachment(fn)})
+
+
+@app.get("/r/{public_id}/reference-validation/{validation_id}/download/{name}")
+def public_ref_validation_download(public_id: str, validation_id: int, name: str,
+                                   request: Request, db: Session = Depends(get_session)):
+    if name not in _REF_DOWNLOADS:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    sample = _anon_sample_or_404(db, public_id, request)
+    v = _anon_validation_or_404(db, sample, validation_id)
+    return _ref_download(sample, v, name)
 
 
 @app.get("/r/{public_id}/reference-validation/{validation_id}/report-data")

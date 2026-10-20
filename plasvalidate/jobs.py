@@ -1258,7 +1258,8 @@ def _auto_validate(db, sample: "models.Sample") -> None:
     from . import services
     low = services.is_anonymous_run(run)
     try:
-        if sample.reference_mode == models.REF_CHOSEN and sample.reference_id:
+        if (sample.reference_mode == models.REF_CHOSEN and sample.reference is not None
+                and sample.reference.set_id == run.ref_set_id):
             references_mod.start_reference_validation(db, sample.id, sample.reference_id,
                                                       low_priority=low)
         else:
@@ -1498,13 +1499,220 @@ def run_sample_job(sample_id: int) -> str:
         db.close()
 
 
-def run_reference_validation(validation_id: int) -> str:
-    """RQ task: validate one finished sample's assembly against one reference.
+_DIFF_CSV_COLUMNS = (
+    "plasmid_pos", "reference_pos", "kind", "change", "plasmid_bases", "reference_bases",
+    "impact", "consequence", "gene", "codon", "reference_codon", "plasmid_codon",
+    "reference_aa", "plasmid_aa", "hgvs", "features", "reads_as_here_pct",
+    "reads_as_reference_pct", "reads", "what_the_reads_suggest", "where_reads_often_go_wrong")
 
-    Computes the pairwise metrics (circular-aware identity, SNPs, indel bp) via the
-    engine's ``benchmark.compare_sequences`` and records them on the RefValidation row.
-    A richer EPI2ME-style MSA + QC HTML report is not implemented. Never raises out of
-    the worker; failures are recorded on the row.
+
+def _sheet_cell(value) -> str:
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(_FORMULA_START) else text
+
+
+def _differences_csv(diffs: list[dict]) -> str:
+    """A validation's differences as a spreadsheet: where, what, what it does, the reads."""
+    import csv as _csv
+    import io as _io
+    buf = _io.StringIO()
+    w = _csv.writer(buf)
+    w.writerow(_DIFF_CSV_COLUMNS)
+    for d in diffs:
+        c = d.get("coding") or {}
+        pct = lambda x: "" if x is None else f"{x * 100:.1f}"
+        w.writerow([
+            d.get("plasmid_pos") or "", d.get("ref_pos") or "", d.get("kind", ""),
+            _sheet_cell(d.get("change")), d.get("plasmid", ""), d.get("design", ""),
+            d.get("impact", ""), _sheet_cell(d.get("consequence")), _sheet_cell(c.get("gene")),
+            c.get("codon_no", ""), c.get("codon_ref", ""), c.get("codon_alt", ""),
+            c.get("aa_ref", ""), c.get("aa_alt", ""), c.get("hgvs", ""),
+            _sheet_cell("; ".join(f["name"] for f in d.get("features") or [])),
+            pct(d.get("plasmid_share")), pct(d.get("reference_share")), d.get("depth") or "",
+            _sheet_cell(d.get("reading")), "yes" if d.get("likely_artifact") else "no"])
+    return buf.getvalue()
+
+
+def _marked_genbank(asm: Path, our: str, alias: str, diffs: list[dict]) -> str | None:
+    """The clone's GenBank (its pLannotate annotation) with each difference from the
+    reference added as a feature, for SnapGene; None without Biopython."""
+    try:
+        from Bio import SeqIO
+        from Bio.Seq import Seq
+        from Bio.SeqFeature import FeatureLocation, SeqFeature
+        from Bio.SeqRecord import SeqRecord
+    except ImportError:
+        return None
+    import io as _io
+    gbk = sorted(asm.parent.glob("*.annotations.gbk"))
+    rec = None
+    if gbk:
+        try:
+            rec = next(SeqIO.parse(str(gbk[0]), "genbank"))
+        except (StopIteration, ValueError):
+            rec = None
+    if rec is None or str(rec.seq).upper() != our:
+        rec = SeqRecord(Seq(our), id=(alias or "plasmid")[:16], name=(alias or "plasmid")[:16],
+                        description=f"{alias} with differences from the reference",
+                        annotations={"molecule_type": "DNA", "topology": "circular"})
+    n = len(our)
+    for d in diffs:
+        p = d.get("plasmid_pos")
+        if not p:
+            continue
+        span = max(1, len(d.get("plasmid") or "")) if d.get("kind") == "INS" else 1
+        start = p - 1
+        end = min(n, start + span)
+        note = d.get("change") or ""
+        if d.get("consequence"):
+            note += "; " + d["consequence"]
+        if d.get("plasmid_share") is not None:
+            note += f"; {d['plasmid_share'] * 100:.0f}% of reads as here"
+        label = (d.get("coding") or {}).get("short") or f"{d.get('kind', '')} {p:,}"
+        rec.features.append(SeqFeature(FeatureLocation(start, end, strand=1), type="variation",
+                                       qualifiers={"label": [label], "note": [note]}))
+    buf = _io.StringIO()
+    SeqIO.write(rec, buf, "genbank")
+    return buf.getvalue()
+
+
+def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, check,
+                     insert_check, full_detail, rows, runs, features, _now) -> None:
+    """The validation report and its downloads (differences CSV, VCF, marked GenBank)."""
+    from validation_engine import __version__
+    from validation_engine.consequence import iupac_picks
+    from validation_engine.reference_validation import reference_verdict
+
+    from . import references as references_mod
+    from . import refreport, services
+    sample = v.sample
+    run = sample.run
+    owner = run.owner_id
+    out_dir = settings.user_refval_dir(owner)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # against the runner-up design: at the positions where the two designs differ, whose
+    # version the clone carries (a parent and its mutant, 4 plasmids x 12 clones)
+    runner = None
+    if len(ranked) > 1 and ranked[1].aligned and ranked[1].tier == ranked[0].tier < 2:
+        r_ref = by_key[ranked[1].name]
+        rcheck = reference_verdict(our, seqs[r_ref.id], features=features, support_rows=rows,
+                                   runs=runs, insert=bool(r_ref.is_insert))
+        vs_best = {(d.get("plasmid_pos"), d["kind"]): d for d in check.differences}
+        vs_run = {(d.get("plasmid_pos"), d["kind"]): d for d in rcheck.differences}
+        sites = []
+        for k, d in vs_run.items():
+            if k not in vs_best:
+                sites.append({"pos": k[0], "kind": k[1], "best": d.get("plasmid", ""),
+                              "runner": d.get("design", ""), "clone": "best",
+                              "share": d.get("plasmid_share")})
+        for k, d in vs_best.items():
+            other = vs_run.get(k)
+            if other is None:
+                sites.append({"pos": k[0], "kind": k[1], "best": d.get("design", ""),
+                              "runner": d.get("plasmid", ""), "clone": "runner",
+                              "share": d.get("plasmid_share")})
+            elif other.get("design") != d.get("design"):
+                sites.append({"pos": k[0], "kind": k[1], "best": d.get("design", ""),
+                              "runner": other.get("design", ""), "clone": "neither",
+                              "share": d.get("plasmid_share")})
+        sites.sort(key=lambda x: x["pos"] or 0)
+        runner = {"name": r_ref.name, "sites": sites[:60], "n_sites": len(sites),
+                  "tied": (ranked[1].differences == ranked[0].differences),
+                  "clone_best": sum(1 for x in sites if x["clone"] == "best"),
+                  "clone_runner": sum(1 for x in sites if x["clone"] == "runner"),
+                  "clone_neither": sum(1 for x in sites if x["clone"] == "neither")}
+
+    # what the library (IUPAC) positions became, with the reads behind each base
+    picks = iupac_picks(full_detail.get("msa"), our, features)
+    if rows and len(rows) == len(our):
+        for pk in picks:
+            shares = []
+            for j, b in enumerate(pk["bases"]):
+                row = rows[(pk["plasmid_pos"] - 1 + j) % len(rows)] if not (
+                    full_detail.get("msa") or {}).get("minus") else None
+                try:
+                    depth = int(row.get("depth") or 0) if row else 0
+                    shares.append(int(row.get(b) or 0) / depth if depth else None)
+                except (TypeError, ValueError):
+                    shares.append(None)
+            known = [x for x in shares if x is not None]
+            pk["share"] = min(known) if known else None
+
+    # the sample's own result, so a clean validation can't hide a WARN about the sample
+    job = sample.job
+    xc = None
+    if sample.crosscheck:
+        try:
+            xc = [ln.get("text") for ln in json.loads(sample.crosscheck).get("lines") or []]
+        except ValueError:
+            xc = None
+    anonymous = services.is_anonymous_run(run)
+    mode = ("closest" if (v.set_id and len(ranked) > 1) else "chosen" if not v.set_id
+            else "only")
+    base = f"/samples/{sample.id}/reference-validation/{v.id}"
+    downloads = []
+    diffs = check.differences
+    csv_path = out_dir / f"{v.id}.differences.csv"
+    csv_path.write_text(_differences_csv(diffs), encoding="utf-8")
+    downloads.append(("Differences (CSV)", f"{base}/download/differences.csv"))
+    try:
+        from validation_engine.steps.variants import _write_vcf, compare
+        cmp = compare(our, best_full, features=features, insert=bool(best_ref.is_insert))
+        _write_vcf(out_dir / f"{v.id}.vcf", best_ref.name, best_full, cmp.variants)
+        downloads.append(("VCF against this reference", f"{base}/download/variants.vcf"))
+    except Exception as exc:
+        log.warning("validation %s VCF not written: %s", v.id, exc)
+    asm_path = references_mod.assembly_path(sample)
+    gbk = _marked_genbank(asm_path, our, sample.alias or sample.barcode, diffs) if asm_path else None
+    if gbk:
+        (out_dir / f"{v.id}.gbk").write_text(gbk, encoding="utf-8")
+        downloads.append(("GenBank with the differences marked", f"{base}/download/marked.gbk"))
+
+    ctx = {
+        "sample_alias": sample.alias, "sample_barcode": sample.barcode,
+        "run_name": None if anonymous else run.name, "version": __version__,
+        "set_name": (None if anonymous or not v.ref_set else v.ref_set.name)
+                    if v.set_id else (None if anonymous else best_ref.ref_set.name),
+        "reference_name": best_ref.name, "reference_len": len(best_full),
+        "insert_reference": bool(best_ref.is_insert), "mode": mode,
+        "verdict": v.verdict, "assembly_len": len(our),
+        "created_at": _now().strftime("%Y-%m-%d %H:%M UTC"),
+        "check": check.to_dict(), "msa": full_detail.get("msa"),
+        "candidates": [{
+            "name": by_key[c.name].name, "length": c.length,
+            "kind": ("does not align" if c.tier == 2 else "insert" if c.insert
+                     else "whole design"),
+            "differences": c.differences if c.tier < 2 else None,
+            "identity": round(c.identity * 100, 3) if c.aligned else None,
+            "ref_covered": round(c.ref_covered * 100, 1) if c.aligned else None,
+            "chosen": i == 0,
+            "more": ((c.differences - ranked[0].differences)
+                     if c.tier == ranked[0].tier < 2 else None),
+        } for i, c in enumerate(ranked)],
+        "runner": runner, "iupac": picks,
+        "insert": ({"name": f"{best_ref.name} insert",
+                    "length": best_ref.insert_length,
+                    "check": insert_check.to_dict()} if insert_check else None),
+        "sample_result": {"verdict": job.verdict if job else None,
+                          "reasons": (job.verdict_reason or "") if job else "",
+                          "length_range": job.length_range if job else None,
+                          "crosscheck": xc},
+        "downloads": downloads,
+    }
+    html = refreport.build_ref_report(ctx)
+    out = out_dir / f"{v.id}.html"
+    out.write_text(html, encoding="utf-8")
+    v.report_path = str(out)
+
+
+def run_reference_validation(validation_id: int) -> str:
+    """RQ task: validate one finished sample's assembly against a reference set (its
+    closest design) or one reference, and bake the validation report: what each difference
+    does (validation_engine.consequence), against the runner-up design too, an insert check,
+    the library positions, and the base-for-base alignment; plus the differences as a CSV,
+    a VCF and the clone's GenBank with each difference marked. Never raises out of the
+    worker; failures are recorded on the row.
     """
     from pathlib import Path as _Path
 
@@ -1525,11 +1733,11 @@ def run_reference_validation(validation_id: int) -> str:
         asm = references.assembly_path(v.sample)
         if asm is None:
             raise FileNotFoundError("final assembly not found for this sample")
-        our = references.load_seq(asm)
+        our = references.load_seq(asm).upper()
         if not our:
             raise ValueError("empty assembly sequence")
 
-        # References to score: the whole set (best-match auto-detect) or one reference.
+        # References to score: the whole set (the closest is used) or one reference.
         if v.set_id and v.ref_set:
             refs = list(v.ref_set.references)
         elif v.reference_id and v.reference:
@@ -1540,49 +1748,47 @@ def run_reference_validation(validation_id: int) -> str:
             raise ValueError("the reference set has no sequences")
 
         from validation_engine.benchmark import compare_detail   # lazy (mappy)
-
-        # Score against every reference (full construct), then pick the best match.
-        # With a single reference there is nothing to rank, so build the MSA in the same pass
-        # instead of aligning the winner a second time below.
-        one = len(refs) == 1
-        scored = []
-        seqs = {}
-        for ref in refs:
-            full = references.load_seq(_Path(ref.full_path))
-            if full:
-                seqs[ref.id] = full
-                scored.append((ref, compare_detail(our, full, want_msa=one)))
-        if not scored:
-            raise ValueError("no readable reference sequences in the set")
-        # Ranked as the pipeline picks the closest (validation_engine.reference_match), so a
-        # run checked against the closest of a set names the same design here: fewest
-        # differences, whole-plasmid designs before inserts. Identity first used to rank an
-        # insert (100% over its own span) above the whole design with one substitution.
+        from validation_engine.reference_match import _key as _rank_key
         from validation_engine.reference_match import rank as _rank
-        order = {c.name: i for i, c in enumerate(_rank(
-            our, [(str(ref.id), seqs[ref.id]) for ref, _ in scored],
-            inserts=[str(ref.id) for ref, _ in scored if ref.is_insert]))}
-        scored.sort(key=lambda rd: order[str(rd[0].id)])
+
+        seqs = {ref.id: references.load_seq(_Path(ref.full_path)).upper() for ref in refs}
+        by_key = {f"{ref.name}\x00{ref.id}": ref for ref in refs if seqs[ref.id]}
+        if not by_key:
+            raise ValueError("no readable reference sequences in the set")
+        # Ranked as the pipeline picks the closest (validation_engine.reference_match): fewest
+        # differences, whole designs before inserts, then by name, so the run and this name
+        # the same design. On a tie the one the run itself was checked against goes first.
+        ranked = _rank(our, [(k, seqs[r.id]) for k, r in by_key.items()],
+                       inserts=[k for k, r in by_key.items() if r.is_insert])
+        run_ref = None
+        if v.sample.job is not None and v.sample.job.reference_result:
+            try:
+                run_ref = json.loads(v.sample.job.reference_result).get("name")
+            except ValueError:
+                run_ref = None
+        if len(ranked) > 1 and run_ref:
+            top = _rank_key(ranked[0])[:3]
+            tied = [c for c in ranked if _rank_key(c)[:3] == top]
+            pick = next((c for c in tied if by_key[c.name].name == run_ref), None)
+            if pick is not None and pick is not ranked[0]:
+                ranked.remove(pick)
+                ranked.insert(0, pick)
+        best_ref = by_key[ranked[0].name]
+        best_full = seqs[best_ref.id]
 
         for c in list(v.candidates):          # replace any prior candidates on re-run
             db.delete(c)
-        for rank, (ref, d) in enumerate(scored, 1):
+        for rank_no, c in enumerate(ranked, 1):
+            ref = by_key[c.name]
             db.add(models.RefCandidate(
-                validation_id=v.id, reference_id=ref.id, identity=round(d["identity"] * 100, 3),
-                n_snp=d["snps"], indel_bp=d["indel_bp"], unaligned_bp=d["unaligned_bp"],
-                redundancy_bp=d["redundancy_bp"], rank=rank, is_best=(rank == 1)))
+                validation_id=v.id, reference_id=ref.id, identity=round(c.identity * 100, 3),
+                n_snp=c.snps, indel_bp=c.indel_bp, unaligned_bp=c.unaligned_bp,
+                redundancy_bp=abs(len(our) - c.length), rank=rank_no, is_best=(rank_no == 1)))
 
-        best_ref, _ = scored[0]
-        best_full = references.load_seq(_Path(best_ref.full_path))
-        full_detail = (scored[0][1] if scored[0][1].get("msa") is not None
-                       else compare_detail(our, best_full, want_msa=True))   # alignment view
+        full_detail = compare_detail(our, best_full, want_msa=True)   # the alignment view
 
         # The verdict and each difference: the engine's reference check, the same one the
-        # command line's QC applies (any difference FAILs; a partial or wrong design FAILs; an
-        # insert on its own is a region check). compare_detail above only ranks the set and
-        # draws the alignment.
-        import json as _json
-
+        # command line's QC applies, with what each difference does.
         from validation_engine.reference_validation import reference_verdict
 
         rows, runs, features = _support_for(v.sample, asm)
@@ -1591,46 +1797,31 @@ def run_reference_validation(validation_id: int) -> str:
         ident = (check.identity if check.identity is not None
                  else round(full_detail["identity"] * 100, 3))
         v.reference_id = best_ref.id
-        v.n_candidates = len(scored)
+        v.n_candidates = len(ranked)
         v.identity = ident
         v.n_snp = sum(1 for d in check.differences if d["kind"] == "SNP")
         v.indel_bp = sum(d["bases"] for d in check.differences if d["kind"] != "SNP")
         v.redundancy_bp = full_detail["redundancy_bp"]
-        v.details = _json.dumps(check.to_dict())
+        v.details = json.dumps(check.to_dict())
 
-        insert_seq = references.load_seq(_Path(best_ref.insert_path)) if best_ref.insert_path else ""
-        insert_detail = compare_detail(our, insert_seq, want_msa=True) if insert_seq else None
-        if insert_detail:
-            v.insert_identity = round(insert_detail["identity"] * 100, 3)
-            v.insert_n_snp = insert_detail["snps"]
-            v.insert_indel_bp = insert_detail["indel_bp"]
+        # the insert, checked by the engine as a region of the plasmid
+        insert_seq = (references.load_seq(_Path(best_ref.insert_path)).upper()
+                      if best_ref.insert_path else "")
+        insert_check = None
+        if insert_seq:
+            insert_check = reference_verdict(our, insert_seq, features=features,
+                                             support_rows=rows, runs=runs, insert=True)
+            v.insert_identity = insert_check.identity
+            v.insert_n_snp = sum(1 for d in insert_check.differences if d["kind"] == "SNP")
+            v.insert_indel_bp = sum(d["bases"] for d in insert_check.differences
+                                    if d["kind"] != "SNP")
 
         v.verdict = check.verdict
 
-        # Bake the rich, self-contained report (best-effort; metrics already saved above).
+        # Bake the report and its downloads (best-effort; metrics already saved above).
         try:
-            from . import refreport
-            ctx = {
-                "sample_alias": v.sample.alias, "sample_barcode": v.sample.barcode,
-                "set_name": v.ref_set.name if v.ref_set else None,
-                "reference_name": best_ref.name, "verdict": v.verdict,
-                "assembly_len": len(our), "created_at": _now().strftime("%Y-%m-%d %H:%M UTC"),
-                "full": full_detail, "insert": insert_detail, "check": check.to_dict(),
-                "insert_name": best_ref.name if insert_seq else None,
-                "candidates": [{
-                    "name": ref.name, "identity": round(d["identity"] * 100, 3),
-                    "snps": d["snps"], "indel_bp": d["indel_bp"], "unaligned_bp": d["unaligned_bp"],
-                    "redundancy_bp": d["redundancy_bp"], "is_best": (i == 0),
-                } for i, (ref, d) in enumerate(scored)],
-                "inserts": [{"name": ref.name, "length": ref.insert_length}
-                            for ref in refs if ref.insert_length],
-            }
-            html = refreport.build_ref_report(ctx)
-            _owner = v.sample.run.owner_id
-            settings.user_refval_dir(_owner).mkdir(parents=True, exist_ok=True)
-            out = settings.user_refval_dir(_owner) / f"{v.id}.html"
-            out.write_text(html, encoding="utf-8")
-            v.report_path = str(out)
+            _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, check,
+                             insert_check, full_detail, rows, runs, features, _now)
         except Exception as exc:
             log.warning("ref-validation report bake failed for %s: %s", v.id, exc)
 

@@ -25,6 +25,37 @@
   reads often go wrong), the plasmid's length against the design's (or how much of the plasmid an insert covers)
   and the reference check's own verdict. Beside it, a quiet link opens the sample's validation report, which says
   what each difference does, or makes one in one click (never a second copy).
+- **The validation report says what each difference does.** It was a second copy of the assembly report's table
+  with a checklist that contradicted its verdict; it is now the deep dive the assembly report links to:
+  - **In short:** the differences in a sentence or two, most serious first, the verdict's reasons, and the sample's
+    own result (its QC verdict, the sizes its long homopolymers allow, a second plasmid), so a clean validation
+    can't hide a WARN about the sample.
+  - **A card per difference**, grouped by what it does: the codon, amino acid and an HGVS-style line for a
+    substitution in a gene (residue n of N, read on the gene's own strand); for a frameshift, where the new stop
+    falls and how long the protein then is, or, when the plasmid's gene still reads through to its stop, that it
+    is the reference that is out of frame; for an in-frame change, the codons added or removed; every feature it
+    falls in with what that element does (a promoter, an origin, a binding site, the selection marker); the
+    nearest features when it falls between them; the reads behind it as counts; and the reference over the
+    plasmid around it, linked to the alignment.
+  - **Against the runner-up reference:** at the positions where the closest and the next reference differ, whose
+    version the plasmid carries (a parent and its mutant), and a plain "equally close" on a tie.
+  - **What a library design's ambiguous (IUPAC) positions became**, with the amino acid and the reads.
+  - **The numbers come from the engine's own check** (identity, how much of each sequence the other covers,
+    substitutions, inserted and missing bases, the lengths); the old checklist passed "Identity >= 99%" and
+    "Length concordant" beside a FAIL, passed a clone missing 1,500 bp of the design, and scored a perfect insert
+    3 of 5. The insert is checked by the engine as a region.
+  - **The alignment** shows only the stretches with a difference, each mismatch marked, both rows numbered (the
+    reference round its circle, the plasmid on its own strand, said when it is the reverse complement), with the
+    whole alignment folded away. It used to stop at 6,000 columns, so a difference late in a 20 kb plasmid was
+    never shown, and its numbers ran past the end of a rotated reference.
+  - **Downloads:** the differences as a CSV, a VCF against this reference, and the plasmid's GenBank with each
+    difference marked, for SnapGene. The report prints cleanly and links back to the assembly report.
+  - **Fixes:** a FAIL with no listable difference (no alignment, a truncated clone, a partial design) said
+    "matches the reference base for base"; it now says why. An IUPAC code in the reference was counted as a
+    substitution beside a PASS. The references compared are shown by what they were ranked on, and on a tie the
+    report names the reference the run was checked against. Two references with the same name in one set become
+    "pX" and "pX_2". A validation made before a sample was re-run no longer stands for the new assembly. The
+    unused primers field is gone from the References page.
 - **The map, the per-base read support and the feature table sit together, and move together.** The read support
   (the chromatogram-like viewer) now sits between the plasmid map and pLannotate's table. Clicking the map moves
   it to that point of the circle, clicking a feature or a difference moves it there, and the map shows where it

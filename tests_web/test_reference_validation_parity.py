@@ -98,7 +98,7 @@ class TestReports(_Refval):
     def test_the_baked_report_lists_the_difference(self):
         _s, v = self._validate(_snp(DESIGN, 2500))
         html = Path(v.report_path).read_text()
-        self.assertIn("What the reads suggest", html)
+        self.assertIn("What each difference does", html)
         self.assertIn("2,501", html)
         self.assertIn("differs from the reference at 1 position", html)
         self.assertNotIn("matches the reference base for base", html)
@@ -123,7 +123,7 @@ class TestReports(_Refval):
 
     def test_without_a_track_it_says_there_are_no_read_shares(self):
         _s, v = self._validate(_snp(DESIGN, 2500))
-        self.assertIn("read support track was not kept",
+        self.assertIn("the read support wasn&#x27;t kept for this sequence",
                       Path(v.report_path).read_text())
 
     def test_research_use_only(self):
@@ -143,3 +143,95 @@ class TestDeliverablesKeepTheTrack(PortalTest):
         jobs._keep_support(subtree, "barcode01", out)
         for name in ("base_support.tsv", "homopolymers.tsv", "indel_runs.tsv"):
             self.assertTrue((out / "support" / f"barcode01.{name}").exists(), name)
+
+
+class DeepDiveTest(_Refval):
+    """What the validation report adds over the assembly report (and what it got wrong)."""
+
+    def _set(self, sample, records):
+        rs = models.ReferenceSet(owner_id=sample.run.owner_id, name="set")
+        self.db.add(rs)
+        self.db.flush()
+        for name, seq in records:
+            f = Path(sample.job.deliverables_path).parent / f"{name}.fasta"
+            f.write_text(f">{name}\n{seq}\n")
+            self.db.add(models.Reference(set_id=rs.id, name=name, full_path=str(f),
+                                         full_length=len(seq)))
+        v = models.RefValidation(sample_id=sample.id, set_id=rs.id, status=models.JOB_QUEUED)
+        self.db.add(v)
+        self.db.commit()
+        self.assertEqual(jobs.run_reference_validation(v.id), "done")
+        return self.reload(v)
+
+    def test_an_iupac_design_passes_with_no_substitutions(self):
+        design = DESIGN[:1200] + "NNK" + DESIGN[1203:]
+        clone = DESIGN[:1200] + "GCG" + DESIGN[1203:]
+        _s, v = self._validate(clone, reference=design)
+        self.assertEqual(v.verdict, "PASS")
+        self.assertEqual(v.n_snp, 0)
+        html = Path(v.report_path).read_text()
+        self.assertIn("What the library positions became", html)
+        self.assertIn('class="iu"', html)
+        self.assertNotIn('class="mm"', html)
+
+    def test_a_difference_late_in_a_20_kb_plasmid_is_in_the_alignment(self):
+        big = _plain(20000, 9)
+        _s, v = self._validate(_snp(big, 15000), reference=big)
+        html = Path(v.report_path).read_text()
+        self.assertIn('class="mm"', html)
+        self.assertIn('href="#blk-', html)
+        self.assertIn("matching columns", html)
+
+    def test_a_rotated_clone_numbers_the_reference_round_its_circle(self):
+        _s, v = self._validate(_snp(DESIGN, 2500)[1234:] + _snp(DESIGN, 2500)[:1234])
+        import re
+        labels = [int(x) for x in re.findall(r"Ref +(\d+)</span>", Path(v.report_path).read_text())]
+        self.assertTrue(labels and max(labels) <= len(DESIGN))
+
+    def test_against_the_runner_up_and_whose_version_the_clone_has(self):
+        sample, _v = self._validate(_snp(DESIGN, 2500))
+        mutant = _snp(DESIGN, 2500)
+        v = self._set(sample, [("pParent", DESIGN), ("pMutant", mutant)])
+        self.assertEqual(v.reference.name, "pMutant")
+        html = Path(v.report_path).read_text()
+        self.assertIn("Against pParent", html)
+        self.assertIn("carries pMutant's version at 1", html)
+
+    def test_a_tie_names_the_reference_the_run_was_checked_against(self):
+        third = next(b for b in "ACGT" if b not in (DESIGN[2500], _snp(DESIGN, 2500)[2500]))
+        clone = DESIGN[:2500] + third + DESIGN[2501:]
+        sample, _v = self._validate(clone)
+        sample.job.reference_result = json.dumps({"name": "pZed"})
+        self.db.commit()
+        v = self._set(sample, [("pAlpha", DESIGN), ("pZed", _snp(DESIGN, 2500))])
+        self.assertEqual(v.reference.name, "pZed")
+        self.assertIn("equally close", Path(v.report_path).read_text())
+
+    def test_the_downloads(self):
+        from fastapi.testclient import TestClient
+        from plasvalidate import app as webapp, auth
+        sample, v = self._validate(_snp(DESIGN, 2500))
+        owner = self.db.get(models.User, sample.run.owner_id)
+        webapp.app.dependency_overrides[auth.current_user] = lambda: owner
+        self.addCleanup(webapp.app.dependency_overrides.clear)
+        client = TestClient(webapp.app)
+        base = f"/samples/{sample.id}/reference-validation/{v.id}"
+        r = client.get(f"{base}/download/differences.csv")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("2501", r.text.splitlines()[1])
+        r = client.get(f"{base}/download/variants.vcf")
+        self.assertIn("pDesign", r.text)
+        self.assertEqual(client.get(f"{base}/download/nope.txt").status_code, 404)
+        # the report routes beside them still work
+        self.assertEqual(client.get(f"{base}/report-data").status_code, 200)
+
+    def test_a_validation_from_before_a_rerun_is_not_this_assembly(self):
+        from plasvalidate import app as webapp
+        sample, v = self._validate(_snp(DESIGN, 2500))
+        rs = v.ref_set
+        sample.run.ref_set_id = rs.id
+        self.db.commit()
+        self.assertEqual(webapp._run_reference_validation(sample).id, v.id)
+        sample.job.started_at = v.created_at + __import__("datetime").timedelta(minutes=5)
+        self.db.commit()
+        self.assertIsNone(webapp._run_reference_validation(sample))
