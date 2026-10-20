@@ -21,8 +21,10 @@ base, and FASTA and GenBank files.
 - **No design or expected size needed.** The plasmid is reconstructed from the reads alone,
   so an unexpected size or a mixed prep shows in the report instead of being fitted to a
   design. Without a design, a PASS means the reads support the sequence, not that it is the
-  plasmid you designed. Add the design (FASTA or GenBank) to check the match: any difference
-  FAILs and is listed with the feature it falls in.
+  plasmid you designed. Add your designs (FASTA or GenBank, one or many) to check the match:
+  each sample is checked against the closest one (or the one you choose), comes out the
+  design's way round, and any difference FAILs and is listed with the reads behind it and the
+  feature it falls in. The run page tallies how many samples match their design.
 - **The whole sample is checked, not just the consensus.** A second plasmid in more than 10%
   of the plasmid-length reads FAILs the sample, and so does a mixed clone (differences at
   three or more positions that travel together on the same reads). A second version at one or

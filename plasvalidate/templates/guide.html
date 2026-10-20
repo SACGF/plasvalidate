@@ -36,23 +36,36 @@
   <div class="card">
     <p style="margin:0 0 12px"><b>Without an account</b>, <b>Upload &amp; validate</b> on the
       <a href="/demo">Demo</a> page does all of this in one step: choose your folder or files, and every
-      sample runs with the Default configuration and a size predicted from its reads. Your run's link
-      lists each sample and opens its report when it is ready. To check a finished sample against its design,
-      choose <b>Compare to a design</b> beside it and upload the design's FASTA or GenBank file. Expected sizes
-      and your own configurations need an account, and follow the steps below.</p>
+      sample runs with the Default configuration and a size predicted from its reads. Add your designs under
+      <b>References</b> (FASTA or GenBank, one file or several) and each sample is checked against the closest
+      one. Your run's link lists each sample and opens its report when it is ready. To check a finished sample
+      against another design, choose <b>Compare to a design</b> beside it. Expected sizes, choosing a reference
+      per sample and your own configurations need an account, and follow the steps below.</p>
     <ol class="gsteps">
       <li><b>Upload.</b> On <a href="/runs/new">New run</a>, choose your <code>fastq_pass</code> folder.
         Each <code>barcodeNN</code> sub-folder becomes one sample, and a flat folder of FASTQs is treated
         as a single barcode. A sample sheet is optional (columns: barcode, alias, approx_size, client,
-        config) and simply names and routes your samples.</li>
+        config, reference) and simply names and routes your samples. <b>References</b> are optional too:
+        your designs as FASTA or GenBank, one file or several, with any number of sequences.</li>
       <li><b>Configure.</b> You then land on the configure screen. Give each sample an <b>expected size</b>
         of 500 to 500,000 bp (leave it blank to let the engine predict it) and a <b>configuration</b>, or use <b>Apply to all</b>
-        to set them in one go. Note that leaving this screen discards the upload.</li>
+        to set them in one go. With references, each sample is checked against the one its plasmid differs from
+        least, or the one you choose in its <b>Reference</b> column (or the sheet's <code>reference</code>
+        column), or none. You can add references here too, or use a set saved on the
+        <a href="/references">References</a> page, and mark a reference as an <b>insert</b> to check only the
+        stretch of the plasmid it covers. Note that leaving this screen discards the upload.</li>
       <li><b>Submit.</b> Click <b>Submit to queue</b>. Every sample is queued and processing begins, and you
-        can follow progress live on the run page and the console.</li>
+        can follow progress live on the run page and the console. With <b>Validation reports</b> on, each
+        sample also gets its validation report against its reference once it finishes.</li>
       <li><b>Report.</b> When a sample finishes, open its <b>Report</b>, or download the FASTA, GenBank or
-        full export.</li>
+        full export. With references, the run page says how many samples are identical to their reference,
+        how many differ and how many match none, and gives every sample's check as a CSV.</li>
     </ol>
+    <p style="margin:12px 0 0"><b>Which way round.</b> With a reference, each sequence is rotated and turned to
+      start and read as the reference does, so it opens in SnapGene the same way round as your design. Without
+      one, it starts at its origin of replication and reads in the origin's direction, so every clone of a
+      plasmid comes out the same way; if your design file runs the other way, download the
+      <b>reverse complement</b> from the report.</p>
   </div>
 
   <h2 class="gh"><span class="gnum">3</span> Reading the report</h2>
@@ -62,9 +75,23 @@
     <ul class="gbul">
       <li><b>QC verdict.</b> PASS, WARN or FAIL, with every check shown as its value against the threshold,
         so you can see exactly why the verdict landed where it did. Section 4 explains each check.</li>
-      <li><b>Plasmid map and features.</b> The circular map alongside the annotation table from pLannotate.</li>
-      <li><b>Base-support viewer.</b> A Sanger-style, per-base view of how the reads support the consensus,
-        with zoom and a marker that tracks onto the map.</li>
+      <li><b>Reference.</b> With a reference, beside the QC verdict: the reference the sample was checked
+        against (the closest of several, with the runner-up when it was close, or the one chosen for it), the
+        identity, whether there are mutations, the length against the reference's and the reference check's
+        own verdict, with a link to the sample's validation report, which says what each difference does.</li>
+      <li><b>Plasmid map, read support and features.</b> The circular map, the per-base read support (a
+        Sanger-style view of how the reads support each base) and pLannotate's feature table, together. Click the
+        map, a feature or a difference to move the read support there; the map shows where it is. Search a
+        position, or a sequence of four or more bases (found on either strand), and step through the matches.
+        With a reference, it shows as a grey line under the called bases, with its own base where it differs,
+        and each difference is marked on the map.</li>
+      <li><b>Long homopolymers.</b> Every run of 8 or more of one base: its length here, the length most reads
+        show and the range a real share of them show, the reference's length, and whether the reads back it.
+        Nanopore reads often miscount runs this long (a poly-A tail of 24 can read 22 to 28), so clones of one
+        plasmid can differ by a base or two here; the assembled length also gives the sizes the plasmid could
+        be if they are miscounted.</li>
+      <li><b>Alignment to the reference.</b> With a reference: the stretch of the plasmid it covers, a mark at each
+        difference, and each difference with the reads behind it.</li>
       <li><b>Sequencing summary.</b> The reads behind the sample: how many passed the filter, their quality and length, the yield, the predicted size, and what they
         are made of. <i>Plasmid purity</i> is the share of plasmid-length reads the delivered sequence explains end
         to end; <i>non-plasmid reads</i> is the share of the reads checked that barely align to it, such as host DNA or
@@ -182,8 +209,10 @@
         nothing about the plasmid itself.</li>
       <li><b>Damaged read files (WARN).</b> A truncated or corrupt FASTQ was read up to the damage. The report
         names each file and how many complete reads were kept from it.</li>
-      <li><b>Comparison to a reference (FAIL for any difference).</b> Choose <b>Compare to a design</b> for a
-        finished sample (<b>Validate</b> on the run page with an account), and upload the design. With a design sequence supplied, any
+      <li><b>Comparison to a reference (FAIL for any difference).</b> Add references with the run (above), or
+        choose <b>Compare to a design</b> for a finished sample (<b>Validate</b> on the run page with an account)
+        and upload the design. To confirm an intended point mutation, use the mutated design, not the parent
+        plasmid: no differences then means the mutation is there and nothing else changed. With a design sequence supplied, any
         difference between it and the delivered plasmid FAILs the sample, and the report lists each one: its
         position on the plasmid, the change, the share of reads carrying each version, the feature it falls in
         (and, in a gene, whether an insertion or deletion shifts the frame or what a substitution does to the
@@ -195,8 +224,8 @@
         An assembly that does not cover the whole reference FAILs, and so does a reference of half the plasmid or
         more that leaves part of the plasmid out (it may be a partial design, or the clone may carry extra
         sequence; the report says how much it covers). A reference much shorter than the plasmid,
-        such as an insert on its own, is checked as a region: the report says how much of the plasmid it covers
-        and the identity within it (WARN, since the rest was not checked).</li>
+        such as an insert on its own, or one marked as an insert, is checked as a region: the report says how
+        much of the plasmid it covers and the identity within it (WARN, since the rest was not checked).</li>
     </ul>
   </div>
 
