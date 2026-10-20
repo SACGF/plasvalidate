@@ -25,13 +25,18 @@ from sqlalchemy.orm import Session, selectinload
 from validation_engine.fastq import is_fastq
 
 from . import configs as configs_mod, jobs, models
+from . import references as references_mod
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, redact_url, settings)
 
 log = logging.getLogger("plasvalidate")
 
 # Canonical sample-sheet columns (order preserved in generated/example sheets).
-SHEET_COLUMNS = ["barcode", "alias", "approx_size", "client", "config"]
+SHEET_COLUMNS = ["barcode", "alias", "approx_size", "client", "config", "reference"]
+# A sample sheet's reference cell: blank (or one of these) for the closest of the run's
+# designs, one of _NO_REFERENCE for none, otherwise the name of the design.
+_CLOSEST_REFERENCE = {"", "closest", "auto", "best", "closest match"}
+_NO_REFERENCE = {"none", "no", "-", "n/a", "na"}
 
 # Stage dir -> friendly label, for the "currently doing" hint on running jobs.
 STAGE_LABELS = [
@@ -198,6 +203,7 @@ def _sheet_rows(text: str, barcodes=None) -> dict[str, dict]:
     sz_col = lower.get("approx_size") or lower.get("approx size")
     cl_col = lower.get("client")
     cfg_col = lower.get("config") or lower.get("configuration")
+    ref_col = lower.get("reference") or lower.get("design") or lower.get("ref")
     if not bc_col:
         return rows
     for r in reader:
@@ -216,6 +222,7 @@ def _sheet_rows(text: str, barcodes=None) -> dict[str, dict]:
             "approx_size": size,
             "client": (r.get(cl_col) or "").strip() if cl_col else "",
             "config": (r.get(cfg_col) or "").strip() if cfg_col else "",
+            "reference": (r.get(ref_col) or "").strip() if ref_col else "",
         }
     dupes = {k: v for k, v in seen.items() if len(v) > 1}
     if dupes:
@@ -232,8 +239,58 @@ def _generate_sheet(fastq_pass: Path, barcodes: list[str], dest: Path) -> Path:
         w = csv.writer(fh)
         w.writerow(SHEET_COLUMNS)
         for bc in barcodes:
-            w.writerow([bc, bc, "", "", ""])
+            w.writerow([bc, bc, "", "", "", ""])
     return dest
+
+
+def reference_cell(sample: models.Sample) -> str:
+    """A sample's reference choice as a sample sheet writes it (see _CLOSEST_REFERENCE)."""
+    if sample.reference_mode == models.REF_NONE:
+        return "none"
+    if sample.reference_mode == models.REF_CHOSEN and sample.reference is not None:
+        return sample.reference.name
+    return ""
+
+
+def apply_reference_cell(sample: models.Sample, cell: str,
+                         rs: "models.ReferenceSet | None") -> bool:
+    """Set *sample*'s reference choice from a sample sheet cell. False when the cell names
+    a design *rs* doesn't hold: the sample is then checked against the closest, and the
+    configure screen says so."""
+    value = (cell or "").strip()
+    low = value.lower()
+    sample.reference_id = None
+    if low in _NO_REFERENCE:
+        sample.reference_mode = models.REF_NONE
+        return True
+    sample.reference_mode = models.REF_CLOSEST
+    if low in _CLOSEST_REFERENCE:
+        return True
+    ref = references_mod.find_record(rs, value)
+    if ref is None:
+        return False
+    sample.reference_mode, sample.reference_id = models.REF_CHOSEN, ref.id
+    return True
+
+
+def sheet_reference_problems(run: models.Run) -> list[str]:
+    """The sample sheet's reference cells that name no design in the run's references,
+    as sentences for the configure screen (those samples are checked against the closest)."""
+    if not run.sample_sheet_path or run.ref_set is None:
+        return []
+    try:
+        rows = _read_sheet(Path(run.sample_sheet_path), {s.barcode for s in run.samples})
+    except (OSError, ValueError):
+        return []
+    problems = []
+    for s in sorted(run.samples, key=lambda x: x.barcode):
+        cell = (rows.get(s.barcode) or {}).get("reference", "")
+        low = cell.lower()
+        if (cell and low not in _CLOSEST_REFERENCE and low not in _NO_REFERENCE
+                and references_mod.find_record(run.ref_set, cell) is None):
+            problems.append(f"{s.barcode} names the reference '{cell}', which isn't in "
+                            f"{run.ref_set.name}; it is checked against the closest design")
+    return problems
 
 
 def samplesheet_csv(run: models.Run) -> str:
@@ -248,6 +305,7 @@ def samplesheet_csv(run: models.Run) -> str:
             s.approx_size if s.approx_size else "",
             s.client.name if s.client else "",
             configs_mod.config_name_for_sample(s),
+            reference_cell(s) if run.ref_set_id else "",
         ])
     return buf.getvalue()
 
@@ -257,9 +315,9 @@ def example_samplesheet_csv() -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(SHEET_COLUMNS)
-    w.writerow(["barcode01", "pUC19-insertA", "2686", "Acme Bio", ""])
-    w.writerow(["barcode02", "pET28-GFP", "5369", "Acme Bio", "High coverage"])
-    w.writerow(["barcode03", "unknown-clone", "", "", ""])
+    w.writerow(["barcode01", "pUC19-insertA", "2686", "Acme Bio", "", "pUC19-insertA"])
+    w.writerow(["barcode02", "pET28-GFP", "5369", "Acme Bio", "High coverage", ""])
+    w.writerow(["barcode03", "unknown-clone", "", "", "", "none"])
     return buf.getvalue()
 
 
@@ -270,13 +328,16 @@ def register_run(
     raw_path: str,
     sample_sheet: str | None,
     owner: models.User,
+    ref_set: "models.ReferenceSet | None" = None,
 ) -> tuple[models.Run, int]:
     """Create a Run, its Sample+Job rows, enqueue each job. Returns (run, n_enqueued).
 
     Barcodes present on disk are cross-referenced with the sample sheet: if a sheet
     is given we process only its listed barcodes (dropping junk/unused kit barcodes);
     otherwise every present barcode is processed. A sheet ``client`` column
-    auto-tags each sample with the named originating-lab label.
+    auto-tags each sample with the named originating-lab label. With *ref_set*, the
+    samples are checked against its designs: the closest, or the one a sheet's
+    ``reference`` column names.
     """
     fastq_pass = _resolve_fastq_pass(Path(raw_path))
     if not fastq_pass.is_dir():
@@ -296,6 +357,7 @@ def register_run(
         raw_path=str(fastq_pass),
         sample_sheet_path=str(sample_sheet) if sample_sheet else None,
         status="registered",
+        ref_set_id=ref_set.id if ref_set is not None else None,
     )
     db.add(run)
     db.flush()
@@ -316,6 +378,8 @@ def register_run(
             client_id=client.id if client else None,
             configuration_id=cfg.id if (cfg and not cfg.is_default) else None,
         )
+        if ref_set is not None:
+            apply_reference_cell(sample, meta.get("reference", ""), ref_set)
         db.add(sample)
         db.flush()
         db.add(models.Job(sample_id=sample.id, status=models.JOB_PENDING))
@@ -338,6 +402,7 @@ def _reset_results(job: models.Job) -> None:
     job.verdict = job.length = job.circular = job.agreement = None
     job.verdict_reason = None
     job.refine_subs = job.refine_inserted_bp = job.refine_deleted_bp = None
+    job.reference_result = None
     job.error = None
     job.started_at = job.finished_at = None
     job.deliverables_path = job.subtree_path = None
@@ -738,6 +803,9 @@ def _purge_refvalidations_for_sample(db: Session, sample: "models.Sample",
     anon_id = db.scalar(select(models.User.id).where(models.User.email == ANON_OWNER_EMAIL))
     designs = {v.set_id for v in vals
                if v.ref_set is not None and anon_id is not None and v.ref_set.owner_id == anon_id}
+    # a no-login run's own references serve all its samples: they go with the run (delete_run)
+    designs -= set(db.scalars(select(models.Run.ref_set_id)
+                              .where(models.Run.ref_set_id.in_(designs))).all()) if designs else set()
     for v in vals:
         if v.rq_id and v.status in (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING):
             jobs.cancel_job(v.rq_id)
@@ -843,7 +911,16 @@ def delete_run(db: Session, run_id: int) -> bool:
         _purge_refvalidations_for_sample(db, s, run.owner_id)   # rows don't cascade from Sample
     _remove_output_dirs(run.owner_id, run_id)
     _maybe_remove_uploads(db, run)          # drop the raw uploads if no run still needs them
+    # A no-login run's references were uploaded with it and belong to no library: they go
+    # with it. A signed-in user's set is their library and stays.
+    own_set = run.ref_set if is_anonymous_run(run) else None
     db.delete(run)
+    db.flush()
+    if own_set is not None and not db.scalar(
+            select(models.Run.id).where(models.Run.ref_set_id == own_set.id).limit(1)):
+        shutil.rmtree(settings.user_references_dir(own_set.owner_id) / str(own_set.id),
+                      ignore_errors=True)
+        db.delete(own_set)
     db.commit()
     return True
 

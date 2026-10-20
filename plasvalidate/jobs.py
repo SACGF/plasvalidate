@@ -1103,7 +1103,7 @@ def _prune_candidate_scratch(sub: Path) -> int:
 
 
 def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run_id, sheet,
-                         baseline, alias="", owner_id=None) -> tuple:
+                         baseline, alias="", owner_id=None, references=None) -> tuple:
     """Run the whole pipeline once per candidate size (the dominant one is the already-done
     *baseline*), persist each size's OWN full deliverables + report, and return
     ``(best_subtree, best_result)`` - best by circularity, then consensus agreement, then
@@ -1145,7 +1145,8 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
         sub = base_subtree.parent / f"{barcode}__size{size}"
         shutil.rmtree(sub, ignore_errors=True)
         sub.mkdir(parents=True, exist_ok=True)
-        r = pl.run_barcode(barcode, raw_dir, sub, config, force_size=size)
+        r = pl.run_barcode(barcode, raw_dir, sub, config, force_size=size,
+                           references=references)
         runs.append((size, sub, r))
         bake_candidate(size, sub)
         # This candidate's deliverables are captured; everything that follows (scoring, the
@@ -1186,6 +1187,71 @@ def _set_annotate_cache(config, owner_id: int) -> None:
     config.annotate_cache_max_gb = settings.annotate_cache_gb
     config.annotate_cache_max_days = settings.annotate_cache_days
     config.annotate_cache_scope = str(owner_id) if settings.annotate_cache_per_user else ""
+
+
+def _sample_references(sample: "models.Sample", subtree: Path):
+    """The designs *sample* is checked against, written into its scratch: ``(path, mode,
+    inserts)`` for the pipeline (``references=``, ``config.reference_match``,
+    ``config.reference_inserts``), or None when the run has no references or the sample is
+    set to none. The closest: every design of the run's set; a chosen one: that one alone."""
+    run = sample.run
+    rs = run.ref_set if run is not None else None
+    if rs is None or not rs.references or sample.reference_mode == models.REF_NONE:
+        return None
+    if sample.reference_mode == models.REF_CHOSEN and sample.reference is not None \
+            and sample.reference.set_id == rs.id:
+        refs, mode = [sample.reference], "name"
+    else:
+        refs, mode = list(rs.references), "closest"
+    from . import references as references_mod
+    out = subtree / "_references" / "designs.fasta"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", encoding="utf-8") as fh:
+        for ref in refs:
+            seq = references_mod.load_seq(ref.full_path)
+            if seq:
+                fh.write(f">{ref.name}\n{seq}\n")
+    if out.stat().st_size == 0:
+        return None
+    return out, mode, tuple(r.name for r in refs if r.is_insert)
+
+
+def _reference_result(subtree: Path, barcode: str) -> str | None:
+    """The sample's check against its reference as JSON for Job.reference_result (the run
+    page's batch table), or None without one. Best-effort."""
+    try:
+        from validation_engine.reference_validation import run_summary
+        summary = run_summary(subtree, barcode)
+    except Exception as exc:
+        log.warning("reference summary for %s failed: %s", barcode, exc)
+        return None
+    if not summary:
+        return None
+    summary.pop("failures", None)
+    summary.pop("warnings", None)
+    return json.dumps(summary)
+
+
+def _auto_validate(db, sample: "models.Sample") -> None:
+    """Queue the sample's reference validation report once it has finished, against the
+    design it was checked against (the closest of the run's set, or the one chosen for it),
+    when the run asks for it. Best-effort: the sample is done whatever happens here."""
+    run = sample.run
+    if (run is None or not run.auto_validate or run.ref_set is None
+            or sample.reference_mode == models.REF_NONE):
+        return
+    from . import references as references_mod
+    from . import services
+    low = services.is_anonymous_run(run)
+    try:
+        if sample.reference_mode == models.REF_CHOSEN and sample.reference_id:
+            references_mod.start_reference_validation(db, sample.id, sample.reference_id,
+                                                      low_priority=low)
+        else:
+            references_mod.start_set_validation(db, sample.id, run.ref_set_id, low_priority=low)
+    except Exception as exc:
+        log.warning("automatic reference validation for sample %s not queued: %s",
+                    sample.id, exc)
 
 
 def run_sample_job(sample_id: int) -> str:
@@ -1286,8 +1352,15 @@ def run_sample_job(sample_id: int) -> str:
         if not raw_dir.is_dir():
             raise FileNotFoundError(f"barcode dir '{sample.barcode}' not found under {resolved}")
 
+        # The run's designs: every one, for the closest, or the one chosen for this sample.
+        refs = _sample_references(sample, subtree)
+        references = None
+        if refs is not None:
+            references, config.reference_match, config.reference_inserts = refs
+
         result = pl.run_barcode(
-            sample.barcode, raw_dir, subtree, config, approx_size=approx_size
+            sample.barcode, raw_dir, subtree, config, approx_size=approx_size,
+            references=references,
         )
         if result.status == "error":
             raise RuntimeError(result.error or "pipeline error")
@@ -1303,7 +1376,7 @@ def run_sample_job(sample_id: int) -> str:
                 eff_subtree, result = _run_candidate_sizes(
                     sample.barcode, raw_dir, subtree, config, candidates, run.id, sheet,
                     baseline=(candidates[0], subtree, result), alias=sample.alias or "",
-                    owner_id=run.owner_id)
+                    owner_id=run.owner_id, references=references)
                 did_multisize = True
 
         # Tandem auto-recovery: if the chosen assembly is a k-copy tandem (concatemer), run
@@ -1322,7 +1395,8 @@ def run_sample_job(sample_id: int) -> str:
                         sample.barcode, raw_dir, subtree, config,
                         [result.length, monomer], run.id, sheet,
                         baseline=(result.length, subtree, result),
-                        alias=sample.alias or "", owner_id=run.owner_id)
+                        alias=sample.alias or "", owner_id=run.owner_id,
+                        references=references)
 
         # QC verdict for this sample (on the chosen run).
         verdict = None
@@ -1356,10 +1430,12 @@ def run_sample_job(sample_id: int) -> str:
         # read-anchored consensus base changes (from the chosen run's refine summary)
         job.refine_subs, job.refine_inserted_bp, job.refine_deleted_bp = \
             _refine_basechanges(eff_subtree, sample.barcode)
+        job.reference_result = _reference_result(eff_subtree, sample.barcode)
         job.deliverables_path = str(deliv)
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()
         _after_sample(db, run.id)
+        _auto_validate(db, sample)
 
         # Report is ready. Raw input is RETAINED (for ~24h, so the sample can be requeued /
         # re-run with a new size or config without re-uploading), but compressed now that the
@@ -1455,15 +1531,23 @@ def run_reference_validation(validation_id: int) -> str:
         # instead of aligning the winner a second time below.
         one = len(refs) == 1
         scored = []
+        seqs = {}
         for ref in refs:
             full = references.load_seq(_Path(ref.full_path))
             if full:
+                seqs[ref.id] = full
                 scored.append((ref, compare_detail(our, full, want_msa=one)))
         if not scored:
             raise ValueError("no readable reference sequences in the set")
-        scored.sort(key=lambda rd: (-rd[1]["identity"],
-                                    rd[1]["snps"] + rd[1]["indel_bp"] + rd[1]["unaligned_bp"],
-                                    rd[1]["redundancy_bp"]))
+        # Ranked as the pipeline picks the closest (validation_engine.reference_match), so a
+        # run checked against the closest of a set names the same design here: fewest
+        # differences, whole-plasmid designs before inserts. Identity first used to rank an
+        # insert (100% over its own span) above the whole design with one substitution.
+        from validation_engine.reference_match import rank as _rank
+        order = {c.name: i for i, c in enumerate(_rank(
+            our, [(str(ref.id), seqs[ref.id]) for ref, _ in scored],
+            inserts=[str(ref.id) for ref, _ in scored if ref.is_insert]))}
+        scored.sort(key=lambda rd: order[str(rd[0].id)])
 
         for c in list(v.candidates):          # replace any prior candidates on re-run
             db.delete(c)
@@ -1488,7 +1572,7 @@ def run_reference_validation(validation_id: int) -> str:
 
         rows, runs, features = _support_for(v.sample, asm)
         check = reference_verdict(our, best_full, features=features, support_rows=rows,
-                                  runs=runs)
+                                  runs=runs, insert=bool(best_ref.is_insert))
         ident = (check.identity if check.identity is not None
                  else round(full_detail["identity"] * 100, 3))
         v.reference_id = best_ref.id

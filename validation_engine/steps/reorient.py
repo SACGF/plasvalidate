@@ -254,20 +254,32 @@ def load_reference(path: Path, barcode: str, alias: str | None = None) -> str:
     name is the barcode (any zero-padding) or its alias; otherwise ReferenceError, rather
     than the longest record being used for every barcode as before.
     """
+    return load_reference_record(path, barcode, alias)[1]
+
+
+def load_reference_record(path: Path, barcode: str,
+                          alias: str | None = None) -> tuple[str, str]:
+    """:func:`load_reference` with the record's name: the first word of its header, or the
+    file's name for a record without one."""
     from ..samplesheet import barcode_key, sanitize_alias
 
     path = Path(path)
     records = _reference_records(path)
     if not records:
         raise ReferenceError(f"{path.name}: no sequence records")
+
+    def name_of(header: str) -> str:
+        words = (header or "").split()
+        return words[0] if words else (_reference_stem(path) or path.stem)
+
     if len(records) == 1:
-        return _clean_sequence(records[0][1], path.name)
+        return name_of(records[0][0]), _clean_sequence(records[0][1], path.name)
     wanted = {barcode_key(barcode)} | {a.lower() for a in
                                        (alias, sanitize_alias(alias) if alias else None) if a}
     for header, seq in records:
         tokens = {barcode_key(t) for t in header.replace(",", " ").split()}
         if tokens & wanted:
-            return _clean_sequence(seq, f"{path.name} record {header.split()[0]}")
+            return name_of(header), _clean_sequence(seq, f"{path.name} record {header.split()[0]}")
     names = ", ".join(h.split()[0] if h else "?" for h, _ in records[:6])
     raise ReferenceError(
         f"{path.name} has {len(records)} records ({names}) and none is named {barcode}"
@@ -357,10 +369,14 @@ def run(
     processes: int = 1,
     min_coverage: float = 0.5,
     aliases: dict[str, str] | None = None,
+    match: str = "name",
+    inserts=(),
     progress: "BarcodeProgress | None" = None,
 ) -> list[ReorientResult]:
     """Reorient every FASTA in *drafts_dir* to a matching reference. *aliases* maps a
-    barcode to its sample-sheet alias, for alias-named references."""
+    barcode to its sample-sheet alias, for alias-named references. *match* "closest" takes,
+    for each draft, the reference it differs from least (reference_match), recorded under
+    ``reference_match/`` in *output_dir*."""
     aliases = aliases or {}
     drafts_dir = Path(drafts_dir)
     output_dir = Path(output_dir)
@@ -376,8 +392,18 @@ def run(
         write_summary(output_dir / SUMMARY_FILENAME, [])
         return []
 
+    def reference_for(draft: Path) -> Path | None:
+        if match == "closest" and references is not None:
+            from ..reference_match import resolve
+            picked = resolve(references, draft.stem, _longest_seq(draft) or "",
+                             output_dir / "reference_match", mode="closest",
+                             alias=aliases.get(draft.stem), inserts=inserts)
+            if picked is not None:
+                return picked
+        return find_reference(references, draft.stem, aliases.get(draft.stem))
+
     tasks = [
-        (draft.stem, draft, find_reference(references, draft.stem, aliases.get(draft.stem)),
+        (draft.stem, draft, reference_for(draft),
          output_dir / f"{draft.stem}.fasta", min_coverage, aliases.get(draft.stem),
          references is not None)
         for draft in drafts

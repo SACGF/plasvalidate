@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Upload your designs with a run, and each sample is checked against the closest one.** New run, the no-login
+  upload and the configure screen take one or many designs (FASTA or GenBank, any number of sequences, several files
+  at once). Each sample is checked against the design its plasmid differs from least, or the one chosen for it
+  (the configure screen's new Reference column, Apply reference to all, or a `reference` column in the sample
+  sheet), or none. Its sequence then comes out rotated and turned to match the design, so it opens in SnapGene the
+  same way round, and its report lists every difference with the reads behind it. A design can be marked as an
+  insert, checked as a region of the plasmid whatever its length (a partial design over half the plasmid's length
+  used to fail as not covering it). A design file that isn't one is refused before any reads are uploaded. The run
+  page shows, for each sample, the design it was checked against, the identity and whether it differs. With
+  **Validation reports** on (the default), each finished sample also gets its reference validation report. The
+  command line has the same choice: `--reference-match closest` checks each barcode against the closest of the
+  `--references` designs, which then need no naming, and `--insert-reference NAME` marks an insert; it prints which
+  design each barcode was checked against. The design and the differences are exported with each sample
+  (`<alias>.design.fasta`, `<alias>.differences.tsv`). The reference validation ranks a set the same way, so it
+  names the same design: fewest differences, whole designs before inserts (identity first used to rank an insert
+  that matched over its own span above the whole design with one substitution). The reference library also takes a
+  GenBank and a FASTA file together (they were joined into one text and refused).
 - **A dropped connection no longer loses the whole upload.** Both upload pages (New run, and Upload & validate on
   the demo page) now send each file through one helper that retries a failure with no message from the portal (a
   network error, or the web server in front of the portal refusing the request) twice, after 2 s and 5 s, and shows

@@ -73,6 +73,16 @@
         <input id="anon-files" type="file" multiple style="max-width:100%"></label>
       <button class="btn" id="anon-run-btn" type="button" onclick="return startAnonUpload()">Upload &amp; validate</button>
     </div>
+    <div class="anon-designs">
+      <label style="margin:0">Designs <span class="hint">(optional: FASTA or GenBank, one file or
+        several)</span>
+        <input id="anon-designs" type="file" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" style="max-width:100%"></label>
+      <label class="anon-auto"><input type="checkbox" id="anon-autoval" checked> Make a validation
+        report for each sample</label>
+    </div>
+    <p class="hint" style="margin:6px 0 0">With designs, each sample is checked against the closest
+      one, its sequence comes out rotated and turned to match it, and its report lists every
+      difference with the reads behind it. The validation report adds what each difference does.</p>
     <p class="hint" style="margin:10px 0 0">Choosing files instead of a folder: files whose names
       carry a barcode (as MinKNOW names them) go to that barcode; the rest are one sample.</p>
     {% endif %}
@@ -116,10 +126,23 @@
       btn.disabled = false; btn.innerHTML = 'Upload &amp; validate';
     }
     function asErr(r){ return r.json().catch(function(){ return {}; }).then(function(j){ throw new Error((j && j.detail) || ('HTTP ' + r.status)); }); }
+    var designs = Array.prototype.slice.call((document.getElementById('anon-designs') || {}).files || []);
     fetch('/demo/upload', {method:'POST'})
       .then(function(r){ return r.ok ? r.json() : asErr(r); })
       .then(function(d){
         token = d.token;
+        // the designs first, each read as it lands, so a file that isn't one is refused
+        // before any reads are sent
+        return designs.reduce(function(p, f){
+          return p.then(function(){
+            status.textContent = 'Uploading design ' + f.name + '…';
+            return pvSendFile('/demo/upload/' + token + '/references', function(){
+              var fd = new FormData(); fd.append('file', f, f.name); return fd;
+            }, f.name);
+          });
+        }, Promise.resolve());
+      })
+      .then(function(){
         return new Promise(function(resolve, reject){
           var i = 0, active = 0, N = 3;
           function pump(){
@@ -149,7 +172,13 @@
           pump();
         });
       })
-      .then(function(){ status.textContent = 'Queuing run…'; return fetch('/demo/upload/' + token + '/finalize', {method:'POST'}); })
+      .then(function(){
+        status.textContent = 'Queuing run…';
+        var fd = new FormData();
+        var auto = document.getElementById('anon-autoval');
+        fd.append('auto_validate', (auto && !auto.checked) ? '0' : '1');
+        return fetch('/demo/upload/' + token + '/finalize', {method:'POST', body: fd});
+      })
       .then(function(r){ return r.ok ? r.json() : asErr(r); })
       .then(function(d){ if (d && d.report_url){ window.location = d.report_url; } else { throw new Error('could not queue run'); } })
       .catch(fail);

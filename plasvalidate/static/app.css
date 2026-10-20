@@ -584,3 +584,25 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 }
 
 .pager{display:flex;align-items:center;gap:12px;justify-content:center;margin:18px 0 6px}
+
+/* configure screen: the run's references */
+.refcard{padding:20px 24px;margin-bottom:16px}
+.refhd{display:flex;align-items:baseline;gap:10px}
+.refhd .hint{margin:0}
+.refnote{margin:8px 0 10px;font-size:13px;color:var(--muted);line-height:1.55}
+.refnote b{color:var(--ink)}
+.reflist{margin:0 0 12px}
+.reflist summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
+.reflist .tbl{margin-top:8px;max-width:640px}
+.reflist .tbl td{padding:7px 10px}
+.refadd{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.refadd form{display:flex;gap:8px;align-items:center;margin:0}
+.refadd input[type=file]{max-width:280px;font-size:12.5px}
+.rowref{max-width:190px}
+.refres{font-size:12.5px;line-height:1.35}
+.refres .sub{display:block;color:var(--muted);font-size:11.5px}
+.refres .mut{font-weight:600}
+.refres .mut.yes{color:var(--fail)}.refres .mut.no{color:var(--pass)}
+.anon-designs{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-top:12px}
+.anon-auto{display:inline-flex;align-items:center;gap:7px;margin:0;font-size:13px}
+.anon-auto input{width:15px;height:15px;margin:0;accent-color:var(--accent)}

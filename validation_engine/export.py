@@ -9,6 +9,11 @@ be opened or compared side-by-side:
   <alias>.plasmid_map.html   interactive circular plasmid map
   <alias>.annotations.csv    feature table
 
+and, when the sample was checked against a reference:
+
+  <alias>.design.fasta       the design it was checked against (the closest, or its own)
+  <alias>.differences.tsv    each difference from that design, on the plasmid
+
 The sequence is our final assembly (reorient output if it ran, else polish); the
 annotation files are the pLannotate outputs, copied and renamed.
 """
@@ -80,6 +85,15 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
         ("_pLann.csv", f"{stem}.annotations.csv"),
     ):
         src = annotate / f"{barcode}{src_suffix}"
+        if src.exists():
+            shutil.copyfile(src, out_dir / dst_name)
+            files.append(dst_name)
+
+    # the design it was checked against, and each difference from it
+    for src, dst_name in (
+        (run_dir / "10a_reference" / f"{barcode}.reference.fasta", f"{stem}.design.fasta"),
+        (run_dir / "12_variants" / f"{barcode}.differences.tsv", f"{stem}.differences.tsv"),
+    ):
         if src.exists():
             shutil.copyfile(src, out_dir / dst_name)
             files.append(dst_name)

@@ -1,0 +1,183 @@
+"""Which reference a barcode is checked against: the one named for it, or the closest one.
+
+A run can carry one design per sample, or a set of designs that the samples are drawn from
+(4 plasmids x 12 clones, a parent and its mutants, a library of inserts in one backbone).
+``--references`` used to need each design named after its barcode or alias; with
+``--reference-match closest`` every record of the set is scored against the polished
+plasmid and the closest is used, so a set needs no naming.
+
+The closest is the design the plasmid differs from least: substitutions, inserted and
+missing bases, and (for a whole-plasmid design) plasmid bases the design doesn't hold.
+Whole-plasmid designs that align are preferred to inserts, and both to designs that don't
+align at all. A design marked as an insert (``--insert-reference``), or shorter than half
+the plasmid, is an insert: only the stretch it covers counts.
+
+The chosen design is written to ``10a_reference/<barcode>.reference.fasta``, so the
+reorient and variants steps both use the same one, and every candidate's score to
+``<barcode>.match.json`` for the report. Pure Python apart from the alignment (mappy).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+MATCH_SUFFIX = "match.json"
+REFERENCE_SUFFIX = "reference.fasta"
+MODES = ("name", "closest")
+# A design under this share of the plasmid's length is an insert (as steps.variants
+# treats it: a region check).
+INSERT_FRACTION = 0.5
+
+
+@dataclass
+class Candidate:
+    name: str
+    length: int
+    insert: bool
+    aligned: bool = False
+    identity: float = 0.0          # aligned-block identity, 0..1
+    differences: int = 0           # substitutions + inserted/missing bases (+ unaligned)
+    snps: int = 0
+    indel_bp: int = 0
+    unaligned_bp: int = 0
+    ref_covered: float = 0.0       # share of the design the plasmid holds
+
+    @property
+    def tier(self) -> int:
+        """0: a whole-plasmid design that aligns, 1: an insert that aligns, 2: neither."""
+        if not self.aligned or self.ref_covered < 0.5:
+            return 2
+        return 1 if self.insert else 0
+
+
+def _key(c: Candidate):
+    return (c.tier, c.differences, -c.identity, c.name)
+
+
+def score(assembly: str, name: str, seq: str, *, insert: bool = False) -> Candidate:
+    """How far *assembly* (the plasmid) is from the design *seq*, circular-aware and on
+    either strand. An IUPAC code in the design matches any base it stands for."""
+    from .benchmark import compare_detail
+    from .steps.variants import _base_matches
+
+    seq = seq.upper()
+    insert = insert or len(seq) < INSERT_FRACTION * len(assembly)
+    cand = Candidate(name=name, length=len(seq), insert=insert)
+    if not assembly or not seq:
+        return cand
+    d = compare_detail(assembly, seq, want_msa=False)
+    if not d["aligned"]:
+        return cand
+    snps = sum(1 for v in d["variants"]
+               if v["kind"] == "SNP" and not _base_matches(v["ref"], v["alt"]))
+    cand.aligned = True
+    cand.identity = d["identity"]
+    cand.snps = snps
+    cand.indel_bp = d["indel_bp"]
+    cand.unaligned_bp = d["unaligned_bp"]
+    cand.ref_covered = 1.0 - (d["missing_bp"] / len(seq) if seq else 1.0)
+    # the plasmid's own bases outside an insert are the backbone, not a difference
+    cand.differences = snps + d["indel_bp"] + (0 if insert else d["unaligned_bp"])
+    return cand
+
+
+def rank(assembly: str, records: list[tuple[str, str]], inserts=()) -> list[Candidate]:
+    """Every design in *records* ((name, sequence) pairs) scored against *assembly*,
+    closest first. *inserts* names the designs to check as inserts."""
+    inserts = set(inserts or ())
+    assembly = assembly.upper()
+    return sorted((score(assembly, name, seq, insert=name in inserts) for name, seq in records),
+                  key=_key)
+
+
+def record_name(header: str, fallback: str) -> str:
+    """A design's name: the first word of its header (GenBank: its LOCUS name)."""
+    words = (header or "").split()
+    return words[0] if words else fallback
+
+
+def all_records(references: Path) -> list[tuple[str, str]]:
+    """(name, sequence) for every design in *references*: one FASTA or GenBank file of any
+    number of records, or a folder of them. A record without a header takes its file's
+    name. Raises ReferenceError when a file can't be read or holds no sequence."""
+    from .steps.reorient import (ReferenceError, _clean_sequence, _reference_records,
+                                 _reference_stem)
+
+    references = Path(references)
+    if references.is_dir():
+        files = [p for p in sorted(references.iterdir())
+                 if p.is_file() and not p.name.startswith(".") and _reference_stem(p)]
+    else:
+        files = [references]
+    out: list[tuple[str, str]] = []
+    for path in files:
+        stem = _reference_stem(path) or path.stem
+        recs = _reference_records(path)
+        for i, (header, raw) in enumerate(recs):
+            name = record_name(header, stem if len(recs) == 1 else f"{stem}_{i + 1}")
+            out.append((name, _clean_sequence(raw, f"{path.name} record {name}")))
+    if not out:
+        raise ReferenceError(f"{references.name}: no sequence records")
+    return out
+
+
+def resolve(references: Path | None, barcode: str, assembly: str, out_dir: Path, *,
+            mode: str = "name", alias: str | None = None, inserts=()) -> Path | None:
+    """The design *barcode* is checked against, written to ``out_dir`` as a one-record
+    FASTA (with its match record beside it), or None when there is none to use: no
+    references, none named for this barcode (``name``), or a file that can't be read. Then
+    the steps are handed *references* as given, so they report it as before."""
+    from .steps.reorient import ReferenceError, find_reference, load_reference_record
+
+    if references is None:
+        return None
+    if mode not in MODES:
+        raise ValueError(f"reference match must be one of {', '.join(MODES)}, not {mode!r}")
+    inserts = tuple(inserts or ())
+    try:
+        if mode == "closest":
+            records = all_records(references)
+            candidates = rank(assembly, records, inserts) if assembly else []
+            if not candidates:
+                return None
+            best = candidates[0]
+            name, seq = best.name, dict(records)[best.name]
+        else:
+            path = find_reference(references, barcode, alias)
+            if path is None:
+                return None
+            name, seq = load_reference_record(path, barcode, alias)
+            candidates = [score(assembly.upper(), name, seq, insert=name in inserts)]
+    except (ReferenceError, OSError) as exc:
+        log.warning("%s: reference not usable: %s", barcode, exc)
+        return None
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ref_path = out_dir / f"{barcode}.{REFERENCE_SUFFIX}"
+    with open(ref_path, "w", encoding="utf-8") as fh:
+        fh.write(f">{name}\n")
+        for i in range(0, len(seq), 80):
+            fh.write(seq[i:i + 80] + "\n")
+    chosen = next(c for c in candidates if c.name == name)
+    record = {"barcode": barcode, "mode": mode, "chosen": name, "insert": chosen.insert,
+              "length": len(seq), "n_references": len(candidates),
+              "candidates": [asdict(c) | {"tier": c.tier} for c in candidates]}
+    (out_dir / f"{barcode}.{MATCH_SUFFIX}").write_text(json.dumps(record, indent=1),
+                                                     encoding="utf-8")
+    log.info("%s: checked against %s (%s of %d)", barcode, name,
+             "closest" if mode == "closest" else "named", len(candidates))
+    return ref_path
+
+
+def read_match(folder: Path, barcode: str) -> dict | None:
+    """The match record :func:`resolve` wrote for *barcode* in *folder*, or None."""
+    p = Path(folder) / f"{barcode}.{MATCH_SUFFIX}"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None

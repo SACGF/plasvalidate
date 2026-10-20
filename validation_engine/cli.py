@@ -485,6 +485,19 @@ def build_parser() -> argparse.ArgumentParser:
              "reorient assemblies to. Skipped if omitted (matches EPI2ME).",
     )
     reorient_opt.add_argument(
+        "--reference-match", choices=("name", "closest"),
+        default=PipelineConfig.reference_match,
+        help="with several references: 'name' checks each barcode against the one named "
+             "after it or its alias; 'closest' against the design its plasmid differs from "
+             "least, so the references need no naming (default: %(default)s)",
+    )
+    reorient_opt.add_argument(
+        "--insert-reference", action="append", default=None, metavar="NAME",
+        help="check the reference NAME (its header's first word) as an insert, a region of "
+             "the plasmid, whatever its length. Repeat for several. Otherwise a reference "
+             "under half the plasmid's length is an insert.",
+    )
+    reorient_opt.add_argument(
         "--reorient-min-coverage", type=float, default=PipelineConfig.reorient_min_coverage, metavar="F",
         help="skip reorientation if the reference aligns to less than this "
              "fraction of its length (default: %(default)s, like EPI2ME)",
@@ -1538,6 +1551,7 @@ def cmd_reorient(args: argparse.Namespace) -> int:
             args.input, args.output, args.references,
             processes=args.processes,
             min_coverage=args.reorient_min_coverage,
+            match=args.reference_match, inserts=tuple(args.insert_reference or ()),
             progress=progress,
         )
     _print_reorient_summary(results, args.output)
@@ -1603,6 +1617,7 @@ def cmd_variants(args: argparse.Namespace) -> int:
         min_coverage=args.reorient_min_coverage,
         # a run folder's annotation sits beside its final sequences
         annotate_dir=Path(args.input).parent / "11_annotate",
+        match=args.reference_match, inserts=tuple(args.insert_reference or ()),
         progress=progress,
     )
     _print_variant_summary(results, args.output)
@@ -1919,6 +1934,17 @@ def _report_reference_problems(out: Path) -> None:
                 problems.setdefault(row[0], _REFERENCE_PROBLEMS[row[si]])
     for bc, why in sorted(problems.items()):
         print(f"warning: {bc}: {why}; it was NOT checked against a reference")
+    # with --reference-match closest, which design each barcode was checked against
+    from . import reference_match
+    for folder in sorted((out / "barcodes").glob("*/10a_reference")) or [out / "10a_reference"]:
+        if not folder.is_dir():
+            continue
+        for p in sorted(folder.glob(f"*.{reference_match.MATCH_SUFFIX}")):
+            bc = p.name[:-len(reference_match.MATCH_SUFFIX) - 1]
+            rec = reference_match.read_match(folder, bc)
+            if rec and rec.get("mode") == "closest":
+                print(f"{bc}: checked against {rec['chosen']} "
+                      f"(closest of {rec['n_references']})")
 
 
 def _crosscheck(out: Path, *, enabled: bool) -> None:

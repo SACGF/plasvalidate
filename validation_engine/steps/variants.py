@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .reorient import (REFERENCE_NOT_FOUND, REFERENCE_UNUSABLE, ReferenceError, _longest_seq,
-                       find_reference, load_reference, orient, revcomp)
+                       find_reference, load_reference, load_reference_record, orient, revcomp)
 
 # A reference base that is an IUPAC ambiguity code matches any base it stands for: an N or an
 # R in the design is not a definite base, so an assembly base it allows is not a variant.
@@ -86,6 +86,9 @@ class VariantResult:
     n_likely_artifact: int = 0   # Feature 06: calls in homopolymer/methylation context
     ref_covered: float | None = None      # share of the reference the plasmid aligns over
     plasmid_covered: float | None = None  # share of the plasmid the reference aligns over
+    ref_name: str = ""                    # the reference's name (its header's first word)
+    plasmid_span: tuple[int, int] | None = None   # see Comparison.plasmid_span
+    insert: bool = False                  # checked as an insert (a region of the plasmid)
 
     @property
     def total(self) -> int:
@@ -387,6 +390,9 @@ class Comparison:
     status: str
     ref_covered: float = 0.0
     plasmid_covered: float = 0.0
+    # the stretch of the delivered plasmid the reference was compared over, 1-based and
+    # inclusive on its forward strand (start > end when it crosses base 1); None if nothing
+    plasmid_span: tuple[int, int] | None = None
 
 
 REGION_FRACTION = 0.5   # a reference under half the plasmid's length checks a region of it
@@ -661,8 +667,9 @@ def _region_calls(query: str, reference: str):
     plasmid, on either strand, by an end-to-end (semi-global) alignment, so a change next to
     either junction is inside the stretch compared; minimap2 aligned it locally and clipped
     those ends, and a change 5-12 bp from the insert's start was missed in 29% of plasmids.
-    Returns ``(variants, walk_query, minus, identity, plasmid_span)`` with each variant's
-    q_idx on *walk_query*, or None when the insert isn't in the plasmid."""
+    Returns ``(variants, walk_query, minus, identity, plasmid_share, (start, length))``
+    with each variant's q_idx on *walk_query* and the compared stretch's start on it, or
+    None when the insert isn't in the plasmid."""
     import edlib
     import mappy
 
@@ -727,7 +734,28 @@ def _region_calls(query: str, reference: str):
                                     q_idx=(s + ri) % L))
             ri += length
     identity = 1.0 - dist / n
-    return variants, walk, minus, identity, min(plasmid_span / L, 1.0)
+    return (variants, walk, minus, identity, min(plasmid_span / L, 1.0),
+            ((s + aln.r_st - u) % L, min(plasmid_span, L)))
+
+
+def _span_on_plasmid(start: int, length: int, walk_len: int, minus: bool, to_plasmid,
+                     plasmid_len: int) -> tuple[int, int] | None:
+    """A stretch of the walked sequence (*start*, *length*; the walk is the oriented
+    plasmid, reverse-complemented when *minus*) as (first, last) 1-based on the delivered
+    plasmid's forward strand, crossing base 1 when first > last."""
+    if length <= 0 or plasmid_len <= 0:
+        return None
+    if length >= plasmid_len:
+        return (1, plasmid_len)
+    lo, hi = start, start + length - 1                    # on the walk
+    if minus:                                             # back onto the oriented plasmid
+        lo, hi = walk_len - 1 - hi, walk_len - 1 - lo
+    a, b = to_plasmid(lo % walk_len), to_plasmid(hi % walk_len)
+    # to_plasmid may read the oriented plasmid backwards: take whichever end starts the
+    # stretch going forward
+    if ((a - 1 + length - 1) % plasmid_len) + 1 == b:
+        return (a, b)
+    return (b, a)
 
 
 def compare(
@@ -736,10 +764,13 @@ def compare(
     *,
     min_coverage: float = 0.5,
     features=None,
+    insert: bool = False,
 ) -> Comparison:
     """Compare the delivered *assembly* with *reference*: the differences, each with its
     context, its position on the plasmid and the feature it falls in (*features*, see
     _place), the aligned-block identity, and how much of each sequence the alignment covers.
+    *insert* checks the reference as an insert (a region of the plasmid) whatever its
+    length; otherwise a reference under half the plasmid's length is one.
     """
     # Case carries no meaning here (a design exported with lower-case feature regions gave
     # one fake SNP per lower-case base: 6,361 on an exact clone).
@@ -757,15 +788,16 @@ def compare(
 
     # An insert on its own: the result is about that region, checked end to end.
     region = (_region_calls(query, reference)
-              if reflen < REGION_FRACTION * len(query) else None)
+              if insert or reflen < REGION_FRACTION * len(query) else None)
     if region is not None:
-        variants, walk_query, minus, identity, plasmid_covered = region
+        variants, walk_query, minus, identity, plasmid_covered, (w0, wlen) = region
         _finish(variants, reference, walk_query)
         deduped = _dedup(variants)
         annotate_variants(deduped, reference)
         _set_plasmid_pos(deduped, walk_query, minus, to_plasmid)
         _place(deduped, features, assembly)
-        return Comparison(deduped, identity, "region", 1.0, plasmid_covered)
+        span = _span_on_plasmid(w0, wlen, len(walk_query), minus, to_plasmid, len(assembly))
+        return Comparison(deduped, identity, "region", 1.0, plasmid_covered, span)
 
     # Align to the DOUBLED reference so a rotation or a circular over-read in the
     # reference (terminal redundancy) doesn't surface as a spurious terminal indel.
@@ -804,9 +836,12 @@ def compare(
     plasmid_covered = min((hit.q_en - hit.q_st) / asm_len, 1.0) if asm_len else 0.0
 
     annotate_variants(deduped, reference)
-    _set_plasmid_pos(deduped, walk_query, getattr(hit, "strand", 1) == -1, to_plasmid)
+    minus = getattr(hit, "strand", 1) == -1
+    _set_plasmid_pos(deduped, walk_query, minus, to_plasmid)
     _place(deduped, features, assembly)
-    return Comparison(deduped, identity, status, ref_covered, plasmid_covered)
+    span = _span_on_plasmid(q_start, q_end - q_start, len(walk_query), minus, to_plasmid,
+                            len(assembly))
+    return Comparison(deduped, identity, status, ref_covered, plasmid_covered, span)
 
 
 def _finish(variants: list[Variant], reference: str, walk_query: str) -> None:
@@ -977,6 +1012,7 @@ def variant_barcode(
     min_coverage: float = 0.5,
     alias: str | None = None,
     reference_requested: bool = False,
+    inserts=(),
     progress: "BarcodeProgress | None" = None,
 ) -> VariantResult:
     if progress is not None:
@@ -1001,11 +1037,13 @@ def variant_barcode(
         # is not taken for one that was checked against its design.
         return no_call(REFERENCE_NOT_FOUND if reference_requested else "no_reference")
     try:
-        reference = load_reference(reference_path, barcode, alias)
+        ref_name, reference = load_reference_record(reference_path, barcode, alias)
     except (ReferenceError, OSError) as exc:
         log.warning("%s: reference not usable: %s", barcode, exc)
         return no_call(REFERENCE_UNUSABLE)
-    cmp = compare(assembly, reference, min_coverage=min_coverage, features=features)
+    insert = ref_name in set(inserts or ())
+    cmp = compare(assembly, reference, min_coverage=min_coverage, features=features,
+                  insert=insert)
     variants, identity, status = cmp.variants, cmp.identity, cmp.status
 
     vcf: Path | None = None
@@ -1027,15 +1065,18 @@ def variant_barcode(
         n_snp, n_ins, n_del, identity, status, elapsed, variants,
         n_likely_artifact=n_artifact,
         ref_covered=cmp.ref_covered, plasmid_covered=cmp.plasmid_covered,
+        ref_name=ref_name, plasmid_span=cmp.plasmid_span,
+        insert=insert or cmp.status == "region",
     )
 
 
 def _variant_worker(task) -> VariantResult:
     (barcode, assembly_path, reference_path, out_path, min_coverage,
-     alias, requested, features) = task
+     alias, requested, features, inserts) = task
     return variant_barcode(
         barcode, assembly_path, reference_path, out_path, features=features,
-        min_coverage=min_coverage, alias=alias, reference_requested=requested, progress=None,
+        min_coverage=min_coverage, alias=alias, reference_requested=requested,
+        inserts=inserts, progress=None,
     )
 
 
@@ -1043,15 +1084,19 @@ def write_summary(path: Path, results: list[VariantResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tref_len\tasm_len\tn_snp\tn_ins\tn_del\ttotal\t"
                  "likely_artifact\tidentity_pct\tstatus\tref_covered_pct\t"
-                 "plasmid_covered_pct\n")
+                 "plasmid_covered_pct\tref_name\tinsert\tplasmid_span\n")
         for r in results:
             ref_len = "" if r.ref_len is None else str(r.ref_len)
             asm_len = "" if r.asm_len is None else str(r.asm_len)
+            span = f"{r.plasmid_span[0]}-{r.plasmid_span[1]}" if r.plasmid_span else ""
+            # a name is the first word of a header, so it holds no tab; keep the row whole
+            name = (r.ref_name or "").replace("\t", " ").replace("\n", " ")
             fh.write(
                 f"{r.barcode}\t{ref_len}\t{asm_len}\t{r.n_snp}\t{r.n_ins}\t{r.n_del}\t"
                 f"{r.total}\t{r.n_likely_artifact}\t{r.identity * 100:.3f}\t{r.status}\t"
                 f"{'' if r.ref_covered is None else f'{r.ref_covered * 100:.1f}'}\t"
-                f"{'' if r.plasmid_covered is None else f'{r.plasmid_covered * 100:.1f}'}\n"
+                f"{'' if r.plasmid_covered is None else f'{r.plasmid_covered * 100:.1f}'}\t"
+                f"{name}\t{'yes' if r.insert else 'no'}\t{span}\n"
             )
 
 
@@ -1064,11 +1109,15 @@ def run(
     min_coverage: float = 0.5,
     aliases: dict[str, str] | None = None,
     annotate_dir: Path | None = None,
+    inserts=(),
+    match: str = "name",
     progress: "BarcodeProgress | None" = None,
 ) -> list[VariantResult]:
     """Call variants for every FASTA in *input_dir* against a matching reference.
 
-    *aliases* maps a barcode to its sample-sheet alias, for alias-named references.
+    *aliases* maps a barcode to its sample-sheet alias, for alias-named references;
+    *inserts* names the references to check as inserts (a region of the plasmid); *match*
+    "closest" takes, for each sequence, the reference it differs from least.
     """
     aliases = aliases or {}
     input_dir = Path(input_dir)
@@ -1086,20 +1135,32 @@ def run(
         return []
 
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    def reference_for(fasta: Path) -> Path | None:
+        if match == "closest" and references is not None:
+            from ..reference_match import resolve
+            picked = resolve(references, fasta.stem, _longest_seq(fasta) or "",
+                             output_dir / "reference_match", mode="closest",
+                             alias=aliases.get(fasta.stem), inserts=inserts)
+            if picked is not None:
+                return picked
+        return find_reference(references, fasta.stem, aliases.get(fasta.stem))
+
     tasks = [
-        (fasta.stem, fasta, find_reference(references, fasta.stem, aliases.get(fasta.stem)),
+        (fasta.stem, fasta, reference_for(fasta),
          output_dir / f"{fasta.stem}.vcf", min_coverage,
          aliases.get(fasta.stem), references is not None,
-         load_features(annotate_dir, fasta.stem))
+         load_features(annotate_dir, fasta.stem), tuple(inserts or ()))
         for fasta in fastas
     ]
 
     results: list[VariantResult] = []
     if processes == 1:
-        for (bc, fasta, ref, out_path, min_cov, alias, requested, feats) in tasks:
+        for (bc, fasta, ref, out_path, min_cov, alias, requested, feats, ins) in tasks:
             results.append(
                 variant_barcode(bc, fasta, ref, out_path, features=feats, min_coverage=min_cov,
-                                alias=alias, reference_requested=requested, progress=progress)
+                                alias=alias, reference_requested=requested, inserts=ins,
+                                progress=progress)
             )
     else:
         with mp.Pool(processes=processes) as pool:

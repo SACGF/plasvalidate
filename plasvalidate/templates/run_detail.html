@@ -23,6 +23,59 @@
 </div>
 {% endif %}
 
+{% if configure %}
+<div class="card refcard" id="references">
+  <div class="refhd"><b>References</b> <span class="hint">optional: check each sample against its design</span></div>
+  {% if run.ref_set %}
+  <p class="refnote">Checking against <b>{{ run.ref_set.name }}</b>
+    ({{ run.ref_set.references|length }} design{{ '' if run.ref_set.references|length == 1 else 's' }}).
+    Each sample is checked against the design its plasmid differs from least, unless you choose
+    one in its <b>Reference</b> column below, or set it to none. The report then shows the identity
+    to the design and every difference, with the reads behind it.</p>
+  <details class="reflist">
+    <summary>Designs</summary>
+    <table class="tbl">
+      <thead><tr><th>Design</th><th style="text-align:right">Length</th><th>Insert only
+        <i class="info" onclick="event.preventDefault()" data-tip="Check this design as an insert: only the stretch of the plasmid it covers is compared, and the rest of the plasmid is not checked. A design under half the plasmid's length is checked this way anyway." aria-label="What insert only means">i</i></th></tr></thead>
+      <tbody>
+      {% for r in run.ref_set.references %}
+        <tr><td class="mono">{{ r.name }}</td><td class="ln mono">{{ '{:,}'.format(r.full_length or 0) }} bp</td>
+          <td><input type="checkbox" class="refins" data-ref="{{ r.id }}" {{ 'checked' if r.is_insert else '' }} aria-label="Check {{ r.name }} as an insert"></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% else %}
+  <p class="refnote">Add your designs (FASTA or GenBank: one file or several, any number of
+    sequences) and each sample is checked against the design its plasmid differs from least, or the
+    one you choose for it. Each sequence comes out rotated and turned to match its design.</p>
+  {% endif %}
+  <div class="refadd">
+    <form method="post" enctype="multipart/form-data" action="/runs/{{ run.id }}/references/upload">
+      <input type="file" name="designs" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" required>
+      <button class="ghost" type="submit">{{ 'Upload other designs' if run.ref_set else 'Upload designs' }}</button>
+    </form>
+    {% set others = ref_sets|rejectattr('id', 'equalto', run.ref_set_id)|list %}
+    {% if others %}
+    <form method="post" action="/runs/{{ run.id }}/references/use">
+      <select name="set_id" class="tin" required>
+        <option value="">Use a saved set…</option>
+        {% for rs in others %}<option value="{{ rs.id }}">{{ rs.name }} ({{ rs.references|length }})</option>{% endfor %}
+      </select>
+      <button class="ghost" type="submit">Use</button>
+    </form>
+    {% endif %}
+    {% if run.ref_set %}
+    <form method="post" action="/runs/{{ run.id }}/references/use">
+      <input type="hidden" name="set_id" value="">
+      <button class="linkbtn danger" type="submit">Check against nothing</button>
+    </form>
+    {% endif %}
+  </div>
+  {% for p in ref_problems %}<div class="err" style="margin-top:10px">{{ p }}.</div>{% endfor %}
+</div>
+{% endif %}
+
 <datalist id="clients">
   {% for c in clients %}<option value="{{ c.name }}">{% endfor %}
 </datalist>
@@ -67,6 +120,17 @@
   window.addEventListener('beforeunload', function (e) {
     if (leaving) return;
     e.preventDefault(); e.returnValue = '';
+  });
+
+  // A design marked (or unmarked) as an insert: saved at once, no navigation.
+  document.querySelectorAll('.refins').forEach(function (cb) {
+    cb.addEventListener('change', function () {
+      var body = new URLSearchParams();
+      if (cb.checked) body.set('on', '1');
+      fetch('/references/' + cb.getAttribute('data-ref') + '/insert', { method: 'POST', body: body })
+        .then(function (r) { if (!r.ok) throw new Error(); })
+        .catch(function () { cb.checked = !cb.checked; alert('That could not be saved; try again.'); });
+    });
   });
 
   // Explicit in-app leave (the "Discard & leave" link): delete the draft, then go.

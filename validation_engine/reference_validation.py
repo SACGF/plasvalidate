@@ -16,6 +16,7 @@ on its own) is a region check, a WARN saying how much it covers.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 EXPECTED_IDENTITY = 99.0      # percent identity to the reference (mirrored in qc.py)
 # the variants step's statuses that carry an identity and coverage
@@ -128,17 +129,19 @@ def _track_matches(track: list[dict] | None, seq: str) -> bool:
 
 def reference_verdict(assembly: str, reference: str, *, features=None,
                       support_rows: list[dict] | None = None, runs: dict | None = None,
-                      min_coverage: float = 0.5) -> ReferenceCheck:
+                      min_coverage: float = 0.5, insert: bool = False) -> ReferenceCheck:
     """Compare *assembly* (the delivered plasmid) with *reference* and judge it by the rules
     above. *features* are its annotated features (steps.variants.load_features form);
     *support_rows* its per-base read support track (13_support base_support.tsv rows) and
     *runs* its per-read run-length counts, used only when they were made on this sequence,
-    to give each difference the share of reads carrying each version."""
+    to give each difference the share of reads carrying each version. *insert* checks the
+    reference as an insert (a region of the plasmid) whatever its length."""
     from .reference_support import describe, interpret, summarise
     from .steps.variants import compare
 
     assembly = assembly.upper()
-    cmp = compare(assembly, reference, min_coverage=min_coverage, features=features)
+    cmp = compare(assembly, reference, min_coverage=min_coverage, features=features,
+                  insert=insert)
     status = cmp.status
     aligned = status in _ALIGNED
     identity = round(cmp.identity * 100, 3) if aligned else None
@@ -162,3 +165,96 @@ def reference_verdict(assembly: str, reference: str, *, features=None,
         plasmid_covered=cmp.plasmid_covered if aligned else None,
         failures=fail, warnings=warn, differences=differences if aligned else [],
         read_shares=use_track)
+
+
+_STATUS_WORDS = {"reference_not_found": "no reference matched this barcode",
+                 "reference_unusable": "the reference could not be used",
+                 "no_alignment": "the plasmid does not align to the reference"}
+
+
+def _summary_row(run_dir: Path, barcode: str) -> dict | None:
+    from .tsv import read_tsv
+    for folder in (run_dir, run_dir / "barcodes" / barcode):
+        p = folder / "12_variants" / "variant_summary.tsv"
+        if p.is_file():
+            header, rows = read_tsv(p)
+            for r in rows:
+                row = dict(zip(header, r))
+                if row.get("barcode") == barcode:
+                    return row
+    return None
+
+
+def _num(v, kind=float):
+    try:
+        return kind(v) if v not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def run_summary(run_dir: Path, barcode: str) -> dict | None:
+    """One sample's check against its reference, from a run folder: which design (and how
+    it was chosen), the identity, how many differences (mutations), the design's length
+    against the plasmid's, the reference verdict and its reasons, and the runner-up when
+    the closest of several was taken. None when the sample wasn't checked against one.
+
+    Shared by the report (its summary by QC), the portal (the run page's batch table) and
+    the command line, so they all say the same."""
+    from .reference_match import read_match
+    from .reference_support import describe_differences, summarise
+
+    run_dir = Path(run_dir)
+    row = _summary_row(run_dir, barcode)
+    match = None
+    for folder in (run_dir, run_dir / "barcodes" / barcode):
+        match = read_match(folder / "10a_reference", barcode)
+        if match:
+            break
+    if row is None and match is None:
+        return None
+    status = (row or {}).get("status") or ""
+    if status == "no_reference":
+        return None
+    aligned = status in _ALIGNED
+    identity = _num((row or {}).get("identity_pct")) if aligned else None
+    ref_len = _num((row or {}).get("ref_len"), int) or (match or {}).get("length")
+    plasmid_len = _num((row or {}).get("asm_len"), int)
+    pc = _num((row or {}).get("plasmid_covered_pct"))
+    rc = _num((row or {}).get("ref_covered_pct"))
+    diffs = describe_differences(run_dir, barcode) if aligned else []
+    n_diff = len(diffs) if aligned else None
+    fail, warn = reference_reasons(
+        status=status or None, identity=identity, n_differences=n_diff,
+        ref_len=ref_len, plasmid_len=plasmid_len,
+        plasmid_covered=pc / 100 if pc is not None else None,
+        ref_covered=rc / 100 if rc is not None else None,
+        difference_texts=[summarise(d) for d in diffs])
+    if status in _STATUS_WORDS and status != "no_alignment":
+        warn = warn + [_STATUS_WORDS[status]]
+    span = (row or {}).get("plasmid_span") or ""
+    out = {
+        "name": (row or {}).get("ref_name") or (match or {}).get("chosen") or "",
+        "mode": (match or {}).get("mode") or "name",
+        "n_references": (match or {}).get("n_references") or 1,
+        "status": status, "aligned": aligned, "identity": identity,
+        "n_differences": n_diff,
+        "snps": sum(1 for d in diffs if d["kind"] == "SNP") if aligned else None,
+        "indels": sum(1 for d in diffs if d["kind"] != "SNP") if aligned else None,
+        "likely_artifacts": sum(1 for d in diffs if d.get("likely_artifact")) if aligned else None,
+        "ref_len": ref_len, "plasmid_len": plasmid_len,
+        "insert": ((row or {}).get("insert") == "yes") or status == "region"
+                  or bool((match or {}).get("insert")),
+        "plasmid_covered": pc / 100 if pc is not None else None,
+        "plasmid_span": [int(x) for x in span.split("-")] if "-" in span else None,
+        "verdict": "FAIL" if fail else ("WARN" if warn else "PASS"),
+        "failures": fail, "warnings": warn,
+        "runner_up": None,
+    }
+    cands = (match or {}).get("candidates") or []
+    if (match or {}).get("mode") == "closest" and len(cands) > 1:
+        best, nxt = cands[0], cands[1]
+        out["runner_up"] = {"name": nxt["name"], "differences": nxt["differences"],
+                            "aligned": nxt["aligned"], "tier": nxt.get("tier"),
+                            "more": (nxt["differences"] - best["differences"]
+                                     if nxt.get("tier") == best.get("tier") else None)}
+    return out
