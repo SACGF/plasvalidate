@@ -198,6 +198,14 @@ def describe(rows: list[dict], seq: str, track: list[dict] | None = None,
                 d["depth"] = reads
                 d["plasmid_share"] = counts.get(here_len, 0) / reads
                 d["reference_share"] = counts.get(here_len + change, 0) / reads
+                # in a run of one base: its length here and in the reference, and how long
+                # every read says it is, so the report can say "the reference has 24 A, the
+                # reads show 22 to 28"
+                run = seq[span[0]:span[1] + 1]
+                if len(run) >= 2 and len(set(run)) == 1:
+                    d["run_base"], d["run_here"] = run[0], here_len
+                    d["run_reference"] = here_len + change
+                    d["run_lengths"] = sorted(counts.items())
         out.append(d)
     return out
 
@@ -237,6 +245,16 @@ def interpret(d: dict) -> str:
                     f"hold both.")
         elif ps >= 0.9:
             text = "The reads agree with the delivered sequence: the clone carries this."
+    lengths = d.get("run_lengths")
+    if lengths and d.get("run_base"):
+        total = sum(v for _, v in lengths) or 1
+        shown = [k for k, v in lengths if v >= 0.05 * total] or [k for k, _ in lengths]
+        mode, mode_n = max(lengths, key=lambda kv: kv[1])
+        spread = (f"the reads show {min(shown)} to {max(shown)}" if min(shown) != max(shown)
+                  else f"the reads show {mode}")
+        text = (text + " " if text else "") + (
+            f"The reference has {d['run_reference']} {d['run_base']} here and this sequence "
+            f"{d['run_here']}; {spread}, most often {mode} ({mode_n / total * 100:.0f}%).")
     if d.get("likely_artifact") and d.get("context"):
         where = d["context"].split("; ")[0]
         why = ("where nanopore reads can miscount the length" if where.startswith("in a run")

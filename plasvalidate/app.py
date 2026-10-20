@@ -152,6 +152,7 @@ templates.env.globals.update(
     ref_result=lambda job: _ref_result(job),
     ref_tally=lambda run: services.reference_tally(run),
     ref_tally_text=lambda t: _ref_tally_text(t),
+    range_note=lambda job: _range_note(job),
 )
 
 
@@ -625,6 +626,7 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         "verdict": job.verdict if job else None,
         "reason": job.verdict_reason if job else None,   # WARN/FAIL explanation for the pill tooltip
         "length": job.length if job else None,
+        "length_range": job.length_range if job else None,
         # read-anchored consensus base changes (for the run-average of the 3 stats)
         "subs": job.refine_subs if job else None,
         "ins": job.refine_inserted_bp if job else None,
@@ -683,6 +685,21 @@ def _crosscheck_json(sample: models.Sample) -> str | None:
     """The labels for a served report (reporting.with_crosscheck), or None."""
     label = _crosscheck_label(sample)
     return json.dumps(label) if label else None
+
+
+def _range_note(job: "models.Job | None") -> str:
+    """The run page's "±3" beside a recovered size (console.js rangeNote words it the same):
+    the sizes allowed by the reads of its long homopolymers. HTML; empty without one."""
+    if job is None or not job.length or not job.length_range:
+        return ""
+    try:
+        lo, hi = (int(x) for x in job.length_range.split("-"))
+    except ValueError:
+        return ""
+    down, up = job.length - lo, hi - job.length
+    text = f"±{up}" if down == up else f"−{down}/+{up}"
+    return (f' <span class="lrange" title="If its long homopolymers are as long as a real share '
+            f'of the reads say, the plasmid is {lo:,} to {hi:,} bp">{text}</span>')
 
 
 def _ref_tally_text(t: dict) -> str:
@@ -4486,10 +4503,50 @@ _ARTIFACTS = {
 }
 
 
+# The same deliverables turned round (validation_engine.revcomp), made as they are downloaded:
+# key -> (the file it is made from, its download name, how).
+_REVCOMP = {
+    "fasta_rc": ("fasta", lambda s: f"{_alias_stem(s)}.final.revcomp.fasta"),
+    "gbk_rc": ("gbk", lambda s: f"{_alias_stem(s)}.annotations.revcomp.gbk"),
+    "csv_rc": ("csv", lambda s: f"{_alias_stem(s)}.annotations.revcomp.csv"),
+}
+
+
+def _serve_revcomp(sample: models.Sample, artifact: str) -> Response:
+    """A deliverable as its reverse complement (free SnapGene can't flip a sequence)."""
+    from validation_engine import revcomp
+    ddir = _deliverables_dir(sample)
+    if ddir is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "deliverables not ready")
+    source, name = _REVCOMP[artifact]
+    path = ddir / _ARTIFACTS[source](sample)
+    if not path.exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "artifact not found")
+    text = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        if source == "fasta":
+            body = revcomp.fasta(text)
+        elif source == "gbk":
+            body = revcomp.genbank(text)
+        else:
+            fa = ddir / _ARTIFACTS["fasta"](sample)
+            length = revcomp.sequence_length(fa.read_text(encoding="utf-8")) if fa.exists() else 0
+            if not length:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "artifact not found")
+            body = revcomp.plannotate_csv(text, length)
+    except ValueError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "that file couldn't be turned round")
+    media = "text/csv" if source == "csv" else "text/plain"
+    return Response(body, media_type=media,
+                    headers={"Content-Disposition": _attachment(name(sample))})
+
+
 def _serve_artifact(sample: models.Sample, artifact: str) -> Response:
     """Serve one deliverable file for a sample. Shared by the owner route and the ``/r/``
     share route; storage stays owner-keyed (files are read from the run owner's tree and the
     X-Accel internal path is the same owner-keyed location)."""
+    if artifact in _REVCOMP:
+        return _serve_revcomp(sample, artifact)
     if artifact not in _ARTIFACTS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown artifact")
     ddir = _deliverables_dir(sample)
@@ -4569,6 +4626,7 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             "stage": (j.stage or "") if j and st == models.JOB_RUNNING else "",
             "verdict": (j.verdict or "") if j and st == models.JOB_DONE else "",
             "length": j.length if j and st == models.JOB_DONE else None,
+            "length_range": j.length_range if j and st == models.JOB_DONE else None,
             "report_url": f"/r/{s.public_id}",
             "compare_url": (f"/r/{s.public_id}/validate"
                             if anonymous and st == models.JOB_DONE else None),

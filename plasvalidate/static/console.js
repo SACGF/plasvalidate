@@ -58,9 +58,20 @@ function fmtDur(s) {
   return m ? (m + 'm ' + sec + 's') : (sec + 's');
 }
 
+// "6,509-6,515" -> " ±3" (or " −2/+3"): what the long homopolymers' reads allow
+function rangeNote(len, range) {
+  if (!range || !len) return '';
+  var p = String(range).split('-'), lo = parseInt(p[0], 10), hi = parseInt(p[1], 10);
+  if (isNaN(lo) || isNaN(hi)) return '';
+  var down = len - lo, up = hi - len;
+  var t = (down === up) ? '±' + up : '−' + down + '/+' + up;
+  return ' <span class="lrange" title="If its long homopolymers are as long as a real share of the reads say, the plasmid is ' +
+    lo.toLocaleString() + ' to ' + hi.toLocaleString() + ' bp">' + t + '</span>';
+}
+
 function sizeCell(r) {
   if (!r.length) return '-';
-  var h = r.length.toLocaleString() + ' bp';
+  var h = r.length.toLocaleString() + ' bp' + rangeNote(r.length, r.length_range);
   // ins/sub/del under the recovered size, the same way the barcode sits under the alias
   if (r.subs != null)
     h += '<div class="bc sub">' + (r.ins || 0) + ' ins · ' + r.subs + ' sub · ' + (r.del || 0) + ' del</div>';

@@ -1232,6 +1232,20 @@ def _reference_result(subtree: Path, barcode: str) -> str | None:
     return json.dumps(summary)
 
 
+def _length_range(subtree: Path, barcode: str, length: int | None) -> str | None:
+    """The sizes the plasmid could be if its long homopolymers are miscounted, "lo-hi", for
+    the run page; None when the reads agree on every run. Best-effort."""
+    try:
+        from validation_engine import homopolymers
+        from validation_engine.steps.support import HOMOPOLYMER_MEASURE_MIN
+        rng = homopolymers.size_range(length, homopolymers.table(
+            subtree, barcode, min_length=HOMOPOLYMER_MEASURE_MIN))
+    except Exception as exc:
+        log.warning("size range for %s failed: %s", barcode, exc)
+        return None
+    return f"{rng[0]}-{rng[1]}" if rng else None
+
+
 def _auto_validate(db, sample: "models.Sample") -> None:
     """Queue the sample's reference validation report once it has finished, against the
     design it was checked against (the closest of the run's set, or the one chosen for it),
@@ -1431,6 +1445,7 @@ def run_sample_job(sample_id: int) -> str:
         job.refine_subs, job.refine_inserted_bp, job.refine_deleted_bp = \
             _refine_basechanges(eff_subtree, sample.barcode)
         job.reference_result = _reference_result(eff_subtree, sample.barcode)
+        job.length_range = _length_range(eff_subtree, sample.barcode, result.length)
         job.deliverables_path = str(deliv)
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()

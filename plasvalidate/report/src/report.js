@@ -518,6 +518,26 @@
       '</div><div style="align-self:center"><div class="verify '+(ok?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+tone+'">'+head+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+sub+'</p></div></div></div></div>'+tbl;
   }
 
+  /* ---------- long homopolymers, read by read ---------- */
+  // Each run of 8 or more: its length here, the lengths most reads show, the reference's
+  // length, and whether the reads back the sequence's length. Nanopore reads miscount long
+  // runs, so this is where two clones of one plasmid can differ by a base or two.
+  function hpTable(D){
+    var H=D.homopolymer_runs||[];if(!H.length)return '';
+    var withRef=H.some(function(h){return h.reference!=null;});
+    var rows=H.map(function(h){
+      var reads=h.mode==null?'-':(h.mode+' '+esc(h.base)+' in '+Math.round((h.mode_share||0)*100)+'%'+
+        (h.lo!=null&&h.hi!=null&&h.lo!==h.hi?' <span class="hp-rng">('+h.lo+'–'+h.hi+')</span>':''));
+      var back=h.backed==null?'<span class="hp-few">too few reads</span>':(h.backed?'<span class="hp-ok">yes</span>':'<span class="hp-no">uncertain</span>');
+      var ref=withRef?('<td style="text-align:right">'+(h.reference==null?'-':(h.reference+' '+esc(h.base)+(h.reference!==h.length?' <span class="hp-no">differs</span>':'')))+'</td>'):'';
+      return '<tr onclick="pvGoto('+(h.start-1)+','+h.length+')" title="Show its reads"><td style="text-align:right">'+n(h.start)+'</td>'+
+        '<td style="text-align:right"><b>'+h.length+' '+esc(h.base)+'</b></td><td style="text-align:right">'+reads+'</td>'+ref+'<td>'+back+'</td></tr>';
+    }).join('');
+    return '<div class="hpbox"><div class="subh">Long homopolymers <span>8 or more of one base, measured read by read; nanopore reads often miscount runs this long, so clones of one plasmid can differ by a base or two here</span></div>'+
+      '<div style="overflow-x:auto"><table class="ftbl hptbl"><thead><tr><th style="text-align:right">Base</th><th style="text-align:right">This sequence</th><th style="text-align:right">Most reads show (range)</th>'+
+      (withRef?'<th style="text-align:right">Reference</th>':'')+'<th>Reads back it</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+  }
+
   /* ---------- search, and moving the read support from the map and the tables ---------- */
   function revcomp(q){var c={A:'T',C:'G',G:'C',T:'A',N:'N'};return q.split('').reverse().map(function(b){return c[b]||'N';}).join('');}
   // Move the read support to bases p..p+len-1 (0-based), highlight them, and bring the
@@ -759,8 +779,11 @@
     var g=D.glance||{};
     if(SEC.assembly){ if(g.ready){
       var ratio=(g.length&&g.expected)?((g.length/g.expected-1)*100):null;
+      // the sizes its long homopolymers' reads allow (a poly-A tail read over a few lengths)
+      var SR=D.size_range,srTxt=(SR&&SR.length===2)?(n(SR[0])+'–'+n(SR[1])+' bp if long runs are miscounted'):'';
+      var lenFoot=[ratio!=null?(ratio>=0?'+':'')+ratio.toFixed(1)+'% vs expected':'',srTxt].filter(Boolean).join(' · ');
       html+='<div class="glance">'+
-        stat('Assembled length',n(g.length)+' <small>bp</small>',ratio!=null?(ratio>=0?'+':'')+ratio.toFixed(1)+'% vs expected':'',ratio!=null&&Math.abs(ratio)<=20)+
+        stat('Assembled length',n(g.length)+' <small>bp</small>',lenFoot,ratio!=null&&Math.abs(ratio)<=20)+
         stat('Topology',g.circular?'Circular':'Linear','',g.circular)+
         stat('Sequencing depth',(g.depth?n(Math.round(g.depth)):'-')+'<small>×</small>','all passing reads')+
         stat('Expected size',g.expected?n(g.expected)+' <small>bp</small>':'-','')+
@@ -859,7 +882,9 @@
     if(SEC.base_support){
       svPart=(D.support&&D.support.ready)?('<div class="svbox">'+supportViewer(D)+'</div>'):waiting('waiting for base support','Base support');
     }
+    var hpPart=hpTable(D);
     if(SEC.annotation||SEC.base_support){
+      tblPart+=hpPart;
       var title=SEC.annotation&&SEC.base_support?'Plasmid map, read support &amp; annotation':(SEC.annotation?'Plasmid map &amp; annotation':'Read support');
       var hint=(SEC.annotation&&SEC.base_support)?'click the map or a feature to move the read support there · pLannotate · SnapGene'
         :(SEC.annotation?'pLannotate · SnapGene · hover a row to locate it on the map':'per-base read support across the recovered sequence');
@@ -878,7 +903,12 @@
     var dl=D.deliverables||{};
     if(location.protocol!=='file:'){
       secs.push(['Deliverables','alias-named, ready for SnapGene / Benchling',
-        dl.ready?('<div class="dls">'+dl.files.map(function(f){var a=f.url?(' href="'+esc(f.url)+'" target="_blank"'):'';return '<a class="dl"'+a+'><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'):waiting('files generated on completion','Deliverables')]);
+        dl.ready?('<div class="dls">'+dl.files.map(function(f){var a=f.url?(' href="'+esc(f.url)+'" target="_blank"'):'';return '<a class="dl"'+a+'><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'+
+          // the same files turned round, for a design written the other way round
+          ((dl.revcomp||[]).some(function(f){return f.url;})?'<div class="dl-rc">Reverse complement: '+dl.revcomp.filter(function(f){return f.url;}).map(function(f){
+            return '<a href="'+esc(f.url)+'">'+esc(f.ext==='GBK'?'GenBank':f.ext)+'</a>';}).join(' · ')+
+            ' <span>the same files read from the other strand, features kept (free SnapGene can\'t flip a sequence on import)</span></div>':''))
+          :waiting('files generated on completion','Deliverables')]);
     }
 
     secs.forEach(function(sc,i){ html+=sec(('0'+(i+1)).slice(-2), sc[0], sc[1], sc[2]); });

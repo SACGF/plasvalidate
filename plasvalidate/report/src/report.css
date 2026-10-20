@@ -278,3 +278,12 @@
   .sv-refnote{color:var(--muted)}.sv-refnote b{font-weight:700}
   .sv-refdiff{fill:#C0392B;opacity:.18}
   .sv-legend .sv-refdiff-i{display:inline-block;width:9px;height:9px;border-radius:2px;background:#C0392B;opacity:.35;margin:0 4px 0 2px;vertical-align:-1px}
+  .hpbox{margin-top:22px}
+  .subh{font-size:13px;font-weight:640;margin:0 0 8px}
+  .subh span{font-weight:400;color:var(--muted);font-size:11.5px;margin-left:8px}
+  .hptbl tbody tr{cursor:pointer}
+  .hp-rng{color:var(--muted)}.hp-ok{color:var(--pass);font-weight:600}.hp-no{color:var(--warn);font-weight:600}
+  .hp-few{color:var(--muted)}
+  .dl-rc{margin-top:12px;font-size:12.5px;color:var(--ink)}
+  .dl-rc a{color:var(--accent-ink);font-weight:600;text-decoration:none}.dl-rc a:hover{text-decoration:underline}
+  .dl-rc span{color:var(--muted);font-size:11.5px;margin-left:6px}

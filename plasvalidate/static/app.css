@@ -609,3 +609,4 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .reftally{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;font-size:13px;margin:4px 0 10px;color:var(--muted)}
 .reftally b{color:var(--ink)}.reftally .ok{color:var(--pass);font-weight:600}.reftally .bad{color:var(--fail);font-weight:600}
 .reftally .linkbtn{margin-left:auto}
+.lrange{color:var(--warn);font-size:11.5px;font-weight:600;cursor:help}

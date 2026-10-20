@@ -203,7 +203,7 @@
               <span class="ev">{% if s.approx_size %}{{ '{:,}'.format(s.approx_size) }}{% else %}<span class="predict">predict</span>{% endif %}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit expected size">✎</button>{% endif %}
             </span>
           </td>
-          <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% if job.refine_subs is not none %}<div class="bc sub">{{ job.refine_inserted_bp or 0 }} ins · {{ job.refine_subs }} sub · {{ job.refine_deleted_bp or 0 }} del</div>{% endif %}{% else %}-{% endif %}</td>
+          <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{{ range_note(job)|safe }}{% if job.refine_subs is not none %}<div class="bc sub">{{ job.refine_inserted_bp or 0 }} ins · {{ job.refine_subs }} sub · {{ job.refine_deleted_bp or 0 }} del</div>{% endif %}{% else %}-{% endif %}</td>
           {% if show_ref %}<td id="ref-{{ s.id }}">{{ ref_cell(s, configure=configure and not readonly) }}</td>{% endif %}
           <td id="status-{{ s.id }}" data-status="{{ st }}">{{ status_pill(job, st) }}{% if not readonly and st in ['running','queued'] %}<button type="button" class="killbtn" data-sample="{{ s.id }}" title="Force-kill this pipeline run">✕</button>{% endif %}</td>
           <td class="mono time" id="time-{{ s.id }}">-</td>
