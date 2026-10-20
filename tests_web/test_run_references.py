@@ -245,6 +245,16 @@ class ConfigureScreenTest(_Base):
         self.assertIsNone(s1.reference_id)
 
 
+class LibraryPageTest(_Base):
+    def test_the_library_page_marks_inserts_too(self):
+        rs = references.create_set(self.db, self.owner.id, "lib", None, ">pA\nACGT\n")
+        rs.references[0].is_insert = True
+        self.db.commit()
+        page = self.client.get("/references").text
+        self.assertIn(f'class="refins" data-ref="{rs.references[0].id}" checked', page)
+        self.assertIn("GenBank", page)
+
+
 class LibraryUploadTest(_Base):
     def test_a_genbank_and_a_fasta_file_make_one_set(self):
         r = self.client.post("/references", data={"name": "mixed"}, files=[

@@ -7,14 +7,14 @@
   <a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>
 </div>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
-<p class="hint" style="margin-top:0">A reusable, global library of expected sequences. Upload a set - you can select <b>several FASTA files at once</b> and they're concatenated into one set (each header becomes a reference). Then validate a finished sample against the set (best-match) from its report. Sequence names come from each FASTA header.</p>
+<p class="hint" style="margin-top:0">Your library of expected sequences. Upload a set: choose <b>several FASTA or GenBank files at once</b> and every sequence in them becomes one reference, named from its header. Use a set for a new run on its configure screen (each sample is checked against the closest reference, or the one you choose), or validate a finished sample against it from the run page. References uploaded with a run are kept here too.</p>
 
 <div class="card cfgcard">
   <div class="cfghead"><b>New reference set</b></div>
   <form method="post" action="/references" enctype="multipart/form-data">
     <div class="cfggrid">
       <label class="cfgf"><span>Set name</span><input name="name" placeholder="e.g. FBC24981 designs" required></label>
-      <label class="cfgf"><span>Full-construct FASTA (required)</span><input type="file" name="full_fasta" accept=".fa,.fasta,.fna,.txt" multiple required></label>
+      <label class="cfgf"><span>Full-construct FASTA or GenBank (required)</span><input type="file" name="full_fasta" accept=".fa,.fasta,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" multiple required></label>
       <label class="cfgf"><span>Insert FASTA (optional)</span><input type="file" name="insert_fasta" accept=".fa,.fasta,.fna,.txt" multiple></label>
       <label class="cfgf"><span>Primers TSV (optional)</span><input type="file" name="primers_tsv" accept=".tsv,.txt"></label>
     </div>
@@ -39,7 +39,8 @@
       </form>
     </div>
     <table class="tbl">
-      <thead><tr><th>Reference</th><th style="text-align:right">Full (bp)</th><th style="text-align:right">Insert (bp)</th><th>Primers</th></tr></thead>
+      <thead><tr><th>Reference</th><th style="text-align:right">Full (bp)</th><th style="text-align:right">Insert (bp)</th><th>Primers</th><th>Check as insert
+        <i class="info" onclick="event.preventDefault()" data-tip="Check this reference as an insert: only the stretch of the plasmid it covers is compared, and the rest of the plasmid is not checked. A reference under half the plasmid's length is checked this way anyway." aria-label="What check as insert means">i</i></th></tr></thead>
       <tbody>
       {% for r in s.references %}
         <tr>
@@ -47,10 +48,26 @@
           <td class="ln mono">{{ '{:,}'.format(r.full_length) if r.full_length else '-' }}</td>
           <td class="ln mono">{{ '{:,}'.format(r.insert_length) if r.insert_length else '-' }}</td>
           <td class="bc">{{ 'yes' if r.primers_path else '-' }}</td>
+          <td><input type="checkbox" class="refins" data-ref="{{ r.id }}" {{ 'checked' if r.is_insert else '' }} aria-label="Check {{ r.name }} as an insert"></td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
 {% endfor %}
+{% endblock %}
+
+{% block script %}
+<script>
+// a reference marked (or unmarked) as an insert: saved at once
+document.querySelectorAll('.refins').forEach(function (cb) {
+  cb.addEventListener('change', function () {
+    var body = new URLSearchParams();
+    if (cb.checked) body.set('on', '1');
+    fetch('/references/' + cb.getAttribute('data-ref') + '/insert', { method: 'POST', body: body })
+      .then(function (r) { if (!r.ok) throw new Error(); })
+      .catch(function () { cb.checked = !cb.checked; alert('That could not be saved; try again.'); });
+  });
+});
+</script>
 {% endblock %}
