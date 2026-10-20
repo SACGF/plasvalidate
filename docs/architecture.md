@@ -26,7 +26,8 @@ published into the run's top-level folders:
 01_concat → 02_filter (host, optional) → 03_trim → 04_predict (size from read lengths)
   → 05_subsample → 06_assemble (miniasm, Flye fallback) → 07_deconcat
   → 08_reconcile (size-anchored) → 08b_refine (read-anchored consensus) → 09_polish (Medaka)
-  → 10_reorient (to the origin of replication)
+  → 10_reorient (to the origin of replication, or to the design: 10a_reference holds the
+    design each barcode is checked against, the closest of several with --reference-match closest)
   → 10b_polish (a second Medaka pass, only with --repolish)
   → 11_annotate (pLannotate) → 12_variants (comparison with the design, only with --references)
   → 13_support (per-base pileup) → 14_heterogeneity (mixed-clone and second-plasmid checks)
@@ -98,7 +99,12 @@ the same answer in any order. Stages worth knowing about:
   move and size it. `annotation_summary.tsv` says where each annotation came from.
 - **Origin rotation** (`steps/reorient.py`) starts each plasmid at its highest-ranked origin
   of replication on the forward strand, found with pLannotate, or in a fixed sequence-based
-  frame when no origin is recognised. With `--references` it rotates to the design instead.
+  frame when no origin is recognised. With `--references` it rotates to the design instead:
+  `reference_match.py` picks it first (the one named for the barcode, or the closest of a
+  set: fewest differences, whole designs before inserts) and writes it to `10a_reference/`, so
+  reorient and variants use the same one. `reference_validation.run_summary` gives a sample's
+  check against it (design, identity, differences, verdict) to the report, the portal's run
+  page and the command line alike.
 
 ## The verdict
 

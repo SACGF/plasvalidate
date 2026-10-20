@@ -526,7 +526,9 @@
     var H=D.homopolymer_runs||[];if(!H.length)return '';
     var withRef=H.some(function(h){return h.reference!=null;});
     var rows=H.map(function(h){
-      var reads=h.mode==null?'-':(h.mode+' '+esc(h.base)+' in '+Math.round((h.mode_share||0)*100)+'%'+
+      // most reads showing another length than the sequence's is the hac miscount to look at
+      var off=h.mode!=null&&h.mode!==h.length;
+      var reads=h.mode==null?'-':((off?'<b class="hp-no">':'')+h.mode+' '+esc(h.base)+(off?'</b>':'')+' in '+Math.round((h.mode_share||0)*100)+'%'+
         (h.lo!=null&&h.hi!=null&&h.lo!==h.hi?' <span class="hp-rng">('+h.lo+'–'+h.hi+')</span>':''));
       var back=h.backed==null?'<span class="hp-few">too few reads</span>':(h.backed?'<span class="hp-ok">yes</span>':'<span class="hp-no">uncertain</span>');
       var ref=withRef?('<td style="text-align:right">'+(h.reference==null?'-':(h.reference+' '+esc(h.base)+(h.reference!==h.length?' <span class="hp-no">differs</span>':'')))+'</td>'):'';

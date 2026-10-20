@@ -64,7 +64,11 @@ sub-folder per barcode of plain or gzipped FASTQ. `--sample-sheet` takes an EPI2
 (`barcode,alias,approx_size`) to name the samples and give expected sizes; without one, each
 size is predicted from the reads. `--references` takes a design FASTA, or a folder of
 `<barcode>.fasta` files, to compare each plasmid with its design (GenBank designs need the
-`genbank` extra: `pip install -e ".[genbank]"`). `-s` resumes a run at a
+`genbank` extra: `pip install -e ".[genbank]"`). With several designs, each barcode takes the
+one named after it or its alias; `--reference-match closest` takes the one its plasmid differs
+from least instead, so a set of designs (4 plasmids for 48 clones, a parent and its mutants)
+needs no naming, and the run says which design each barcode was checked against.
+`--insert-reference NAME` checks the design NAME as an insert, a region of the plasmid. `-s` resumes a run at a
 stage, reusing the stages before it. `run-barcode` runs one barcode into a flat folder.
 
 Every pipeline setting and its flag is in [Pipeline settings](pipeline-settings.md);
@@ -78,7 +82,7 @@ An `auto` run writes, in its output folder:
 |---|---|
 | `qc_summary.tsv` | one row per barcode: the verdict, its reasons, the length, circularity, depth and read make-up |
 | `barcodes/<barcode>/` | each barcode's own stage folders (`01_concat` to `15_structural`), `provenance.json` (versions of PlasValidate and its tools) and `_timings.json` |
-| `03_trim/` to `15_structural/` | each stage's summary table for all barcodes, and the final files: the sequence in `10_reorient/<barcode>.fasta` (`10b_polish/` with `--repolish`), the annotation in `11_annotate/<barcode>_pLann.gbk` and its map in `_pLann.html` |
+| `03_trim/` to `15_structural/` | each stage's summary table for all barcodes, and the final files: the sequence in `10_reorient/<barcode>.fasta` (`10b_polish/` with `--repolish`), the annotation in `11_annotate/<barcode>_pLann.gbk` and its map in `_pLann.html`; with `--references`, the design each barcode was checked against in `10a_reference/<barcode>.reference.fasta` (every candidate's score in `.match.json`) and each difference from it in `12_variants/<barcode>.differences.tsv` |
 | `run_crosscheck.tsv`, `run_same_plasmid.tsv` | the run-level matches between samples (MIX and SAME; see [How it works](architecture.md)) |
 
 `auto` exits with a non-zero status when any barcode failed to run; that barcode's folder
@@ -93,7 +97,9 @@ python -m plasvalidate.report.generate_report --run <output folder> --barcode ba
 ```
 
 `export` writes `<alias>.final.fasta`, `<alias>.annotations.gbk`, `<alias>.annotations.csv`
-and `<alias>.plasmid_map.html` to `<output folder>/export/`.
+and `<alias>.plasmid_map.html` to `<output folder>/export/`, and with `--references` the design
+each sample was checked against (`<alias>.design.fasta`) and each difference from it
+(`<alias>.differences.tsv`).
 
 ## Tests
 

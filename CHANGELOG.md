@@ -42,11 +42,16 @@
   whether the reads back the sequence's length (QC's own test). The assembled length gives the sizes the plasmid
   could be if the long runs are miscounted, and the run page shows it beside each recovered size (for example
   ±3), also in the CSV. A difference from the reference inside a run now says, for example, "The reference has
-  24 A here and this sequence 23; the reads show 22 to 28, most often 24 (31%)."
+  24 A here and this sequence 23; the reads show 22 to 28, most often 24 (31%)." Where most reads show another
+  length than the sequence's (how a hac miscount shows), the table says so in amber. The length is still not
+  corrected: a correction changes delivered sequences, so it waits for the hac benchmark.
 - **Reverse-complement downloads.** The report's deliverables offer the FASTA, GenBank and feature table read from
   the other strand, made as they download: each pLannotate feature stays, on the other strand at the mirrored
   position, so nothing is annotated again (free SnapGene can't flip a sequence on import). With a reference the
   sequence already comes out the reference's way round.
+- **The guide and the docs** cover references at upload, the Reference column, validation reports, the report's
+  reference summary, search, the long-homopolymer table, reverse-complement downloads and which way round a
+  sequence is written; the command-line guide covers `--reference-match` and `--insert-reference`.
 - **A batch summary on the run page.** Above the samples: how many are identical to their design, how many differ
   and how many match no reference, kept live as samples finish, with every sample's check (design, identity,
   substitutions, insertions or deletions, lengths, reference check, QC verdict) as a CSV. The run's share page
