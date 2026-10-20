@@ -174,6 +174,20 @@ function refCell(rr) {
     '</span><span class="sub">' + sub + '</span></span>';
 }
 
+// services.reference_tally as app._ref_tally_text words it
+function refTallyHtml(t) {
+  var parts = [];
+  (window.PV_REF_CLASSES || []).forEach(function (c) {
+    var key = c[0], n = t[key] || 0;
+    if (key !== 'identical' && !n) return;
+    var cls = key === 'identical' ? 'ok' : ((key === 'differs' || key === 'no_match') && n) ? 'bad'
+      : (key === 'identical_qc' || key === 'read_errors') ? 'warn' : '';
+    var words = n + ' ' + (n === 1 ? c[1] : c[2]);
+    parts.push(cls ? '<span class="' + cls + '">' + words + '</span>' : words);
+  });
+  return parts.join(' · ');
+}
+
 function applyRows(rows) {
   var runTotal = {}, stats = {};
   rows.forEach(function (r) {
@@ -209,29 +223,17 @@ function applyRows(rows) {
     } else rs.pending++;
   });
 
-  // the line above a run's table: how its samples compare with their designs
+  // the line above a run's table: how its samples compare with their references (the classes
+  // come from the server, services.reference_class; the words from window.PV_REF_CLASSES)
   var tallies = {};
   rows.forEach(function (r) {
-    if (!r.ref_mode || r.ref_mode === 'none') return;
-    var t = tallies[r.run_id] || (tallies[r.run_id] = { identical: 0, differ: 0, none: 0, other: 0, waiting: 0 });
-    var rr = r.ref;
-    if (!rr) { if (r.status === 'done' || r.status === 'error') t.other++; else t.waiting++; }
-    else if (rr.status === 'no_alignment') t.none++;
-    else if (!rr.aligned) t.other++;
-    else if (rr.n_differences) t.differ++;
-    else if (rr.verdict === 'PASS') t.identical++;
-    else t.other++;
+    if (!r.ref_class) return;
+    var t = tallies[r.run_id] || (tallies[r.run_id] = {});
+    t[r.ref_class] = (t[r.ref_class] || 0) + 1;
   });
   Object.keys(tallies).forEach(function (rid) {
     var el = document.querySelector('#reftally-' + rid + ' .rt-counts');
-    if (!el) return;
-    var t = tallies[rid];
-    var parts = ['<span class="ok">' + t.identical + ' identical</span>',
-                 '<span class="' + (t.differ ? 'bad' : '') + '">' + t.differ + (t.differ === 1 ? ' differs' : ' differ') + '</span>'];
-    if (t.none) parts.push('<span class="bad">' + t.none + (t.none === 1 ? ' matches' : ' match') + ' no reference</span>');
-    if (t.other) parts.push(t.other + ' not compared');
-    if (t.waiting) parts.push(t.waiting + ' to come');
-    el.innerHTML = parts.join(' · ');
+    if (el && window.PV_REF_CLASSES) el.innerHTML = refTallyHtml(tallies[rid]);
   });
 
   // the cross-contamination card: every mixed sample of the run, live from the poll

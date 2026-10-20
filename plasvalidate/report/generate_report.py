@@ -1298,6 +1298,12 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         if (data["verification"]["has_reference"]
                 and (run_dir / "12_variants" / f"{barcode}.vcf").is_file()):
             files.append({"ext": "VCF", "name": f"{stem}.variants.vcf", "desc": "variant calls vs reference"})
+        if (run_dir / "10a_reference" / f"{barcode}.reference.fasta").is_file():
+            files.append({"ext": "REF", "name": f"{stem}.design.fasta",
+                          "desc": "the reference it was checked against"})
+        if (run_dir / "12_variants" / f"{barcode}.differences.tsv").is_file():
+            files.append({"ext": "TSV", "name": f"{stem}.differences.tsv",
+                          "desc": "each difference from the reference"})
         # the same, turned round (made as they are downloaded): for a design file written the
         # other way round, which free SnapGene can't flip on import
         revcomp = [{"ext": "FASTA", "key": "fasta_rc"}]

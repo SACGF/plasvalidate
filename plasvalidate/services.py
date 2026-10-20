@@ -336,32 +336,62 @@ def _sheet_safe(value) -> str:
     return "'" + text if text.startswith(("=", "+", "-", "@")) else text
 
 
+# How a sample compares with its reference, for the run page's tally (worded the same in
+# app._ref_tally_text, console.js and run_share.html): the class, then its words.
+REFERENCE_CLASSES = (
+    ("identical", "identical", "identical"),
+    ("identical_qc", "identical but with a QC warning or failure",
+     "identical but with a QC warning or failure"),
+    ("insert", "matches over its insert", "match over their insert"),
+    ("read_errors", "differs only where reads often go wrong",
+     "differ only where reads often go wrong"),
+    ("differs", "differs", "differ"),
+    ("no_match", "matches no reference", "match no reference"),
+    ("other", "not compared", "not compared"),
+    ("waiting", "to come", "to come"),
+)
+
+
+def reference_class(rr: dict | None, job: "models.Job | None") -> str:
+    """One sample's place in the tally. Identical needs the sample's own QC too (a clone that
+    matches its design but carries a second plasmid is not ready); an insert that matches is
+    a match over the insert, not "not compared"; differences that all sit where nanopore
+    reads go wrong are set apart from real ones."""
+    if rr is None:
+        done = job is not None and job.status in (models.JOB_DONE, models.JOB_ERROR)
+        return "other" if done else "waiting"
+    status = rr.get("status")
+    if status == "no_alignment":
+        return "no_match"
+    if not rr.get("aligned"):
+        return "other"
+    n = rr.get("n_differences") or 0
+    if n:
+        return ("read_errors" if (rr.get("likely_artifacts") or 0) >= n else "differs")
+    if status == "region":
+        return "insert"
+    if rr.get("verdict") != "PASS":
+        return "differs"                   # covers only part of it: not the whole reference
+    return "identical" if (job is not None and job.verdict == "PASS") else "identical_qc"
+
+
+def _result_of(job: "models.Job | None") -> dict | None:
+    if job is None or not job.reference_result:
+        return None
+    try:
+        return json.loads(job.reference_result)
+    except ValueError:
+        return None
+
+
 def reference_tally(run: models.Run) -> dict:
-    """How the run's samples compare with their designs, for the line above the run table:
-    identical, differing, not aligning, and still to come (not checked yet)."""
-    out = {"identical": 0, "differ": 0, "no_alignment": 0, "other": 0, "waiting": 0}
+    """How the run's samples compare with their references, for the line above the run
+    table: a count per REFERENCE_CLASSES class (samples set to no reference left out)."""
+    out = {key: 0 for key, _one, _many in REFERENCE_CLASSES}
     for s in run.samples:
         if s.reference_mode == models.REF_NONE:
             continue
-        rr = None
-        if s.job and s.job.reference_result:
-            try:
-                rr = json.loads(s.job.reference_result)
-            except ValueError:
-                rr = None
-        if rr is None:
-            out["waiting" if not (s.job and s.job.status in (models.JOB_DONE, models.JOB_ERROR))
-                else "other"] += 1
-        elif rr.get("status") == "no_alignment":
-            out["no_alignment"] += 1
-        elif not rr.get("aligned"):
-            out["other"] += 1
-        elif rr.get("n_differences"):
-            out["differ"] += 1
-        elif rr.get("verdict") == "PASS":
-            out["identical"] += 1
-        else:
-            out["other"] += 1
+        out[reference_class(_result_of(s.job), s.job)] += 1
     return out
 
 
@@ -889,9 +919,13 @@ def _purge_refvalidations_for_sample(db: Session, sample: "models.Sample",
     for v in vals:
         if v.rq_id and v.status in (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING):
             jobs.cancel_job(v.rq_id)
+        from .refreport import VALIDATION_SUFFIXES
         candidates = [v.report_path]
         if owner_id is not None:
-            candidates.append(str(settings.user_refval_dir(owner_id) / f"{v.id}.html"))
+            # the report and every download written beside it (the CSV, VCF and the clone's
+            # marked GenBank hold the plasmid's sequence)
+            candidates += [str(settings.user_refval_dir(owner_id) / f"{v.id}{suffix}")
+                           for suffix in VALIDATION_SUFFIXES]
         for p in candidates:
             if p:
                 try:
@@ -993,7 +1027,11 @@ def delete_run(db: Session, run_id: int) -> bool:
     _maybe_remove_uploads(db, run)          # drop the raw uploads if no run still needs them
     # A no-login run's references were uploaded with it and belong to no library: they go
     # with it. A signed-in user's set is their library and stays.
-    own_set = run.ref_set if is_anonymous_run(run) else None
+    # So does the set a signed-in draft made from its own upload when the draft is discarded
+    # before submitting (it would otherwise fill the account's 100-set limit).
+    own_set = run.ref_set if (is_anonymous_run(run) or (
+        not run.submitted and run.ref_set is not None
+        and (run.ref_set.notes or "") == "uploaded with a run")) else None
     db.delete(run)
     db.flush()
     if own_set is not None and not db.scalar(

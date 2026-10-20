@@ -25,6 +25,10 @@ from __future__ import annotations
 
 from html import escape
 
+# Every file a validation writes beside its report (jobs._bake_validation), by suffix on its
+# id: the purges delete them all, and only those a validation listed are ever served.
+VALIDATION_SUFFIXES = (".html", ".differences.csv", ".vcf", ".gbk")
+
 _IMPACTS = ("protein broken", "protein changed", "regulatory element", "other feature",
             "silent", "between features")
 _IMPACT_CLASS = {"protein broken": "ib", "protein changed": "ic", "regulatory element": "ir",

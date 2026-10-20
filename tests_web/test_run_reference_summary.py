@@ -43,6 +43,7 @@ class _Run(PortalTest):
         self.run_.ref_set_id = rs.id
         s1, s2, s3, s4 = self.samples
         s1.job.reference_result = _result()
+        s1.job.verdict = "PASS"
         s2.job.reference_result = _result("pB", 99.98, 1, snps=1, verdict="FAIL")
         s3.job.reference_result = _result("pA", status="no_alignment", aligned=False,
                                           verdict="FAIL")
@@ -58,10 +59,10 @@ class _Run(PortalTest):
 
 class BatchSummaryTest(_Run):
     def test_the_tally(self):
-        self.assertEqual(services.reference_tally(self.run_),
-                         {"identical": 1, "differ": 1, "no_alignment": 1, "other": 0,
-                          "waiting": 1})
-        self.assertEqual(webapp._ref_tally_text(services.reference_tally(self.run_)),
+        t = services.reference_tally(self.run_)
+        self.assertEqual({k: v for k, v in t.items() if v},
+                         {"identical": 1, "differs": 1, "no_match": 1, "waiting": 1})
+        self.assertEqual(webapp._ref_tally_text(t),
                          '<span class="ok">1 identical</span> · <span class="bad">1 differs'
                          '</span> · <span class="bad">1 matches no reference</span> · 1 to come')
 

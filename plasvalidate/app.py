@@ -152,6 +152,7 @@ templates.env.globals.update(
     ref_result=lambda job: _ref_result(job),
     ref_tally=lambda run: services.reference_tally(run),
     ref_tally_text=lambda t: _ref_tally_text(t),
+    ref_class_words=[list(c) for c in services.REFERENCE_CLASSES],
     range_note=lambda job: _range_note(job),
 )
 
@@ -646,6 +647,9 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         # the check against the run's references, for the Reference column and its tally
         "ref": _ref_result(job),
         "ref_mode": sample.reference_mode if sample.run.ref_set_id else None,
+        "ref_class": (services.reference_class(_ref_result(job), job)
+                      if sample.run.ref_set_id and sample.reference_mode != models.REF_NONE
+                      else None),
         "same_as": _same_as(sample),
         "same_group": _same_group(sample),
     }
@@ -703,17 +707,18 @@ def _range_note(job: "models.Job | None") -> str:
 
 
 def _ref_tally_text(t: dict) -> str:
-    """services.reference_tally as the run page's line (HTML; console.js words it the same)."""
-    parts = [f'<span class="ok">{t["identical"]} identical</span>',
-             f'<span class="{"bad" if t["differ"] else ""}">{t["differ"]} '
-             f'{"differs" if t["differ"] == 1 else "differ"}</span>']
-    if t["no_alignment"]:
-        parts.append(f'<span class="bad">{t["no_alignment"]} '
-                     f'{"matches" if t["no_alignment"] == 1 else "match"} no reference</span>')
-    if t["other"]:
-        parts.append(f'{t["other"]} not compared')
-    if t["waiting"]:
-        parts.append(f'{t["waiting"]} to come')
+    """services.reference_tally as the run page's line (HTML; console.js and run_share.html
+    word it the same): identical always shown, the rest when there are any."""
+    parts = []
+    for key, one, many in services.REFERENCE_CLASSES:
+        n = t.get(key) or 0
+        if key != "identical" and not n:
+            continue
+        cls = ("ok" if key == "identical" else
+               "bad" if key in ("differs", "no_match") and n else
+               "warn" if key in ("identical_qc", "read_errors") else "")
+        words = f"{n} {one if n == 1 else many}"
+        parts.append(f'<span class="{cls}">{words}</span>' if cls else words)
     return " · ".join(parts)
 
 
@@ -2730,23 +2735,29 @@ async def _receive_design(request: Request, base: Path, max_total: int) -> JSONR
     return JSONResponse({"ok": True, "designs": n})
 
 
-def _session_reference_set(db: Session, base: Path, owner_id: int, name: str):
+def _session_reference_set(db: Session, base: Path, owner_id: int, name: str,
+                           problems: list | None = None):
     """The session's designs as a reference set owned by *owner_id* (None when it has none).
     A set that can't be made (the owner's set limit, a file gone bad) leaves the run without
-    references, to add on the configure screen: the reads are never thrown away for it."""
+    references, to add on the configure screen: the reads are never thrown away for it. Why
+    is added to *problems*, for the configure screen to say."""
     texts = _session_design_texts(base)
     if not texts:
         return None
     try:
         if (db.query(models.ReferenceSet).filter(models.ReferenceSet.owner_id == owner_id)
                 .count() >= references_mod.MAX_REF_SETS_PER_USER):
-            raise ValueError("the account's reference set limit is reached")
+            raise ValueError(f"your account already keeps {references_mod.MAX_REF_SETS_PER_USER} "
+                             "reference sets, the most it can; delete one on the References "
+                             "page, then add them here")
         return references_mod.create_set(
             db, owner_id, references_mod.unique_set_name(db, owner_id, name),
             "uploaded with a run", texts)
     except ValueError as exc:
         db.rollback()
         log.warning("designs uploaded with a run could not be kept: %s", exc)
+        if problems is not None:
+            problems.append(f"The references couldn't be kept: {exc}")
         return None
 
 
@@ -2793,8 +2804,9 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
         shutil.rmtree(base, ignore_errors=True)
         return JSONResponse({"ok": False, "error": problem}, status_code=400)
     sheet = base / "sample_sheet.csv"
+    ref_problems: list[str] = []
     rs = _session_reference_set(db, base, op.id,
-                                f"{(name or '').strip() or 'Run'} designs")
+                                f"{(name or '').strip() or 'Run'} designs", ref_problems)
     try:
         run, n = services.register_run(
             db, name=name, raw_path=str(base),
@@ -2806,6 +2818,8 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
         shutil.rmtree(base, ignore_errors=True)
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     log.info("registered uploaded run %s (%s) with %d sample(s)", run.id, run.name, n)
+    if ref_problems:
+        (base / ".reference_problem").write_text(ref_problems[0], encoding="utf-8")
     return JSONResponse({"ok": True, "run_id": run.id})
 
 
@@ -3070,6 +3084,22 @@ def _configs_for(db: Session, op) -> list:
     return configs_mod.list_configs(db, op.id, all_users=op.is_superuser)
 
 
+def _upload_reference_problem(run: models.Run) -> list[str]:
+    """Why the references uploaded with a draft couldn't be kept (finalize writes it), while
+    the draft has none: the configure screen says so instead of quietly dropping them."""
+    if run.submitted or run.ref_set_id is not None:
+        return []
+    try:
+        root = Path(run.raw_path)
+        for folder in (root, root.parent):
+            note = folder / ".reference_problem"
+            if note.is_file():
+                return [note.read_text(encoding="utf-8").strip()[:300]]
+    except OSError:
+        pass
+    return []
+
+
 def _run_detail_context(op, db: Session, run: models.Run, error: str | None = None) -> dict:
     """Full template context for run_detail.html, shared by the run view and the inline
     error render so the two can never drift. A key missing here renders as a 500 -- which is
@@ -3090,7 +3120,7 @@ def _run_detail_context(op, db: Session, run: models.Run, error: str | None = No
         # the run's designs: the saved sets it can use instead, and any sample sheet cell
         # naming a design the set doesn't hold
         "ref_sets": references_mod.list_sets(db, op.id),
-        "ref_problems": services.sheet_reference_problems(run),
+        "ref_problems": _upload_reference_problem(run) + services.sheet_reference_problems(run),
     }
 
 
@@ -3990,6 +4020,13 @@ _REF_DOWNLOADS = {
 def _ref_download(sample: models.Sample, v: "models.RefValidation", name: str) -> Response:
     if name not in _REF_DOWNLOADS or v.status != models.JOB_DONE:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    # only a file this validation wrote and listed (a file under a reused id is not its own)
+    try:
+        listed = (json.loads(v.details or "{}") or {}).get("downloads") or []
+    except ValueError:
+        listed = []
+    if name not in listed:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     suffix, out, media = _REF_DOWNLOADS[name]
     path = settings.user_refval_dir(sample.run.owner_id) / f"{v.id}{suffix}"
     if not path.is_file():
@@ -4549,6 +4586,9 @@ _ARTIFACTS = {
     "map": lambda s: f"{_alias_stem(s)}.plasmid_map.html",
     "vcf": lambda s: f"{_alias_stem(s)}.variants.vcf",
     "qc": lambda s: "qc_summary.tsv",
+    # with a reference: the one it was checked against, and each difference from it
+    "design": lambda s: f"{_alias_stem(s)}.design.fasta",
+    "differences": lambda s: f"{_alias_stem(s)}.differences.tsv",
 }
 
 
@@ -4687,6 +4727,9 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             # the check against the run's designs, and (a no-login run) its validation report
             "ref": _ref_result(j) if st == models.JOB_DONE else None,
             "ref_mode": s.reference_mode if run.ref_set_id else None,
+            "ref_class": (services.reference_class(_ref_result(j) if st == models.JOB_DONE
+                                                   else None, j)
+                          if run.ref_set_id and s.reference_mode != models.REF_NONE else None),
             "validation_url": _share_validation_url(s) if anonymous else None,
         })
     return rows

@@ -46,6 +46,7 @@ class Candidate:
     indel_bp: int = 0
     unaligned_bp: int = 0
     ref_covered: float = 0.0       # share of the design the plasmid holds
+    ambiguous: int = 0             # IUPAC codes in the design (a library design, NNK...)
 
     @property
     def tier(self) -> int:
@@ -56,7 +57,9 @@ class Candidate:
 
 
 def _key(c: Candidate):
-    return (c.tier, c.differences, -c.identity, c.name)
+    # an IUPAC code isn't a difference, so a library design (NNK) would tie with the
+    # specific variant a clone carries: the fewer ambiguous bases, the closer
+    return (c.tier, c.differences, c.ambiguous, -c.identity, c.name)
 
 
 def score(assembly: str, name: str, seq: str, *, insert: bool = False) -> Candidate:
@@ -67,7 +70,8 @@ def score(assembly: str, name: str, seq: str, *, insert: bool = False) -> Candid
 
     seq = seq.upper()
     insert = insert or len(seq) < INSERT_FRACTION * len(assembly)
-    cand = Candidate(name=name, length=len(seq), insert=insert)
+    cand = Candidate(name=name, length=len(seq), insert=insert,
+                     ambiguous=sum(1 for b in seq if b not in "ACGT"))
     if not assembly or not seq:
         return cand
     d = compare_detail(assembly, seq, want_msa=False)
