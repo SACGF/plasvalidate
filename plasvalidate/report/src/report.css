@@ -253,3 +253,28 @@
   .sp{width:15px;height:15px;border:2px solid var(--line-strong);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;flex-shrink:0}
   @keyframes spin{to{transform:rotate(360deg)}}
   @media(prefers-reduced-motion:reduce){.sp{animation:none}}
+
+  /* map, read support and annotation in one panel; the alignment to the design */
+  .mapbox{max-width:460px;margin:0 auto 18px}
+  .svbox{overflow-x:auto;margin:0 0 22px}
+  .pmap-go{cursor:crosshair}
+  .ftbl tbody tr[onclick]{cursor:pointer}
+  .sv-find{display:inline-flex;align-items:center;gap:2px;margin:0 6px 0 0}
+  .sv-find input{font:inherit;font-size:12px;width:200px;padding:4px 8px;border:1px solid var(--line-strong);
+    border-radius:7px;background:#fff;color:var(--ink)}
+  .sv-find input:focus{outline:2px solid #0b6e6455;border-color:var(--accent)}
+  .sv-qinfo{font-size:11.5px;color:var(--muted);margin-right:8px;white-space:nowrap}
+  .sv-hl{fill:#0B6E64;opacity:.14}
+  .alstrip{width:100%;height:auto;display:block;margin:0 0 4px}
+  .al-cov{fill:#0B6E64;opacity:.55}
+  .al-mark{cursor:pointer}.al-mark:hover circle{r:5}
+  .alleg{display:flex;flex-wrap:wrap;gap:14px;font-size:11px;color:var(--muted);margin:0 0 14px}
+  .alleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+  .alleg .al-cov-i{background:#0B6E64;opacity:.55}
+  .dftbl .dfrow{cursor:pointer}.dftbl .dfrow:hover td,.dftbl .dfrow:focus td{background:var(--accent-soft)}
+  @media print{.sv-find,.sv-qinfo{display:none}}
+  .dmark{cursor:pointer}.dmark:hover line{stroke-width:4}
+  .sv-delmark{cursor:help}
+  .sv-refnote{color:var(--muted)}.sv-refnote b{font-weight:700}
+  .sv-refdiff{fill:#C0392B;opacity:.18}
+  .sv-legend .sv-refdiff-i{display:inline-block;width:9px;height:9px;border-radius:2px;background:#C0392B;opacity:.35;margin:0 4px 0 2px;vertical-align:-1px}

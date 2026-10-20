@@ -140,7 +140,7 @@ class UploadWithARunTest(_Base):
         run = self.finalize(token)
         self.assertIsNone(run.ref_set_id)
         page = self.client.get(f"/runs/{run.id}").text
-        self.assertIn("Upload designs", page)
+        self.assertIn("Upload references", page)
         self.assertNotIn('class="rowref', page)
 
     def test_the_downloaded_sheet_carries_the_choice(self):

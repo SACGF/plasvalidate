@@ -159,19 +159,26 @@ def describe(rows: list[dict], seq: str, track: list[dict] | None = None,
              "plasmid_share": None, "reference_share": None, "depth": None}
         i = pos - 1 if pos else None
         here = seq[i] if (seq and i is not None and 0 <= i < len(seq)) else ""
+        # "plasmid" and "design" are the changed bases on the delivered plasmid's strand: the
+        # plasmid's (a substitution's base, or the bases an insertion adds) and the
+        # reference's (its base, or the bases a deletion lacks), for the report's reference
+        # line in the read support
         if kind == "SNP":
             # the reference may be on the other strand from the delivered plasmid
             flip = here and here != alt and here == alt.translate(_COMP)
             ref_here = ref.translate(_COMP) if flip else ref
             d["change"] = f"{here or alt} here, {ref_here} in the reference"
+            d["plasmid"], d["design"] = here or alt, ref_here
         elif kind == "DEL":
             missing = _on_plasmid(r, ref)[1:]
             d["change"] = (f"{len(missing)} base{'s' if len(missing) > 1 else ''} ({missing}) "
                            f"missing here that the reference has")
+            d["plasmid"], d["design"] = "", missing
         else:
             extra = _on_plasmid(r, alt)[1:]
             d["change"] = (f"{len(extra)} extra base{'s' if len(extra) > 1 else ''} ({extra}) "
                            f"here that the reference lacks")
+            d["plasmid"], d["design"] = extra, ""
         if kind == "SNP" and track and i is not None and 0 <= i < len(track):
             row = track[i]
             depth = _int(row, "depth")

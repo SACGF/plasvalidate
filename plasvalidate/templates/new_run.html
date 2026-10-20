@@ -29,10 +29,10 @@
     <input id="sheet-file" type="file" accept=".csv,text/csv">
   </label>
 
-  <label style="margin-top:14px">Designs <span class="hint">(optional - FASTA or GenBank, one file or several, any number of sequences)</span>
+  <label style="margin-top:14px">References <span class="hint">(optional - your designs as FASTA or GenBank, one file or several, any number of sequences)</span>
     <input id="design-files" type="file" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt">
   </label>
-  <p class="hint" style="margin:4px 0 0">Each sample is checked against the design its plasmid
+  <p class="hint" style="margin:4px 0 0">Each sample is checked against the reference its plasmid
     differs from least, or the one you choose for it on the next screen (or in the sheet's
     <code>reference</code> column), and comes out rotated and turned to match it.</p>
 
@@ -196,7 +196,7 @@
         var designs = Array.prototype.slice.call(designInput.files || []);
         return designs.reduce(function (p, f) {
           return p.then(function () {
-            statusEl.textContent = 'Uploading design ' + f.name + '…';
+            statusEl.textContent = 'Uploading reference ' + f.name + '…';
             return pvSendFile('/runs/upload/' + token + '/references', function () {
               var fd = new FormData(); fd.append('file', f, f.name); return fd;
             }, f.name);

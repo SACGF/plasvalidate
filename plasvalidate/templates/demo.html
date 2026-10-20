@@ -74,14 +74,14 @@
       <button class="btn" id="anon-run-btn" type="button" onclick="return startAnonUpload()">Upload &amp; validate</button>
     </div>
     <div class="anon-designs">
-      <label style="margin:0">Designs <span class="hint">(optional: FASTA or GenBank, one file or
-        several)</span>
+      <label style="margin:0">References <span class="hint">(optional: your designs as FASTA or
+        GenBank, one file or several)</span>
         <input id="anon-designs" type="file" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" style="max-width:100%"></label>
       <label class="anon-auto"><input type="checkbox" id="anon-autoval" checked> Make a validation
         report for each sample</label>
     </div>
-    <p class="hint" style="margin:6px 0 0">With designs, each sample is checked against the closest
-      one, its sequence comes out rotated and turned to match it, and its report lists every
+    <p class="hint" style="margin:6px 0 0">With references, each sample is checked against the
+      closest one, its sequence comes out rotated and turned to match it, and its report lists every
       difference with the reads behind it. The validation report adds what each difference does.</p>
     <p class="hint" style="margin:10px 0 0">Choosing files instead of a folder: files whose names
       carry a barcode (as MinKNOW names them) go to that barcode; the rest are one sample.</p>
@@ -135,7 +135,7 @@
         // before any reads are sent
         return designs.reduce(function(p, f){
           return p.then(function(){
-            status.textContent = 'Uploading design ' + f.name + '…';
+            status.textContent = 'Uploading reference ' + f.name + '…';
             return pvSendFile('/demo/upload/' + token + '/references', function(){
               var fd = new FormData(); fd.append('file', f, f.name); return fd;
             }, f.name);

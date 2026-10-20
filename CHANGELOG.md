@@ -25,8 +25,18 @@
   reads often go wrong), the plasmid's length against the design's (or how much of the plasmid an insert covers)
   and the reference check's own verdict. Beside it, a quiet link opens the sample's validation report, which says
   what each difference does, or makes one in one click (never a second copy).
+- **The map, the per-base read support and the feature table sit together, and move together.** The read support
+  (the chromatogram-like viewer) now sits between the plasmid map and pLannotate's table. Clicking the map moves
+  it to that point of the circle, clicking a feature or a difference moves it there, and the map shows where it
+  is. A search box takes a position (commas allowed) or a sequence of four or more bases, found on either strand
+  and across base 1, and steps through the matches. With a reference, the viewer shows the reference as a grey
+  line under the called bases (its own base on a red box where it differs, a dash where the plasmid has bases it
+  lacks, a mark where it has bases the plasmid lacks), clicking a base says what the reference has there, and
+  each difference is marked on the map. The comparison moved below the table as **Alignment to the reference**:
+  an overview of the plasmid with the stretch the reference covers and a mark at each difference, the counts,
+  and each difference with the reads behind it.
 - **A batch summary on the run page.** Above the samples: how many are identical to their design, how many differ
-  and how many match no design, kept live as samples finish, with every sample's check (design, identity,
+  and how many match no reference, kept live as samples finish, with every sample's check (design, identity,
   substitutions, insertions or deletions, lengths, reference check, QC verdict) as a CSV. The run's share page
   shows the same, with each sample's validation report once made.
 - **A dropped connection no longer loses the whole upload.** Both upload pages (New run, and Upload & validate on

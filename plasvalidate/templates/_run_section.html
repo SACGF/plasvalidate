@@ -28,13 +28,13 @@
 {% macro ref_cell(s, configure=False) %}
 {%- set rr = ref_result(s.job) -%}
 {%- if configure and s.run.ref_set -%}
-<select class="rowref tin" data-sample="{{ s.id }}" data-prev="{{ s.reference_id if s.reference_mode == 'chosen' else s.reference_mode }}" title="the design this sample is checked against">
+<select class="rowref tin" data-sample="{{ s.id }}" data-prev="{{ s.reference_id if s.reference_mode == 'chosen' else s.reference_mode }}" title="the reference this sample is checked against">
   <option value="closest" {{ 'selected' if s.reference_mode == 'closest' else '' }}>Closest match</option>
   {% for r in s.run.ref_set.references %}<option value="{{ r.id }}" {{ 'selected' if s.reference_mode == 'chosen' and s.reference_id == r.id else '' }}>{{ r.name }}</option>{% endfor %}
   <option value="none" {{ 'selected' if s.reference_mode == 'none' else '' }}>None</option>
 </select>
 {%- elif rr -%}
-<span class="refres" title="{{ 'Closest of ' ~ rr.n_references ~ ' designs' if rr.mode == 'closest' and rr.n_references > 1 else 'The design chosen for this sample' }}"><span class="mono">{{ rr.name }}</span>
+<span class="refres" title="{{ 'Closest of ' ~ rr.n_references ~ ' references' if rr.mode == 'closest' and rr.n_references > 1 else 'The reference chosen for this sample' }}"><span class="mono">{{ rr.name }}</span>
   <span class="sub">{% if rr.aligned and rr.identity is not none %}{{ '%.2f'|format(rr.identity) }}% · {% if rr.n_differences %}<span class="mut yes">{{ rr.n_differences }} difference{{ '' if rr.n_differences == 1 else 's' }}</span>{% else %}<span class="mut no">no differences</span>{% endif %}{% elif rr.status == 'no_alignment' %}<span class="mut yes">doesn't align</span>{% else %}{{ rr.status|replace('_', ' ') }}{% endif %}</span></span>
 {%- elif s.run.ref_set_id and s.reference_mode != 'none' -%}
 <span class="bc">{{ s.reference.name if s.reference_mode == 'chosen' and s.reference else 'closest match' }}</span>
@@ -127,12 +127,12 @@
         {% for r in run.ref_set.references %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}
         <option value="none">No reference</option>
       </select>
-      <button class="ghost" formaction="/runs/{{ run.id }}/bulk-reference" name="all" value="1" title="Check every sample against this design">Apply reference to all</button>
+      <button class="ghost" formaction="/runs/{{ run.id }}/bulk-reference" name="all" value="1" title="Check every sample against this reference">Apply reference to all</button>
       {% endif %}
       <span class="sp"></span>
       <button class="ghost danger" formaction="/runs/{{ run.id }}/delete-samples" onclick="return confirm('Remove the selected samples from this run?')" title="Remove the selected samples">Remove selected</button>
       {% if run.ref_set %}
-      <label class="xswitch"><input type="checkbox" name="auto_validate" value="1" {{ 'checked' if run.auto_validate else '' }}><span class="xtrack" aria-hidden="true"></span>Validation reports<i class="info tip-left" onclick="event.preventDefault()" data-tip="When each sample finishes, also make its reference validation report against the design it was checked against: what each difference does, with the alignment base for base. You can always make one later from the sample's Validate link." aria-label="What validation reports are">i</i></label>
+      <label class="xswitch"><input type="checkbox" name="auto_validate" value="1" {{ 'checked' if run.auto_validate else '' }}><span class="xtrack" aria-hidden="true"></span>Validation reports<i class="info tip-left" onclick="event.preventDefault()" data-tip="When each sample finishes, also make its validation report against the reference it was checked against: what each difference does, with the alignment base for base. You can always make one later from the sample's Validate link." aria-label="What validation reports are">i</i></label>
       {% endif %}
       <label class="xswitch"><input type="checkbox" name="crosscheck" value="1" checked><span class="xtrack" aria-hidden="true"></span>Cross-check samples<i class="info tip-left" onclick="event.preventDefault()" data-tip="When every sample has finished, the reads each sample's plasmid doesn't explain are matched against the other plasmids in this run. A match is named in that sample's report and on the run page, for example: 31% of the plasmid-length reads match barcode24's plasmid. It never changes a verdict." aria-label="What cross-check does">i</i></label>
       <button class="btn" formaction="/runs/{{ run.id }}/submit" data-submit title="Queue every sample and start processing">Submit to queue →</button>
@@ -164,9 +164,9 @@
     {%- if show_ref and not configure -%}
     {%- set t = ref_tally(run) -%}
     <div class="reftally" id="reftally-{{ run.id }}">
-      <b>Against the designs:</b>
+      <b>Against the references:</b>
       <span class="rt-counts">{{ ref_tally_text(t)|safe }}</span>
-      <a class="linkbtn" href="/runs/{{ run.id }}/reference-summary.csv" title="Each sample's design, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
+      <a class="linkbtn" href="/runs/{{ run.id }}/reference-summary.csv" title="Each sample's reference, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
     </div>
     {%- endif %}
     <table class="tbl">

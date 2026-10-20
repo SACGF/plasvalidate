@@ -157,8 +157,8 @@ function refCell(rr) {
   } else {
     sub = escAttr(String(rr.status || '').replace(/_/g, ' '));
   }
-  var tip = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' designs'
-    : 'The design chosen for this sample';
+  var tip = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' references'
+    : 'The reference chosen for this sample';
   return '<span class="refres" title="' + escAttr(tip) + '"><span class="mono">' + escAttr(rr.name) +
     '</span><span class="sub">' + sub + '</span></span>';
 }
@@ -217,7 +217,7 @@ function applyRows(rows) {
     var t = tallies[rid];
     var parts = ['<span class="ok">' + t.identical + ' identical</span>',
                  '<span class="' + (t.differ ? 'bad' : '') + '">' + t.differ + (t.differ === 1 ? ' differs' : ' differ') + '</span>'];
-    if (t.none) parts.push('<span class="bad">' + t.none + (t.none === 1 ? ' matches' : ' match') + ' no design</span>');
+    if (t.none) parts.push('<span class="bad">' + t.none + (t.none === 1 ? ' matches' : ' match') + ' no reference</span>');
     if (t.other) parts.push(t.other + ' not compared');
     if (t.waiting) parts.push(t.waiting + ' to come');
     el.innerHTML = parts.join(' · ');
