@@ -163,6 +163,7 @@
     </div>
     {%- if show_ref and not configure -%}
     {%- set t = ref_tally(run) -%}
+    <script>window.PV_REF_CLASSES = {{ ref_class_words|tojson }};</script>
     <div class="reftally" id="reftally-{{ run.id }}">
       <b>Against the references:</b>
       <span class="rt-counts">{{ ref_tally_text(t)|safe }}</span>

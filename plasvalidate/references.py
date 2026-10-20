@@ -304,6 +304,19 @@ def use_set(db: Session, run: "models.Run", rs: "models.ReferenceSet | None") ->
             s.reference_id = None
             if s.reference_mode == models.REF_CHOSEN:
                 s.reference_mode = models.REF_CLOSEST
+    # the sample sheet's reference column, which had nothing to name until now, for each
+    # sample still on its default (the closest)
+    if rs is not None and run.sample_sheet_path and not run.submitted:
+        from . import services
+        try:
+            rows = services._read_sheet(Path(run.sample_sheet_path),
+                                        {x.barcode for x in run.samples})
+        except (OSError, ValueError):
+            rows = {}
+        for s in run.samples:
+            cell = (rows.get(s.barcode) or {}).get("reference", "")
+            if cell and s.reference_mode == models.REF_CLOSEST and s.reference_id is None:
+                services.apply_reference_cell(s, cell, rs)
     db.commit()
 
 
@@ -319,6 +332,23 @@ def delete_set(db: Session, set_id: int) -> None:
     if ref_ids:
         db.query(models.Sample).filter(models.Sample.reference_id.in_(ref_ids)).update(
             {models.Sample.reference_id: None}, synchronize_session=False)
+    # the validations of these references go with them (the cascade below): their report and
+    # downloads too, which hold the plasmid's sequence
+    from .refreport import VALIDATION_SUFFIXES
+    vals = db.query(models.RefValidation).filter(
+        (models.RefValidation.set_id == set_id)
+        | (models.RefValidation.reference_id.in_(ref_ids or [-1]))).all()
+    for v in vals:
+        owner = v.sample.run.owner_id if v.sample is not None and v.sample.run is not None else None
+        paths = [v.report_path] + ([settings.user_refval_dir(owner) / f"{v.id}{x}"
+                                    for x in VALIDATION_SUFFIXES] if owner is not None else [])
+        for path in paths:
+            if path:
+                try:
+                    Path(path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        db.delete(v)
     shutil.rmtree(settings.user_references_dir(rs.owner_id) / str(rs.id), ignore_errors=True)
     db.delete(rs)                        # cascades to references + their validations
     db.commit()

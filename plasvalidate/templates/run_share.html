@@ -135,24 +135,19 @@
     }
     box.appendChild(nm); box.appendChild(sub); cell.appendChild(box);
   }
+  // the classes come from the server (services.reference_class), worded as on the run page
+  var CLASSES = {{ ref_class_words|tojson }};
   function paintTally(rows){
     var el = document.querySelector('#reftally-share .rt-counts');
     if (!el) return;
-    var t = {identical: 0, differ: 0, none: 0, other: 0, waiting: 0};
-    rows.forEach(function(r){
-      if (!r.ref_mode || r.ref_mode === 'none') return;
-      var rr = r.ref;
-      if (!rr){ if (r.status === 'done' || r.status === 'error') t.other++; else t.waiting++; }
-      else if (rr.status === 'no_alignment') t.none++;
-      else if (!rr.aligned) t.other++;
-      else if (rr.n_differences) t.differ++;
-      else if (rr.verdict === 'PASS') t.identical++;
-      else t.other++;
+    var t = {};
+    rows.forEach(function(r){ if (r.ref_class) t[r.ref_class] = (t[r.ref_class] || 0) + 1; });
+    var parts = [];
+    CLASSES.forEach(function(c){
+      var n = t[c[0]] || 0;
+      if (c[0] !== 'identical' && !n) return;
+      parts.push(n + ' ' + (n === 1 ? c[1] : c[2]));
     });
-    var parts = [t.identical + ' identical', t.differ + (t.differ === 1 ? ' differs' : ' differ')];
-    if (t.none) parts.push(t.none + (t.none === 1 ? ' matches' : ' match') + ' no reference');
-    if (t.other) parts.push(t.other + ' not compared');
-    if (t.waiting) parts.push(t.waiting + ' to come');
     el.textContent = parts.join(' · ');
   }
   function paint(rows){

@@ -1590,6 +1590,10 @@ def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, chec
     owner = run.owner_id
     out_dir = settings.user_refval_dir(owner)
     out_dir.mkdir(parents=True, exist_ok=True)
+    # an id can come round again (SQLite reuses the highest one): nothing left from an
+    # earlier validation of that id may stand as this one's
+    for suffix in refreport.VALIDATION_SUFFIXES:
+        (out_dir / f"{v.id}{suffix}").unlink(missing_ok=True)
 
     # against the runner-up design: at the positions where the two designs differ, whose
     # version the clone carries (a parent and its mutant, 4 plasmids x 12 clones)
@@ -1704,6 +1708,13 @@ def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, chec
     out = out_dir / f"{v.id}.html"
     out.write_text(html, encoding="utf-8")
     v.report_path = str(out)
+    # the downloads this validation wrote: the only ones its routes serve
+    try:
+        details = json.loads(v.details or "{}")
+    except ValueError:
+        details = {}
+    details["downloads"] = [url.rsplit("/", 1)[-1] for _label, url in downloads]
+    v.details = json.dumps(details)
 
 
 def run_reference_validation(validation_id: int) -> str:
@@ -1767,8 +1778,8 @@ def run_reference_validation(validation_id: int) -> str:
             except ValueError:
                 run_ref = None
         if len(ranked) > 1 and run_ref:
-            top = _rank_key(ranked[0])[:3]
-            tied = [c for c in ranked if _rank_key(c)[:3] == top]
+            top = _rank_key(ranked[0])[:4]
+            tied = [c for c in ranked if _rank_key(c)[:4] == top]
             pick = next((c for c in tied if by_key[c.name].name == run_ref), None)
             if pick is not None and pick is not ranked[0]:
                 ranked.remove(pick)

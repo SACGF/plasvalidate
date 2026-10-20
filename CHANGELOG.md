@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.1
+
+Fixes to 1.1.0, found by the review for 1.2 before 1.1.0 was deployed. No change to sequences or verdicts.
+
+- **A validation's downloads go with it.** Its CSV, VCF and marked GenBank (which hold the plasmid's sequence) were
+  left behind when the validation, its sample, its run or its reference set was deleted, and on SQLite a validation
+  that reused a deleted one's id could serve that one's files. Every file is now deleted with the validation, left
+  over files are cleared before a validation writes its own, and only the files a validation listed are served.
+- **The run page's tally tells a ready clone apart.** A clone identical to its reference but with a QC warning or
+  failure of its own (a second plasmid, say) was counted "identical"; it is now "identical but with a QC warning or
+  failure". A matching insert was "not compared"; it is "matches over its insert". Differences that all sit where
+  nanopore reads go wrong are counted apart from real ones. The run page, the share page and the console use one
+  classification from the server.
+- **A discarded draft's references go with it,** so abandoned uploads no longer fill an account's 100 reference
+  sets; and when references uploaded with a run can't be kept (that limit), the configure screen says so.
+- **The sample sheet's reference column applies when references are added on the configure screen,** not only when
+  they come with the upload.
+- **The reference a sample was checked against and the differences from it are downloads** in the report (they were
+  already in the export).
+- **A library design (IUPAC codes such as NNK) no longer ties with the specific variant** a clone carries: of two
+  equally close references, the one with fewer ambiguous bases is the closest.
+
 ## 1.1.0
 
 References with the run, and reports that say whether each clone matches its design and what each difference
@@ -90,7 +112,8 @@ reference.
 - **A batch summary on the run page.** Above the samples: how many are identical to their design, how many differ
   and how many match no reference, kept live as samples finish, with every sample's check (design, identity,
   substitutions, insertions or deletions, lengths, reference check, QC verdict) as a CSV. The run's share page
-  shows the same, with each sample's validation report once made.
+  shows the same; for a run without an account it also links each sample's validation report once made (a signed-in
+  run's validation reports stay with its owner).
 - **A dropped connection no longer loses the whole upload.** Both upload pages (New run, and Upload & validate on
   the demo page) now send each file through one helper that retries a failure with no message from the portal (a
   network error, or the web server in front of the portal refusing the request) twice, after 2 s and 5 s, and shows
