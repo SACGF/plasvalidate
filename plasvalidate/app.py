@@ -41,7 +41,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
@@ -150,6 +150,8 @@ templates.env.globals.update(
     shown_error=lambda text, viewer=None: _shown_error(text, viewer),
     # a finished sample's check against the run's references (Job.reference_result)
     ref_result=lambda job: _ref_result(job),
+    ref_tally=lambda run: services.reference_tally(run),
+    ref_tally_text=lambda t: _ref_tally_text(t),
 )
 
 
@@ -639,8 +641,9 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         "second_plasmid": _second_plasmid(sample),
         "mix_tip": _mix_tip(sample),
         "mix_summary": _mix_summary(sample),
-        # the check against the run's references, for the Reference column
+        # the check against the run's references, for the Reference column and its tally
         "ref": _ref_result(job),
+        "ref_mode": sample.reference_mode if sample.run.ref_set_id else None,
         "same_as": _same_as(sample),
         "same_group": _same_group(sample),
     }
@@ -680,6 +683,21 @@ def _crosscheck_json(sample: models.Sample) -> str | None:
     """The labels for a served report (reporting.with_crosscheck), or None."""
     label = _crosscheck_label(sample)
     return json.dumps(label) if label else None
+
+
+def _ref_tally_text(t: dict) -> str:
+    """services.reference_tally as the run page's line (HTML; console.js words it the same)."""
+    parts = [f'<span class="ok">{t["identical"]} identical</span>',
+             f'<span class="{"bad" if t["differ"] else ""}">{t["differ"]} '
+             f'{"differs" if t["differ"] == 1 else "differ"}</span>']
+    if t["no_alignment"]:
+        parts.append(f'<span class="bad">{t["no_alignment"]} '
+                     f'{"matches" if t["no_alignment"] == 1 else "match"} no design</span>')
+    if t["other"]:
+        parts.append(f'{t["other"]} not compared')
+    if t["waiting"]:
+        parts.append(f'{t["waiting"]} to come')
+    return " · ".join(parts)
 
 
 def _ref_result(job: "models.Job | None") -> dict | None:
@@ -3503,6 +3521,26 @@ def download_run_samplesheet(run_id: int, op=Depends(auth.current_user),
     )
 
 
+@app.get("/runs/{run_id}/reference-summary.csv")
+def download_reference_summary(run_id: int, op=Depends(auth.current_user),
+                               db: Session = Depends(get_session)):
+    """Every sample's check against its design, as a CSV (the batch summary)."""
+    run = _owned_run(db, run_id, op)
+    return Response(services.reference_summary_csv(run), media_type="text/csv",
+                    headers={"Content-Disposition":
+                             _attachment(f"{_safe_filename(run.name)}_reference_summary.csv")})
+
+
+@app.get("/r/run/{share_id}/reference-summary.csv")
+def public_reference_summary(share_id: str, request: Request,
+                             db: Session = Depends(get_session)):
+    """The run share page's batch summary: what its sample rows already show, as a CSV."""
+    run = _public_run_or_404(db, share_id, request)
+    return Response(services.reference_summary_csv(run), media_type="text/csv",
+                    headers={"Content-Disposition":
+                             _attachment(f"{_safe_filename(run.name)}_reference_summary.csv")})
+
+
 @app.get("/samplesheet/example")
 def download_example_samplesheet(op=Depends(auth.current_user)):
     """Download a documented example sample sheet."""
@@ -4108,6 +4146,80 @@ def _static_report_html(sample: models.Sample) -> str:
                                    "progress": [], "_done": False})
 
 
+def _run_reference_validation(sample: models.Sample) -> "models.RefValidation | None":
+    """The sample's latest validation against the design the run checked it against (the
+    run's set, for the closest; the chosen design), done first, else one still on its way."""
+    run = sample.run
+    if run is None or run.ref_set_id is None or sample.reference_mode == models.REF_NONE:
+        return None
+    db = object_session(sample)
+    q = db.query(models.RefValidation).filter(models.RefValidation.sample_id == sample.id)
+    if sample.reference_mode == models.REF_CHOSEN and sample.reference_id:
+        q = q.filter(models.RefValidation.reference_id == sample.reference_id,
+                     models.RefValidation.set_id.is_(None))
+    else:
+        q = q.filter(models.RefValidation.set_id == run.ref_set_id)
+    vals = q.order_by(models.RefValidation.created_at.desc()).all()
+    live = (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
+    return (next((v for v in vals if v.status == models.JOB_DONE), None)
+            or next((v for v in vals if v.status in live), None))
+
+
+def _validation_info(sample: models.Sample, public_id: str | None) -> dict | None:
+    """What the report's reference summary links to (reporting.with_validation): the
+    sample's validation report against the run's design, or a one-click one. The owner's
+    view and a no-login run's share link only: a signed-in run's share link is read-only
+    and its validation reports are the owner's."""
+    run = sample.run
+    if run is None or run.ref_set_id is None or sample.reference_mode == models.REF_NONE:
+        return None
+    anonymous = services.is_anonymous_run(run)
+    if public_id and not anonymous:
+        return None
+    v = _run_reference_validation(sample)
+    if v is not None:
+        url = (f"/r/{public_id}/reference-validation/{v.id}" if public_id
+               else f"/samples/{sample.id}/reference-validation/{v.id}/report")
+        return {"state": "done" if v.status == models.JOB_DONE else "running", "url": url}
+    if not (sample.job and sample.job.status == models.JOB_DONE):
+        return None
+    return {"state": "none",
+            "make_url": (f"/demo/validate/{public_id}" if public_id
+                         else f"/samples/{sample.id}/validate-run-reference")}
+
+
+def _start_run_validation(db: Session, sample: models.Sample) -> "models.RefValidation":
+    """Validate a finished sample against the design its run checked it against: the run's
+    set (the closest) or the chosen design. Raises ValueError (fixed text) when it can't."""
+    run = sample.run
+    if not (sample.job and sample.job.status == models.JOB_DONE
+            and references_mod.assembly_path(sample) is not None):
+        raise ValueError("This sample hasn't finished, so there is no sequence to validate yet.")
+    low = services.is_anonymous_run(run)
+    if sample.reference_mode == models.REF_CHOSEN and sample.reference_id:
+        return references_mod.start_reference_validation(db, sample.id, sample.reference_id,
+                                                         low_priority=low)
+    return references_mod.start_set_validation(db, sample.id, run.ref_set_id, low_priority=low)
+
+
+@app.post("/samples/{sample_id}/validate-run-reference")
+def validate_run_reference(sample_id: int, request: Request, op=Depends(auth.current_user),
+                           db: Session = Depends(get_session)):
+    """One click from the report's reference summary: the validation report against the
+    run's design, or the one already made (never a second copy)."""
+    sample = _owned_sample(db, sample_id, op)
+    if sample.run.ref_set_id is None or sample.reference_mode == models.REF_NONE:
+        return RedirectResponse(f"/samples/{sample_id}/validate", status_code=303)
+    v = _run_reference_validation(sample)
+    if v is None:
+        try:
+            v = _start_run_validation(db, sample)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    return RedirectResponse(f"/samples/{sample_id}/reference-validation/{v.id}/report",
+                            status_code=303)
+
+
 def _render_report(sample: models.Sample, *, public_id: str | None = None) -> HTMLResponse:
     """Serve a sample's report - baked file if finished, else a live-polling shell. Shared by
     the owner route and the ``/r/`` share route; ``public_id`` scopes every link + the live
@@ -4120,6 +4232,7 @@ def _render_report(sample: models.Sample, *, public_id: str | None = None) -> HT
         html = (ddir / "report.html").read_text(encoding="utf-8")
         html = reporting.with_crosscheck(html, _crosscheck_json(sample))
         html = _publicise_html(html, sample.id, public_id)
+        html = reporting.with_validation(html, _validation_info(sample, public_id))
     else:
         # Queued or running (or a finished job whose bake is missing): serve the live-polling
         # shell, which shows progress and swaps itself to the full report the moment it is
@@ -4464,8 +4577,32 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             "mix_summary": _mix_summary(s),
             "same_as": _same_as(s),
             "same_group": _same_group(s),
+            # the check against the run's designs, and (a no-login run) its validation report
+            "ref": _ref_result(j) if st == models.JOB_DONE else None,
+            "ref_mode": s.reference_mode if run.ref_set_id else None,
+            "validation_url": _share_validation_url(s) if anonymous else None,
         })
     return rows
+
+
+def _validations_pending(run: models.Run) -> bool:
+    """A validation report against the run's designs is still on its way for one of its
+    samples (the run page keeps polling until its link can be shown)."""
+    if run.ref_set_id is None:
+        return False
+    live = (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
+    ids = [s.id for s in run.samples]
+    return bool(ids) and object_session(run).query(models.RefValidation.id).filter(
+        models.RefValidation.sample_id.in_(ids),
+        models.RefValidation.status.in_(live)).first() is not None
+
+
+def _share_validation_url(sample: models.Sample) -> str | None:
+    """A no-login run's sample's finished validation report against the run's designs."""
+    v = _run_reference_validation(sample)
+    if v is None or v.status != models.JOB_DONE:
+        return None
+    return f"/r/{sample.public_id}/reference-validation/{v.id}"
 
 
 def _public_run_or_404(db: Session, share_id: str, request: Request) -> models.Run:
@@ -4486,7 +4623,7 @@ def public_run(share_id: str, request: Request, db: Session = Depends(get_sessio
         "anonymous": services.is_anonymous_run(run),
         "active": any(r["status"] in (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
                       for r in rows),
-        "waiting": _crosscheck_pending(run),
+        "waiting": _crosscheck_pending(run) or _validations_pending(run),
     })
 
 
@@ -4494,7 +4631,7 @@ def public_run(share_id: str, request: Request, db: Session = Depends(get_sessio
 def public_run_status(share_id: str, request: Request, db: Session = Depends(get_session)):
     """JSON for the run page's live poll."""
     run = _public_run_or_404(db, share_id, request)
-    return JSONResponse({"samples": _run_share_rows(run), "waiting": _crosscheck_pending(run)})
+    return JSONResponse({"samples": _run_share_rows(run), "waiting": _crosscheck_pending(run) or _validations_pending(run)})
 
 
 @app.get("/r/{public_id}", response_class=HTMLResponse)
@@ -4706,6 +4843,28 @@ async def public_design_run(public_id: str, request: Request,
             return _err("The comparison couldn't be started because of a problem on the "
                         "server. Please try again later.",
                         status.HTTP_503_SERVICE_UNAVAILABLE)
+    return RedirectResponse(f"/r/{public_id}/reference-validation/{v.id}",
+                            status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post("/demo/validate/{public_id}")
+def public_run_validation(public_id: str, request: Request, db: Session = Depends(get_session)):
+    """The no-login version of validate_run_reference: a no-login run's sample validated
+    against the designs uploaded with the run, or the validation already made."""
+    sample = _anon_sample_or_404(db, public_id, request)
+    if sample.run.ref_set_id is None or sample.reference_mode == models.REF_NONE:
+        return RedirectResponse(f"/r/{public_id}/validate", status_code=303)
+    v = _run_reference_validation(sample)
+    if v is None:
+        n = db.query(models.RefValidation).filter_by(sample_id=sample.id).count()
+        if n >= _ANON_DESIGNS_PER_SAMPLE:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                                f"This sample has had {n} comparisons, the most a run without "
+                                "an account can make for one sample.")
+        try:
+            v = _start_run_validation(db, sample)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
     return RedirectResponse(f"/r/{public_id}/reference-validation/{v.id}",
                             status_code=status.HTTP_303_SEE_OTHER)
 

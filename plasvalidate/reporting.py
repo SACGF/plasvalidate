@@ -56,6 +56,19 @@ def with_crosscheck(html: str, crosscheck: str | None) -> str:
     return script + html
 
 
+def with_validation(html: str, info: dict | None) -> str:
+    """Tell a served report about the sample's reference validation report (report.js draws
+    a quiet link beside the reference summary): ``{"state": "done" | "running", "url": ...}``,
+    or ``{"state": "none", "make_url": ...}`` for a one-click one. Added as the report is
+    served: the validation is made after the report was baked."""
+    if not info:
+        return html
+    script = "<script>window.PV_VALIDATION=%s;</script>" % _gr._json_for_script(info)
+    if "</head>" in html:
+        return html.replace("</head>", script + "</head>", 1)
+    return script + html
+
+
 # deliverable ext -> the portal download-artifact key (see app.py _ARTIFACTS)
 _ARTIFACT_KEY = {"FASTA": "fasta", "GBK": "gbk", "CSV": "csv", "HTML": "map", "VCF": "vcf"}
 

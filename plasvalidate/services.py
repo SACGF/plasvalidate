@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import io
+import json
 import logging
 import math
 import shutil
@@ -318,6 +319,84 @@ def example_samplesheet_csv() -> str:
     w.writerow(["barcode01", "pUC19-insertA", "2686", "Acme Bio", "", "pUC19-insertA"])
     w.writerow(["barcode02", "pET28-GFP", "5369", "Acme Bio", "High coverage", ""])
     w.writerow(["barcode03", "unknown-clone", "", "", "", "none"])
+    return buf.getvalue()
+
+
+REFERENCE_SUMMARY_COLUMNS = [
+    "barcode", "alias", "design", "chosen", "identity_pct", "differences", "substitutions",
+    "insertions_deletions", "where_reads_often_go_wrong", "design_bp", "plasmid_bp",
+    "size_difference_bp", "reference_check", "qc_verdict",
+]
+
+
+def _sheet_safe(value) -> str:
+    """A cell a spreadsheet won't run as a formula: an alias or a design name is text the
+    owner typed, and the file can be opened by whoever has the run's share link."""
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(("=", "+", "-", "@")) else text
+
+
+def reference_tally(run: models.Run) -> dict:
+    """How the run's samples compare with their designs, for the line above the run table:
+    identical, differing, not aligning, and still to come (not checked yet)."""
+    out = {"identical": 0, "differ": 0, "no_alignment": 0, "other": 0, "waiting": 0}
+    for s in run.samples:
+        if s.reference_mode == models.REF_NONE:
+            continue
+        rr = None
+        if s.job and s.job.reference_result:
+            try:
+                rr = json.loads(s.job.reference_result)
+            except ValueError:
+                rr = None
+        if rr is None:
+            out["waiting" if not (s.job and s.job.status in (models.JOB_DONE, models.JOB_ERROR))
+                else "other"] += 1
+        elif rr.get("status") == "no_alignment":
+            out["no_alignment"] += 1
+        elif not rr.get("aligned"):
+            out["other"] += 1
+        elif rr.get("n_differences"):
+            out["differ"] += 1
+        elif rr.get("verdict") == "PASS":
+            out["identical"] += 1
+        else:
+            out["other"] += 1
+    return out
+
+
+def reference_summary_csv(run: models.Run) -> str:
+    """Every sample's check against its design, one row each: the batch summary (which
+    design, the identity, how many differences of which kind, the design's length against
+    the plasmid's, the reference check and the QC verdict)."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(REFERENCE_SUMMARY_COLUMNS)
+    for s in sorted(run.samples, key=lambda x: x.barcode):
+        rr = {}
+        if s.job and s.job.reference_result:
+            try:
+                rr = json.loads(s.job.reference_result)
+            except ValueError:
+                rr = {}
+        if rr.get("mode") == "closest" and (rr.get("n_references") or 1) > 1:
+            chosen = f"closest of {rr['n_references']}"
+        elif rr:
+            chosen = "chosen"
+        else:
+            chosen = {models.REF_NONE: "none"}.get(s.reference_mode, "")
+        delta = (rr["plasmid_len"] - rr["ref_len"]
+                 if rr.get("plasmid_len") and rr.get("ref_len") and not rr.get("insert") else "")
+        w.writerow([
+            s.barcode, _sheet_safe(s.alias or s.barcode), _sheet_safe(rr.get("name", "")), chosen,
+            "" if rr.get("identity") is None else f"{rr['identity']:.3f}",
+            "" if rr.get("n_differences") is None else rr["n_differences"],
+            "" if rr.get("snps") is None else rr["snps"],
+            "" if rr.get("indels") is None else rr["indels"],
+            "" if rr.get("likely_artifacts") is None else rr["likely_artifacts"],
+            rr.get("ref_len") or "", rr.get("plasmid_len") or "", delta,
+            rr.get("verdict", ""), (s.job.verdict if s.job else "") or "",
+        ])
     return buf.getvalue()
 
 

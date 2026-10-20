@@ -42,16 +42,25 @@
     {%- for g in groups %}<div class="xmix-row xsame">{{ g }}</div>{%- endfor %}
     </div>
   </div>
+  {%- set with_ref = run.ref_set_id or rows|selectattr('ref')|list %}
   <div class="card">
+    {% if with_ref %}
+    <div class="reftally" id="reftally-share">
+      <b>Against the designs:</b>
+      <span class="rt-counts">{{ ref_tally_text(ref_tally(run))|safe }}</span>
+      <a class="linkbtn" href="/r/run/{{ share_id }}/reference-summary.csv" title="Each sample's design, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
+    </div>
+    {% endif %}
     <table class="tbl" id="run-share-table">
-      <thead><tr><th>Sample</th><th>Status</th><th style="text-align:right">Recovered size</th><th></th></tr></thead>
+      <thead><tr><th>Sample</th><th>Status</th><th style="text-align:right">Recovered size</th>{% if with_ref %}<th>Reference</th>{% endif %}<th></th></tr></thead>
       <tbody>
       {% for r in rows %}
         <tr data-barcode="{{ r.barcode }}">
           <td><div class="bc">{{ r.alias }}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
           <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}{% if r.same_as %}<span class="sameflag" title="{{ r.same_as[:1]|upper }}{{ r.same_as[1:] }}">SAME</span>{% endif %}</td>
           <td class="ln">{{ '{:,} bp'.format(r.length) if r.length else '' }}</td>
-          <td><a href="{{ r.report_url }}">Open report</a>{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Compare to a design</a>{% endif %}</td>
+          {% if with_ref %}<td class="rf"></td>{% endif %}
+          <td class="lk"><a href="{{ r.report_url }}">Open report</a>{% if r.validation_url %} · <a class="vrep" href="{{ r.validation_url }}">Validation report</a>{% endif %}{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Compare to a design</a>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
@@ -102,6 +111,50 @@
       body.appendChild(row);
     });
   }
+  // a sample's check against the run's designs (as the owner's run page shows it)
+  function paintRef(cell, r){
+    cell.textContent = '';
+    var rr = r.ref;
+    if (!rr){
+      var w = document.createElement('span'); w.className = 'bc';
+      w.textContent = r.ref_mode === 'none' ? '-' : (r.status === 'done' ? 'not compared' : '');
+      cell.appendChild(w); return;
+    }
+    var box = document.createElement('span'); box.className = 'refres';
+    box.title = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' designs' : 'The design chosen for this sample';
+    var nm = document.createElement('span'); nm.className = 'mono'; nm.textContent = rr.name;
+    var sub = document.createElement('span'); sub.className = 'sub';
+    if (rr.aligned && rr.identity != null){
+      sub.appendChild(document.createTextNode(rr.identity.toFixed(2) + '% · '));
+      var m = document.createElement('span');
+      m.className = 'mut ' + (rr.n_differences ? 'yes' : 'no');
+      m.textContent = rr.n_differences ? rr.n_differences + ' difference' + (rr.n_differences === 1 ? '' : 's') : 'no differences';
+      sub.appendChild(m);
+    } else {
+      sub.textContent = rr.status === 'no_alignment' ? "doesn't align" : String(rr.status || '').replace(/_/g, ' ');
+    }
+    box.appendChild(nm); box.appendChild(sub); cell.appendChild(box);
+  }
+  function paintTally(rows){
+    var el = document.querySelector('#reftally-share .rt-counts');
+    if (!el) return;
+    var t = {identical: 0, differ: 0, none: 0, other: 0, waiting: 0};
+    rows.forEach(function(r){
+      if (!r.ref_mode || r.ref_mode === 'none') return;
+      var rr = r.ref;
+      if (!rr){ if (r.status === 'done' || r.status === 'error') t.other++; else t.waiting++; }
+      else if (rr.status === 'no_alignment') t.none++;
+      else if (!rr.aligned) t.other++;
+      else if (rr.n_differences) t.differ++;
+      else if (rr.verdict === 'PASS') t.identical++;
+      else t.other++;
+    });
+    var parts = [t.identical + ' identical', t.differ + (t.differ === 1 ? ' differs' : ' differ')];
+    if (t.none) parts.push(t.none + (t.none === 1 ? ' matches' : ' match') + ' no design');
+    if (t.other) parts.push(t.other + ' not compared');
+    if (t.waiting) parts.push(t.waiting + ' to come');
+    el.textContent = parts.join(' · ');
+  }
   function paint(rows){
     var active = false;
     rows.forEach(function(r){
@@ -120,7 +173,16 @@
         st.appendChild(sf);
       }
       tr.querySelector('.ln').textContent = r.length ? r.length.toLocaleString() + ' bp' : '';
+      var rf = tr.querySelector('.rf');
+      if (rf) paintRef(rf, r);
       var td = tr.lastElementChild;
+      if (r.validation_url && !td.querySelector('.vrep')){
+        var v = document.createElement('a');
+        v.className = 'vrep'; v.href = r.validation_url; v.textContent = 'Validation report';
+        var first = td.querySelector('a');
+        td.insertBefore(v, first ? first.nextSibling : null);
+        td.insertBefore(document.createTextNode(' · '), v);
+      }
       if (r.compare_url && !td.querySelector('.cmp')){
         var a = document.createElement('a');
         a.className = 'cmp'; a.href = r.compare_url; a.textContent = 'Compare to a design';
@@ -129,6 +191,7 @@
       if (['pending','queued','running'].indexOf(r.status) >= 0) active = true;
     });
     paintMixes(rows);
+    paintTally(rows);
     return active;
   }
   var initial = {{ rows|tojson }};

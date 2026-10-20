@@ -1,0 +1,203 @@
+"""The run's batch summary against its designs, and the report's link to the validation report.
+
+For 4 plasmids x 12 clones the run page says how many samples are identical to their design,
+how many differ and how many match no design, and gives every sample's check as a CSV. The
+report's reference summary links, quietly, to the sample's validation report (what each
+difference does), or makes one in one click; never a second copy.
+
+Run (web env, repo root):  python -m unittest tests_web.test_run_reference_summary -v
+"""
+
+from __future__ import annotations
+
+import tests_web  # noqa: F401  (first: the throwaway test environment before plasvalidate loads)
+
+import csv
+import io
+import json
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from plasvalidate import app as webapp
+from plasvalidate import auth, models, references, services
+
+from tests_web.harness import PortalTest
+
+
+def _result(name="pA", identity=100.0, n=0, snps=0, indels=0, verdict="PASS",
+            status="identical", aligned=True, mode="closest", n_refs=3):
+    return json.dumps({"name": name, "mode": mode, "n_references": n_refs, "status": status,
+                       "aligned": aligned, "identity": identity if aligned else None,
+                       "n_differences": n if aligned else None, "snps": snps, "indels": indels,
+                       "likely_artifacts": 0, "ref_len": 5000, "plasmid_len": 5000 + indels,
+                       "insert": False, "verdict": verdict, "runner_up": None})
+
+
+class _Run(PortalTest):
+    def setUp(self):
+        super().setUp()
+        self.run_, self.samples = self.make_run(4, job_status=models.JOB_DONE)
+        rs = references.create_set(self.db, self.run_.owner_id, "designs", None,
+                                   ">pA\nACGT\n>pB\nTTGA\n")
+        self.run_.ref_set_id = rs.id
+        s1, s2, s3, s4 = self.samples
+        s1.job.reference_result = _result()
+        s2.job.reference_result = _result("pB", 99.98, 1, snps=1, verdict="FAIL")
+        s3.job.reference_result = _result("pA", status="no_alignment", aligned=False,
+                                          verdict="FAIL")
+        s4.job.status = models.JOB_RUNNING
+        s2.alias = "=HYPERLINK(1)"
+        self.db.commit()
+        owner = self.db.get(models.User, self.run_.owner_id)
+        webapp.app.dependency_overrides[auth.current_user] = lambda: owner
+        self.addCleanup(webapp.app.dependency_overrides.clear)
+        self.client = TestClient(webapp.app, follow_redirects=False)
+        self.addCleanup(self.client.close)
+
+
+class BatchSummaryTest(_Run):
+    def test_the_tally(self):
+        self.assertEqual(services.reference_tally(self.run_),
+                         {"identical": 1, "differ": 1, "no_alignment": 1, "other": 0,
+                          "waiting": 1})
+        self.assertEqual(webapp._ref_tally_text(services.reference_tally(self.run_)),
+                         '<span class="ok">1 identical</span> · <span class="bad">1 differs'
+                         '</span> · <span class="bad">1 matches no design</span> · 1 to come')
+
+    def test_the_csv(self):
+        rows = list(csv.reader(io.StringIO(services.reference_summary_csv(self.run_))))
+        self.assertEqual(rows[0], services.REFERENCE_SUMMARY_COLUMNS)
+        by_bc = {r[0]: r for r in rows[1:]}
+        self.assertEqual(by_bc["barcode01"][2:8], ["pA", "closest of 3", "100.000", "0", "0", "0"])
+        self.assertEqual(by_bc["barcode02"][1], "'=HYPERLINK(1)")     # never a formula
+        self.assertEqual(by_bc["barcode02"][12:], ["FAIL", ""])
+        self.assertEqual(by_bc["barcode03"][4:6], ["", ""])          # didn't align: no identity
+        self.assertEqual(by_bc["barcode04"][2], "")                  # still running
+
+    def test_the_run_page_and_its_csv_route(self):
+        self.run_.submitted = True
+        self.db.commit()
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        self.assertIn("Against the designs:", page)
+        self.assertIn("1 matches no design", page)
+        self.assertIn(">pB<", page)
+        self.assertIn("1 difference", page)
+        r = self.client.get(f"/runs/{self.run_.id}/reference-summary.csv")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("text/csv", r.headers["content-type"])
+        r = self.client.get(f"/r/run/{self.run_.share_id}/reference-summary.csv")
+        self.assertEqual(r.status_code, 200)
+
+    def test_the_console_poll_carries_it(self):
+        rows = {r["barcode"]: r for r in self.client.get("/api/jobs").json()["rows"]}
+        self.assertEqual(rows["barcode02"]["ref"]["n_differences"], 1)
+        self.assertEqual(rows["barcode02"]["ref_mode"], "closest")
+
+
+class ValidationLinkTest(_Run):
+    def test_a_finished_sample_offers_one(self):
+        s1 = self.samples[0]
+        self.assertEqual(webapp._validation_info(s1, None),
+                         {"state": "none",
+                          "make_url": f"/samples/{s1.id}/validate-run-reference"})
+
+    def test_a_signed_in_runs_share_link_offers_none(self):
+        self.assertIsNone(webapp._validation_info(self.samples[0], "token"))
+
+    def test_none_for_a_sample_set_to_none_or_still_running(self):
+        s1, s4 = self.samples[0], self.samples[3]
+        self.assertIsNone(webapp._validation_info(s4, None))
+        s1.reference_mode = models.REF_NONE
+        self.assertIsNone(webapp._validation_info(s1, None))
+
+    def test_one_click_makes_it_then_links_to_it(self):
+        s1 = self.samples[0]
+        made = models.RefValidation(sample_id=s1.id, set_id=self.run_.ref_set_id,
+                                    reference_id=self.run_.ref_set.references[0].id,
+                                    status=models.JOB_QUEUED)
+
+        def start(db, sample_id, set_id, **kw):
+            db.add(made)
+            db.commit()
+            return made
+        with mock.patch.object(references, "start_set_validation", side_effect=start) as st, \
+                mock.patch.object(references, "assembly_path", return_value="x"):
+            r = self.client.post(f"/samples/{s1.id}/validate-run-reference")
+            self.assertEqual(r.status_code, 303)
+            self.assertEqual(r.headers["location"],
+                             f"/samples/{s1.id}/reference-validation/{made.id}/report")
+            # a second click goes to the same one
+            r = self.client.post(f"/samples/{s1.id}/validate-run-reference")
+        self.assertEqual(st.call_count, 1)
+        self.db.expire_all()
+        self.assertEqual(webapp._validation_info(s1, None)["state"], "running")
+
+    def test_a_chosen_design_is_validated_alone(self):
+        s1 = self.samples[0]
+        s1.reference_mode, s1.reference_id = "chosen", self.run_.ref_set.references[1].id
+        self.db.commit()
+        with mock.patch.object(references, "start_reference_validation") as st, \
+                mock.patch.object(references, "assembly_path", return_value="x"):
+            st.return_value = models.RefValidation(id=99)
+            self.client.post(f"/samples/{s1.id}/validate-run-reference")
+        self.assertEqual(st.call_args.args[2], self.run_.ref_set.references[1].id)
+
+    def test_the_served_report_carries_the_link(self):
+        from plasvalidate import reporting
+        html = reporting.with_validation("<html><head></head><body></body></html>",
+                                         {"state": "none", "make_url": "/x"})
+        self.assertIn('window.PV_VALIDATION={"state": "none", "make_url": "/x"}', html)
+        self.assertEqual(reporting.with_validation("<p>", None), "<p>")
+
+
+class NoLoginValidationTest(_Run):
+    def setUp(self):
+        super().setUp()
+        su = webapp._sample_user(self.db)
+        self.run_.owner_id = su.id
+        self.db.commit()
+
+    def test_the_share_link_offers_one_through_the_no_login_route(self):
+        s1 = self.samples[0]
+        self.assertEqual(webapp._validation_info(s1, s1.public_id)["make_url"],
+                         f"/demo/validate/{s1.public_id}")
+
+    def test_the_run_share_page_shows_the_reference_column(self):
+        page = self.client.get(f"/r/run/{self.run_.share_id}").text
+        self.assertIn("Against the designs:", page)
+        self.assertIn("<th>Reference</th>", page)
+        rows = {r["barcode"]: r for r in webapp._run_share_rows(self.run_)}
+        self.assertEqual(rows["barcode02"]["ref"]["name"], "pB")
+        self.assertIsNone(rows["barcode01"]["validation_url"])
+        done = models.RefValidation(sample_id=self.samples[0].id, set_id=self.run_.ref_set_id,
+                                    reference_id=self.run_.ref_set.references[0].id,
+                                    status=models.JOB_DONE)
+        self.db.add(done)
+        self.db.commit()
+        rows = {r["barcode"]: r for r in webapp._run_share_rows(self.run_)}
+        self.assertEqual(rows["barcode01"]["validation_url"],
+                         f"/r/{self.samples[0].public_id}/reference-validation/{done.id}")
+
+    def test_one_click_from_a_no_login_report(self):
+        s1 = self.samples[0]
+        made = models.RefValidation(sample_id=s1.id, set_id=self.run_.ref_set_id,
+                                    reference_id=self.run_.ref_set.references[0].id,
+                                    status=models.JOB_QUEUED)
+
+        def start(db, sample_id, set_id, **kw):
+            self.assertTrue(kw["low_priority"])
+            db.add(made)
+            db.commit()
+            return made
+        with mock.patch.object(references, "start_set_validation", side_effect=start), \
+                mock.patch.object(references, "assembly_path", return_value="x"):
+            r = self.client.post(f"/demo/validate/{s1.public_id}")
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"],
+                         f"/r/{s1.public_id}/reference-validation/{made.id}")
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()
