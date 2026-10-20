@@ -323,9 +323,9 @@ def example_samplesheet_csv() -> str:
 
 
 REFERENCE_SUMMARY_COLUMNS = [
-    "barcode", "alias", "design", "chosen", "identity_pct", "differences", "substitutions",
-    "insertions_deletions", "where_reads_often_go_wrong", "design_bp", "plasmid_bp",
-    "size_difference_bp", "reference_check", "qc_verdict",
+    "barcode", "alias", "reference", "chosen", "identity_pct", "differences", "substitutions",
+    "insertions_deletions", "where_reads_often_go_wrong", "reference_bp", "plasmid_bp",
+    "plasmid_bp_range", "size_difference_bp", "reference_check", "qc_verdict",
 ]
 
 
@@ -394,7 +394,8 @@ def reference_summary_csv(run: models.Run) -> str:
             "" if rr.get("snps") is None else rr["snps"],
             "" if rr.get("indels") is None else rr["indels"],
             "" if rr.get("likely_artifacts") is None else rr["likely_artifacts"],
-            rr.get("ref_len") or "", rr.get("plasmid_len") or "", delta,
+            rr.get("ref_len") or "", rr.get("plasmid_len") or "",
+            (s.job.length_range if s.job else "") or "", delta,
             rr.get("verdict", ""), (s.job.verdict if s.job else "") or "",
         ])
     return buf.getvalue()
@@ -481,7 +482,7 @@ def _reset_results(job: models.Job) -> None:
     job.verdict = job.length = job.circular = job.agreement = None
     job.verdict_reason = None
     job.refine_subs = job.refine_inserted_bp = job.refine_deleted_bp = None
-    job.reference_result = None
+    job.reference_result = job.length_range = None
     job.error = None
     job.started_at = job.finished_at = None
     job.deliverables_path = job.subtree_path = None

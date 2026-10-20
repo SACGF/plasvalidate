@@ -252,6 +252,9 @@ class Job(Base):
     # The sample's check against the run's references, as JSON (reference_validation.
     # run_summary): which design, identity, differences, verdict. NULL without references.
     reference_result: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    # The sizes the plasmid could be if its long homopolymers are miscounted, "lo-hi"
+    # (homopolymers.size_range); NULL when the reads agree on every run.
+    length_range: Mapped[Optional[str]] = mapped_column(String(40), default=None)
     stage: Mapped[Optional[str]] = mapped_column(String(40), default=None)     # furthest stage while running
     worker: Mapped[Optional[str]] = mapped_column(String(100), default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)   # RQ job id (for cancel)

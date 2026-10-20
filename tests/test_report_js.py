@@ -196,6 +196,33 @@ class ReportScriptTest(unittest.TestCase):
                         served=True)
         self.assertEqual(out["href"], "/samples/7/reference-validation/3/report")
 
+    def test_long_homopolymers_the_size_range_and_the_reverse_complement(self):
+        data = _demo()
+        data["size_range"] = [6359, 6363]
+        data["homopolymer_runs"] = [
+            {"start": 300, "end": 323, "base": "A", "length": 24, "reads": 200, "mode": 24,
+             "mode_share": 0.35, "lo": 23, "hi": 25, "backed": True, "reference": 24},
+            {"start": 900, "end": 912, "base": "T", "length": 13, "reads": 100, "mode": 12,
+             "mode_share": 0.6, "lo": 12, "hi": 13, "backed": False, "reference": None}]
+        data["deliverables"]["revcomp"] = [{"ext": "FASTA", "key": "fasta_rc",
+                                            "url": "/samples/7/download/fasta_rc"},
+                                           {"ext": "GBK", "key": "gbk_rc",
+                                            "url": "/samples/7/download/gbk_rc"}]
+        out = self._run(data, """
+          out.foot=document.querySelector('.glance .stat .foot').textContent;
+          out.rows=[].map.call(document.querySelectorAll('.hptbl tbody tr'),function(r){return r.textContent;});
+          document.querySelector('.hptbl tbody tr').click();out.hl=window.__sv.hl;
+          out.rc=[].map.call(document.querySelectorAll('.dl-rc a'),function(a){return [a.textContent,a.getAttribute('href')];});""",
+                        served=True)
+        self.assertIn("6,359–6,363 bp if long runs are miscounted", out["foot"])
+        self.assertEqual(len(out["rows"]), 2)
+        self.assertIn("24 A in 35% (23–25)", out["rows"][0])
+        self.assertIn("yes", out["rows"][0])
+        self.assertIn("uncertain", out["rows"][1])
+        self.assertEqual(out["hl"], [299, 323])
+        self.assertEqual(out["rc"], [["FASTA", "/samples/7/download/fasta_rc"],
+                                     ["GenBank", "/samples/7/download/gbk_rc"]])
+
 
 if __name__ == "__main__":
     unittest.main()

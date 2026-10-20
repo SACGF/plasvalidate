@@ -58,7 +58,7 @@
         <tr data-barcode="{{ r.barcode }}">
           <td><div class="bc">{{ r.alias }}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
           <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}{% if r.same_as %}<span class="sameflag" title="{{ r.same_as[:1]|upper }}{{ r.same_as[1:] }}">SAME</span>{% endif %}</td>
-          <td class="ln">{{ '{:,} bp'.format(r.length) if r.length else '' }}</td>
+          <td class="ln"></td>
           {% if with_ref %}<td class="rf"></td>{% endif %}
           <td class="lk"><a href="{{ r.report_url }}">Open report</a>{% if r.validation_url %} · <a class="vrep" href="{{ r.validation_url }}">Validation report</a>{% endif %}{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Compare to a design</a>{% endif %}</td>
         </tr>
@@ -172,7 +172,18 @@
         sf.title = r.same_as.charAt(0).toUpperCase() + r.same_as.slice(1);
         st.appendChild(sf);
       }
-      tr.querySelector('.ln').textContent = r.length ? r.length.toLocaleString() + ' bp' : '';
+      var ln = tr.querySelector('.ln');
+      ln.textContent = r.length ? r.length.toLocaleString() + ' bp' : '';
+      if (r.length && r.length_range){
+        // the sizes its long homopolymers' reads allow, as the owner's run page shows them
+        var p = String(r.length_range).split('-'), lo = +p[0], hi = +p[1];
+        if (!isNaN(lo) && !isNaN(hi)){
+          var sp = document.createElement('span'); sp.className = 'lrange';
+          sp.textContent = ' ' + ((r.length - lo) === (hi - r.length) ? '±' + (hi - r.length) : '−' + (r.length - lo) + '/+' + (hi - r.length));
+          sp.title = 'If its long homopolymers are as long as a real share of the reads say, the plasmid is ' + lo.toLocaleString() + ' to ' + hi.toLocaleString() + ' bp';
+          ln.appendChild(sp);
+        }
+      }
       var rf = tr.querySelector('.rf');
       if (rf) paintRef(rf, r);
       var td = tr.lastElementChild;

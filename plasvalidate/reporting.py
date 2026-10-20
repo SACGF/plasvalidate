@@ -83,6 +83,9 @@ def add_download_urls(data: dict, sample_id: int) -> dict:
             key = _ARTIFACT_KEY.get(f.get("ext"))
             if key:
                 f["url"] = f"/samples/{sample_id}/download/{key}"
+        for f in d.get("revcomp", []):
+            if f.get("key"):
+                f["url"] = f"/samples/{sample_id}/download/{f['key']}"
     # per-candidate-size reports (multi-size fan-out)
     for c in data.get("size_candidates", []):
         if c.get("size") is not None:

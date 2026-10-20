@@ -965,6 +965,22 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     except Exception:                     # the summary informs; never lose the report to it
         data["reference"] = None
 
+    # Long homopolymers read by read (a poly-A tail is read over a few lengths): each run's
+    # length here, what the reads show, the reference's length, and the sizes the plasmid
+    # could be if the runs are miscounted.
+    from validation_engine import homopolymers as hp_mod
+    try:
+        _ref = data.get("reference") or {}
+        _diffs = data["verification"].get("differences") or []
+        data["homopolymer_runs"] = hp_mod.table(run_dir, barcode, differences=_diffs,
+                                                span=_ref.get("plasmid_span"))
+        from validation_engine.steps.support import HOMOPOLYMER_MEASURE_MIN
+        _rng = hp_mod.size_range(length, hp_mod.table(run_dir, barcode,
+                                                      min_length=HOMOPOLYMER_MEASURE_MIN))
+        data["size_range"] = list(_rng) if _rng else None
+    except Exception:
+        data["homopolymer_runs"], data["size_range"] = [], None
+
     if rec is not None and (assembled or all_done):
         # Each check's state is "pass" (green), "warn" (yellow) or "fail" (red). Reason-keyed
         # rows take their severity from WHICH list the tripping reason is in - a soft warning
@@ -1282,7 +1298,13 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         if (data["verification"]["has_reference"]
                 and (run_dir / "12_variants" / f"{barcode}.vcf").is_file()):
             files.append({"ext": "VCF", "name": f"{stem}.variants.vcf", "desc": "variant calls vs reference"})
-        data["deliverables"] = {"ready": True, "files": files}
+        # the same, turned round (made as they are downloaded): for a design file written the
+        # other way round, which free SnapGene can't flip on import
+        revcomp = [{"ext": "FASTA", "key": "fasta_rc"}]
+        for f in files:
+            if f["ext"] in ("GBK", "CSV"):
+                revcomp.append({"ext": f["ext"], "key": f["ext"].lower() + "_rc"})
+        data["deliverables"] = {"ready": True, "files": files, "revcomp": revcomp}
     else:
         data["deliverables"] = {"ready": False}
 

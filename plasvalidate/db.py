@@ -134,7 +134,8 @@ def _ensure_columns() -> None:
         "job": [("rq_id", "VARCHAR(64)"), ("verdict_reason", "TEXT"),
                 ("refine_subs", "INTEGER"), ("refine_inserted_bp", "INTEGER"),
                 ("refine_deleted_bp", "INTEGER"), ("queued_at", ts),
-                ("reference_result", "TEXT")],     # the check against the run's references
+                ("reference_result", "TEXT"),      # the check against the run's references
+                ("length_range", "VARCHAR(40)")],  # sizes allowing for miscounted long runs
         "sample": [("configuration_id", "INTEGER"),
                    ("public_id", "VARCHAR(64)"),    # per-report share token (backfilled + uniqued below)
                    ("crosscheck", "TEXT"),          # the run-level second-plasmid source labels

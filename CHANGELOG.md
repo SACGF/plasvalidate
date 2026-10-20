@@ -35,6 +35,18 @@
   each difference is marked on the map. The comparison moved below the table as **Alignment to the reference**:
   an overview of the plasmid with the stretch the reference covers and a mark at each difference, the counts,
   and each difference with the reads behind it.
+- **Long homopolymers, read by read, and the size they allow.** A user's clones of one plasmid had different
+  recovered sizes because a 24-A tail was called anywhere from 22 to 28; the reads can't settle a run that long,
+  so the report now shows it. A table lists every run of 8 or more: its length in the sequence, the length most
+  reads show and the range a real share of them show, the reference's length when a reference covers it, and
+  whether the reads back the sequence's length (QC's own test). The assembled length gives the sizes the plasmid
+  could be if the long runs are miscounted, and the run page shows it beside each recovered size (for example
+  ±3), also in the CSV. A difference from the reference inside a run now says, for example, "The reference has
+  24 A here and this sequence 23; the reads show 22 to 28, most often 24 (31%)."
+- **Reverse-complement downloads.** The report's deliverables offer the FASTA, GenBank and feature table read from
+  the other strand, made as they download: each pLannotate feature stays, on the other strand at the mirrored
+  position, so nothing is annotated again (free SnapGene can't flip a sequence on import). With a reference the
+  sequence already comes out the reference's way round.
 - **A batch summary on the run page.** Above the samples: how many are identical to their design, how many differ
   and how many match no reference, kept live as samples finish, with every sample's check (design, identity,
   substitutions, insertions or deletions, lengths, reference check, QC verdict) as a CSV. The run's share page

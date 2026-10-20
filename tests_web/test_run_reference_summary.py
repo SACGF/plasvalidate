@@ -71,7 +71,7 @@ class BatchSummaryTest(_Run):
         by_bc = {r[0]: r for r in rows[1:]}
         self.assertEqual(by_bc["barcode01"][2:8], ["pA", "closest of 3", "100.000", "0", "0", "0"])
         self.assertEqual(by_bc["barcode02"][1], "'=HYPERLINK(1)")     # never a formula
-        self.assertEqual(by_bc["barcode02"][12:], ["FAIL", ""])
+        self.assertEqual(by_bc["barcode02"][13:], ["FAIL", ""])
         self.assertEqual(by_bc["barcode03"][4:6], ["", ""])          # didn't align: no identity
         self.assertEqual(by_bc["barcode04"][2], "")                  # still running
 
@@ -201,3 +201,46 @@ class NoLoginValidationTest(_Run):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class ReverseComplementDownloadTest(_Run):
+    """The deliverables turned round as they download (free SnapGene can't flip them)."""
+
+    def setUp(self):
+        super().setUp()
+        from plasvalidate.config import settings
+        s = self.samples[0]
+        self.deliv = (settings.user_deliverables_dir(self.run_.owner_id)
+                      / f"run{self.run_.id}" / s.barcode)
+        self.deliv.mkdir(parents=True, exist_ok=True)
+        s.job.deliverables_path = str(self.deliv)
+        self.db.commit()
+        (self.deliv / "s1.final.fasta").write_text(">s1\nAACCGGTTTA\n")
+        (self.deliv / "s1.annotations.csv").write_text(
+            "sseqid,start location,end location,strand,Feature\nx,0,4,1,X\n")
+
+    def test_the_fasta_and_table_turned_round(self):
+        s = self.samples[0]
+        r = self.client.get(f"/samples/{s.id}/download/fasta_rc")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.text, ">s1 reverse complement\nTAAACCGGTT\n")
+        self.assertIn("s1.final.revcomp.fasta", r.headers["content-disposition"])
+        r = self.client.get(f"/samples/{s.id}/download/csv_rc")
+        self.assertEqual(r.text.splitlines()[1], "x,6,10,-1,X")
+        # and through the report's own share link
+        r = self.client.get(f"/r/{s.public_id}/download/fasta_rc")
+        self.assertEqual(r.status_code, 200)
+
+    def test_a_missing_file_is_a_404(self):
+        r = self.client.get(f"/samples/{self.samples[0].id}/download/gbk_rc")
+        self.assertEqual(r.status_code, 404)
+
+    def test_the_run_page_shows_the_size_range(self):
+        s = self.samples[0]
+        s.job.length, s.job.length_range = 6512, "6510-6515"
+        self.db.commit()
+        self.assertIn(">−2/+3</span>", webapp._range_note(s.job))
+        s.job.length_range = "6509-6515"
+        self.assertIn(">±3</span>", webapp._range_note(s.job))
+        rows = list(csv.reader(io.StringIO(services.reference_summary_csv(self.run_))))
+        self.assertEqual(rows[1][rows[0].index("plasmid_bp_range")], "6509-6515")
