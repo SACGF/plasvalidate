@@ -1,10 +1,13 @@
-"""Insert QC must use a reduced checklist.
+"""The validation report says what it checked, from the engine's own check.
 
-The insert comparison aligns the WHOLE polished assembly against a small insert reference,
-so the backbone outside the insert is unaligned/redundant by construction. Reusing the
-full-construct 5-row checklist therefore renders 'Length concordant' and 'Full-length
-coverage' as permanent failures, reporting a perfect insert as only '3 / 5 checks passed'.
-A base-for-base insert match must be able to pass every insert check.
+Its old "Full construct QC" checklist used its own rules (identity of 99%, a length
+tolerance) beside a verdict made by the engine's (any difference FAILs): a FAIL showed green
+ticks for "Identity >= 99%" and "Length concordant", a clone missing 1,500 bp of the design
+passed "Full-length coverage", and a perfect insert scored 3 of 5. The numbers now come from
+the engine's check alone, an insert is checked by the engine as a region, and a FAIL with no
+listable difference says why instead of "matches the reference base for base".
+
+Run (web env, repo root):  python -m unittest tests_web.test_refreport_insert_qc -v
 """
 
 from __future__ import annotations
@@ -16,43 +19,62 @@ import unittest
 from plasvalidate.refreport import build_ref_report
 
 
-def _insert_section(html: str) -> str:
-    """Slice out just the Insert QC section (up to the next section heading)."""
-    start = html.index("Insert QC")
-    end = html.index("Insert variants", start)
-    return html[start:end]
+def _ctx(check, **kw):
+    ctx = {"sample_alias": "s1", "reference_name": "pTest", "verdict": check.get("verdict"),
+           "check": check, "assembly_len": 5000}
+    ctx.update(kw)
+    return ctx
 
 
-class InsertQcChecklistTest(unittest.TestCase):
-    def _ctx(self):
-        # A perfect insert: 100% identity, 0 SNP, 0 indel, but a sub-region of a larger
-        # assembly, so unaligned/redundancy are large (the whole backbone).
-        insert = {"identity": 1.0, "our_len": 5000, "ref_len": 1000, "snps": 0,
-                  "indel_bp": 0, "unaligned_bp": 4000, "redundancy_bp": 4000,
-                  "variants": [], "msa": None}
-        full = {"identity": 1.0, "our_len": 5000, "ref_len": 5000, "snps": 0,
-                "indel_bp": 0, "unaligned_bp": 0, "redundancy_bp": 0,
-                "variants": [], "msa": None}
-        return {"sample_alias": "s1", "reference_name": "pTest", "verdict": "PASS",
-                "full": full, "insert": insert, "insert_name": "GFP"}
+class NumbersFromTheEngineTest(unittest.TestCase):
+    def test_no_checklist_of_its_own(self):
+        html = build_ref_report(_ctx({"verdict": "FAIL", "status": "ok", "identity": 99.94,
+                                      "ref_len": 5000, "plasmid_len": 5001,
+                                      "ref_covered": 1.0, "plasmid_covered": 1.0,
+                                      "differences": [{"plasmid_pos": 10, "kind": "INS",
+                                                       "plasmid": "A", "design": "",
+                                                       "impact": "between features"}],
+                                      "failures": ["differs from the reference at 1 position"],
+                                      "warnings": []}))
+        self.assertNotIn("Length concordant", html)
+        self.assertNotIn("≥ 99% target", html)
+        self.assertIn("Inserted bases", html)
+        self.assertIn("+1 bp", html)
 
-    def test_perfect_insert_passes_every_insert_check(self):
-        html = build_ref_report(self._ctx())
-        sect = _insert_section(html)
-        # Three meaningful rows only, and a perfect insert passes all of them.
-        self.assertIn("3 / 3 checks passed", sect)
-        # The two whole-assembly rows must NOT appear in the insert section.
-        self.assertNotIn("Length concordant", sect)
-        self.assertNotIn("Full-length coverage", sect)
-        # And no failing rows in the insert section.
-        self.assertNotIn('class="chk no"', sect)
+    def test_a_truncated_clone_says_how_much_of_the_reference_it_holds(self):
+        html = build_ref_report(_ctx({"verdict": "FAIL", "status": "partial", "identity": 100.0,
+                                      "ref_len": 5000, "plasmid_len": 3500, "ref_covered": 0.7,
+                                      "plasmid_covered": 1.0, "differences": [],
+                                      "failures": ["assembly does not cover the whole reference"],
+                                      "warnings": []}))
+        self.assertIn("70.0%", html)
+        self.assertIn("doesn&#x27;t hold the whole reference", html)
+        self.assertNotIn("matches the reference base for base", html)
 
-    def test_full_construct_checklist_is_unchanged(self):
-        html = build_ref_report(self._ctx())
-        # The full construct still uses all five rows.
-        self.assertIn("5 / 5 checks passed", html)
-        self.assertIn("Length concordant", html)
-        self.assertIn("Full-length coverage", html)
+    def test_a_plasmid_that_doesnt_align_isnt_called_a_match(self):
+        html = build_ref_report(_ctx({"verdict": "FAIL", "status": "no_alignment",
+                                      "identity": None, "differences": [],
+                                      "failures": ["assembly does not align to the supplied "
+                                                   "reference"], "warnings": []}))
+        self.assertIn("it is not this design", html)
+        self.assertNotIn("Identical to the reference", html)
+
+    def test_a_pass_says_identical(self):
+        html = build_ref_report(_ctx({"verdict": "PASS", "status": "identical",
+                                      "identity": 100.0, "differences": [], "failures": [],
+                                      "warnings": []}))
+        self.assertIn("Identical to the reference across its full length.", html)
+
+    def test_an_insert_is_the_engines_region_check(self):
+        insert = {"verdict": "WARN", "identity": 100.0, "differences": [],
+                  "summary": ""}
+        html = build_ref_report(_ctx({"verdict": "PASS", "status": "identical",
+                                      "identity": 100.0, "differences": [], "failures": [],
+                                      "warnings": []},
+                                     insert={"name": "GFP insert", "length": 720,
+                                             "check": insert}))
+        self.assertIn("GFP insert (720 bp), checked as a region of the plasmid", html)
+        self.assertNotIn("checks passed", html)
 
 
 if __name__ == "__main__":

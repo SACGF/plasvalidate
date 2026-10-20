@@ -206,6 +206,9 @@ def compare_detail(our: str, ref: str, *, want_msa: bool = True) -> dict:
     if res is None:
         return base
     hit, q = res
+    # q is the plasmid, or its reverse complement when it aligned to the other strand
+    minus = q is not our
+    from .steps.variants import _base_matches
     dbl = ref + ref
     snps = ins = dele = 0
     variants: list[dict] = []
@@ -216,11 +219,13 @@ def compare_detail(our: str, ref: str, *, want_msa: bool = True) -> dict:
             for i in range(length):
                 rc, qc = dbl[r + i], q[qi + i]
                 ra.append(rc); qa.append(qc)
-                if rc != qc:
+                if rc == qc:
+                    ma.append("|")
+                elif _base_matches(rc, qc):
+                    ma.append(":")          # an IUPAC code in the design allows this base
+                else:
                     snps += 1; ma.append(" ")
                     variants.append({"pos": (r + i) % ref_len + 1, "ref": rc, "alt": qc, "kind": "SNP"})
-                else:
-                    ma.append("|")
             r += length; qi += length
         elif op == 1:                                # I: assembly has extra bases
             seg = q[qi:qi + length]
@@ -250,7 +255,10 @@ def compare_detail(our: str, ref: str, *, want_msa: bool = True) -> dict:
     msa = None
     if want_msa:
         msa = {"ref": "".join(ra), "mid": "".join(ma), "qry": "".join(qa),
-               "ref_start": hit.r_st % ref_len + 1}
+               "ref_start": hit.r_st % ref_len + 1, "ref_len": ref_len,
+               # where the plasmid's row starts (0-based on the walked sequence) and whether
+               # that is the plasmid's reverse complement, to number its row
+               "qry_start": hit.q_st, "qry_len": our_len, "minus": minus}
     return {"identity": identity, "snps": snps, "indel_bp": ins + dele,
             "unaligned_bp": max(0, unaligned_bp), "missing_bp": missing_bp,
             "redundancy_bp": redundancy_bp,

@@ -16,7 +16,6 @@
       <label class="cfgf"><span>Set name</span><input name="name" placeholder="e.g. FBC24981 designs" required></label>
       <label class="cfgf"><span>Full-construct FASTA or GenBank (required)</span><input type="file" name="full_fasta" accept=".fa,.fasta,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" multiple required></label>
       <label class="cfgf"><span>Insert FASTA (optional)</span><input type="file" name="insert_fasta" accept=".fa,.fasta,.fna,.txt" multiple></label>
-      <label class="cfgf"><span>Primers TSV (optional)</span><input type="file" name="primers_tsv" accept=".tsv,.txt"></label>
     </div>
     <label class="cfgf wide" style="margin-top:12px"><span>Notes</span><input name="notes" placeholder="optional"></label>
     <div style="margin-top:14px"><button type="submit">Upload set</button></div>
@@ -39,7 +38,7 @@
       </form>
     </div>
     <table class="tbl">
-      <thead><tr><th>Reference</th><th style="text-align:right">Full (bp)</th><th style="text-align:right">Insert (bp)</th><th>Primers</th><th>Check as insert
+      <thead><tr><th>Reference</th><th style="text-align:right">Full (bp)</th><th style="text-align:right">Insert (bp)</th><th>Check as insert
         <i class="info" onclick="event.preventDefault()" data-tip="Check this reference as an insert: only the stretch of the plasmid it covers is compared, and the rest of the plasmid is not checked. A reference under half the plasmid's length is checked this way anyway." aria-label="What check as insert means">i</i></th></tr></thead>
       <tbody>
       {% for r in s.references %}
@@ -47,7 +46,6 @@
           <td class="al">{{ r.name }}</td>
           <td class="ln mono">{{ '{:,}'.format(r.full_length) if r.full_length else '-' }}</td>
           <td class="ln mono">{{ '{:,}'.format(r.insert_length) if r.insert_length else '-' }}</td>
-          <td class="bc">{{ 'yes' if r.primers_path else '-' }}</td>
           <td><input type="checkbox" class="refins" data-ref="{{ r.id }}" {{ 'checked' if r.is_insert else '' }} aria-label="Check {{ r.name }} as an insert"></td>
         </tr>
       {% endfor %}

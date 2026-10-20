@@ -33,21 +33,19 @@ class SampleSheetBomTest(PortalTest):
 
 
 class InsertNameEscapingTest(unittest.TestCase):
-    def test_insert_name_is_escaped_once(self):
+    def test_names_are_escaped_once(self):
         ctx = {
-            "sample_alias": "s1", "sample_barcode": "barcode01", "verdict": "PASS",
-            "reference_name": "ref", "assembly_len": 100, "created_at": "now",
-            "insert_name": "GFP & mCherry",
-            "full": {"identity": 1.0, "snps": 0, "indel_bp": 0, "unaligned_bp": 0,
-                     "missing_bp": 0, "redundancy_bp": 0, "our_len": 100, "ref_len": 100,
-                     "variants": [], "msa": None},
-            "insert": {"identity": 1.0, "snps": 0, "indel_bp": 0, "unaligned_bp": 0,
-                       "missing_bp": 0, "redundancy_bp": 0, "our_len": 50, "ref_len": 50,
-                       "variants": [], "msa": None},
-            "candidates": [], "inserts": [],
+            "sample_alias": "s1 <b>", "sample_barcode": "barcode01", "verdict": "PASS",
+            "reference_name": "GFP & mCherry", "assembly_len": 100, "created_at": "now",
+            "check": {"verdict": "PASS", "status": "identical", "identity": 100.0,
+                      "differences": [], "failures": [], "warnings": []},
+            "insert": {"name": "GFP & mCherry insert", "length": 50,
+                       "check": {"verdict": "WARN", "identity": 100.0, "differences": []}},
+            "candidates": [],
         }
         html = refreport.build_ref_report(ctx)
         self.assertIn("GFP &amp; mCherry", html)
+        self.assertIn("s1 &lt;b&gt;", html)
         self.assertNotIn("&amp;amp;", html)
 
 
