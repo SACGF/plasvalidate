@@ -85,6 +85,8 @@ doesn't take, or assembly details the A/B of every setting found nothing in:
 | `--annotate-cache-days` | 0 (keep) | drop cache entries unused this long |
 | `--host-min-coverage` | 0.5 | with `-r`, drop reads whose host alignment covers this share of the read |
 | `--references` | none | the design, as FASTA or GenBank, or a folder of `<barcode>.fasta` designs, to rotate to and compare with |
+| `--reference-match` | `name` | with several designs: `name` takes the one named after the barcode or alias; `closest` the one the plasmid differs from least, so the designs need no naming |
+| `--insert-reference NAME` | none | check the design NAME as an insert (a region of the plasmid) whatever its length; repeat for several |
 | `--reorient-min-coverage` | 0.5 | skip rotation to a reference covering less than this share |
 | `--min-length` / `--max-length` | 0 (off) | read length filters, as EPI2ME has |
 | `--min-size` | 500 | read lengths below this are ignored when predicting the size |

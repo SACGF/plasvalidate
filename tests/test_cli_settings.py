@@ -28,6 +28,8 @@ from validation_engine.config import (
 # may change from the command line.
 FLAGS = [
     (["--compress", "on"], "compress", "on"),
+    (["--reference-match", "closest"], "reference_match", "closest"),
+    (["--insert-reference", "pX"], "reference_inserts", ("pX",)),
     (["--min-length", "200"], "min_length", 200),
     (["--max-length", "90000"], "max_length", 90000),
     (["--min-quality", "12"], "min_quality", 12.0),

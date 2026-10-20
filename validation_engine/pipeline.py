@@ -39,6 +39,7 @@ from pathlib import Path
 from . import __version__
 from . import adaptive
 from . import annotate_cache
+from . import reference_match
 from . import timing
 from .config import COMPRESS_CHOICES, HET_MIN_SITES, QC_SETTINGS, PipelineConfig
 from .fastq import barcode_name, is_fastq
@@ -77,6 +78,7 @@ _DIRS = {
     "refine": "08b_refine",
     "polish": "09_polish",
     "reorient": "10_reorient",
+    "reference": "10a_reference",
     "repolish": "10b_polish",
     "annotate": "11_annotate",
     "variants": "12_variants",
@@ -87,7 +89,9 @@ _DIRS = {
 
 # Directories a stage writes besides its own: the support stage also produces the
 # mixed-clone and structural verdicts.
-_EXTRA_DIRS = {"support": ("heterogeneity", "structural")}
+_EXTRA_DIRS = {"support": ("heterogeneity", "structural"),
+               # which reference the barcode is checked against, picked as reorient starts
+               "reorient": ("reference",)}
 # subsample -> reconcile run as one adaptive unit, which redraws and reassembles all four
 # whichever of them the run starts at.
 _ADAPTIVE_UNIT = ("subsample", "assemble", "deconcat", "reconcile")
@@ -557,11 +561,27 @@ def run_barcode(
             # plasmid's origin of replication (pLannotate's rotate_to_origin), or to a fixed
             # sequence-based frame when no origin is recognised, so the same plasmid is
             # written with the same start and strand on every run. Both are pure rotations.
+            # Which reference: the one named for this barcode, or (--reference-match closest)
+            # the design the polished plasmid differs from least. Written to 10a_reference,
+            # so reorient and variants check the same one; a resumed run reuses it.
+            bc_reference = references
+            if references is not None and config.assembly_needed:
+                picked = d("reference") / f"{barcode}.{reference_match.REFERENCE_SUFFIX}"
+                if active("reorient"):
+                    with timing.span("reference"):
+                        draft = reorient_step._longest_seq(
+                            d("polish") / f"{barcode}.fasta") or ""
+                        bc_reference = reference_match.resolve(
+                            references, barcode, draft, d("reference"),
+                            mode=config.reference_match, alias=alias,
+                            inserts=config.reference_inserts) or references
+                elif picked.exists():
+                    bc_reference = picked
             if active("reorient") and config.assembly_needed:
                 if references is not None:
                     with timing.span("reorient"):
                         reorient_step.run(
-                            d("polish"), d("reorient"), references,
+                            d("polish"), d("reorient"), bc_reference,
                             processes=1, min_coverage=config.reorient_min_coverage,
                             aliases={barcode: alias} if alias else None, progress=None,
                         )
@@ -625,10 +645,11 @@ def run_barcode(
             if active("variants") and references is not None:
                 with timing.span("variants"):
                     variants_step.run(
-                        final_dir, d("variants"), references,
+                        final_dir, d("variants"), bc_reference,
                         processes=1, min_coverage=config.reorient_min_coverage,
                         aliases={barcode: alias} if alias else None,
-                        annotate_dir=d("annotate"), progress=None,
+                        annotate_dir=d("annotate"), inserts=config.reference_inserts,
+                        progress=None,
                     )
 
             # -- base support (pileup vs the FINAL sequence for the report viewer) --
@@ -761,7 +782,8 @@ _KNOWN_SUMMARIES = {name for _, name in _SUMMARY_FILES} | {"readdeconcat_summary
 
 # Stage dirs whose per-barcode *final* files are republished to the top level
 # (small deliverables only — big intermediates stay in the subtree).
-_ARTIFACT_DIRS = ["08_reconcile", "08b_refine", "09_polish", "10_reorient", "10b_polish", "11_annotate", "12_variants"]
+_ARTIFACT_DIRS = ["08_reconcile", "08b_refine", "09_polish", "10_reorient", "10a_reference",
+                  "10b_polish", "11_annotate", "12_variants"]
 
 
 def _free_stage_reads(stage_dir: Path, barcode: str) -> int:

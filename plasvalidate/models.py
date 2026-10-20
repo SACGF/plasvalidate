@@ -138,6 +138,14 @@ class Run(Base):
     # among the run's other plasmids (validation_engine.crosscheck). Set on the configure
     # screen; labels only.
     crosscheck: Mapped[bool] = mapped_column(default=True)
+    # The designs this run's samples are checked against (New run, or the configure screen):
+    # a reference set, each sample against its closest design or the one chosen for it
+    # (Sample.reference_mode). NULL: checked against nothing, as before.
+    ref_set_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("reference_set.id"), default=None)
+    # Once a sample finishes, make its reference validation report too (the closest or the
+    # chosen design), so the differences' reading is a click away.
+    auto_validate: Mapped[bool] = mapped_column(default=True)
     # Archive bookkeeping: a requeue snapshots the run into a read-only copy first.
     # ``is_archived`` marks the frozen copy; ``archived_of`` points back at the live run
     # it was snapshotted from; ``archived_at`` stamps when.
@@ -150,6 +158,14 @@ class Run(Base):
     samples: Mapped[list["Sample"]] = relationship(
         back_populates="run", cascade="all, delete-orphan"
     )
+    ref_set: Mapped[Optional["ReferenceSet"]] = relationship()
+
+
+# Sample.reference_mode: which design of the run's reference set a sample is checked against.
+REF_CLOSEST = "closest"     # the design its plasmid differs from least
+REF_CHOSEN = "chosen"       # Sample.reference_id
+REF_NONE = "none"           # no reference for this sample
+REF_MODES = (REF_CLOSEST, REF_CHOSEN, REF_NONE)
 
 
 class Configuration(Base):
@@ -201,6 +217,11 @@ class Sample(Base):
     # The run-level second-plasmid source check for this sample, as JSON (jobs.run_crosscheck):
     # NULL until the whole run has finished (or with the check off).
     crosscheck: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    # Which of the run's references this sample is checked against (REF_MODES); with
+    # REF_CHOSEN, reference_id is the design. Ignored while the run has no references.
+    reference_mode: Mapped[str] = mapped_column(String(10), default=REF_CLOSEST)
+    reference_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("reference.id"), default=None)
 
     run: Mapped["Run"] = relationship(back_populates="samples")
     client: Mapped[Optional["Client"]] = relationship(back_populates="samples")
@@ -208,6 +229,7 @@ class Sample(Base):
     job: Mapped[Optional["Job"]] = relationship(
         back_populates="sample", uselist=False, cascade="all, delete-orphan"
     )
+    reference: Mapped[Optional["Reference"]] = relationship()
 
 
 class Job(Base):
@@ -227,6 +249,9 @@ class Job(Base):
     refine_subs: Mapped[Optional[int]] = mapped_column(default=None)
     refine_inserted_bp: Mapped[Optional[int]] = mapped_column(default=None)
     refine_deleted_bp: Mapped[Optional[int]] = mapped_column(default=None)
+    # The sample's check against the run's references, as JSON (reference_validation.
+    # run_summary): which design, identity, differences, verdict. NULL without references.
+    reference_result: Mapped[Optional[str]] = mapped_column(Text, default=None)
     stage: Mapped[Optional[str]] = mapped_column(String(40), default=None)     # furthest stage while running
     worker: Mapped[Optional[str]] = mapped_column(String(100), default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)   # RQ job id (for cancel)
@@ -281,6 +306,9 @@ class Reference(Base):
     insert_path: Mapped[Optional[str]] = mapped_column(Text, default=None)        # optional insert FASTA
     insert_length: Mapped[Optional[int]] = mapped_column(default=None)
     primers_path: Mapped[Optional[str]] = mapped_column(Text, default=None)       # optional primers TSV
+    # Check this design as an insert (a region of the plasmid) whatever its length; otherwise
+    # one under half the plasmid's length is an insert.
+    is_insert: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     ref_set: Mapped["ReferenceSet"] = relationship(back_populates="references")

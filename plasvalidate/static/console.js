@@ -145,6 +145,24 @@ function initDonuts() {
   });
 }
 
+// A finished sample's check against the run's references (the same as _run_section's ref_cell).
+function refCell(rr) {
+  var sub;
+  if (rr.aligned && rr.identity != null) {
+    sub = rr.identity.toFixed(2) + '% · ' + (rr.n_differences
+      ? '<span class="mut yes">' + rr.n_differences + ' difference' + (rr.n_differences === 1 ? '' : 's') + '</span>'
+      : '<span class="mut no">no differences</span>');
+  } else if (rr.status === 'no_alignment') {
+    sub = '<span class="mut yes">doesn\'t align</span>';
+  } else {
+    sub = escAttr(String(rr.status || '').replace(/_/g, ' '));
+  }
+  var tip = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' designs'
+    : 'The design chosen for this sample';
+  return '<span class="refres" title="' + escAttr(tip) + '"><span class="mono">' + escAttr(rr.name) +
+    '</span><span class="sub">' + sub + '</span></span>';
+}
+
 function applyRows(rows) {
   var runTotal = {}, stats = {};
   rows.forEach(function (r) {
@@ -154,6 +172,10 @@ function applyRows(rows) {
     if (d) d.innerHTML = delivCell(r);
     var sz = document.getElementById('size-' + r.sample_id);
     if (sz) sz.innerHTML = sizeCell(r);
+    // the Reference column: once the sample is checked, the design, identity and verdict
+    // (left alone on the configure screen, where it holds the design picker)
+    var rf = document.getElementById('ref-' + r.sample_id);
+    if (rf && r.ref && !rf.querySelector('select')) rf.innerHTML = refCell(r.ref);
     var tm = document.getElementById('time-' + r.sample_id);
     if (tm) tm.innerHTML = timeCell(r);
     // 24h raw-input expiry clock next to the barcode (updateClocks() renders it)
@@ -385,6 +407,23 @@ document.addEventListener('change', function (e) {
     selCount(form);
   } else if (e.target.classList.contains('rowcb')) {
     selCount(e.target.closest('form'));
+  } else if (e.target.classList.contains('rowref')) {
+    // The configure screen's per-sample design: saved at once (the sample hasn't run yet).
+    var rsel = e.target, rid = rsel.getAttribute('data-sample');
+    var rprev = rsel.getAttribute('data-prev') || 'closest';
+    var rbody = new URLSearchParams();
+    rbody.set('reference', rsel.value);
+    rsel.classList.remove('err', 'saved');
+    rsel.classList.add('saving');
+    fetch('/samples/' + rid + '/set-reference', { method: 'POST', body: rbody })
+      .then(function (r) {
+        rsel.classList.remove('saving');
+        if (!r.ok) { rsel.classList.add('err'); rsel.value = rprev; return; }
+        rsel.setAttribute('data-prev', rsel.value);
+        rsel.classList.add('saved');
+        setTimeout(function () { rsel.classList.remove('saved'); }, 900);
+      })
+      .catch(function () { rsel.classList.remove('saving'); rsel.classList.add('err'); rsel.value = rprev; });
   } else if (e.target.classList.contains('rowcfg')) {
     // Inline per-sample configuration. If the sample has already STARTED a report
     // (running or done), changing config prompts a rerun; declining reverts to the

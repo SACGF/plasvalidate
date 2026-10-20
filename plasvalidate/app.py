@@ -148,6 +148,8 @@ templates.env.globals.update(
     same_group=lambda sample: _same_group(sample),
     # a stored job/comparison error as this viewer may see it
     shown_error=lambda text, viewer=None: _shown_error(text, viewer),
+    # a finished sample's check against the run's references (Job.reference_result)
+    ref_result=lambda job: _ref_result(job),
 )
 
 
@@ -637,6 +639,8 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         "second_plasmid": _second_plasmid(sample),
         "mix_tip": _mix_tip(sample),
         "mix_summary": _mix_summary(sample),
+        # the check against the run's references, for the Reference column
+        "ref": _ref_result(job),
         "same_as": _same_as(sample),
         "same_group": _same_group(sample),
     }
@@ -676,6 +680,16 @@ def _crosscheck_json(sample: models.Sample) -> str | None:
     """The labels for a served report (reporting.with_crosscheck), or None."""
     label = _crosscheck_label(sample)
     return json.dumps(label) if label else None
+
+
+def _ref_result(job: "models.Job | None") -> dict | None:
+    """A job's stored reference check (reference_validation.run_summary), or None."""
+    if job is None or not job.reference_result:
+        return None
+    try:
+        return json.loads(job.reference_result)
+    except ValueError:
+        return None
 
 
 def _second_plasmid(sample: models.Sample) -> str | None:
@@ -1524,9 +1538,13 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
         jobs.release_sample_run(key)
+        if rs is not None:
+            references_mod.delete_set(db, rs.id)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
     except BaseException:
         jobs.release_sample_run(key)
+        if rs is not None:
+            references_mod.delete_set(db, rs.id)
         raise
     sample = run.samples[0]
     jobs.store_sample_run(key, sample.public_id)
@@ -1623,8 +1641,23 @@ def demo_upload_cancel(token: str, db: Session = Depends(get_session)):
     return JSONResponse({"ok": True})
 
 
+@app.post("/demo/upload/{token}/references")
+async def demo_upload_references(token: str, request: Request,
+                                 db: Session = Depends(get_session)):
+    """Optional: one design file for a no-login run's samples to be checked against (each
+    against the closest design)."""
+    su = _sample_user(db)
+    base = _upload_session_dir(su.id, token)
+    if not (base / "fastq_pass").is_dir() or (base / _FINALISED_FILE).exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    if _anon_uploads_paused():
+        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, _anon_paused_message())
+    return await _receive_design(request, base, _MAX_ANON_DESIGN_BYTES)
+
+
 @app.post("/demo/upload/{token}/finalize")
-def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get_session)):
+def demo_upload_finalize(request: Request, token: str, auto_validate: str = Form("1"),
+                         db: Session = Depends(get_session)):
     """Register the uploaded FASTQs as an anonymous, low-priority run and return the login-free
     report link. One in-flight run per client; a hard barcode ceiling bounds anonymous compute."""
     if not jobs.queue_available():
@@ -1656,11 +1689,15 @@ def demo_upload_finalize(request: Request, token: str, db: Session = Depends(get
         # One anonymous run in flight per client. Say so rather than silently sending them to
         # the old run, which would look as though this upload had been accepted.
         return _anon_busy_response()
+    rs = None
     try:
         if not (base / _ANON_KEY_FILE).exists():
             (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
+        rs = _session_reference_set(db, base, su.id, f"designs-{uuid.uuid4().hex}")
         run, _n = services.register_run(db, name="No-login upload", raw_path=str(base),
-                                        sample_sheet=None, owner=su)
+                                        sample_sheet=None, owner=su, ref_set=rs)
+        run.auto_validate = bool(auto_validate.strip()) and auto_validate.strip() != "0"
+        db.commit()
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
         jobs.release_sample_run(key)
@@ -2587,6 +2624,111 @@ async def upload_run_sheet(token: str, request: Request, op=Depends(auth.current
     return JSONResponse({"ok": True})
 
 
+# --------------------------------------------------------------------------- #
+# designs uploaded with a run (New run / the no-login upload): kept in the session's
+# references/ folder until finalize makes them the run's reference set
+# --------------------------------------------------------------------------- #
+_DESIGN_SUFFIXES = (".fasta", ".fa", ".fna", ".fas", ".fsa", ".gb", ".gbk", ".genbank", ".gbff",
+                    ".txt")
+_DESIGNS_DIR = "references"
+_MAX_ANON_DESIGN_BYTES = 4 * 1024**2     # a no-login run's designs, all files together
+
+
+def _session_designs(base: Path) -> list[Path]:
+    d = base / _DESIGNS_DIR
+    if not d.is_dir():
+        return []
+    return [p for p in sorted(d.iterdir()) if p.is_file() and not p.name.startswith(".")]
+
+
+def _session_design_texts(base: Path) -> list[str]:
+    return [p.read_text(encoding="utf-8", errors="replace") for p in _session_designs(base)]
+
+
+async def _receive_design(request: Request, base: Path, max_total: int) -> JSONResponse:
+    """One design file (FASTA or GenBank, any number of records) into the session. It is
+    read as it lands, with the files before it, so a file that isn't a design, or a set of
+    more than a reference set can hold, is refused before any reads are uploaded. A resend
+    of the same file replaces it."""
+    import hashlib
+    refdir = base / _DESIGNS_DIR
+    refdir.mkdir(exist_ok=True)
+    used = sum(p.stat().st_size for p in _session_designs(base))
+    left = max_total - used
+    declared = _declared_length(request)
+    if left <= 0 or (declared is not None and declared > left + 64 * 1024):
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            f"the designs are over {max_total // 1024**2} MB together; upload "
+                            "just the plasmids' sequences")
+    names: list[str] = []
+
+    def open_sink(fields: dict, filename: str):
+        name = Path(filename or "").name
+        names.append(name)
+        if not name.lower().endswith(_DESIGN_SUFFIXES):
+            return None
+        key = hashlib.sha1(name.encode("utf-8", "replace")).hexdigest()[:8]
+        return _UploadSink(refdir / f"{references_mod._safe(name)[:80]}-{key}", max_bytes=left)
+
+    try:
+        sink = await _receive_upload(request, open_sink)
+    except _UploadRejected as exc:
+        raise HTTPException(exc.status_code, exc.detail)
+    shown = names[0] if names else "the file"
+    if sink is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            f"{shown}: a design must be a FASTA (.fasta, .fa, .fna) or GenBank "
+                            "(.gb, .gbk) file")
+    try:
+        texts = _session_design_texts(base)
+        if sum(references_mod.count_records(t, references_mod.MAX_REF_RECORDS)
+               for t in texts) > references_mod.MAX_REF_RECORDS:
+            raise ValueError(f"the designs hold more than {references_mod.MAX_REF_RECORDS} "
+                             "sequences, the most a run can be checked against")
+        n = len(references_mod.read_texts(texts, shown))
+        if not n:
+            raise ValueError("it holds no sequence")
+    except ValueError as exc:
+        sink.dest.unlink(missing_ok=True)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            f"{shown} couldn't be read as a design: {exc}")
+    return JSONResponse({"ok": True, "designs": n})
+
+
+def _session_reference_set(db: Session, base: Path, owner_id: int, name: str):
+    """The session's designs as a reference set owned by *owner_id* (None when it has none).
+    A set that can't be made (the owner's set limit, a file gone bad) leaves the run without
+    references, to add on the configure screen: the reads are never thrown away for it."""
+    texts = _session_design_texts(base)
+    if not texts:
+        return None
+    try:
+        if (db.query(models.ReferenceSet).filter(models.ReferenceSet.owner_id == owner_id)
+                .count() >= references_mod.MAX_REF_SETS_PER_USER):
+            raise ValueError("the account's reference set limit is reached")
+        return references_mod.create_set(
+            db, owner_id, references_mod.unique_set_name(db, owner_id, name),
+            "uploaded with a run", texts)
+    except ValueError as exc:
+        db.rollback()
+        log.warning("designs uploaded with a run could not be kept: %s", exc)
+        return None
+
+
+@app.post("/runs/upload/{token}/references")
+async def upload_run_references(token: str, request: Request, op=Depends(auth.current_user)):
+    """Optional: one design file for the run's samples to be checked against."""
+    base = _upload_session_dir(op.id, token)
+    if not (base / "fastq_pass").is_dir():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    if _storage_full():
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit")
+    return await _receive_design(
+        request, base,
+        min(references_mod.MAX_REF_SET_BYTES, max(0, settings.user_quota_remaining(op.id))))
+
+
 @app.post("/runs/upload/{token}/cancel")
 def cancel_upload(token: str, op=Depends(auth.current_user), db: Session = Depends(get_session)):
     """Drop an unfinished upload, which the page does when a file fails, so its bytes stop
@@ -2616,12 +2758,16 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
         shutil.rmtree(base, ignore_errors=True)
         return JSONResponse({"ok": False, "error": problem}, status_code=400)
     sheet = base / "sample_sheet.csv"
+    rs = _session_reference_set(db, base, op.id,
+                                f"{(name or '').strip() or 'Run'} designs")
     try:
         run, n = services.register_run(
             db, name=name, raw_path=str(base),
-            sample_sheet=str(sheet) if sheet.exists() else None, owner=op,
+            sample_sheet=str(sheet) if sheet.exists() else None, owner=op, ref_set=rs,
         )
     except (FileNotFoundError, ValueError) as exc:
+        if rs is not None:
+            references_mod.delete_set(db, rs.id)
         shutil.rmtree(base, ignore_errors=True)
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     log.info("registered uploaded run %s (%s) with %d sample(s)", run.id, run.name, n)
@@ -2661,12 +2807,13 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db:
 @app.post("/runs/{run_id}/submit")
 def submit_run_route(run_id: int, request: Request, op=Depends(auth.current_user),
                      return_to: str = Form(""), crosscheck: str = Form(""),
-                     db: Session = Depends(get_session)):
+                     auto_validate: str = Form(""), db: Session = Depends(get_session)):
     """Submit a draft run from the configure screen: mark submitted + queue all samples."""
     run = _owned_run(db, run_id, op)
     if run.submitted:
         return RedirectResponse(f"/runs/{run_id}", status_code=302)
     run.crosscheck = bool(crosscheck)     # the configure screen's checkbox (unticked: not sent)
+    run.auto_validate = bool(auto_validate)   # likewise, shown when the run has references
     db.commit()
     try:
         n = services.submit_run(db, run_id)
@@ -2905,6 +3052,10 @@ def _run_detail_context(op, db: Session, run: models.Run, error: str | None = No
         "expiry": {run.id: _run_expiry_iso(run)},
         "input_expiry": {run.id: _input_expiry_iso(run)},
         "error": error,
+        # the run's designs: the saved sets it can use instead, and any sample sheet cell
+        # naming a design the set doesn't hold
+        "ref_sets": references_mod.list_sets(db, op.id),
+        "ref_problems": services.sheet_reference_problems(run),
     }
 
 
@@ -3076,6 +3227,150 @@ def bulk_config_route(
     if cid is not None and not configs_mod.owns_config(db, cid, op):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
     configs_mod.bulk_set_config(db, sample_ids, cid)
+    return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
+
+
+async def _read_form_texts(form, field: str, budget: list, cap: int, quota_left: int) -> list[str]:
+    """Every file uploaded under *field*, read as text in chunks against a byte budget
+    shared by the caller's fields (``budget[0]``; 413 past it), one text per file."""
+    texts = []
+    for f in form.getlist(field):
+        if isinstance(f, str) or not getattr(f, "filename", ""):
+            continue
+        chunks = []
+        while True:
+            chunk = await f.read(_UPLOAD_CHUNK)
+            if not chunk:
+                break
+            budget[0] -= len(chunk)
+            if budget[0] < 0:
+                raise _UploadRejected(
+                    status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    f"reference upload exceeds the {cap // 1024**2} MB limit"
+                    if quota_left >= cap else "your storage quota is used up")
+            chunks.append(chunk)
+        if chunks:
+            texts.append(b"".join(chunks).decode("utf-8", "replace"))
+    return texts
+
+
+def _draft_run(db: Session, run_id: int, op) -> models.Run:
+    """The caller's run, while it is still on the configure screen: its references and each
+    sample's choice of design are set before it is submitted (the samples read them as they
+    start)."""
+    run = _owned_run(db, run_id, op)
+    if run.submitted or run.is_archived:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "this run has been submitted; validate a finished sample against "
+                            "a design from its Validate link instead")
+    return run
+
+
+@app.post("/runs/{run_id}/references/upload")
+async def run_references_upload(run_id: int, request: Request, op=Depends(auth.current_user),
+                                db: Session = Depends(get_session)):
+    """Designs uploaded on the configure screen: a new reference set for this run."""
+    run = _draft_run(db, run_id, op)
+    if _storage_full():
+        return _run_detail_error(request, op, db, run_id, "The server is nearly full, so "
+                                 "uploads are paused. Try again later.")
+    if (db.query(models.ReferenceSet).filter(models.ReferenceSet.owner_id == op.id).count()
+            >= references_mod.MAX_REF_SETS_PER_USER):
+        return _run_detail_error(request, op, db, run_id,
+                                 "You have the most reference sets one account can keep. "
+                                 "Delete one on the References page, or use a saved set.")
+    form = await request.form()
+    cap = references_mod.MAX_REF_SET_BYTES
+    quota_left = settings.user_quota_remaining(op.id)
+    try:
+        texts = await _read_form_texts(form, "designs", [min(cap, quota_left)], cap, quota_left)
+        if not texts:
+            return _run_detail_error(request, op, db, run_id,
+                                     "Choose one or more design files (FASTA or GenBank).")
+        rs = references_mod.create_set(
+            db, op.id, references_mod.unique_set_name(db, op.id, f"{run.name} designs"),
+            "uploaded with a run", texts)
+    except _UploadRejected as exc:
+        return _run_detail_error(request, op, db, run_id, exc.detail)
+    except ValueError as exc:
+        return _run_detail_error(request, op, db, run_id,
+                                 f"Those files couldn't be read as designs: {exc}")
+    references_mod.use_set(db, run, rs)
+    return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
+
+
+@app.post("/runs/{run_id}/references/use")
+def run_references_use(run_id: int, set_id: str = Form(""), op=Depends(auth.current_user),
+                       db: Session = Depends(get_session)):
+    """Check this run against one of the caller's saved reference sets, or (blank) none."""
+    run = _draft_run(db, run_id, op)
+    rs = None
+    if set_id.strip():
+        try:
+            rs = db.get(models.ReferenceSet, int(set_id))
+        except ValueError:
+            rs = None
+        if rs is None or not (op.is_superuser or rs.owner_id == op.id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "reference set not found")
+    references_mod.use_set(db, run, rs)
+    return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
+
+
+@app.post("/references/{ref_id}/insert")
+def reference_insert_route(ref_id: int, on: str = Form(""), op=Depends(auth.current_user),
+                           db: Session = Depends(get_session)):
+    """Mark one design as an insert (checked as a region of the plasmid), or not."""
+    ref = db.get(models.Reference, ref_id)
+    if ref is None or not (op.is_superuser or ref.ref_set.owner_id == op.id):
+        return JSONResponse({"ok": False, "error": "reference not found"}, status_code=404)
+    ref.is_insert = bool(on.strip()) and on.strip() != "0"
+    db.commit()
+    return JSONResponse({"ok": True, "insert": ref.is_insert})
+
+
+def _reference_choice(run: models.Run, value: str) -> tuple[str, "int | None"]:
+    """A reference choice from the configure screen: 'closest', 'none' or a design's id in
+    the run's set, as (Sample.reference_mode, Sample.reference_id)."""
+    value = (value or "").strip()
+    if value in ("", models.REF_CLOSEST):
+        return models.REF_CLOSEST, None
+    if value == models.REF_NONE:
+        return models.REF_NONE, None
+    ids = {r.id for r in run.ref_set.references} if run.ref_set is not None else set()
+    try:
+        rid = int(value)
+    except ValueError:
+        rid = None
+    if rid not in ids:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "that design isn't in this run's references")
+    return models.REF_CHOSEN, rid
+
+
+@app.post("/samples/{sample_id}/set-reference")
+def set_sample_reference(sample_id: int, reference: str = Form(""),
+                         op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Inline per-sample choice of design (the configure screen's Reference column)."""
+    sample = _owned_sample(db, sample_id, op)
+    run = _draft_run(db, sample.run_id, op)
+    sample.reference_mode, sample.reference_id = _reference_choice(run, reference)
+    db.commit()
+    return JSONResponse({"ok": True})
+
+
+@app.post("/runs/{run_id}/bulk-reference")
+def bulk_reference_route(run_id: int, op=Depends(auth.current_user),
+                         sample_ids: list[int] = Form(default=[]), reference: str = Form(""),
+                         all: str = Form(""), return_to: str = Form(""),
+                         db: Session = Depends(get_session)):
+    run = _draft_run(db, run_id, op)
+    if all.strip():
+        sample_ids = [s.id for s in run.samples]
+    wanted = set(_scope_to_run(run, sample_ids))
+    mode, rid = _reference_choice(run, reference)
+    for s in run.samples:
+        if s.id in wanted:
+            s.reference_mode, s.reference_id = mode, rid
+    db.commit()
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
 
@@ -3386,41 +3681,24 @@ async def upload_reference_set(request: Request, op=Depends(auth.current_user),
     form = await request.form()
     cap = references_mod.MAX_REF_SET_BYTES
     quota_left = settings.user_quota_remaining(op.id)
-    # bytes left across the whole set (shared by _concat): the per-set cap or the user's quota
+    # bytes left across the whole set (shared by its files): the per-set cap or the user's quota
     budget = min(cap, quota_left)
 
-    async def _concat(field):
-        """Read every file uploaded under *field* and concatenate their text - so a set
-        can be assembled from several separate FASTA files (each header = one reference).
-        Reads in chunks against a shared byte budget and rejects (413) past the cap, so an
-        oversized upload can't be buffered whole in RAM like the streamed FASTQ/sheet paths."""
-        nonlocal budget
-        parts = []
-        for f in form.getlist(field):
-            if isinstance(f, str) or not getattr(f, "filename", ""):
-                continue
-            chunks = []
-            while True:
-                chunk = await f.read(_UPLOAD_CHUNK)
-                if not chunk:
-                    break
-                budget -= len(chunk)
-                if budget < 0:
-                    raise _UploadRejected(
-                        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        f"reference upload exceeds the {cap // 1024**2} MB limit"
-                        if quota_left >= cap else "your storage quota is used up")
-                chunks.append(chunk)
-            if chunks:
-                parts.append(b"".join(chunks).decode("utf-8", "replace"))
-        return "\n".join(parts) if parts else None
+    # every file under a field is read on its own (a GenBank and a FASTA file together used
+    # to be joined into one text and refused), in chunks against a byte budget the fields share
+    shared = [budget]
+
+    async def _texts(field):
+        return await _read_form_texts(form, field, shared, cap, quota_left)
 
     try:
-        full_text = await _concat("full_fasta")
-        if not full_text:
+        full_texts = await _texts("full_fasta")
+        if not full_texts:
             return _refs_page(request, op, db, "At least one full-reference FASTA file is required.", status_code=400)
+        primers = await _texts("primers_tsv")
         references_mod.create_set(db, op.id, form.get("name", ""), form.get("notes"),
-                                  full_text, await _concat("insert_fasta"), await _concat("primers_tsv"))
+                                  full_texts, await _texts("insert_fasta"),
+                                  "\n".join(primers) if primers else None)
     except _UploadRejected as exc:
         return _refs_page(request, op, db, exc.detail, status_code=exc.status_code)
     except ValueError as exc:

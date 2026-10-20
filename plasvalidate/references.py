@@ -122,6 +122,17 @@ def read_sequences(text: str, label: str) -> list[tuple[str, str]]:
     return [(name, _clean_sequence(seq, f"{label} record {name}")) for name, seq in recs]
 
 
+def read_texts(texts, label: str) -> list[tuple[str, str]]:
+    """:func:`read_sequences` over several uploaded files, each read on its own: a set made
+    of a GenBank file and a FASTA file used to be joined into one text, read as whichever
+    format came first, and refused. Records keep their order across the files."""
+    out: list[tuple[str, str]] = []
+    for text in texts or ():
+        if text and text.strip():
+            out += read_sequences(text, label)
+    return out
+
+
 def load_seq(path: Path | str | None) -> str:
     if not path:
         return ""
@@ -135,18 +146,28 @@ def load_seq(path: Path | str | None) -> str:
 # --------------------------------------------------------------------------- #
 # reference-set CRUD
 # --------------------------------------------------------------------------- #
-def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_text: str,
-               insert_text: str | None = None, primers_text: str | None = None) -> "models.ReferenceSet":
-    """Create a reference set OWNED by *owner_id* from an uploaded full-construct FASTA
-    (required) plus an optional insert FASTA (matched to full references by header name) and
-    primers TSV. Stored under the owner's per-user references dir."""
+def _texts(value) -> list[str]:
+    """One uploaded text or a list of them (one per file), as a list."""
+    if value is None:
+        return []
+    return [value] if isinstance(value, str) else [t for t in value if t is not None]
+
+
+def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_text,
+               insert_text=None, primers_text: str | None = None) -> "models.ReferenceSet":
+    """Create a reference set OWNED by *owner_id* from uploaded full-construct FASTA or
+    GenBank text (required; one text, or a list with one per file) plus optional insert
+    text (matched to full references by header name) and a primers TSV. Stored under the
+    owner's per-user references dir."""
     name = (name or "").strip()
     if not name:
         raise ValueError("Reference set needs a name.")
+    full_texts, insert_texts = _texts(full_text), _texts(insert_text)
     # Cap the total uploaded text BEFORE writing anything to persistent disk, so an oversized
     # upload can't exhaust the volume (this path has no per-run/disk-percent guard). Measure
     # the raw input we would write (full + insert + primers).
-    total = len(full_text or "") + len(insert_text or "") + len(primers_text or "")
+    total = (sum(len(t) for t in full_texts) + sum(len(t) for t in insert_texts)
+             + len(primers_text or ""))
     if total > MAX_REF_SET_BYTES:
         raise ValueError(
             f"Reference upload is too large ({total / 1024**2:.1f} MB); the limit is "
@@ -154,12 +175,14 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
         )
     # Count the records before parsing any, and refuse a set of too many before a file or a
     # row is made; the count after parsing catches a GenBank file the line count misjudged.
-    check_record_count(full_text, "full-reference file")
-    check_record_count(insert_text, "insert file")
-    full_records = read_sequences(full_text, "full-reference file")
+    for label, texts in (("full-reference file", full_texts), ("insert file", insert_texts)):
+        if sum(count_records(t, MAX_REF_RECORDS) for t in texts) > MAX_REF_RECORDS:
+            raise ValueError(f"The {label} holds more than {MAX_REF_RECORDS} sequences, the "
+                             "most one reference set can. Split it into several sets.")
+    full_records = read_texts(full_texts, "full-reference file")
     if not full_records:
         raise ValueError("The full-reference FASTA had no sequences.")
-    inserts = dict(read_sequences(insert_text, "insert file")) if insert_text else {}
+    inserts = dict(read_texts(insert_texts, "insert file"))
     if len(full_records) > MAX_REF_RECORDS or len(inserts) > MAX_REF_RECORDS:
         raise ValueError(f"A reference set can hold up to {MAX_REF_RECORDS} sequences; this one "
                          f"has {max(len(full_records), len(inserts)):,}. Split it into several sets.")
@@ -224,10 +247,56 @@ def list_sets(db: Session, owner_id: "int | None" = None,
     return q.order_by(models.ReferenceSet.created_at.desc()).all()
 
 
+def unique_set_name(db: Session, owner_id: int, base: str) -> str:
+    """*base*, or *base* with a number after it, so it names none of the owner's sets."""
+    base = (base or "References").strip()[:180] or "References"
+    taken = {n for (n,) in db.query(models.ReferenceSet.name)
+             .filter(models.ReferenceSet.owner_id == owner_id).all()}
+    if base not in taken:
+        return base
+    k = 2
+    while f"{base} ({k})" in taken:
+        k += 1
+    return f"{base} ({k})"
+
+
+def find_record(rs: "models.ReferenceSet | None", name: str) -> "models.Reference | None":
+    """The design in *rs* called *name* (as written, else ignoring case), or None."""
+    if rs is None or not name:
+        return None
+    name = name.strip()
+    for ref in rs.references:
+        if ref.name == name:
+            return ref
+    low = name.lower()
+    return next((ref for ref in rs.references if ref.name.lower() == low), None)
+
+
+def use_set(db: Session, run: "models.Run", rs: "models.ReferenceSet | None") -> None:
+    """Check *run*'s samples against *rs* (None: against nothing). A sample keeps its choice
+    of design only if the design is in the new set; otherwise it goes back to the closest."""
+    run.ref_set_id = rs.id if rs is not None else None
+    ids = {r.id for r in rs.references} if rs is not None else set()
+    for s in run.samples:
+        if s.reference_id is not None and s.reference_id not in ids:
+            s.reference_id = None
+            if s.reference_mode == models.REF_CHOSEN:
+                s.reference_mode = models.REF_CLOSEST
+    db.commit()
+
+
 def delete_set(db: Session, set_id: int) -> None:
     rs = db.get(models.ReferenceSet, set_id)
     if rs is None:
         return
+    # a run or sample still pointing at the set checks against nothing from now on (its
+    # finished results keep their own copy of the design they were checked against)
+    ref_ids = [r.id for r in rs.references]
+    db.query(models.Run).filter(models.Run.ref_set_id == set_id).update(
+        {models.Run.ref_set_id: None}, synchronize_session=False)
+    if ref_ids:
+        db.query(models.Sample).filter(models.Sample.reference_id.in_(ref_ids)).update(
+            {models.Sample.reference_id: None}, synchronize_session=False)
     shutil.rmtree(settings.user_references_dir(rs.owner_id) / str(rs.id), ignore_errors=True)
     db.delete(rs)                        # cascades to references + their validations
     db.commit()
@@ -264,6 +333,29 @@ def start_set_validation(db: Session, sample_id: int, set_id: int, *,
         # ConnectionError, not a ValueError). Drop the row rather than leaving it stuck
         # QUEUED with rq_id=NULL -- no worker would ever pick it up -- and re-raise as a
         # ValueError so the route renders a clean 400 (mirrors submit_run's rollback).
+        db.delete(v)
+        db.commit()
+        raise ValueError("job queue (Redis) not reachable") from exc
+    db.commit()
+    return v
+
+
+def start_reference_validation(db: Session, sample_id: int, reference_id: int, *,
+                               low_priority: bool = False) -> "models.RefValidation":
+    """Queue a validation of a sample against ONE design (the one chosen for it), as
+    :func:`start_set_validation` does against a whole set."""
+    from . import jobs
+    ref = db.get(models.Reference, reference_id)
+    if ref is None:
+        raise ValueError("reference not found")
+    if not jobs.queue_available():
+        raise ValueError("job queue (Redis) not reachable")
+    v = models.RefValidation(sample_id=sample_id, reference_id=ref.id, status=models.JOB_QUEUED)
+    db.add(v)
+    db.commit()                          # the row must be visible before a worker can pop the job
+    try:
+        v.rq_id = jobs.enqueue_reference_validation(v.id, low_priority=low_priority)
+    except Exception as exc:
         db.delete(v)
         db.commit()
         raise ValueError("job queue (Redis) not reachable") from exc

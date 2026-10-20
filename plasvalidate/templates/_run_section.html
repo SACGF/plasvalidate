@@ -23,7 +23,26 @@
 {%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
+{#- a sample's design: chosen on the configure screen; afterwards the design it was checked
+    against, with the identity and whether it differs (the batch summary) -#}
+{% macro ref_cell(s, configure=False) %}
+{%- set rr = ref_result(s.job) -%}
+{%- if configure and s.run.ref_set -%}
+<select class="rowref tin" data-sample="{{ s.id }}" data-prev="{{ s.reference_id if s.reference_mode == 'chosen' else s.reference_mode }}" title="the design this sample is checked against">
+  <option value="closest" {{ 'selected' if s.reference_mode == 'closest' else '' }}>Closest match</option>
+  {% for r in s.run.ref_set.references %}<option value="{{ r.id }}" {{ 'selected' if s.reference_mode == 'chosen' and s.reference_id == r.id else '' }}>{{ r.name }}</option>{% endfor %}
+  <option value="none" {{ 'selected' if s.reference_mode == 'none' else '' }}>None</option>
+</select>
+{%- elif rr -%}
+<span class="refres" title="{{ 'Closest of ' ~ rr.n_references ~ ' designs' if rr.mode == 'closest' and rr.n_references > 1 else 'The design chosen for this sample' }}"><span class="mono">{{ rr.name }}</span>
+  <span class="sub">{% if rr.aligned and rr.identity is not none %}{{ '%.2f'|format(rr.identity) }}% · {% if rr.n_differences %}<span class="mut yes">{{ rr.n_differences }} difference{{ '' if rr.n_differences == 1 else 's' }}</span>{% else %}<span class="mut no">no differences</span>{% endif %}{% elif rr.status == 'no_alignment' %}<span class="mut yes">doesn't align</span>{% else %}{{ rr.status|replace('_', ' ') }}{% endif %}</span></span>
+{%- elif s.run.ref_set_id and s.reference_mode != 'none' -%}
+<span class="bc">{{ s.reference.name if s.reference_mode == 'chosen' and s.reference else 'closest match' }}</span>
+{%- else -%}<span class="bc">-</span>{%- endif -%}
+{% endmacro %}
+
 {% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False, configure=False, expires=None, input_expires=None) %}
+{%- set show_ref = run.ref_set_id or (run.samples|selectattr('job')|map(attribute='job')|selectattr('reference_result')|list) -%}
 {%- set ns = namespace(pass=0, warn=0, fail=0, running=0, queued=0, pending=0, done=0, err=0, lensum=0, lencount=0, subsum=0, inssum=0, delsum=0, statcount=0) -%}
 {%- for s in run.samples -%}
   {%- set j = s.job -%}{%- set stt = j.status if j else 'pending' -%}
@@ -101,8 +120,20 @@
         {% for c in configs %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
       </select>
       <button class="ghost" formaction="/runs/{{ run.id }}/bulk-config" name="all" value="1" title="Apply this config to every sample">Apply config to all</button>
+      {% if run.ref_set %}
+      <span class="tdiv"></span>
+      <select name="reference" class="tin">
+        <option value="closest">Closest match</option>
+        {% for r in run.ref_set.references %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}
+        <option value="none">No reference</option>
+      </select>
+      <button class="ghost" formaction="/runs/{{ run.id }}/bulk-reference" name="all" value="1" title="Check every sample against this design">Apply reference to all</button>
+      {% endif %}
       <span class="sp"></span>
       <button class="ghost danger" formaction="/runs/{{ run.id }}/delete-samples" onclick="return confirm('Remove the selected samples from this run?')" title="Remove the selected samples">Remove selected</button>
+      {% if run.ref_set %}
+      <label class="xswitch"><input type="checkbox" name="auto_validate" value="1" {{ 'checked' if run.auto_validate else '' }}><span class="xtrack" aria-hidden="true"></span>Validation reports<i class="info tip-left" onclick="event.preventDefault()" data-tip="When each sample finishes, also make its reference validation report against the design it was checked against: what each difference does, with the alignment base for base. You can always make one later from the sample's Validate link." aria-label="What validation reports are">i</i></label>
+      {% endif %}
       <label class="xswitch"><input type="checkbox" name="crosscheck" value="1" checked><span class="xtrack" aria-hidden="true"></span>Cross-check samples<i class="info tip-left" onclick="event.preventDefault()" data-tip="When every sample has finished, the reads each sample's plasmid doesn't explain are matched against the other plasmids in this run. A match is named in that sample's report and on the run page, for example: 31% of the plasmid-length reads match barcode24's plasmid. It never changes a verdict." aria-label="What cross-check does">i</i></label>
       <button class="btn" formaction="/runs/{{ run.id }}/submit" data-submit title="Queue every sample and start processing">Submit to queue →</button>
       {% else %}
@@ -135,6 +166,7 @@
         {% if not readonly %}<th style="width:30px"></th>{% endif %}<th class="sortable" data-sort="text">Sample</th><th>Config</th>
         <th class="sortable" data-sort="num" style="text-align:right">Approx size</th>
         <th class="sortable" data-sort="num" style="text-align:right">Recovered size</th>
+        {% if show_ref %}<th class="sortable" data-sort="text">Reference</th>{% endif %}
         <th class="sortable" data-sort="status">Status</th><th class="sortable" data-sort="time">Time</th><th>Deliverables</th>
       </tr></thead>
       <tbody>
@@ -164,6 +196,7 @@
             </span>
           </td>
           <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% if job.refine_subs is not none %}<div class="bc sub">{{ job.refine_inserted_bp or 0 }} ins · {{ job.refine_subs }} sub · {{ job.refine_deleted_bp or 0 }} del</div>{% endif %}{% else %}-{% endif %}</td>
+          {% if show_ref %}<td id="ref-{{ s.id }}">{{ ref_cell(s, configure=configure and not readonly) }}</td>{% endif %}
           <td id="status-{{ s.id }}" data-status="{{ st }}">{{ status_pill(job, st) }}{% if not readonly and st in ['running','queued'] %}<button type="button" class="killbtn" data-sample="{{ s.id }}" title="Force-kill this pipeline run">✕</button>{% endif %}</td>
           <td class="mono time" id="time-{{ s.id }}">-</td>
           <td id="deliv-{{ s.id }}">{{ deliv_cell(s, expires, share=not readonly) }}</td>

@@ -94,10 +94,11 @@ INTERNAL_SETTINGS = (
                                        # the user's threshold
     "annotate_cache_scope",     # the portal sets it per owner when the cache is per user
 )
-# The command line only. Server-wide on the portal (set by its operator through environment
-# variables: threads, the annotation cache), tied to inputs the portal doesn't take (a host
-# genome, references to rotate to), EPI2ME-parity read filters the size prediction makes
-# unnecessary, experimental, or assembly internals the A/B of every setting found nothing in.
+# Not on the portal's configuration page. Server-wide on the portal (set by its operator
+# through environment variables: threads, the annotation cache), tied to inputs the portal
+# doesn't take (a host genome) or takes per run (references), EPI2ME-parity read filters the
+# size prediction makes unnecessary, experimental, or assembly internals the A/B of every
+# setting found nothing in.
 CLI_ONLY_SETTINGS = (
     "compress", "threads", "medaka_cmd",
     "annotate_cache", "annotate_cache_dir", "annotate_cache_max_gb", "annotate_cache_max_days",
@@ -107,6 +108,9 @@ CLI_ONLY_SETTINGS = (
     "auto_length_bias", "max_read_multiple", "sketch_coverage", "deconcat_reads",
     "deconcat_read_copy_tol", "deconcat_tolerance", "anchor_confirm", "hard_retry_coverage",
     "polish_max_overlap",
+    # the portal sets these from a run's references (New run and the configure screen),
+    # not from a configuration
+    "reference_match", "reference_inserts",
 )
 # The portal only: which panels a report shows. The command line writes every output.
 PORTAL_ONLY_SETTINGS = (
@@ -375,6 +379,13 @@ class PipelineConfig:
     # so the same plasmid is written the same way on every run. Ignored when a reference is
     # supplied (that path rotates to the reference instead).
     canonical_rotation: bool = True
+    # Which reference each barcode is checked against when --references holds several:
+    # "name", the one named after its barcode or alias (or the only one); "closest", the
+    # design the polished plasmid differs from least (validation_engine.reference_match).
+    reference_match: str = "name"
+    # References to check as inserts (a region of the plasmid) whatever their length, by
+    # name; otherwise one under half the plasmid's length is an insert.
+    reference_inserts: tuple = ()
     # Rotate-then-repolish (Feature 08): after rotation moves the circular seam internal, run
     # ONE more Medaka pass over the rotated sequence. OFF by default since the first pass cuts
     # reads at the draft's origin (so it polishes the seam like any other stretch): on the 16
@@ -450,6 +461,7 @@ class PipelineConfig:
         "polish_hac_hybrid": lambda a: not getattr(a, "no_hac_hybrid", False),
         "structural_enabled": lambda a: not getattr(a, "no_structural", False),
         "canonical_rotation": lambda a: not getattr(a, "no_canonical_rotation", False),
+        "reference_inserts": lambda a: tuple(getattr(a, "insert_reference", None) or ()),
         "annotate_cache": lambda a: not getattr(a, "no_annotate_cache", False),
         "repolish": lambda a: bool(getattr(a, "repolish", False))
                               and not getattr(a, "no_repolish", False),

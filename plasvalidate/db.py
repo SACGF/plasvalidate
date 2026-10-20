@@ -133,10 +133,14 @@ def _ensure_columns() -> None:
     additive = {
         "job": [("rq_id", "VARCHAR(64)"), ("verdict_reason", "TEXT"),
                 ("refine_subs", "INTEGER"), ("refine_inserted_bp", "INTEGER"),
-                ("refine_deleted_bp", "INTEGER"), ("queued_at", ts)],
+                ("refine_deleted_bp", "INTEGER"), ("queued_at", ts),
+                ("reference_result", "TEXT")],     # the check against the run's references
         "sample": [("configuration_id", "INTEGER"),
                    ("public_id", "VARCHAR(64)"),    # per-report share token (backfilled + uniqued below)
-                   ("crosscheck", "TEXT")],         # the run-level second-plasmid source labels
+                   ("crosscheck", "TEXT"),          # the run-level second-plasmid source labels
+                   # which of the run's references the sample is checked against
+                   ("reference_mode", "VARCHAR(10) DEFAULT 'closest'"),
+                   ("reference_id", "INTEGER")],
         "user": [("is_superuser", "BOOLEAN DEFAULT FALSE"), ("banned", "BOOLEAN DEFAULT FALSE"),
                  ("last_login", ts), ("last_ip", "VARCHAR(64)"),
                  # Social-login identity (nullable): provider name + its stable subject id.
@@ -154,7 +158,10 @@ def _ensure_columns() -> None:
             ("owner_id", "INTEGER"),
             ("submitted", "BOOLEAN DEFAULT TRUE"),   # any pre-existing run counts as submitted
             ("crosscheck", "BOOLEAN DEFAULT TRUE"),
+            ("ref_set_id", "INTEGER"),               # the designs its samples are checked against
+            ("auto_validate", "BOOLEAN DEFAULT TRUE"),
         ],
+        "reference": [("is_insert", "BOOLEAN DEFAULT FALSE")],
         "ref_validation": [
             ("set_id", "INTEGER"),
             ("n_candidates", "INTEGER"),
