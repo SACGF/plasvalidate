@@ -94,7 +94,7 @@
   }
 
   /* ---------- circular map ---------- */
-  function mapSVG(m){
+  function mapSVG(m,D){
     var L=m.length,F=m.features||[]; if(!L||!F.length)return spin('waiting for annotation');
     var cx=200,cy=200;
     function ang(p){return (p/L)*2*Math.PI-Math.PI/2;}
@@ -103,7 +103,8 @@
       var A=pt(r,a1),B=pt(r,a2),lg=(a2-a1)>Math.PI?1:0;
       return '<path id="'+id+'" class="farc" d="M'+A[0].toFixed(1)+' '+A[1].toFixed(1)+' A'+r+' '+r+' 0 '+lg+' 1 '+B[0].toFixed(1)+' '+B[1].toFixed(1)+'" fill="none" stroke="'+col+'" stroke-width="'+w+'"/>';}
     var s='<circle cx="200" cy="200" r="132" fill="none" stroke="#E4ECEA" stroke-width="13"/>'+
-      '<path id="sv-window-arc" fill="none" stroke="#12201E" stroke-opacity="0.17" stroke-width="15" stroke-linecap="butt"/>';
+      '<path id="sv-window-arc" fill="none" stroke="#12201E" stroke-opacity="0.17" stroke-width="15" stroke-linecap="butt"/>'+
+      '<path id="sv-hit-mark" fill="none" stroke="#0B6E64" stroke-width="2.4" stroke-linecap="round"/>';
     for(var p=0;p<L;p+=Math.max(500,Math.round(L/6/500)*500)){var a=ang(p),o=pt(140,a),i=pt(124,a),lp=pt(150,a);
       s+='<line x1="'+o[0].toFixed(1)+'" y1="'+o[1].toFixed(1)+'" x2="'+i[0].toFixed(1)+'" y2="'+i[1].toFixed(1)+'" stroke="#C7D6D2" stroke-width="1"/>';
       s+='<text x="'+lp[0].toFixed(1)+'" y="'+lp[1].toFixed(1)+'" class="axis" text-anchor="middle" dominant-baseline="middle">'+(p/1000).toFixed(1)+'k</text>';}
@@ -117,6 +118,13 @@
       if(right)bx1=Math.max(bx1,tp[0]+tw);else bx0=Math.min(bx0,tp[0]-tw);
       s+='<line x1="'+p0[0].toFixed(1)+'" y1="'+p0[1].toFixed(1)+'" x2="'+p1[0].toFixed(1)+'" y2="'+p1[1].toFixed(1)+'" stroke="#B9C8C4" stroke-width="1"/>';
       s+='<text id="flbl-'+f._i+'" x="'+tp[0].toFixed(1)+'" y="'+tp[1].toFixed(1)+'" text-anchor="'+(right?'start':'end')+'" dominant-baseline="middle" font-size="10.5" font-family="'+FONT+'" fill="#20302E" font-weight="500">'+esc(f.n)+'</text>';});
+    // each difference from the reference, as a mark inside the ring (click: its reads)
+    var vfd=(D&&D.verification&&D.verification.has_reference&&D.verification.differences)||[];
+    vfd.forEach(function(d){if(!d.plasmid_pos)return;var a=ang(d.plasmid_pos-0.5),p0=pt(103,a),p1=pt(117,a);
+      var col=d.kind==='SNP'?'#C0392B':'#B7791F';
+      s+='<g class="dmark" onclick="pvGoto('+(d.plasmid_pos-1)+',1)"><title>'+esc('Base '+n(d.plasmid_pos)+': '+d.change)+'</title>'+
+        '<line x1="'+p0[0].toFixed(1)+'" y1="'+p0[1].toFixed(1)+'" x2="'+p1[0].toFixed(1)+'" y2="'+p1[1].toFixed(1)+'" stroke="'+col+'" stroke-width="2.6" stroke-linecap="round"/>'+
+        '<circle cx="'+p0[0].toFixed(1)+'" cy="'+p0[1].toFixed(1)+'" r="3.4" fill="'+col+'"/></g>';});
     s+='<text x="200" y="194" text-anchor="middle" font-size="15" font-weight="650" fill="#12201E">'+n(L)+' bp</text>';
     s+='<text x="200" y="213" text-anchor="middle" font-size="10.5" fill="#5C6E6B" letter-spacing="0.05em">CIRCULAR</text>';
     var pad=Math.max(-bx0,bx1-400);                    // symmetric, so the circle stays centred
@@ -131,7 +139,9 @@
       var bp=(f.bp!=null?n(f.bp)+'&nbsp;bp':(f.s!=null&&f.e!=null?n(Math.abs(f.e-f.s)+1)+'&nbsp;bp':'-'));
       var ml=(p2(f.ml)!=null?p2(f.ml)+'%':'-');
       var desc=f.desc?'<div class="fdesc">'+esc(f.desc)+'</div>':'';
-      r+='<tr id="frow-'+f._i+'" onmouseover="hl('+f._i+',1)" onmouseout="hl('+f._i+',0)"><td class="fname"><span class="swatch" style="background:'+c+'"></span>'+esc(f.n)+desc+'</td>'+
+      // pLannotate's start is 0-based and its end exclusive (lacZα 5,050-5,094 is 44 bp)
+      var flen=(f.e>=f.s)?Math.max(1,f.e-f.s):(m.length-f.s+f.e);
+      r+='<tr id="frow-'+f._i+'" onmouseover="hl('+f._i+',1)" onmouseout="hl('+f._i+',0)" onclick="pvGoto('+f.s+','+flen+')" title="Show its reads"><td class="fname"><span class="swatch" style="background:'+c+'"></span>'+esc(f.n)+desc+'</td>'+
         '<td style="color:var(--muted)">'+esc(f.t)+'</td>'+
         '<td style="text-align:right"><span class="strand">'+(f.str>0?'▸':'◂')+'</span> '+n(f.s)+'–'+n(f.e)+'</td>'+
         '<td style="text-align:right">'+bp+'</td>'+
@@ -213,6 +223,9 @@
     return '<div class="sv"><div class="sv-bar"><span class="sv-title">Read support · per-base</span>'+
       (info?'<span class="sv-info">'+info+'</span>':'')+
       '<span class="sv-pos" id="sv-pos"></span><span class="sv-sp"></span>'+
+      '<form class="sv-find" onsubmit="pvFind(this.q.value);return false" role="search"><input name="q" id="sv-q" placeholder="Go to a position or sequence" aria-label="Go to a position or a sequence" autocomplete="off" spellcheck="false">'+
+      '<button type="button" title="Previous match" onclick="pvFind(document.getElementById(\'sv-q\').value,-1)">&lsaquo;</button><button type="submit" title="Find / next match">&rsaquo;</button></form>'+
+      '<span class="sv-qinfo" id="sv-qinfo"></span>'+
       '<button type="button" title="Zoom out" onclick="svZoom(0.5)">&minus;</button>'+
       '<button type="button" title="Zoom in" onclick="svZoom(2)">+</button>'+
       '<button type="button" onclick="svReset()">Reset</button></div>'+
@@ -223,8 +236,23 @@
       '<span><i style="background:'+svCol('C')+'"></i>C</span><span><i style="background:'+svCol('G')+'"></i>G</span>'+
       '<span><i style="background:'+svCol('T')+'"></i>T</span>'+
       '<span><i class="sv-md-i"></i>Medaka&#8209;corrected base</span>'+
+      (refTrack(D)?'<span><i style="background:#9AA8A5"></i>reference: <i class="sv-refdiff-i"></i>its base where it differs, - absent from it, ▾ bases only it has</span>':'')+
       '<span class="sv-hint">click a base · scroll to zoom · drag to pan</span></div></div>';
   }
+  // The reference, base by base against the plasmid, for the read support's grey line: the
+  // stretch it was compared over, its base at each substitution, the plasmid bases an
+  // insertion adds (absent from it) and the bases a deletion lacks (between two bases).
+  function refTrack(D){
+    var vf=D.verification||{},R=D.reference||{};
+    if(!vf.has_reference||!R.plasmid_span||R.plasmid_span.length!==2)return null;
+    var t={span:[R.plasmid_span[0]-1,R.plasmid_span[1]-1],sub:{},gap:{},del:{},name:R.name||'reference'};
+    (vf.differences||[]).forEach(function(d){if(!d.plasmid_pos)return;var i=d.plasmid_pos-1;
+      if(d.kind==='SNP')t.sub[i]=d.design||'?';
+      else if(d.kind==='INS'){var k=(d.plasmid||'').length||1;for(var j=0;j<k;j++)t.gap[i+j]=1;}
+      else if(d.kind==='DEL')t.del[i]=d.design||'';});
+    return t;
+  }
+  function refCovers(t,q){var a=t.span[0],b=t.span[1];return a<=b?(q>=a&&q<=b):(q>=a||q<=b);}
   function svZoomAt(f,center){
     var st=window.__sv; if(!st)return;
     var span=st.win[1]-st.win[0], ns=Math.max(24,Math.min(st.L,Math.round(span/f)));
@@ -251,10 +279,12 @@
     function xx(p){return padL+((p-s)/span)*pw;}
     var Aa=st.a,Cc=st.c,Gg=st.g,Tt=st.t,DEP=st.dep,SEQ=st.seq;
     var detail=span<=SV_DETAIL;                         // per-base peaks + letters + line graph
-    var H=detail?110:70;                               // detail ~half height · overview short
+    var RT=st.ref;                                      // the reference's grey line, if any
+    var H=detail?(RT?122:110):(RT?78:70);               // detail ~half height · overview short
     svg.setAttribute('viewBox','0 0 900 '+H);
-    var rulerY=detail?9:11, letterY=20,
-        ln0=detail?26:18, ln1=detail?88:42, ft0=detail?94:46, ft1=detail?108:62;
+    var rulerY=detail?9:11, letterY=20, refY=detail?33:47,
+        ln0=detail?(RT?38:26):18, ln1=detail?(RT?100:88):42,
+        ft0=detail?(RT?106:94):(RT?54:46), ft1=detail?(RT?120:108):(RT?70:62);
     var o='';
     if(detail){
       // Sanger-style chromatogram: ALL four base channels drawn as continuous smoothed traces
@@ -275,6 +305,21 @@
       // Flag Medaka-corrected bases (a small triangle under the letter) without needing a click.
       if(st.md)for(var qm=s;qm<e;qm++)if(st.md[qm]){var xm=xx(qm+0.5);
         o+='<path class="sv-mdmark" d="M'+(xm-3).toFixed(1)+' 25 L'+(xm+3).toFixed(1)+' 25 L'+xm.toFixed(1)+' 21 Z"/>';}
+      // the reference under the called bases: grey where it agrees, its own base in red at a
+      // substitution, a dash where the plasmid has bases it lacks, and a mark between two
+      // bases where it has bases the plasmid lacks
+      if(RT){o+='<text x="'+(padL-5)+'" y="'+refY+'" class="axis" text-anchor="end">ref</text>';
+        var rfs=Math.max(3,Math.min(10,pw/span*1.45));
+        for(var qr=s;qr<e;qr++){if(!refCovers(RT,qr))continue;
+          var rb,rc,strong=true;
+          if(RT.gap[qr]){rb='-';rc='#B7791F';}
+          else if(RT.sub[qr]){rb=RT.sub[qr];rc=svCol(rb);      // its own base, on a red box
+            var bw=Math.max(4,pw/span*0.9);
+            o+='<rect class="sv-refdiff" x="'+(xx(qr+0.5)-bw/2).toFixed(1)+'" y="'+(refY-9)+'" width="'+bw.toFixed(1)+'" height="11" rx="2"/>';}
+          else{rb=SEQ[qr];rc='#9AA8A5';strong=false;}
+          o+='<text x="'+xx(qr+0.5).toFixed(1)+'" y="'+refY+'" text-anchor="middle" font-size="'+rfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="'+(strong?'700':'500')+'" fill="'+rc+'">'+esc(rb)+'</text>';
+          if(RT.del[qr]!=null){var xd=xx(qr+1);
+            o+='<g class="sv-delmark"><title>'+esc((RT.del[qr]||'bases')+' in the reference, missing here')+'</title><path d="M'+(xd-3.5).toFixed(1)+' '+(refY-11)+' L'+(xd+3.5).toFixed(1)+' '+(refY-11)+' L'+xd.toFixed(1)+' '+(refY-5)+' Z" fill="#B7791F"/><line x1="'+xd.toFixed(1)+'" y1="'+(refY-5)+'" x2="'+xd.toFixed(1)+'" y2="'+(refY+2)+'" stroke="#B7791F" stroke-width="1.4"/></g>';}}}
     } else {
       // zoomed-out: Geneious-style sequence track. While bases are still wide enough, draw the
       // consensus as solid colour blocks (each base its own colour, no stacking); once they'd
@@ -289,6 +334,15 @@
       // Medaka-corrected bases as thin ticks over the track, so they stay visible when zoomed out.
       if(st.md)for(var pm=s;pm<e;pm++)if(st.md[pm]){var xt=xx(pm+0.5);
         o+='<rect class="sv-mdmark" x="'+(xt-0.5).toFixed(2)+'" y="'+(by0-2).toFixed(1)+'" width="1" height="'+(bh+4).toFixed(1)+'"/>';}
+      // the reference as a thin line where it was compared, with a tick at each difference
+      if(RT){o+='<text x="'+(padL-5)+'" y="'+(refY+3)+'" class="axis" text-anchor="end">ref</text>';
+        var runA=-1;
+        for(var qo=s;qo<=e;qo++){var inR=qo<e&&refCovers(RT,qo);
+          if(inR&&runA<0)runA=qo;
+          if(!inR&&runA>=0){o+='<line x1="'+xx(runA).toFixed(1)+'" y1="'+refY+'" x2="'+xx(qo).toFixed(1)+'" y2="'+refY+'" stroke="#9AA8A5" stroke-width="3" stroke-linecap="round"/>';runA=-1;}}
+        [['sub','#C0392B'],['gap','#B7791F'],['del','#B7791F']].forEach(function(kc){
+          Object.keys(RT[kc[0]]).forEach(function(k){var q=+k;if(q<s||q>=e)return;var xk=xx(q+0.5);
+            o+='<line x1="'+xk.toFixed(1)+'" y1="'+(refY-5)+'" x2="'+xk.toFixed(1)+'" y2="'+(refY+5)+'" stroke="'+kc[1]+'" stroke-width="2"/>';});});}
     }
     var ts=span<=60?10:span<=200?50:span<=1000?200:span<=4000?1000:span<=12000?2000:5000,t0=Math.ceil(s/ts)*ts;
     for(var v=t0;v<e;v+=ts){var xv=xx(v);
@@ -304,7 +358,14 @@
       if(x2-x1>44)o+='<text x="'+((x1+x2)/2).toFixed(1)+'" y="'+((ft0+ft1)/2+3).toFixed(1)+'" text-anchor="middle" font-size="9.5" font-family="'+FONT+'" fill="#fff">'+esc(nm)+'</text>';}
     (st.feats||[]).forEach(function(f){if(f.s==null||f.e==null)return;var col=C[tkey(f.t)];
       if(f.e>=f.s){svFeat(f.s,f.e,col,f.n);}else{svFeat(f.s,mapL,col,f.n);svFeat(0,f.e,col,f.n);}});
+    // the bases a search, a difference or the map moved the viewer to
+    if(st.hl&&st.hl[1]>s&&st.hl[0]<e){var h0=xx(Math.max(s,st.hl[0])),h1=xx(Math.min(e,st.hl[1]));
+      o='<rect class="sv-hl" x="'+h0.toFixed(1)+'" y="'+(rulerY+3)+'" width="'+Math.max(2,h1-h0).toFixed(1)+'" height="'+(ft0-rulerY-4)+'" rx="2"/>'+o;}
     svg.innerHTML=o;
+    var hm=document.getElementById('sv-hit-mark');
+    if(hm){if(st.hl){var a=(((st.hl[0]+st.hl[1])/2)/L)*2*Math.PI-Math.PI/2,r0=112,r1=150;
+        hm.setAttribute('d','M'+(200+r0*Math.cos(a)).toFixed(1)+' '+(200+r0*Math.sin(a)).toFixed(1)+' L'+(200+r1*Math.cos(a)).toFixed(1)+' '+(200+r1*Math.sin(a)).toFixed(1));}
+      else hm.setAttribute('d','');}
     var pe=document.getElementById('sv-pos');
     if(pe)pe.textContent=(span>=L?'whole plasmid · '+n(L)+' bp':n(s+1)+'–'+n(e)+' bp');
     window.svArc(s,e,L);
@@ -321,14 +382,24 @@
     var del=Math.max(0,dep-((st.a[q]||0)+(st.c[q]||0)+(st.g[q]||0)+(st.t[q]||0)));
     box.innerHTML='<b>Position '+n(q+1)+'</b> · called <b style="color:'+svCol(b)+'">'+esc(b)+'</b> · <b>'+n(dep)+'</b> reads &nbsp;'+
       cell('A')+cell('C')+cell('G')+cell('T')+'<span class="sv-b"><b>del</b> '+n(del)+pct(del)+'</span>'+
-      ((st.md&&st.md[q])?' &nbsp;<span class="sv-md">◆ Medaka-corrected from the draft</span>':'');
+      ((st.md&&st.md[q])?' &nbsp;<span class="sv-md">◆ Medaka-corrected from the draft</span>':'')+
+      (function(){var R=st.ref;if(!R||!refCovers(R,q))return '';var t;
+        if(R.gap[q])t='not in the reference';
+        else if(R.sub[q])t='the reference has <b style="color:'+svCol(R.sub[q])+'">'+esc(R.sub[q])+'</b> here';
+        else t='matches the reference';
+        if(R.del[q]!=null)t+='; the reference has '+esc(R.del[q]||'bases')+' after it';
+        return ' &nbsp;<span class="sv-refnote">'+t+'</span>';})();
   };
   window.svInit=function(D){
     var sup=D.support; if(!sup||!sup.ready){window.__sv=null;return;}
     var prev=window.__sv, win=(prev&&prev.L===sup.length)?prev.win:[0,Math.min(sup.length,SV_DEFAULT)];
+    var same=prev&&prev.L===sup.length;
     window.__sv={L:sup.length,mapL:((D.map&&D.map.length)||sup.length),
                  seq:sup.seq,a:sup.a,c:sup.c,g:sup.g,t:sup.t,dep:sup.dep,md:sup.md||null,
-                 feats:(D.map&&D.map.features)||[],win:win};
+                 feats:(D.map&&D.map.features)||[],win:win,
+                 // a live report re-renders as the run goes: keep what was found and shown
+                 hl:same?prev.hl:null,hits:same?prev.hits:null,hitq:same?prev.hitq:null,hiti:same?prev.hiti:-1,
+                 ref:refTrack(D)};
     var svg=document.getElementById('sv-svg'); if(!svg)return;
     var drag=false,lastX=0,downX=0,moved=false;
     svg.onwheel=function(ev){ev.preventDefault();var st=window.__sv;var r=svg.getBoundingClientRect();
@@ -339,6 +410,15 @@
       var s2=Math.max(0,Math.min(st.L-span,Math.round(st.win[0]+dbp)));st.win=[s2,s2+span];window.svDraw();};
     svg.onpointerup=function(ev){if(drag&&!moved)window.svInspect(ev.clientX);drag=false;};
     svg.onpointercancel=function(){drag=false;};
+    // a click on the map moves the read support to that point of the circle
+    var pm=document.querySelector('.pmap');
+    if(pm&&pm.getScreenCTM){pm.classList.add('pmap-go');
+      pm.onclick=function(ev){var m=pm.getScreenCTM();if(!m)return;
+        var pt=pm.createSVGPoint();pt.x=ev.clientX;pt.y=ev.clientY;var q=pt.matrixTransform(m.inverse());
+        var dx=q.x-200,dy=q.y-200;if(dx*dx+dy*dy<70*70)return;            // the centre: the label
+        var a=Math.atan2(dy,dx)+Math.PI/2;if(a<0)a+=2*Math.PI;
+        var mapL=(D.map&&D.map.length)||sup.length;
+        window.pvGoto(Math.floor(a/(2*Math.PI)*mapL*(sup.length/mapL)),1);};}
     window.svDraw();
   };
 
@@ -352,9 +432,9 @@
     if(R.status==='reference_not_found'||R.status==='reference_unusable'){
       return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div><div class="v">'+
         (R.status==='reference_not_found'?'No reference matched this sample':'The reference could not be used')+
-        '</div><div class="rs-how">The sequence was not checked against a design.</div></div></div>';
+        '</div><div class="rs-how">The sequence was not checked against a reference.</div></div></div>';
     }
-    var how=(R.mode==='closest'&&R.n_references>1)?('closest of '+n(R.n_references)+' designs'):'the design given for this sample';
+    var how=(R.mode==='closest'&&R.n_references>1)?('closest of '+n(R.n_references)+' references'):'the reference given for this sample';
     var ru=R.runner_up;
     if(R.mode==='closest'&&ru&&ru.more!=null&&ru.more<=20)
       how+=' · next: '+esc(ru.name)+', '+(ru.more===0?'equally close':(n(ru.more)+' difference'+(ru.more===1?'':'s')+' more'));
@@ -371,7 +451,7 @@
     var size;
     if(R.insert){size='insert of '+n(R.ref_len)+'&nbsp;bp'+(R.plasmid_covered!=null?'<div class="rs-how">covers '+Math.round(R.plasmid_covered*100)+'% of the plasmid</div>':'');}
     else if(R.plasmid_len&&R.ref_len){var dd=R.plasmid_len-R.ref_len;
-      size=n(R.plasmid_len)+' / '+n(R.ref_len)+'&nbsp;bp'+(dd?'<div class="rs-how">'+(dd>0?'+':'−')+n(Math.abs(dd))+'&nbsp;bp against the design</div>':'<div class="rs-how ok">same length as the design</div>');}
+      size=n(R.plasmid_len)+' / '+n(R.ref_len)+'&nbsp;bp'+(dd?'<div class="rs-how">'+(dd>0?'+':'−')+n(Math.abs(dd))+'&nbsp;bp against the reference</div>':'<div class="rs-how ok">same length as the reference</div>');}
     else size='-';
     var vcls=R.verdict==='PASS'?'ok':(R.verdict==='WARN'?'warn':'bad');
     var V=window.PV_VALIDATION, go='';
@@ -385,10 +465,103 @@
       '<div class="rs-cell rs-main"><div class="k">Reference</div><div class="v mono">'+esc(R.name||'-')+'</div><div class="rs-how">'+how+'</div></div>'+
       '<div class="rs-cell"><div class="k">Identity</div><div class="v">'+ident+'</div></div>'+
       '<div class="rs-cell"><div class="k">Mutations</div><div class="v'+mcls+'">'+mut+'</div></div>'+
-      '<div class="rs-cell"><div class="k">'+(R.insert?'Insert':'Size vs design')+'</div><div class="v">'+size+'</div></div>'+
+      '<div class="rs-cell"><div class="k">'+(R.insert?'Insert':'Size vs reference')+'</div><div class="v">'+size+'</div></div>'+
       '<div class="rs-cell"><div class="k">Reference check</div><div class="v '+vcls+'">'+esc(R.verdict||'-')+'</div></div>'+
       (go?'<div class="rs-cell rs-act">'+go+'</div>':'')+'</div>';
   }
+
+  /* ---------- the alignment to the reference ---------- */
+  // An overview of the plasmid with the stretch the reference covers and a mark at each
+  // difference, the counts, a plain verdict, and each difference with the reads behind it
+  // (a row moves the read support to it).
+  function alignStrip(L,span,diffs){
+    if(!L)return '';
+    var W=900,H=46,x0=40,x1=W-16;
+    function xx(p){return x0+(p/L)*(x1-x0);}
+    var o='<rect x="'+x0+'" y="18" width="'+(x1-x0)+'" height="10" rx="3" fill="#E4ECEA"/>';
+    function seg(a,b){o+='<rect class="al-cov" x="'+xx(a-1).toFixed(1)+'" y="18" width="'+Math.max(1,xx(b)-xx(a-1)).toFixed(1)+'" height="10" rx="3"/>';}
+    if(span&&span.length===2){if(span[0]<=span[1])seg(span[0],span[1]);else{seg(span[0],L);seg(1,span[1]);}}
+    (diffs||[]).forEach(function(d){if(!d.plasmid_pos)return;var x=xx(d.plasmid_pos-0.5);
+      var col=d.kind==='SNP'?'var(--fail)':'var(--warn)';
+      o+='<g class="al-mark" onclick="pvGoto('+(d.plasmid_pos-1)+',1)"><title>'+esc('Base '+n(d.plasmid_pos)+': '+d.change)+'</title>'+
+        '<line x1="'+x.toFixed(1)+'" y1="12" x2="'+x.toFixed(1)+'" y2="34" stroke="'+col+'" stroke-width="2"/>'+
+        '<circle cx="'+x.toFixed(1)+'" cy="10" r="3.6" fill="'+col+'"/></g>';});
+    o+='<text x="'+(x0-6)+'" y="27" class="axis" text-anchor="end">1</text><text x="'+x1+'" y="44" class="axis" text-anchor="end">'+n(L)+' bp</text>';
+    return '<svg class="alstrip" viewBox="0 0 '+W+' '+H+'">'+o+'</svg>';
+  }
+  function alignSection(D){
+    var vf=D.verification||{},R=D.reference||{};
+    var diffs=vf.differences||[];var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);var covOk=vf.coverage_ok!==false;
+    var region=!!vf.region;var ok=(nvar===0&&covOk&&!region);
+    var share=function(v){return v==null?'-':(v*100).toFixed(1)+'%';};
+    var covTxt=region?(Math.round((vf.plasmid_covered||0)*100)+'% of the plasmid ('+n(vf.ref_len)+' bp)'):'';
+    var head=ok?'Identical to the reference':(!covOk?'Does not cover the full reference':(nvar?nvar+' difference'+(nvar===1?'':'s')+' from the reference':'Matches the part the reference covers'));
+    var sub=ok?'Identical to the reference across its full length.':(!covOk?'The aligned region matches, but the plasmid does not span the whole reference.':(nvar?(nvar===1?'It is':'Each is')+' listed below with the reads behind it.':'The reference covers '+covTxt+'; the rest of the plasmid was not checked.'));
+    if(nvar&&region)sub+=' The reference covers '+covTxt+'; the rest of the plasmid was not checked.';
+    if(vf.extra_plasmid){var pc=Math.round((vf.plasmid_covered||0)*100);head='The reference covers only '+pc+'% of the plasmid';
+      sub='The rest of the plasmid is not in it. If the reference is part of the design, mark it as an insert (or supply the insert alone) or give the full design; if it is the full design, the plasmid carries extra sequence.'+(nvar?' The differences inside it are listed below.':'');}
+    var tone=ok?'var(--pass)':((nvar||!covOk)?'var(--fail)':'var(--warn)');
+    var L=(D.map&&D.map.length)||(D.support&&D.support.length)||(D.glance&&D.glance.length)||0;
+    var tbl=diffs.length?('<div style="overflow-x:auto;margin-top:18px"><table class="ftbl dftbl"><thead><tr><th style="text-align:right">Base</th><th>Change</th><th style="text-align:right">Reads</th><th>Where</th><th>What the reads suggest</th></tr></thead><tbody>'+
+      diffs.map(function(d){
+        var reads=d.plasmid_share!=null?(share(d.plasmid_share)+' as here<br>'+share(d.reference_share)+' as the reference'):'-';
+        var where=d.feature?esc(d.feature)+(d.frame?' ('+esc(d.frame)+')':''):'-';
+        var go=d.plasmid_pos?' class="dfrow" tabindex="0" title="Show the reads at base '+n(d.plasmid_pos)+'" onclick="pvGoto('+(d.plasmid_pos-1)+',1)" onkeydown="if(event.key===\'Enter\')pvGoto('+(d.plasmid_pos-1)+',1)"':'';
+        return '<tr'+go+'><td style="text-align:right">'+n(d.plasmid_pos)+'</td><td>'+esc(d.change)+'</td><td style="text-align:right">'+reads+'</td><td>'+where+'</td><td>'+esc(d.reading||'')+'</td></tr>';
+      }).join('')+'</tbody></table></div>'):'';
+    return alignStrip(L,R.plasmid_span,diffs)+
+      '<div class="alleg"><span><i class="al-cov-i"></i>compared with the reference</span><span><i style="background:var(--fail)"></i>substitution</span><span><i style="background:var(--warn)"></i>insertion or deletion</span></div>'+
+      '<div class="grid2"><div class="rows">'+
+      row('Identity to the reference',(vf.identity!=null?vf.identity.toFixed(2):'-')+'%  '+(ok&&(vf.identity||0)>=99?'<span class="pill g">≥ 99%</span>':''))+
+      (region?row('Reference covers',covTxt):(R.ref_len?row('Reference length',n(R.ref_len)+' bp'+(R.plasmid_len&&R.plasmid_len!==R.ref_len?' (plasmid '+n(R.plasmid_len)+' bp)':'')):''))+
+      row('Substitutions',n(vf.snp))+row('Insertions',n(vf.ins))+row('Deletions',n(vf.del))+
+      '</div><div style="align-self:center"><div class="verify '+(ok?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+tone+'">'+head+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+sub+'</p></div></div></div></div>'+tbl;
+  }
+
+  /* ---------- search, and moving the read support from the map and the tables ---------- */
+  function revcomp(q){var c={A:'T',C:'G',G:'C',T:'A',N:'N'};return q.split('').reverse().map(function(b){return c[b]||'N';}).join('');}
+  // Move the read support to bases p..p+len-1 (0-based), highlight them, and bring the
+  // viewer into sight. The current zoom is kept when it shows the bases.
+  window.pvGoto=function(p,len){
+    var st=window.__sv; if(!st)return;
+    len=Math.max(1,len||1); p=((Math.round(p)%st.L)+st.L)%st.L;
+    var span=st.win[1]-st.win[0];
+    if(span>SV_DETAIL)span=SV_DEFAULT;
+    if(len+10>span)span=Math.min(st.L,len+20);
+    var c=p+len/2,s=Math.round(c-span/2); s=Math.max(0,Math.min(st.L-span,s));
+    st.win=[s,s+span]; st.hl=[p,Math.min(st.L,p+len)]; window.svDraw();
+    var box=document.getElementById('sv-svg');
+    if(box&&box.getBoundingClientRect){var r=box.getBoundingClientRect();
+      if(r.top<0||r.bottom>(window.innerHeight||800))box.scrollIntoView({behavior:'smooth',block:'center'});}
+  };
+  // A position (1-based; commas allowed) or a sequence of 4+ bases, on either strand and
+  // across base 1. Enter again (or the arrows) steps through the matches.
+  window.pvFind=function(q,step){
+    var st=window.__sv,info=document.getElementById('sv-qinfo'); if(!st)return;
+    q=String(q||'').trim();
+    function say(t){if(info)info.textContent=t;}
+    if(!q){st.hits=null;st.hl=null;say('');window.svDraw();return;}
+    var num=q.replace(/[,\s]/g,'');
+    if(/^\d+$/.test(num)){var p=parseInt(num,10);
+      if(p<1||p>st.L){say('positions run 1 to '+n(st.L));return;}
+      st.hits=null;window.pvGoto(p-1,1);say('base '+n(p));return;}
+    var seq=q.toUpperCase().replace(/\s/g,'');
+    if(!/^[ACGTN]+$/.test(seq)){say('a position, or bases (A, C, G, T)');return;}
+    if(seq.length<4){say('4 or more bases');return;}
+    if(!st.hits||st.hitq!==seq){
+      var hay=st.seq.join?st.seq.join(''):String(st.seq),dbl=hay+hay.slice(0,seq.length-1),hits=[];
+      [[seq,'+'],[revcomp(seq),'-']].forEach(function(pr){
+        if(pr[1]==='-'&&pr[0]===seq)return;                       // a palindrome: once
+        var re=new RegExp(pr[0].replace(/N/g,'.'),'g'),m;
+        while((m=re.exec(dbl))!==null){if(m.index<st.L)hits.push([m.index,pr[1]]);re.lastIndex=m.index+1;}});
+      hits.sort(function(a,b){return a[0]-b[0];});
+      st.hits=hits;st.hitq=seq;st.hiti=-1;
+    }
+    if(!st.hits.length){say('not found on either strand');st.hl=null;window.svDraw();return;}
+    st.hiti=((st.hiti+(step||1))%st.hits.length+st.hits.length)%st.hits.length;
+    var h=st.hits[st.hiti];window.pvGoto(h[0],seq.length);
+    say((st.hiti+1)+' of '+st.hits.length+' · base '+n(h[0]+1)+(h[1]==='-'?' (other strand)':''));
+  };
 
   /* ---------- main render ---------- */
   window.render=function(D){
@@ -665,53 +838,36 @@
         row('Average coverage',rf.mean_depth!=null?rf.mean_depth.toFixed(0)+'× across the consensus':'-')+
         row('Seam trimmed',n(rf.trimmed)+' bp')+
       '</div></div>'):waiting('waiting for read consensus','Read-anchored consensus')]);
-    // sequence verification - ONLY when a reference was supplied (variants ran); omitted otherwise.
+    // Plasmid map, then the per-base read support, then pLannotate's table: one panel, so the
+    // map pans the read support and the read support shows where it is on the map. Then, with
+    // a reference, the alignment to it. (Annotation or read support switched off in
+    // the configuration drops its part.)
     var vf=D.verification||{};
-    if(vf.ready && vf.has_reference){
-      var diffs=vf.differences||[];var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);var covOk=vf.coverage_ok!==false;
-      var region=!!vf.region;var ok=(nvar===0&&covOk&&!region);
-      var share=function(v){return v==null?'-':(v*100).toFixed(1)+'%';};
-      var covTxt=region?(Math.round((vf.plasmid_covered||0)*100)+'% of the plasmid ('+n(vf.ref_len)+' bp)'):'';
-      var head=ok?'Meets acceptance criteria':(!covOk?'Does not cover the full reference':(nvar?nvar+' difference'+(nvar===1?'':'s')+' from the reference':'Matches the part the reference covers'));
-      var sub=ok?'Identical to the expected reference across its full length.':(!covOk?'The aligned region matches, but the assembly does not span the whole reference.':(nvar?(nvar===1?'It is':'Each is')+' listed below with the reads behind it.':'The reference covers '+covTxt+'; the rest of the plasmid was not checked.'));
-      if(nvar&&region)sub+=' The reference covers '+covTxt+'; the rest of the plasmid was not checked.';
-      if(vf.extra_plasmid){var pc=Math.round((vf.plasmid_covered||0)*100);head='The reference covers only '+pc+'% of the plasmid';
-        sub='The rest of the plasmid is not in it. If the reference is part of the design, supply the insert alone or the full design; if it is the full design, the plasmid carries extra sequence.'+(nvar?' The differences inside it are listed below.':'');}
-      var tone=ok?'var(--pass)':((nvar||!covOk)?'var(--fail)':'var(--warn)');
-      // one row per difference: where, what, the reads behind each version, and what they suggest
-      var tbl=diffs.length?('<div style="overflow-x:auto;margin-top:18px"><table class="ftbl"><thead><tr><th style="text-align:right">Base</th><th>Change</th><th style="text-align:right">Reads</th><th>Where</th><th>What the reads suggest</th></tr></thead><tbody>'+
-        diffs.map(function(d){
-          var reads=d.plasmid_share!=null?(share(d.plasmid_share)+' as here<br>'+share(d.reference_share)+' as the reference'):'-';
-          var where=d.feature?esc(d.feature)+(d.frame?' ('+esc(d.frame)+')':''):'-';
-          return '<tr><td style="text-align:right">'+n(d.plasmid_pos)+'</td><td>'+esc(d.change)+'</td><td style="text-align:right">'+reads+'</td><td>'+where+'</td><td>'+esc(d.reading||'')+'</td></tr>';
-        }).join('')+'</tbody></table></div>'):'';
-      secs.push(['Comparison to expected construct','circular-aware alignment',
-        '<div class="grid2"><div class="rows">'+
-        row('Reference identity',(vf.identity!=null?vf.identity.toFixed(2):'-')+'%  '+(ok&&(vf.identity||0)>=99?'<span class="pill g">≥ 99%</span>':''))+
-        (region?row('Reference covers',covTxt):'')+
-        row('Substitutions (SNP)',n(vf.snp))+row('Insertions',n(vf.ins))+row('Deletions',n(vf.del))+
-        '</div><div style="align-self:center"><div class="verify '+(ok?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+tone+'">'+head+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+sub+'</p></div></div></div></div>'+tbl]);
-    }
-    // plasmid map + annotation (annotation section)
     if(D.map&&D.map.features)D.map.features.forEach(function(f,i){f._i=i;});
+    var mapPart='',tblPart='',svPart='';
     if(SEC.annotation){
-      var mapBody;
       if(D.map&&D.map.ready){
-        // circular map · then the feature table
-        mapBody='<div style="max-width:460px;margin:0 auto 22px">'+mapSVG(D.map)+'</div><div style="overflow-x:auto">'+ftable(D.map)+'</div>';
+        mapPart='<div class="mapbox">'+mapSVG(D.map,D)+'</div>';
+        tblPart='<div style="overflow-x:auto">'+ftable(D.map)+'</div>';
       } else if(D.map&&D.map.done){
         // annotation finished but found nothing - a clear "no genes" state, not a spinner
-        mapBody='<div class="nogenes"><b>No genes annotated.</b> pLannotate found no recognisable features in the recovered sequence - it is likely not a valid plasmid (a mis-assembly, or not a plasmid at all). See the QC checklist.</div>';
+        mapPart='<div class="nogenes"><b>No genes annotated.</b> pLannotate found no recognisable features in the recovered sequence - it is likely not a valid plasmid (a mis-assembly, or not a plasmid at all). See the QC checklist.</div>';
       } else {
-        mapBody=waiting('waiting for annotation','Annotation');
+        mapPart=waiting('waiting for annotation','Annotation');
       }
-      secs.push(['Plasmid map &amp; annotation','pLannotate · SnapGene · hover a row to locate it on the map', mapBody]);
     }
-    // base-support viewer (base-support section) - its own panel, independent of annotation
     if(SEC.base_support){
-      secs.push(['Base support','per-base read support across the recovered sequence',
-        (D.support&&D.support.ready)?('<div style="overflow-x:auto">'+supportViewer(D)+'</div>'):waiting('waiting for base support','Base support')]);
+      svPart=(D.support&&D.support.ready)?('<div class="svbox">'+supportViewer(D)+'</div>'):waiting('waiting for base support','Base support');
     }
+    if(SEC.annotation||SEC.base_support){
+      var title=SEC.annotation&&SEC.base_support?'Plasmid map, read support &amp; annotation':(SEC.annotation?'Plasmid map &amp; annotation':'Read support');
+      var hint=(SEC.annotation&&SEC.base_support)?'click the map or a feature to move the read support there · pLannotate · SnapGene'
+        :(SEC.annotation?'pLannotate · SnapGene · hover a row to locate it on the map':'per-base read support across the recovered sequence');
+      secs.push([title,hint,mapPart+svPart+tblPart]);
+    }
+    // the alignment to the reference - ONLY when a reference was supplied (variants ran)
+    if(vf.ready&&vf.has_reference)secs.push(['Alignment to the reference',
+      (D.reference&&D.reference.name?esc(D.reference.name)+' · ':'')+'circular-aware alignment · click a difference to see its reads',alignSection(D)]);
     // qc checklist
     var ck=D.checks||{};
     secs.push(['QC checklist', vf.has_reference?'automated - assembly quality + sequence identity':'automated - assembly quality (sequence checks need a reference)',

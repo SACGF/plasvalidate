@@ -46,9 +46,9 @@
   <div class="card">
     {% if with_ref %}
     <div class="reftally" id="reftally-share">
-      <b>Against the designs:</b>
+      <b>Against the references:</b>
       <span class="rt-counts">{{ ref_tally_text(ref_tally(run))|safe }}</span>
-      <a class="linkbtn" href="/r/run/{{ share_id }}/reference-summary.csv" title="Each sample's design, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
+      <a class="linkbtn" href="/r/run/{{ share_id }}/reference-summary.csv" title="Each sample's reference, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
     </div>
     {% endif %}
     <table class="tbl" id="run-share-table">
@@ -121,7 +121,7 @@
       cell.appendChild(w); return;
     }
     var box = document.createElement('span'); box.className = 'refres';
-    box.title = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' designs' : 'The design chosen for this sample';
+    box.title = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' references' : 'The reference chosen for this sample';
     var nm = document.createElement('span'); nm.className = 'mono'; nm.textContent = rr.name;
     var sub = document.createElement('span'); sub.className = 'sub';
     if (rr.aligned && rr.identity != null){
@@ -150,7 +150,7 @@
       else t.other++;
     });
     var parts = [t.identical + ' identical', t.differ + (t.differ === 1 ? ' differs' : ' differ')];
-    if (t.none) parts.push(t.none + (t.none === 1 ? ' matches' : ' match') + ' no design');
+    if (t.none) parts.push(t.none + (t.none === 1 ? ' matches' : ' match') + ' no reference');
     if (t.other) parts.push(t.other + ' not compared');
     if (t.waiting) parts.push(t.waiting + ' to come');
     el.textContent = parts.join(' · ');

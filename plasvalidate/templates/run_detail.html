@@ -28,15 +28,15 @@
   <div class="refhd"><b>References</b> <span class="hint">optional: check each sample against its design</span></div>
   {% if run.ref_set %}
   <p class="refnote">Checking against <b>{{ run.ref_set.name }}</b>
-    ({{ run.ref_set.references|length }} design{{ '' if run.ref_set.references|length == 1 else 's' }}).
-    Each sample is checked against the design its plasmid differs from least, unless you choose
+    ({{ run.ref_set.references|length }} reference{{ '' if run.ref_set.references|length == 1 else 's' }}).
+    Each sample is checked against the reference its plasmid differs from least, unless you choose
     one in its <b>Reference</b> column below, or set it to none. The report then shows the identity
-    to the design and every difference, with the reads behind it.</p>
+    to the reference and every difference, with the reads behind it.</p>
   <details class="reflist">
     <summary>Designs</summary>
     <table class="tbl">
-      <thead><tr><th>Design</th><th style="text-align:right">Length</th><th>Insert only
-        <i class="info" onclick="event.preventDefault()" data-tip="Check this design as an insert: only the stretch of the plasmid it covers is compared, and the rest of the plasmid is not checked. A design under half the plasmid's length is checked this way anyway." aria-label="What insert only means">i</i></th></tr></thead>
+      <thead><tr><th>Reference</th><th style="text-align:right">Length</th><th>Insert only
+        <i class="info" onclick="event.preventDefault()" data-tip="Check this reference as an insert: only the stretch of the plasmid it covers is compared, and the rest of the plasmid is not checked. A reference under half the plasmid's length is checked this way anyway." aria-label="What insert only means">i</i></th></tr></thead>
       <tbody>
       {% for r in run.ref_set.references %}
         <tr><td class="mono">{{ r.name }}</td><td class="ln mono">{{ '{:,}'.format(r.full_length or 0) }} bp</td>
@@ -46,14 +46,14 @@
     </table>
   </details>
   {% else %}
-  <p class="refnote">Add your designs (FASTA or GenBank: one file or several, any number of
-    sequences) and each sample is checked against the design its plasmid differs from least, or the
-    one you choose for it. Each sequence comes out rotated and turned to match its design.</p>
+  <p class="refnote">Add your designs as references (FASTA or GenBank: one file or several, any
+    number of sequences) and each sample is checked against the one its plasmid differs from least,
+    or the one you choose for it. Each sequence comes out rotated and turned to match it.</p>
   {% endif %}
   <div class="refadd">
     <form method="post" enctype="multipart/form-data" action="/runs/{{ run.id }}/references/upload">
       <input type="file" name="designs" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" required>
-      <button class="ghost" type="submit">{{ 'Upload other designs' if run.ref_set else 'Upload designs' }}</button>
+      <button class="ghost" type="submit">{{ 'Upload other references' if run.ref_set else 'Upload references' }}</button>
     </form>
     {% set others = ref_sets|rejectattr('id', 'equalto', run.ref_set_id)|list %}
     {% if others %}

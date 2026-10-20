@@ -1,7 +1,7 @@
 """The run's batch summary against its designs, and the report's link to the validation report.
 
 For 4 plasmids x 12 clones the run page says how many samples are identical to their design,
-how many differ and how many match no design, and gives every sample's check as a CSV. The
+how many differ and how many match no reference, and gives every sample's check as a CSV. The
 report's reference summary links, quietly, to the sample's validation report (what each
 difference does), or makes one in one click; never a second copy.
 
@@ -63,7 +63,7 @@ class BatchSummaryTest(_Run):
                           "waiting": 1})
         self.assertEqual(webapp._ref_tally_text(services.reference_tally(self.run_)),
                          '<span class="ok">1 identical</span> · <span class="bad">1 differs'
-                         '</span> · <span class="bad">1 matches no design</span> · 1 to come')
+                         '</span> · <span class="bad">1 matches no reference</span> · 1 to come')
 
     def test_the_csv(self):
         rows = list(csv.reader(io.StringIO(services.reference_summary_csv(self.run_))))
@@ -79,8 +79,8 @@ class BatchSummaryTest(_Run):
         self.run_.submitted = True
         self.db.commit()
         page = self.client.get(f"/runs/{self.run_.id}").text
-        self.assertIn("Against the designs:", page)
-        self.assertIn("1 matches no design", page)
+        self.assertIn("Against the references:", page)
+        self.assertIn("1 matches no reference", page)
         self.assertIn(">pB<", page)
         self.assertIn("1 difference", page)
         r = self.client.get(f"/runs/{self.run_.id}/reference-summary.csv")
@@ -165,7 +165,7 @@ class NoLoginValidationTest(_Run):
 
     def test_the_run_share_page_shows_the_reference_column(self):
         page = self.client.get(f"/r/run/{self.run_.share_id}").text
-        self.assertIn("Against the designs:", page)
+        self.assertIn("Against the references:", page)
         self.assertIn("<th>Reference</th>", page)
         rows = {r["barcode"]: r for r in webapp._run_share_rows(self.run_)}
         self.assertEqual(rows["barcode02"]["ref"]["name"], "pB")

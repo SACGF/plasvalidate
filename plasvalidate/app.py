@@ -692,7 +692,7 @@ def _ref_tally_text(t: dict) -> str:
              f'{"differs" if t["differ"] == 1 else "differ"}</span>']
     if t["no_alignment"]:
         parts.append(f'<span class="bad">{t["no_alignment"]} '
-                     f'{"matches" if t["no_alignment"] == 1 else "match"} no design</span>')
+                     f'{"matches" if t["no_alignment"] == 1 else "match"} no reference</span>')
     if t["other"]:
         parts.append(f'{t["other"]} not compared')
     if t["waiting"]:
