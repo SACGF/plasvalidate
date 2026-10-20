@@ -606,3 +606,6 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .anon-designs{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-top:12px}
 .anon-auto{display:inline-flex;align-items:center;gap:7px;margin:0;font-size:13px}
 .anon-auto input{width:15px;height:15px;margin:0;accent-color:var(--accent)}
+.reftally{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;font-size:13px;margin:4px 0 10px;color:var(--muted)}
+.reftally b{color:var(--ink)}.reftally .ok{color:var(--pass);font-weight:600}.reftally .bad{color:var(--fail);font-weight:600}
+.reftally .linkbtn{margin-left:auto}

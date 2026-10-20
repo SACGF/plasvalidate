@@ -161,6 +161,14 @@
       {%- for g in groups %}<div class="xmix-row xsame">{{ g }}</div>{%- endfor %}
       </div>
     </div>
+    {%- if show_ref and not configure -%}
+    {%- set t = ref_tally(run) -%}
+    <div class="reftally" id="reftally-{{ run.id }}">
+      <b>Against the designs:</b>
+      <span class="rt-counts">{{ ref_tally_text(t)|safe }}</span>
+      <a class="linkbtn" href="/runs/{{ run.id }}/reference-summary.csv" title="Each sample's design, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
+    </div>
+    {%- endif %}
     <table class="tbl">
       <thead><tr>
         {% if not readonly %}<th style="width:30px"></th>{% endif %}<th class="sortable" data-sort="text">Sample</th><th>Config</th>

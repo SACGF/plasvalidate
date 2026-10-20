@@ -956,6 +956,15 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     else:
         data["verification"] = {"ready": True, "has_reference": False}
 
+    # The sample's check against its reference, for the summary by the QC verdict: which
+    # design (the closest of several, or its own), the identity, whether it differs, the
+    # design's length against the plasmid's and the reference verdict. None without one.
+    from validation_engine.reference_validation import run_summary
+    try:
+        data["reference"] = run_summary(run_dir, barcode)
+    except Exception:                     # the summary informs; never lose the report to it
+        data["reference"] = None
+
     if rec is not None and (assembled or all_done):
         # Each check's state is "pass" (green), "warn" (yellow) or "fail" (red). Reason-keyed
         # rows take their severity from WHICH list the tripping reason is in - a soft warning

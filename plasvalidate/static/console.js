@@ -198,6 +198,31 @@ function applyRows(rows) {
     } else rs.pending++;
   });
 
+  // the line above a run's table: how its samples compare with their designs
+  var tallies = {};
+  rows.forEach(function (r) {
+    if (!r.ref_mode || r.ref_mode === 'none') return;
+    var t = tallies[r.run_id] || (tallies[r.run_id] = { identical: 0, differ: 0, none: 0, other: 0, waiting: 0 });
+    var rr = r.ref;
+    if (!rr) { if (r.status === 'done' || r.status === 'error') t.other++; else t.waiting++; }
+    else if (rr.status === 'no_alignment') t.none++;
+    else if (!rr.aligned) t.other++;
+    else if (rr.n_differences) t.differ++;
+    else if (rr.verdict === 'PASS') t.identical++;
+    else t.other++;
+  });
+  Object.keys(tallies).forEach(function (rid) {
+    var el = document.querySelector('#reftally-' + rid + ' .rt-counts');
+    if (!el) return;
+    var t = tallies[rid];
+    var parts = ['<span class="ok">' + t.identical + ' identical</span>',
+                 '<span class="' + (t.differ ? 'bad' : '') + '">' + t.differ + (t.differ === 1 ? ' differs' : ' differ') + '</span>'];
+    if (t.none) parts.push('<span class="bad">' + t.none + (t.none === 1 ? ' matches' : ' match') + ' no design</span>');
+    if (t.other) parts.push(t.other + ' not compared');
+    if (t.waiting) parts.push(t.waiting + ' to come');
+    el.innerHTML = parts.join(' · ');
+  });
+
   // the cross-contamination card: every mixed sample of the run, live from the poll
   var mixes = {}, sames = {};
   rows.forEach(function (r) {

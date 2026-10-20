@@ -342,6 +342,54 @@
     window.svDraw();
   };
 
+  /* ---------- the check against the reference (by the QC verdict) ---------- */
+  // Which design the sample was checked against (the closest of several, or its own), the
+  // identity, whether it differs, the design's length against the plasmid's and the
+  // reference verdict; then a quiet link to the validation report, which says what each
+  // difference does (the portal adds window.PV_VALIDATION when it serves the report).
+  function refSummary(R){
+    if(!R)return '';
+    if(R.status==='reference_not_found'||R.status==='reference_unusable'){
+      return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div><div class="v">'+
+        (R.status==='reference_not_found'?'No reference matched this sample':'The reference could not be used')+
+        '</div><div class="rs-how">The sequence was not checked against a design.</div></div></div>';
+    }
+    var how=(R.mode==='closest'&&R.n_references>1)?('closest of '+n(R.n_references)+' designs'):'the design given for this sample';
+    var ru=R.runner_up;
+    if(R.mode==='closest'&&ru&&ru.more!=null&&ru.more<=20)
+      how+=' · next: '+esc(ru.name)+', '+(ru.more===0?'equally close':(n(ru.more)+' difference'+(ru.more===1?'':'s')+' more'));
+    var ident=(R.aligned&&R.identity!=null)?R.identity.toFixed(2)+'%':(R.status==='no_alignment'?'does not align':'-');
+    var mut,mcls='';
+    if(!R.aligned||R.n_differences==null){mut='-';}
+    else if(!R.n_differences){mut='None';mcls=' ok';}
+    else{
+      var parts=[];if(R.snps)parts.push(n(R.snps)+' substitution'+(R.snps===1?'':'s'));
+      if(R.indels)parts.push(n(R.indels)+' insertion/deletion'+(R.indels===1?'':'s'));
+      mut='Yes · '+parts.join(', ');mcls=' bad';
+      if(R.likely_artifacts)mut+='<div class="rs-how">'+n(R.likely_artifacts)+' where nanopore reads often go wrong</div>';
+    }
+    var size;
+    if(R.insert){size='insert of '+n(R.ref_len)+'&nbsp;bp'+(R.plasmid_covered!=null?'<div class="rs-how">covers '+Math.round(R.plasmid_covered*100)+'% of the plasmid</div>':'');}
+    else if(R.plasmid_len&&R.ref_len){var dd=R.plasmid_len-R.ref_len;
+      size=n(R.plasmid_len)+' / '+n(R.ref_len)+'&nbsp;bp'+(dd?'<div class="rs-how">'+(dd>0?'+':'−')+n(Math.abs(dd))+'&nbsp;bp against the design</div>':'<div class="rs-how ok">same length as the design</div>');}
+    else size='-';
+    var vcls=R.verdict==='PASS'?'ok':(R.verdict==='WARN'?'warn':'bad');
+    var V=window.PV_VALIDATION, go='';
+    if(V&&location.protocol!=='file:'){
+      if(V.state==='done')go='<a class="rs-go" href="'+esc(V.url)+'">Open the validation report <span>what each difference does, base for base</span></a>';
+      else if(V.state==='running')go='<a class="rs-go" href="'+esc(V.url)+'">Validation report on its way <span>what each difference does, base for base</span></a>';
+      // the form's target is set once it is in the page (pvRefForm), from the portal's own path
+      else if(V.make_url)go='<form class="rs-form" method="post"><button type="submit" class="rs-go">Make a validation report <span>what each difference does, base for base</span></button></form>';
+    }
+    return '<div class="refsum">'+
+      '<div class="rs-cell rs-main"><div class="k">Reference</div><div class="v mono">'+esc(R.name||'-')+'</div><div class="rs-how">'+how+'</div></div>'+
+      '<div class="rs-cell"><div class="k">Identity</div><div class="v">'+ident+'</div></div>'+
+      '<div class="rs-cell"><div class="k">Mutations</div><div class="v'+mcls+'">'+mut+'</div></div>'+
+      '<div class="rs-cell"><div class="k">'+(R.insert?'Insert':'Size vs design')+'</div><div class="v">'+size+'</div></div>'+
+      '<div class="rs-cell"><div class="k">Reference check</div><div class="v '+vcls+'">'+esc(R.verdict||'-')+'</div></div>'+
+      (go?'<div class="rs-cell rs-act">'+go+'</div>':'')+'</div>';
+  }
+
   /* ---------- main render ---------- */
   window.render=function(D){
     var s=D.sample||{}, html='';
@@ -530,6 +578,7 @@
       '<div class="cell"><div class="k">QC verdict</div><div class="v" style="color:'+vcol+';font-weight:700">'+esc(vtxt)+'</div></div>'+
       '<div class="cell"><div class="k">Expected size</div><div class="v">'+(s.expected_size?n(s.expected_size)+' bp':'-')+'</div></div>'+
       '<div class="cell"><div class="k">Run</div><div class="v">'+esc(s.run||'-')+'</div></div></div>';
+    html+=refSummary(D.reference);
     // which report sections to render (display follows the config selection; a stage may
     // have run for another section's sake yet still be hidden here)
     var SEC=D.sections||{read_qc:true,assembly:true,annotation:true,base_support:true};
@@ -692,6 +741,9 @@
 
     // Wire up the base-support viewer (zoom/pan + the map's window arc) once the DOM is in.
     if(window.svInit)window.svInit(D);
+    // the reference summary's one-click validation report posts to the portal path it was given
+    var rf=document.querySelector('.rs-form'),RV=window.PV_VALIDATION;
+    if(rf&&RV&&RV.make_url&&RV.make_url.charAt(0)==='/')rf.action=RV.make_url;
 
     // Annotation descriptions clamp to 3 lines; add a "view more" toggle only where the
     // text actually overflows (re-runs each render, so re-check after every innerHTML set).

@@ -19,6 +19,16 @@
   names the same design: fewest differences, whole designs before inserts (identity first used to rank an insert
   that matched over its own span above the whole design with one substitution). The reference library also takes a
   GenBank and a FASTA file together (they were joined into one text and refused).
+- **The report says up front whether a clone matches its design.** Beside the QC verdict, a summary names the design
+  the sample was checked against (the closest of several, with the runner-up when it was close, or its own), the
+  identity, whether there are mutations (substitutions, insertions or deletions, and how many sit where nanopore
+  reads often go wrong), the plasmid's length against the design's (or how much of the plasmid an insert covers)
+  and the reference check's own verdict. Beside it, a quiet link opens the sample's validation report, which says
+  what each difference does, or makes one in one click (never a second copy).
+- **A batch summary on the run page.** Above the samples: how many are identical to their design, how many differ
+  and how many match no design, kept live as samples finish, with every sample's check (design, identity,
+  substitutions, insertions or deletions, lengths, reference check, QC verdict) as a CSV. The run's share page
+  shows the same, with each sample's validation report once made.
 - **A dropped connection no longer loses the whole upload.** Both upload pages (New run, and Upload & validate on
   the demo page) now send each file through one helper that retries a failure with no message from the portal (a
   network error, or the web server in front of the portal refusing the request) twice, after 2 s and 5 s, and shows
