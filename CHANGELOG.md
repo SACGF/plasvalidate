@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
+
+References with the run, and reports that say whether each clone matches its design and what each difference
+does. Prompted by users' feedback on 1.0.3. No change to the sequence or verdict of a sample checked without a
+reference.
 
 - **Upload your designs with a run, and each sample is checked against the closest one.** New run, the no-login
   upload and the configure screen take one or many designs (FASTA or GenBank, any number of sequences, several files
