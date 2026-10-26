@@ -306,6 +306,30 @@ def cmd_resume(args) -> int:
     return 0
 
 
+def cmd_uploads(args) -> int:
+    """Around a redeploy: ``pause`` refuses new uploads (for --minutes, then on its own),
+    ``wait`` waits for uploads in progress to go quiet (exit 1 if one still is after
+    --timeout), ``resume`` lets new uploads start again."""
+    from . import queue_drain
+    if args.action == "wait":
+        data_dir = args.data_dir or os.environ.get("PLASVALIDATE_DATA_DIR") or "/var/lib/plasvalidate"
+        return 0 if queue_drain.wait_for_uploads(data_dir, timeout=args.timeout) else 1
+    try:
+        conn = queue_drain.connect()
+        if args.action == "pause":
+            queue_drain.pause_uploads(conn, args.minutes * 60)
+            print(f"new uploads are refused for up to {args.minutes:g} minutes "
+                  "('plasvalidate uploads resume' ends it).")
+        else:
+            queue_drain.resume_uploads(conn)
+            print("new uploads can start again.")
+    except Exception as exc:
+        print(f"uploads: can't reach Redis ({exc}); set REDIS_URL to the one the service uses",
+              file=sys.stderr)
+        return 2
+    return 0
+
+
 def _add_resource_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cores", type=int, default=None, help="total cores to use (default: all detected)")
     p.add_argument("--web-workers", type=int, default=None, help=f"web server workers (default: {DEFAULT_WEB_WORKERS})")
@@ -352,6 +376,18 @@ def build_parser() -> argparse.ArgumentParser:
     dr.set_defaults(func=cmd_drain)
     sub.add_parser("resume", help="let the pipeline workers take queued barcodes again, after "
                                   "'drain' and a redeploy").set_defaults(func=cmd_resume)
+
+    up = sub.add_parser("uploads", help="around a redeploy: refuse new uploads (pause), wait "
+                                         "for those in progress (wait), allow them again (resume)")
+    up.add_argument("action", choices=("pause", "wait", "resume"))
+    up.add_argument("--minutes", type=float, default=30,
+                    help="pause: refuse new uploads for at most this long (default: 30)")
+    up.add_argument("--timeout", type=float, default=600, metavar="SECONDS",
+                    help="wait: give up after this long (default: 600)")
+    up.add_argument("--data-dir", default=None,
+                    help="wait: the portal's data directory (default: $PLASVALIDATE_DATA_DIR, "
+                         "else /var/lib/plasvalidate)")
+    up.set_defaults(func=cmd_uploads)
 
     ub = sub.add_parser("unblock-login",
                         help="clear login lockouts (failed-attempt throttle) - unlock yourself")

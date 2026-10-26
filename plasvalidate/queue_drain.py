@@ -142,3 +142,62 @@ def drain(conn, *, timeout: float, poll: float = 15.0, out=sys.stdout,
     finally:
         if result != "drained":
             _resume(conn)
+
+
+# --------------------------------------------------------------------------------------------
+# Uploads during a redeploy. Stopping the service cuts off any file still arriving, and a
+# multi-GB file then has to be sent again from its start. So before the stop, new uploads are
+# refused (the routes that start an upload answer 503: "being updated, try again in a few
+# minutes") and the redeploy waits for the ones in progress to go quiet. The refusal is a Redis
+# key that expires on its own, so a redeploy that dies part-way can't leave uploads refused.
+# --------------------------------------------------------------------------------------------
+UPLOADS_PAUSED_KEY = "pv:uploads-paused"
+UPLOAD_PAUSE_SECONDS = 1800
+# An upload session that has had nothing written for this long is not in progress: the page
+# sends a file every few seconds, and a stalled or paused one waits for Resume.
+UPLOAD_QUIET_SECONDS = 120
+
+
+def pause_uploads(conn, seconds: float = UPLOAD_PAUSE_SECONDS) -> None:
+    conn.set(UPLOADS_PAUSED_KEY, "1", ex=max(1, int(seconds)))
+
+
+def resume_uploads(conn) -> None:
+    conn.delete(UPLOADS_PAUSED_KEY)
+
+
+def active_uploads(data_dir, *, quiet: float = UPLOAD_QUIET_SECONDS, now: float | None = None):
+    """The upload sessions under *data_dir* (``user/<id>/uploads/session-*``) written to in
+    the last *quiet* seconds: files still arriving."""
+    from pathlib import Path
+    now = time.time() if now is None else now
+    found = []
+    for session in sorted(Path(data_dir).glob("user/*/uploads/session-*")):
+        newest = 0.0
+        for dirpath, _dirs, files in os.walk(session):
+            for name in [".", *files]:
+                try:
+                    newest = max(newest, os.stat(os.path.join(dirpath, name)).st_mtime)
+                except OSError:
+                    continue
+        if now - newest < quiet:
+            found.append(session)
+    return found
+
+
+def wait_for_uploads(data_dir, *, timeout: float, quiet: float = UPLOAD_QUIET_SECONDS,
+                     poll: float = 10.0, out=sys.stdout, clock=time.monotonic,
+                     sleep=time.sleep) -> bool:
+    """Wait until no upload session has been written to for *quiet* seconds. True when none
+    is in progress, False when one still is after *timeout* seconds."""
+    deadline = clock() + timeout
+    while True:
+        busy = active_uploads(data_dir, quiet=quiet)
+        if not busy:
+            print("no upload in progress.", file=out)
+            return True
+        if clock() >= deadline:
+            print(f"{len(busy)} upload(s) still in progress after {timeout:.0f} s.", file=out)
+            return False
+        print(f"waiting for {len(busy)} upload(s) in progress…", file=out, flush=True)
+        sleep(poll)

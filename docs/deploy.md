@@ -500,17 +500,24 @@ the sign-in page shows its button.
    are on and take nothing new. A barcode takes a minute or two (45 s median and under 3 min
    on the benchmark); the site stays up and new runs queue. If one is still running after 20
    minutes (`PLASVALIDATE_DRAIN_TIMEOUT`), the workers are resumed and nothing is stopped.
-3. It stops the service, kills any stray portal processes, pulls the code and starts the
-   service again (after `systemctl daemon-reload`, so unit edits apply too).
-4. Once `http://127.0.0.1:8000/demo` answers (`PLASVALIDATE_HEALTH_URL`), it resumes the
-   workers (`plasvalidate resume`) and the queued barcodes run on the new code. If the site
-   doesn't answer, the workers stay suspended, so a broken release holds the queue instead of
-   failing every barcode in it: fix it, then run `plasvalidate resume` (the script prints the
-   command).
+3. It refuses new uploads (`plasvalidate uploads pause`: the page says the portal is being
+   updated) and waits up to 10 minutes (`PLASVALIDATE_UPLOAD_WAIT`) for the uploads in progress
+   to go quiet, so the stop doesn't cut a file off part-way. An upload still going after that
+   isn't lost: its page retries for about 2 minutes, then offers Resume. The refusal ends when
+   the new code answers, when the script stops for any other reason, or on its own after 30
+   minutes.
+4. It stops the service, kills any stray portal processes, snapshots a SQLite database, pulls
+   the code and starts the service again (after `systemctl daemon-reload`, so unit edits apply
+   too).
+5. Once `http://127.0.0.1:8000/health/ready` answers (`PLASVALIDATE_HEALTH_URL`), it allows new
+   uploads and resumes the workers (`plasvalidate resume`), and the queued barcodes run on the
+   new code. If the site doesn't answer, the workers stay suspended, so a broken release holds
+   the queue instead of failing every barcode in it: fix it, then run `plasvalidate resume`
+   (the script prints the command).
 
 ```bash
 ./scripts/redeploy.sh           # the usual way
-./scripts/redeploy.sh --now     # emergency: no drain; running barcodes end as errored
+./scripts/redeploy.sh --now     # emergency: no drain or upload wait; running barcodes end as errored
 ```
 
 Run it as the checkout's owner, who must be able to `sudo`. It reads the service's
@@ -527,7 +534,9 @@ Redis, so the restarted workers wait until they are resumed. These override what
 | `PLASVALIDATE_BIN` | the unit's `ExecStart` | The `plasvalidate` command used to drain and resume. |
 | `REDIS_URL` | the unit's, else `redis://127.0.0.1:6379/0` | The queue's Redis. |
 | `PLASVALIDATE_DRAIN_TIMEOUT` | 1200 | Seconds to wait for running barcodes. |
-| `PLASVALIDATE_HEALTH_URL` | `http://127.0.0.1:8000/demo` | The page that must answer before the workers resume. |
+| `PLASVALIDATE_UPLOAD_WAIT` | 600 | Seconds to wait for uploads in progress. |
+| `PLASVALIDATE_DATA_DIR` | the unit's, else `/var/lib/plasvalidate` | Where the upload wait looks (as the folder's owner). |
+| `PLASVALIDATE_HEALTH_URL` | `http://127.0.0.1:8000/health/ready` | The page that must answer before the workers resume. |
 
 `redeploy.sh` only updates the code. Before you start, see whether the release changes the
 dependencies:
@@ -538,10 +547,13 @@ If it does, do the same steps by hand, so the environment changes while nothing 
 export REDIS_URL="$(sudo sed -n 's/^REDIS_URL=//p' /etc/plasvalidate.env)"
 PV=/opt/conda/envs/plasvalidate/bin/plasvalidate
 $PV drain                          # go on only if it exits 0; otherwise the workers are resumed
+$PV uploads pause                  # new uploads wait for the restart
+sudo -u plasvalidate $PV uploads wait
 sudo systemctl stop plasvalidate
 git -C /opt/plasvalidate pull --ff-only
 /opt/conda/envs/plasvalidate/bin/pip install -e "/opt/plasvalidate[web]"
 sudo systemctl start plasvalidate
+$PV uploads resume
 $PV resume                         # after the checks in step 8
 ```
 

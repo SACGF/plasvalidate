@@ -11,7 +11,9 @@ is checked without touching a real service:
   resume them;
 - --now skips the drain, and a stopped service has nothing to drain;
 - the drain talks to the Redis the service uses, read from its unit;
-- a SQLite database is snapshotted after the service stops and before the code updates.
+- a SQLite database is snapshotted after the service stops and before the code updates;
+- after the drain, new uploads are refused and those in progress waited for; uploads are
+  allowed again once the site answers, or however the script ends.
 
 Run (web env, repo root):  python -m unittest tests_web.test_redeploy_script -v
 """
@@ -63,8 +65,9 @@ esac
 exit 0''',
     "plasvalidate": r'''
 echo "plasvalidate $* REDIS_URL=${REDIS_URL:-}" >> "$LOG"
-case "$1" in
-  drain) exit "${FAKE_DRAIN_RC:-0}" ;;
+case "$1 ${2:-}" in
+  drain*) exit "${FAKE_DRAIN_RC:-0}" ;;
+  "uploads wait") exit "${FAKE_UPLOADS_WAIT_RC:-0}" ;;
 esac
 exit 0''',
 }
@@ -111,6 +114,34 @@ class RedeployScriptTest(unittest.TestCase):
             "plasvalidate resume")]
         self.assertNotIn(None, order, calls)
         self.assertEqual(order, sorted(order), calls)
+
+    def test_uploads_are_paused_and_waited_for_after_the_drain_then_allowed_again(self):
+        proc, calls = self._run()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        order = [self._index(calls, p) for p in (
+            "plasvalidate drain", "plasvalidate uploads pause", "plasvalidate uploads wait",
+            "systemctl stop", "curl", "plasvalidate uploads resume", "plasvalidate resume")]
+        self.assertNotIn(None, order, calls)
+        self.assertEqual(order, sorted(order), calls)
+        self.assertIn("--data-dir /var/lib/plasvalidate", calls[order[2]])
+
+    def test_an_upload_still_going_does_not_hold_the_redeploy(self):
+        proc, calls = self._run(FAKE_UPLOADS_WAIT_RC=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("offers Resume", proc.stdout + proc.stderr)
+        self.assertIsNotNone(self._index(calls, "systemctl stop"), calls)
+
+    def test_uploads_are_allowed_again_when_the_site_does_not_answer(self):
+        proc, calls = self._run(FAKE_CURL=7)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNotNone(self._index(calls, "plasvalidate uploads resume"), calls)
+        self.assertIsNone(self._index(calls, "plasvalidate resume "), calls)
+
+    def test_now_and_a_failed_drain_leave_uploads_alone(self):
+        for args, fake in (((), {"FAKE_DRAIN_RC": 1}), (("--now",), {})):
+            self.log.write_text("")
+            _proc, calls = self._run(*args, **fake)
+            self.assertIsNone(self._index(calls, "plasvalidate uploads"), (args, fake, calls))
 
     def test_the_service_is_found_among_many_units(self):
         # grep -q left systemctl writing to a closed pipe: it died of SIGPIPE, pipefail made

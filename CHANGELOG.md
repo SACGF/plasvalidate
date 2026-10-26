@@ -9,6 +9,12 @@
   server records each file it keeps, so Resume sends only the rest, one file at a time until one gets through. The
   page remembers a paused upload, so after a reload or a closed tab it offers it back: choose the same folder and
   press Resume, within the 6 hours an unfinished upload is kept. The same applies to the upload without an account.
+- **A redeploy no longer cuts off uploads in progress.** After draining the queue, `scripts/redeploy.sh` refuses
+  new uploads (the page says the portal is being updated) and waits up to 10 minutes for the uploads in progress
+  to finish before it stops the service; new uploads are allowed again once the new code answers (or after 30
+  minutes on their own). New command: `plasvalidate uploads pause|wait|resume`. The part file a cut-off file
+  leaves behind is removed when its upload is registered, and hourly once it is an hour old; it used to stay and
+  count against the quota.
 - **A dropped upload says what happened.** A file whose connection dropped left a bare traceback in the log; it is
   now one line with the session, the file, how many of its bytes arrived and how long it took. The deploy guide's
   NGINX configuration logs each request's time, length and connection, and gives the upload routes a 5-minute body

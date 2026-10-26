@@ -14,6 +14,13 @@
 # workers are resumed and nothing is stopped. After the restart, once the site answers, the
 # workers resume; if it doesn't answer they stay suspended and the script says how to resume.
 #
+# Uploads: after the drain, new uploads are refused (the page says the portal is being updated)
+# and the script waits, up to PLASVALIDATE_UPLOAD_WAIT seconds, for those in progress to go
+# quiet, so the stop doesn't cut a file off part-way. New uploads are allowed again once the
+# new code answers, or when the script ends any other way (and on their own after 30 minutes).
+# An upload still going when the wait ends isn't lost: its page retries for about 2 minutes,
+# then offers Resume. --now skips the wait.
+#
 # This only updates the code. When a release changes pyproject.toml or environment.lock.yml,
 # update the environment too; see "Redeploying" in docs/deploy.md.
 #
@@ -24,6 +31,9 @@
 #   PLASVALIDATE_BIN            plasvalidate command         (default: the unit's ExecStart)
 #   REDIS_URL                   the queue's Redis            (default: the unit's REDIS_URL)
 #   PLASVALIDATE_DRAIN_TIMEOUT  seconds to wait for running barcodes      (default: 1200)
+#   PLASVALIDATE_UPLOAD_WAIT    seconds to wait for uploads in progress   (default: 600)
+#   PLASVALIDATE_DATA_DIR       the portal's data directory  (default: the unit's, else
+#                               /var/lib/plasvalidate)
 #   PLASVALIDATE_HEALTH_URL     page that must answer before resuming
 #                               (default: http://127.0.0.1:8000/health/ready)
 #   DATABASE_URL                the portal's database        (default: the unit's DATABASE_URL)
@@ -41,6 +51,8 @@ SERVICE="${PLASVALIDATE_SERVICE:-plasvalidate}"
 REPO_DIR="${PLASVALIDATE_REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 BRANCH="${PLASVALIDATE_BRANCH:-}"
 DRAIN_TIMEOUT="${PLASVALIDATE_DRAIN_TIMEOUT:-1200}"
+UPLOAD_WAIT="${PLASVALIDATE_UPLOAD_WAIT:-600}"
+UPLOADS_PAUSED=0
 HEALTH_URL="${PLASVALIDATE_HEALTH_URL:-http://127.0.0.1:8000/health/ready}"
 NOW=0
 DRAINED=0
@@ -123,6 +135,35 @@ drain_queue() {
     *) warn "the drain failed (exit $rc); nothing was stopped."
        exit 1 ;;
   esac
+}
+
+# New uploads are refused and the ones in progress given time to finish: the stop would cut a
+# file off part-way, and a multi-GB file then starts again from its beginning.
+wait_for_uploads() {
+  [ "$NOW" = 1 ] && return
+  if ! service_known || ! systemctl is-active --quiet "$SERVICE"; then return; fi
+  [ -n "$PV" ] || return
+  say "Refusing new uploads, and waiting for those in progress (up to ${UPLOAD_WAIT} s)"
+  if REDIS_URL="$REDIS_URL" "$PV" uploads pause --minutes 30; then UPLOADS_PAUSED=1; fi
+  local data owner
+  data="${PLASVALIDATE_DATA_DIR:-$(service_env PLASVALIDATE_DATA_DIR)}"
+  data="${data:-/var/lib/plasvalidate}"
+  owner="$(stat -c %U "$data" 2>/dev/null || echo root)"
+  # as the data's owner: the uploads folder is readable by the service alone
+  if ! sudo -u "$owner" "$PV" uploads wait --data-dir "$data" --timeout "$UPLOAD_WAIT"; then
+    warn "an upload is still in progress; going ahead. Its page retries for about 2 minutes,"
+    warn "then offers Resume, which sends only the files that hadn't arrived."
+  fi
+}
+
+allow_uploads() {
+  [ "$UPLOADS_PAUSED" = 1 ] || return 0
+  if REDIS_URL="$REDIS_URL" "$PV" uploads resume >/dev/null; then
+    UPLOADS_PAUSED=0
+  else
+    warn "couldn't allow new uploads again; they will be on their own within 30 minutes, or"
+    warn "run: REDIS_URL=$(redis_url_shown) $PV uploads resume"
+  fi
 }
 
 stop_service() {
@@ -218,6 +259,7 @@ resume_queue() {
     warn "barcodes wait. Fix it, then run: REDIS_URL=$(redis_url_shown) $PV resume"
     exit 1
   fi
+  allow_uploads
   if [ -n "$PV" ]; then
     REDIS_URL="$REDIS_URL" "$PV" resume
   else
@@ -230,6 +272,7 @@ resume_queue() {
 redis_url_shown() { printf '%s' "$REDIS_URL" | sed -E 's#(://[^:/@]*:)[^@]*@#\1***@#'; }
 
 on_exit() {
+  allow_uploads
   if [ "$DRAINED" = 1 ]; then
     warn "stopped after draining: the pipeline workers are still suspended. Once the site is"
     warn "up, run: REDIS_URL=$(redis_url_shown) $PV resume"
@@ -252,6 +295,7 @@ main() {
 
   preflight
   drain_queue
+  wait_for_uploads
   stop_service
   kill_strays
   snapshot_db
