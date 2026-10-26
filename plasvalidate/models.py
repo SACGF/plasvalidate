@@ -146,6 +146,9 @@ class Run(Base):
     # Once a sample finishes, make its reference validation report too (the closest or the
     # chosen design), so the differences' reading is a click away.
     auto_validate: Mapped[bool] = mapped_column(default=True)
+    # The owner lets this run's share links (the run page's, and each report's) open its
+    # samples' validation reports, read-only. Off unless they turn it on.
+    share_validations: Mapped[bool] = mapped_column(default=False)
     # Archive bookkeeping: a requeue snapshots the run into a read-only copy first.
     # ``is_archived`` marks the frozen copy; ``archived_of`` points back at the live run
     # it was snapshotted from; ``archived_at`` stamps when.

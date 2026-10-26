@@ -188,6 +188,7 @@ def _ensure_columns() -> None:
             ("crosscheck", "BOOLEAN DEFAULT TRUE"),
             ("ref_set_id", "INTEGER"),               # the designs its samples are checked against
             ("auto_validate", "BOOLEAN DEFAULT TRUE"),
+            ("share_validations", "BOOLEAN DEFAULT FALSE"),   # owner's opt-in for share links
         ],
         "reference": [("is_insert", "BOOLEAN DEFAULT FALSE")],
         "ref_validation": [
