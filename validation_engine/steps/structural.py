@@ -371,6 +371,57 @@ def _pick(hits, qlen: int, p: "StructuralParams", L: int):
     return best, chain, _distinct(sigs, p, L), (start, start + covered)
 
 
+# A read's unaligned end of CLIP_MIN bases or more is mapped again on its own, with a more
+# sensitive aligner: on a plasmid under 4 kb, a read of a molecule lacking 0.6-1.3 kb aligns
+# its longer side and leaves the other, 300-800 bp, unaligned and unsplit, so the deletion had
+# no signature (an 800 bp deletion in 30% of a 3 kb plasmid was found in 0 of 3 runs; 1.2 #34).
+CLIP_MIN = 150
+
+
+@dataclass
+class _ClipHit:
+    """A hit of a read's clipped end, placed back on the whole read (mappy's own hits can't
+    be moved)."""
+    q_st: int
+    q_en: int
+    r_st: int
+    r_en: int
+    strand: int
+    mapq: int
+    mlen: int
+    blen: int
+    cigar: list
+    cs: str
+
+
+def clip_aligner(seq: str):
+    """The sensitive aligner for clipped ends, on the doubled sequence (or None)."""
+    import mappy
+    a = mappy.Aligner(seq=seq + seq, preset="map-ont", k=11, w=4, min_cnt=2,
+                      min_chain_score=25)
+    return a if a else None
+
+
+def clip_hits(clip_al, q0: str, chain, qlen: int) -> list:
+    """Hits of the read's unaligned ends (CLIP_MIN bases or more, outside every piece of
+    *chain*), on the same strand as the chain, as _ClipHit on the whole read's coordinates."""
+    if clip_al is None or not chain:
+        return []
+    lo = min(h.q_st for h in chain)
+    hi = max(h.q_en for h in chain)
+    strand = chain[0].strand
+    out = []
+    for a, b in ((0, lo), (hi, qlen)):
+        if b - a < CLIP_MIN:
+            continue
+        for h in clip_al.map(q0[a:b], cs=True):
+            if h.strand != strand or h.q_en - h.q_st < JUNCTION_MIN_PIECE:
+                continue
+            out.append(_ClipHit(h.q_st + a, h.q_en + a, h.r_st, h.r_en, h.strand, h.mapq,
+                                h.mlen, h.blen, list(h.cigar), h.cs))
+    return out
+
+
 def _distinct(sigs, p: "StructuralParams", L: int):
     """A read's signatures less its repeats of one event (as classify_structural clusters
     them): one read is one vote."""
@@ -441,6 +492,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     aligner = mappy.Aligner(seq=seq + seq, preset="map-ont")   # doubled for circular wrap
     if not aligner:
         return StructuralResult(barcode, status="no_reads")
+    clip_al = clip_aligner(seq)
 
     signatures: list = []
     spans: list = []
@@ -463,7 +515,12 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     for rec in hash_ordered_reads(reads_path, L, p.max_coverage):
         q0 = rec.seq.upper()
         qlen = len(q0) or 1
-        picked = _pick(aligner.map(q0, cs=True), qlen, p, L)
+        hits = list(aligner.map(q0, cs=True))
+        picked = _pick(hits, qlen, p, L)
+        if picked is not None:
+            extra = clip_hits(clip_al, q0, picked[1], qlen)
+            if extra:
+                picked = _pick(hits + extra, qlen, p, L) or picked
         if picked is None:
             continue
         best, chain, sigs, span = picked
