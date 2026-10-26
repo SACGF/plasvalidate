@@ -38,6 +38,12 @@
 #                               (default: http://127.0.0.1:8000/health/ready)
 #   DATABASE_URL                the portal's database        (default: the unit's DATABASE_URL)
 #
+# Regression panel: before anything is drained or stopped, the code about to be deployed is
+# checked out into a temporary worktree and scripts/regression/run_regression.py runs on it:
+# the bundled sample always, and the panel's public samples when PLASVALIDATE_REGRESSION_DATA
+# (the plasmid_2025.04 root) and PLASVALIDATE_REGRESSION_ELP are set. Any change from
+# golden.tsv stops the redeploy with the service untouched. PLASVALIDATE_REGRESSION=0 skips it.
+#
 # Before the new code starts, a SQLite database is snapshotted beside itself as
 # db-pre-<commit>.sqlite (the last 5 are kept): the new release may add columns on its first
 # start, and a release that has to be rolled back then has the database it ran on.
@@ -223,6 +229,38 @@ snapshot_db() {
   done
 }
 
+# The incoming code's results must match the regression panel's golden values.
+regression_check() {
+  if [ "${PLASVALIDATE_REGRESSION:-1}" = 0 ]; then
+    warn "regression panel skipped (PLASVALIDATE_REGRESSION=0)"
+    return 0
+  fi
+  local py upstream tmp rc=0
+  py="$(dirname "${PV:-/nonexistent}")/python"
+  if [ -z "$PV" ] || [ ! -x "$py" ]; then
+    warn "regression panel skipped: no python beside the plasvalidate command ($PV)"
+    return 0
+  fi
+  say "Regression panel on the incoming code"
+  cd "$REPO_DIR"
+  if [ -n "$BRANCH" ]; then upstream="origin/$BRANCH"; else upstream="@{u}"; fi
+  git fetch --quiet
+  tmp="$(mktemp -d)"
+  git worktree add --quiet --detach "$tmp/code" "$upstream"
+  local args=(--out "$tmp/work" --threads 2)
+  [ -n "${PLASVALIDATE_REGRESSION_DATA:-}" ] && args+=(--data "$PLASVALIDATE_REGRESSION_DATA")
+  [ -n "${PLASVALIDATE_REGRESSION_ELP:-}" ] && args+=(--elp "$PLASVALIDATE_REGRESSION_ELP")
+  (cd "$tmp/code" && "$py" scripts/regression/run_regression.py "${args[@]}") || rc=$?
+  git worktree remove --force "$tmp/code" || true
+  rm -rf "$tmp"
+  if [ "$rc" != 0 ]; then
+    warn "the incoming code changes the regression panel's results (above), so nothing was"
+    warn "redeployed. If the change is intended, record it (scripts/regression/README.md) in"
+    warn "a commit that explains it; PLASVALIDATE_REGRESSION=0 skips the check."
+    exit 1
+  fi
+}
+
 update_code() {
   say "Updating code in $REPO_DIR"
   cd "$REPO_DIR"
@@ -294,6 +332,7 @@ main() {
   trap on_exit EXIT
 
   preflight
+  regression_check
   drain_queue
   wait_for_uploads
   stop_service

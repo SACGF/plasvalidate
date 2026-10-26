@@ -536,20 +536,25 @@ the sign-in page shows its button.
 
 1. It checks that the checkout can fast-forward, so a release that can't be pulled never
    stops the site.
-2. It drains the queue (`plasvalidate drain`): the pipeline workers finish the barcode they
+2. It runs the regression panel on the incoming code, checked out into a temporary worktree
+   (`scripts/regression/`): the bundled sample always, and the panel's public samples when
+   `PLASVALIDATE_REGRESSION_DATA` and `PLASVALIDATE_REGRESSION_ELP` name them. If a delivered
+   sequence, verdict or QC reason differs from `golden.tsv`, it stops with the site untouched.
+   `PLASVALIDATE_REGRESSION=0` skips it.
+3. It drains the queue (`plasvalidate drain`): the pipeline workers finish the barcode they
    are on and take nothing new. A barcode takes a minute or two (45 s median and under 3 min
    on the benchmark); the site stays up and new runs queue. If one is still running after 20
    minutes (`PLASVALIDATE_DRAIN_TIMEOUT`), the workers are resumed and nothing is stopped.
-3. It refuses new uploads (`plasvalidate uploads pause`: the page says the portal is being
+4. It refuses new uploads (`plasvalidate uploads pause`: the page says the portal is being
    updated) and waits up to 10 minutes (`PLASVALIDATE_UPLOAD_WAIT`) for the uploads in progress
    to go quiet, so the stop doesn't cut a file off part-way. An upload still going after that
    isn't lost: its page retries for about 2 minutes, then offers Resume. The refusal ends when
    the new code answers, when the script stops for any other reason, or on its own after 30
    minutes.
-4. It stops the service, kills any stray portal processes, snapshots a SQLite database, pulls
+5. It stops the service, kills any stray portal processes, snapshots a SQLite database, pulls
    the code and starts the service again (after `systemctl daemon-reload`, so unit edits apply
    too).
-5. Once `http://127.0.0.1:8000/health/ready` answers (`PLASVALIDATE_HEALTH_URL`), it allows new
+6. Once `http://127.0.0.1:8000/health/ready` answers (`PLASVALIDATE_HEALTH_URL`), it allows new
    uploads and resumes the workers (`plasvalidate resume`), and the queued barcodes run on the
    new code. If the site doesn't answer, the workers stay suspended, so a broken release holds
    the queue instead of failing every barcode in it: fix it, then run `plasvalidate resume`
@@ -577,6 +582,9 @@ Redis, so the restarted workers wait until they are resumed. These override what
 | `PLASVALIDATE_UPLOAD_WAIT` | 600 | Seconds to wait for uploads in progress. |
 | `PLASVALIDATE_DATA_DIR` | the unit's, else `/var/lib/plasvalidate` | Where the upload wait looks (as the folder's owner). |
 | `PLASVALIDATE_HEALTH_URL` | `http://127.0.0.1:8000/health/ready` | The page that must answer before the workers resume. |
+| `PLASVALIDATE_REGRESSION` | 1 | 0 skips the regression panel. |
+| `PLASVALIDATE_REGRESSION_DATA` | none | The `plasmid_2025.04` root, for the panel's public samples. |
+| `PLASVALIDATE_REGRESSION_ELP` | none | The ELP set's folder of `barcodeNN` folders. |
 
 `redeploy.sh` only updates the code. Before you start, see whether the release changes the
 dependencies:

@@ -1,0 +1,24 @@
+# The regression panel: what each sample is there to catch. Columns: group, barcode, why.
+# Groups and where their reads come from (run_regression.py):
+#   example         the bundled read set (plasvalidate/example_data/sample), needs nothing else
+#   sup_FBC24981    plasmid_2025.04, --data <root>/basecalls/sup/FBC24981
+#   sup_FBC27848    plasmid_2025.04, --data <root>/basecalls/sup/FBC27848
+#   hac_FBC24981    plasmid_2025.04, --data <root>/basecalls/hac/FBC24981
+#   elp             the held-out ELP set (PRJNA1372713), --elp <folder of barcodeNN>
+group	barcode	why
+example	barcode01	the bundled sample: a clean PASS, and the scheduled CI job's check
+sup_FBC24981	barcode01	a clean PASS
+sup_FBC24981	barcode05	the 7,221 bp family (designs 5-26), a PASS
+sup_FBC24981	barcode02	the clone differs from its design (PASS without a reference)
+sup_FBC24981	barcode19	differs from its design, and two uncertain homopolymer lengths (WARN)
+sup_FBC24981	barcode11	two plasmids, about half each (FAIL)
+sup_FBC24981	barcode17	a known mixture, about a third (FAIL)
+sup_FBC24981	barcode30	a possible second version: 3 bases missing in 28% of reads (WARN)
+sup_FBC24981	barcode51	a possible second version: one base in 29% of reads (WARN)
+sup_FBC24981	barcode91	long homopolymers, 10 and 11 bases (WARN)
+sup_FBC27848	barcode34	the size conflict (+33 bp when given its expected size)
+hac_FBC24981	barcode01	a clean PASS on hac reads
+hac_FBC24981	barcode19	hac homopolymer lengths
+hac_FBC24981	barcode91	hac on 10 and 11 base homopolymers
+elp	barcode05	p08, an ELP repeat array
+elp	barcode03	p10, a longer ELP repeat array

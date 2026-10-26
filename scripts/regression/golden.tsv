@@ -1,0 +1,3 @@
+group	barcode	backend	verdict	length	sha256	reasons
+example	barcode01	cpu	PASS	6361	728f92f1b9a1badbf674ad45a2ad2cd71ecaf075b3f1d3d23fcde7e25980a4bc	
+example	barcode01	gpu	PASS	6361	728f92f1b9a1badbf674ad45a2ad2cd71ecaf075b3f1d3d23fcde7e25980a4bc	

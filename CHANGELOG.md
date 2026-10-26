@@ -171,6 +171,14 @@
   model as for the FASTQ. FASTQ input goes through exactly as before. The upload pages and the command line take
   `.bam` files and `bam_pass` folders, skip `bam_fail`, and check each upload is a BAM as it arrives. A BAM aligned
   to a reference is refused, when the upload is finished, because its reads may have been clipped to fit it.
+- **A regression panel on real reads.** CI fakes every bioinformatics tool, so a change to the sequences
+  PlasValidate delivers was caught only by the 384-sample benchmark. `scripts/regression/` runs 16 chosen samples
+  (clean passes, the 7,221 bp family, clones that differ from their designs, mixtures, second versions, long
+  homopolymers, hac reads, ELP repeats) through the real pipeline and compares each delivered sequence, verdict,
+  length and QC reason with `golden.tsv`, per Medaka backend. `scripts/redeploy.sh` runs it on the incoming code
+  before it stops anything, and a weekly workflow runs the bundled sample through the locked toolchain. Golden
+  values are recorded for the bundled sample (CPU and GPU give the same sequence); the public samples' are recorded
+  on the lab workstation.
 
 ## 1.1.1
 
