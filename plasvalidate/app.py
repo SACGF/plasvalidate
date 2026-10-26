@@ -4314,7 +4314,9 @@ def validate_pick(sample_id: int, request: Request, op=Depends(auth.current_user
 
 @app.post("/samples/{sample_id}/validate")
 def validate_run(sample_id: int, request: Request, op=Depends(auth.current_user),
-                 set_id: str = Form(""), db: Session = Depends(get_session)):
+                 set_id: str = Form(""), reference_id: str = Form(""),
+                 db: Session = Depends(get_session)):
+    """Validate a finished sample against a whole set (the best match) or one design."""
     sample = _owned_sample(db, sample_id, op)
 
     def _err(msg):
@@ -4324,8 +4326,18 @@ def validate_run(sample_id: int, request: Request, op=Depends(auth.current_user)
              "sets": references_mod.list_sets(db, op.id, all_users=op.is_superuser), "error": msg},
             status_code=400)
 
+    if reference_id.strip():
+        ref = (db.get(models.Reference, int(reference_id)) if reference_id.strip().isdigit()
+               else None)
+        if ref is None or not (op.is_superuser or ref.ref_set.owner_id == op.id):
+            return _err("Design not found.")
+        try:
+            references_mod.start_reference_validation(db, sample_id, ref.id)
+        except ValueError as exc:
+            return _err(str(exc))
+        return RedirectResponse(f"/samples/{sample_id}/reference-validation", status_code=302)
     if not set_id.strip() or not set_id.strip().isdigit():
-        return _err("Pick a reference set to validate against.")
+        return _err("Pick a reference set, or one design, to validate against.")
     rs = db.get(models.ReferenceSet, int(set_id))
     if rs is None or not (op.is_superuser or rs.owner_id == op.id):
         return _err("Reference set not found.")          # not yours / doesn't exist

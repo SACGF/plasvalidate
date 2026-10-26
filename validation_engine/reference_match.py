@@ -99,6 +99,24 @@ def rank(assembly: str, records: list[tuple[str, str]], inserts=()) -> list[Cand
                   key=_key)
 
 
+def intended_name(alias: str | None, names, barcode: str | None = None) -> str | None:
+    """The design a sample's alias names (a clone called "pA-3" was meant to be pA): the
+    longest design name the alias holds as a whole word, ignoring case, or None when it names
+    none, or two equally long ones. A tube swap then shows as "named for pA; closest is pB"
+    rather than a quiet "identical to pB"."""
+    import re
+    alias = (alias or "").strip()
+    if not alias or (barcode and alias.lower() == barcode.lower()):
+        return None
+    hits = [n for n in names if n and re.search(
+        r"(?<![A-Za-z0-9])" + re.escape(n) + r"(?![A-Za-z0-9])", alias, re.IGNORECASE)]
+    if not hits:
+        return None
+    longest = max(len(n) for n in hits)
+    top = [n for n in hits if len(n) == longest]
+    return top[0] if len(top) == 1 else None
+
+
 def record_name(header: str, fallback: str) -> str:
     """A design's name: the first word of its header (GenBank: its LOCUS name)."""
     words = (header or "").split()
@@ -186,6 +204,12 @@ def resolve(references: Path | None, barcode: str, assembly: str, out_dir: Path,
     record = {"barcode": barcode, "mode": mode, "chosen": name, "insert": chosen.insert,
               "length": len(seq), "n_references": len(candidates),
               "candidates": [asdict(c) | {"tier": c.tier} for c in candidates]}
+    if mode == "closest":
+        meant = intended_name(alias, [c.name for c in candidates], barcode)
+        if meant and meant != name:
+            other = next(c for c in candidates if c.name == meant)
+            record["intended"] = meant
+            record["intended_differences"] = other.differences if other.aligned else None
     (out_dir / f"{barcode}.{MATCH_SUFFIX}").write_text(json.dumps(record, indent=1),
                                                      encoding="utf-8")
     log.info("%s: checked against %s (%s of %d)", barcode, name,

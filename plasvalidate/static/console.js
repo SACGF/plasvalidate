@@ -168,6 +168,8 @@ function refCell(rr) {
   } else {
     sub = escAttr(String(rr.status || '').replace(/_/g, ' '));
   }
+  // its alias names another design: a tube swap, or a mislabelled clone
+  if (rr.intended) sub += ' · <span class="mut yes">named for ' + escAttr(rr.intended) + '</span>';
   var tip = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' references'
     : 'The reference chosen for this sample';
   return '<span class="refres" title="' + escAttr(tip) + '"><span class="mono">' + escAttr(rr.name) +

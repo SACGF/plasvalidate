@@ -15,17 +15,29 @@
 {% else %}
 <form method="post" action="/samples/{{ sample.id }}/validate" class="card">
   <label style="margin-bottom:16px">Reference set
-    <select name="set_id" required style="margin-top:6px">
+    <select name="set_id" style="margin-top:6px">
       <option value="">- pick a reference set -</option>
       {% for s in sets %}
         {% if s.references %}<option value="{{ s.id }}">{{ s.name }} · {{ s.references|length }} reference(s)</option>{% endif %}
       {% endfor %}
     </select>
   </label>
+  <label style="margin-bottom:16px">or one design
+    <select name="reference_id" style="margin-top:6px">
+      <option value="">- pick one design -</option>
+      {% for s in sets %}{% if s.references %}
+        <optgroup label="{{ s.name }}">
+        {% for r in s.references %}<option value="{{ r.id }}">{{ r.name }} · {{ '{:,}'.format(r.full_length or 0) }} bp</option>{% endfor %}
+        </optgroup>
+      {% endif %}{% endfor %}
+    </select>
+  </label>
   <button type="submit">Run reference validation</button>
-  <p class="hint">Aligns this sample's assembly (circular-aware) to <b>every reference in the set</b> and reports the
-    <b>best match</b> - so if you don't know which of several plasmids this clone is, one run identifies it and scores
-    all the others. Records identity, variants, insert QC + a base-for-base MSA. Needs the pipeline run to have finished.</p>
+  <p class="hint">With a set, this sample's assembly is aligned (circular-aware) to <b>every reference in the set</b> and
+    the report covers the <b>best match</b>, so if you don't know which of several plasmids this clone is, one run
+    identifies it and scores all the others. With one design, the report covers that design, closest or not (for
+    example the one the clone was meant to be). It records identity, variants, insert QC and a base-for-base
+    alignment. Needs the pipeline run to have finished.</p>
 </form>
 {% endif %}
 {% endblock %}
