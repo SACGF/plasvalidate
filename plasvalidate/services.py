@@ -822,6 +822,48 @@ def _tree_mtime(root: Path) -> float:
     return newest
 
 
+# A part file (app._UploadSink's ".upload-<id>.part") untouched for this long belongs to a
+# request that died with its worker (a restart, a crash): nothing will finish or remove it.
+STALE_PART_AGE = 3600
+_PART_SWEEP_EVERY = 3600
+_last_part_sweep = 0.0
+
+
+def remove_parts(root: Path, min_age: float = 0, now: float | None = None) -> int:
+    """Delete the upload part files under *root* at least *min_age* seconds old. They are
+    hidden, so the pipeline never reads them, but they take space and count against the
+    quota. Returns how many were removed."""
+    now = time.time() if now is None else now
+    removed = 0
+    for part in Path(root).rglob(".upload-*.part"):
+        try:
+            if now - part.stat().st_mtime >= min_age:
+                part.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def sweep_stale_parts(min_age: float = STALE_PART_AGE, force: bool = False) -> int:
+    """Remove part files left in any upload session (a run's inputs too) by requests that
+    died with their worker. Hourly at most: the walk covers every kept input."""
+    global _last_part_sweep
+    now = time.time()
+    if not force and now - _last_part_sweep < _PART_SWEEP_EVERY:
+        return 0
+    _last_part_sweep = now
+    removed = 0
+    try:
+        for session in (settings.data_dir / "user").glob("*/uploads/session-*"):
+            removed += remove_parts(session, min_age, now)
+    except OSError:
+        log.exception("part-file sweep failed")
+    if removed:
+        log.info("removed %d stale upload part file(s)", removed)
+    return removed
+
+
 # A no-login client's lock file (app._anon_client_lock) unused for this long is removed.
 CLIENT_LOCK_MAX_AGE = 24 * 3600
 

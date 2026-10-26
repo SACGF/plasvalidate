@@ -489,6 +489,7 @@ async def _watchdog_tick() -> None:
         # delete runs past the retention window (or abandoned drafts), and age
         # out pLannotate cache entries.
         await asyncio.to_thread(services.purge_orphan_uploads)
+        await asyncio.to_thread(services.sweep_stale_parts)
         await asyncio.to_thread(services.purge_expired_inputs)
         await asyncio.to_thread(services.purge_expired_runs)
         await asyncio.to_thread(services.prune_annotate_cache)
@@ -1623,9 +1624,19 @@ def demo_run(request: Request, db: Session = Depends(get_session)):
 # capped tighter (MAX_ANON_RUN_BYTES across all of a client's open sessions, and
 # MAX_ANON_BARCODES), and submitted straight to the low-priority lane. One in-flight run per
 # client is enforced at finalize, from the durable record as well as the Redis fast path.
+def _refuse_during_redeploy() -> None:
+    """A redeploy is waiting for the uploads in progress before it restarts the portal: a new
+    one would be cut off part-way. (Uploads already started carry on.)"""
+    if jobs.uploads_paused():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "PlasValidate is being updated. Please start your upload again in "
+                            "a few minutes.")
+
+
 @app.post("/demo/upload")
 def demo_upload_start(request: Request, db: Session = Depends(get_session)):
     """Start a no-login upload session; returns the token the client streams FASTQs into."""
+    _refuse_during_redeploy()
     if not jobs.queue_available():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "the job queue is temporarily unavailable; please try again shortly")
@@ -1743,6 +1754,7 @@ def demo_upload_finalize(request: Request, token: str, auto_validate: str = Form
     base = _upload_session_dir(su.id, token)
     if not (base / "fastq_pass").is_dir() or (base / _FINALISED_FILE).exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    services.remove_parts(base)        # left by a file cut off when its worker stopped
     # reads basecalling couldn't assign aren't a sample: not counted against the limit
     bc_dirs = [d for d in _present_fastq_dirs(base) if d.name.lower() != "unclassified"]
     refusal = None
@@ -2521,6 +2533,7 @@ def _anon_paused_message() -> str:
 @app.post("/runs/upload")
 def create_upload_session(op=Depends(auth.current_user)):
     """Start an upload session; returns the token the client uploads files into."""
+    _refuse_during_redeploy()
     if _storage_full():
         raise HTTPException(
             status.HTTP_507_INSUFFICIENT_STORAGE,
@@ -2959,6 +2972,7 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
     base = _upload_session_dir(op.id, token)
     if not base.is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    services.remove_parts(base)        # left by a file cut off when its worker stopped
     problem = _flat_sample_problem(base)
     if problem:
         shutil.rmtree(base, ignore_errors=True)

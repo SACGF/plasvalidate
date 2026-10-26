@@ -92,6 +92,16 @@ def queue_available() -> bool:
         return False
 
 
+def uploads_paused() -> bool:
+    """True while a redeploy refuses new uploads (scripts/redeploy.sh, 'plasvalidate uploads
+    pause'). Fails open: a broker blip must not stop uploads."""
+    from .queue_drain import UPLOADS_PAUSED_KEY
+    try:
+        return bool(_redis.exists(UPLOADS_PAUSED_KEY))
+    except Exception:
+        return False
+
+
 def ensure_redis(timeout: float = 6.0) -> bool:
     """Make sure Redis is reachable; if it's down and the broker is LOCAL, start
     ``redis-server`` (detached, no on-disk persistence) and wait for it to come up.
