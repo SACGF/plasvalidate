@@ -21,6 +21,10 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **Public numbers from the cold-cache timing.** The speed was quoted from a warm-cache run (20.8 min, "about 16
+  times"); the README, the accuracy notes, the guide, the landing page and the graphical abstract now give the
+  cold-cache figures (21.6 min and 3.6 CPU-hours for all 384 samples, about 15 times faster than EPI2ME). The
+  configurations page counts "372 of 376 scored samples". The numbers live in one file, checked by a test.
 - **The front door shows references.** The landing page says you can add your designs and each clone is checked
   against the closest, with every difference and what it does. The example report is now checked against its design,
   given one changed base on purpose (in AmpR) so it shows how a difference is reported (a missense change, Leu70Phe),

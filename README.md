@@ -9,7 +9,7 @@ for every sample, with the reason. No command line, design or expected size need
 Free for research use, and no account needed. You only need this repository to run your own
 copy or to see how it works.
 
-![PlasValidate in one picture. A run's FASTQ reads, one run with many barcodes, go through five steps: size, assemble, consensus, annotate and checks, with no design, expected size or command line needed. Out comes a report per sample: the sequence, a PASS, WARN or FAIL verdict and the reason. On the benchmark, 372 of 376 samples were exact (EPI2ME 348), and 384 samples took 21 minutes (EPI2ME 5.6 hours).](docs/images/graphical_abstract.png)
+![PlasValidate in one picture. A run's FASTQ reads, one run with many barcodes, go through five steps: size, assemble, consensus, annotate and checks, with no design, expected size or command line needed. Out comes a report per sample: the sequence, a PASS, WARN or FAIL verdict and the reason. On the benchmark, 372 of 376 samples were exact (EPI2ME 348), and 384 samples took 22 minutes (EPI2ME 5.6 hours).](docs/images/graphical_abstract.png)
 
 ## What it does
 
@@ -48,7 +48,7 @@ scored.
 
 | | Exact to the design, SUP | Exact, HAC | Wall time, all 384 SUP samples |
 |---|---|---|---|
-| PlasValidate, from the reads alone | **372 of 376** | **353 of 376** | **20.8 min** |
+| PlasValidate, from the reads alone | **372 of 376** | **353 of 376** | **21.6 min** |
 | EPI2ME wf-clone-validation, given each expected size | 348 of 376 | 332 of 376 | 5.6 hours |
 
 Times are wall-clock on one workstation, each tool on 12 CPU threads; PlasValidate also
