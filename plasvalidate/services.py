@@ -439,6 +439,7 @@ def register_run(
     sample_sheet: str | None,
     owner: models.User,
     ref_set: "models.ReferenceSet | None" = None,
+    sheet_labels: bool = True,
 ) -> tuple[models.Run, int]:
     """Create a Run, its Sample+Job rows, enqueue each job. Returns (run, n_enqueued).
 
@@ -447,7 +448,9 @@ def register_run(
     otherwise every present barcode is processed. A sheet ``client`` column
     auto-tags each sample with the named originating-lab label. With *ref_set*, the
     samples are checked against its designs: the closest, or the one a sheet's
-    ``reference`` column names.
+    ``reference`` column names. Without *sheet_labels* (a no-login run) the sheet's client
+    and config columns are ignored: client names are shared across the install, and a
+    no-login run has no configurations of its own.
     """
     fastq_pass = _resolve_fastq_pass(Path(raw_path))
     if not fastq_pass.is_dir():
@@ -477,19 +480,8 @@ def register_run(
     # needs no broker; only running does.
     n = 0
     for bc in barcodes:
-        meta = sheet.get(bc, {})
-        client = get_or_create_client(db, meta["client"]) if meta.get("client") else None
-        cfg = configs_mod.get_by_name(db, meta["config"], owner.id) if meta.get("config") else None
-        sample = models.Sample(
-            run_id=run.id,
-            barcode=bc,
-            alias=meta.get("alias") or bc,
-            approx_size=meta.get("approx_size"),
-            client_id=client.id if client else None,
-            configuration_id=cfg.id if (cfg and not cfg.is_default) else None,
-        )
-        if ref_set is not None:
-            apply_reference_cell(sample, meta.get("reference", ""), ref_set)
+        sample = models.Sample(run_id=run.id, barcode=bc)
+        _apply_sheet_row(db, sample, sheet.get(bc, {}), owner.id, ref_set, labels=sheet_labels)
         db.add(sample)
         db.flush()
         db.add(models.Job(sample_id=sample.id, status=models.JOB_PENDING))
@@ -505,6 +497,57 @@ def register_run(
 
     db.commit()
     return run, n
+
+
+def _apply_sheet_row(db: Session, sample: models.Sample, meta: dict, owner_id: int,
+                     ref_set: "models.ReferenceSet | None", *, labels: bool = True) -> None:
+    """A sample takes its sheet row: alias, expected size, client and configuration (with
+    *labels*), and the design its reference cell names."""
+    sample.alias = meta.get("alias") or sample.barcode
+    sample.approx_size = meta.get("approx_size")
+    client = get_or_create_client(db, meta["client"]) if labels and meta.get("client") else None
+    cfg = (configs_mod.get_by_name(db, meta["config"], owner_id)
+           if labels and meta.get("config") else None)
+    sample.client_id = client.id if client else None
+    sample.configuration_id = cfg.id if (cfg and not cfg.is_default) else None
+    if ref_set is not None:
+        apply_reference_cell(sample, meta.get("reference", ""), ref_set)
+
+
+def apply_sheet(db: Session, run: models.Run, sheet_path: Path) -> list[str]:
+    """A new sample sheet for a draft run, applied as if the run had been registered with it:
+    the barcodes it lists that have reads become the samples (one left out at registration
+    comes back; one it doesn't list goes), and each takes its row. Raises ValueError with
+    nothing changed when the sheet can't be read or lists none of the run's barcodes. Returns
+    a note for each listed barcode with no reads."""
+    fastq_pass = _resolve_fastq_pass(Path(run.raw_path))
+    present = _present_barcodes(fastq_pass) if fastq_pass.is_dir() else set()
+    rows = _read_sheet(sheet_path, present)
+    if not rows:
+        raise ValueError("sample sheet: no rows with a barcode were found (it needs a barcode "
+                         "column)")
+    keep = present & set(rows)
+    if not keep:
+        raise ValueError("none of this run's barcodes are in the sample sheet")
+    labels = not is_anonymous_run(run)
+    by_bc = {s.barcode: s for s in run.samples}
+    for bc, sample in by_bc.items():
+        if bc not in keep:
+            db.delete(sample)
+    for bc in sorted(keep):
+        sample = by_bc.get(bc)
+        new = sample is None
+        if new:
+            sample = models.Sample(run_id=run.id, barcode=bc)
+        _apply_sheet_row(db, sample, rows[bc], run.owner_id, run.ref_set, labels=labels)
+        if new:
+            db.add(sample)
+            db.flush()
+            db.add(models.Job(sample_id=sample.id, status=models.JOB_PENDING))
+    run.sample_sheet_path = str(sheet_path)
+    db.commit()
+    return [f"{bc} is in the sample sheet but has no reads in this run"
+            for bc in sorted(set(rows) - present)]
 
 
 def _reset_results(job: models.Job) -> None:

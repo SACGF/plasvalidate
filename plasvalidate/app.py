@@ -373,7 +373,7 @@ _MAX_FORM_BYTES = 4 * 1024**2        # login, settings and bulk-action forms are
 _BODY_SLACK = 64 * 1024              # multipart headers and the relpath field around a file
 _RUN_FILE_PATH = re.compile(r"^/runs/upload/[^/]+/file$")
 _ANON_FILE_PATH = re.compile(r"^/demo/upload/[^/]+/file$")
-_SHEET_PATH = re.compile(r"^/runs/upload/[^/]+/sheet$")
+_SHEET_PATH = re.compile(r"^/(runs|demo)/upload/[^/]+/sheet$")
 
 
 def _body_limit(path: str) -> int:
@@ -1797,6 +1797,19 @@ def demo_upload_cancel(token: str, db: Session = Depends(get_session)):
     return JSONResponse({"ok": True})
 
 
+@app.post("/demo/upload/{token}/sheet")
+async def demo_upload_sheet(token: str, request: Request, db: Session = Depends(get_session)):
+    """Optional: a sample sheet for a no-login upload (barcode, alias, approx_size and
+    reference columns; client and config are for accounts), read as it lands."""
+    su = _sample_user(db)
+    base = _upload_session_dir(su.id, token)
+    if not (base / "fastq_pass").is_dir() or (base / _FINALISED_FILE).exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    if _anon_uploads_paused():
+        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, _anon_paused_message())
+    return await _receive_sheet(request, base)
+
+
 @app.post("/demo/upload/{token}/references")
 async def demo_upload_references(token: str, request: Request,
                                  db: Session = Depends(get_session)):
@@ -1854,8 +1867,10 @@ def demo_upload_finalize(request: Request, token: str, auto_validate: str = Form
         if not (base / _ANON_KEY_FILE).exists():
             (base / _ANON_KEY_FILE).write_text(key, encoding="utf-8")
         rs = _session_reference_set(db, base, su.id, f"designs-{uuid.uuid4().hex}")
+        sheet = base / "sample_sheet.csv"
         run, _n = services.register_run(db, name="No-login upload", raw_path=str(base),
-                                        sample_sheet=None, owner=su, ref_set=rs)
+                                        sample_sheet=str(sheet) if sheet.exists() else None,
+                                        owner=su, ref_set=rs, sheet_labels=False)
         run.auto_validate = bool(auto_validate.strip()) and auto_validate.strip() != "0"
         db.commit()
         services.submit_run(db, run.id, low_priority=True)
@@ -2939,6 +2954,11 @@ async def upload_run_sheet(token: str, request: Request, op=Depends(auth.current
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit")
+    return await _receive_sheet(request, base)
+
+
+async def _receive_sheet(request: Request, base: Path) -> JSONResponse:
+    """The session's sample sheet, read as it lands (shared by both upload paths)."""
     declared = _declared_length(request)
     if declared is not None and declared > _MAX_SHEET_BYTES + 64 * 1024:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -3725,6 +3745,68 @@ async def run_references_upload(run_id: int, request: Request, op=Depends(auth.c
         return _run_detail_error(request, op, db, run_id,
                                  f"Those files couldn't be read as designs: {exc}")
     references_mod.use_set(db, run, rs)
+    return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
+
+
+@app.post("/runs/{run_id}/samplesheet")
+async def run_samplesheet_replace(run_id: int, request: Request, sheet: UploadFile = File(...),
+                                  op=Depends(auth.current_user),
+                                  db: Session = Depends(get_session)):
+    """A new sample sheet on the configure screen: the samples take it as if the run had been
+    registered with it (a forgotten or mistaken sheet no longer means uploading again)."""
+    run = _draft_run(db, run_id, op)
+    data = await sheet.read(_MAX_SHEET_BYTES + 1)
+    if len(data) > _MAX_SHEET_BYTES:
+        return _run_detail_error(request, op, db, run_id, "That sample sheet is too large.")
+    if not (sheet.filename or "").lower().endswith(".csv"):
+        return _run_detail_error(request, op, db, run_id, "A sample sheet must be a .csv file.")
+    settings.ensure_user_dirs(run.owner_id)
+    dest = settings.user_samplesheets_dir(run.owner_id) / f"{run.token}.csv"
+    part = dest.with_name(dest.name + ".new")
+    part.write_bytes(data)
+    try:
+        notes = services.apply_sheet(db, run, part)
+    except (ValueError, OSError) as exc:
+        db.rollback()
+        part.unlink(missing_ok=True)
+        return _run_detail_error(request, op, db, run_id, f"The sample sheet wasn't applied: {exc}")
+    os.replace(part, dest)
+    run.sample_sheet_path = str(dest)
+    db.commit()
+    if notes:
+        return _run_detail_error(request, op, db, run_id,
+                                 "The sample sheet was applied. " + "; ".join(notes) + ".")
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@app.post("/runs/{run_id}/references/add")
+async def run_references_add(run_id: int, request: Request, op=Depends(auth.current_user),
+                             db: Session = Depends(get_session)):
+    """More designs for the set this draft is checked against (Add to this set): the set grows
+    instead of being replaced."""
+    run = _draft_run(db, run_id, op)
+    rs = run.ref_set
+    if rs is None or not (op.is_superuser or rs.owner_id == op.id):
+        return _run_detail_error(request, op, db, run_id, "This run has no reference set to add to.")
+    if _storage_full():
+        return _run_detail_error(request, op, db, run_id, "The server is nearly full, so "
+                                 "uploads are paused. Try again later.")
+    form = await request.form()
+    cap = references_mod.MAX_REF_SET_BYTES
+    quota_left = settings.user_quota_remaining(op.id)
+    try:
+        texts = await _read_form_texts(form, "designs", [min(cap, quota_left)], cap, quota_left)
+        if not texts:
+            return _run_detail_error(request, op, db, run_id,
+                                     "Choose one or more design files (FASTA or GenBank).")
+        references_mod.add_records(db, rs, texts)
+    except _UploadRejected as exc:
+        return _run_detail_error(request, op, db, run_id, exc.detail)
+    except ValueError as exc:
+        db.rollback()
+        return _run_detail_error(request, op, db, run_id,
+                                 f"Those designs couldn't be added: {exc}")
+    references_mod.use_set(db, run, rs)          # the sheet may name the new ones
     return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
 
 

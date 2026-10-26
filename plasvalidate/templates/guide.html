@@ -38,9 +38,10 @@
       <a href="/demo">Demo</a> page does all of this in one step: choose your folder or files, and every
       sample runs with the Default configuration and a size predicted from its reads. Add your designs under
       <b>References</b> (FASTA or GenBank, one file or several) and each sample is checked against the closest
-      one. Your run's link lists each sample and opens its report when it is ready. To check a finished sample
-      against another design, choose <b>Compare to a design</b> beside it. Expected sizes, choosing a reference
-      per sample and your own configurations need an account, and follow the steps below.</p>
+      one. A <b>sample sheet</b> (barcode, alias, approx_size and reference columns) names the samples, gives
+      their expected sizes and chooses each one's reference. Your run's link lists each sample and opens its
+      report when it is ready. To check a finished sample against another design, choose <b>Compare to a
+      design</b> beside it. Your own configurations need an account, and follow the steps below.</p>
     <ol class="gsteps">
       <li><b>Upload.</b> On <a href="/runs/new">New run</a>, choose your <code>fastq_pass</code> folder.
         Each <code>barcodeNN</code> sub-folder becomes one sample, and a flat folder of FASTQs is treated
@@ -51,9 +52,10 @@
         of 500 to 500,000 bp (leave it blank to let the engine predict it) and a <b>configuration</b>, or use <b>Apply to all</b>
         to set them in one go. With references, each sample is checked against the one its plasmid differs from
         least, or the one you choose in its <b>Reference</b> column (or the sheet's <code>reference</code>
-        column), or none. You can add references here too, or use a set saved on the
-        <a href="/references">References</a> page, and mark a reference as an <b>insert</b> to check only the
-        stretch of the plasmid it covers. If you leave this screen without submitting, the console
+        column), or none. You can add references here too (<b>Add to this set</b> adds more designs to the
+        run's set), or use a set saved on the <a href="/references">References</a> page, and mark a reference
+        as an <b>insert</b> to check only the stretch of the plasmid it covers. A forgotten or mistaken sample
+        sheet can be replaced here too (<b>Replace sample sheet</b>). If you leave this screen without submitting, the console
         links back to it for 12 hours; after that the upload is removed.</li>
       <li><b>Submit.</b> Click <b>Submit to queue</b>. Every sample is queued and processing begins, and you
         can follow progress live on the run page and the console. With <b>Validation reports</b> on, each

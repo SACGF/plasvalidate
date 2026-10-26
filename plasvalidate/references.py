@@ -233,13 +233,13 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
     return rs
 
 
-def _write_set_files(db, rs, set_dir, full_records, inserts, primers_text):
+def _write_set_files(db, rs, set_dir, full_records, inserts, primers_text, start: int = 0):
     primers_path = None
     if primers_text and primers_text.strip():
         primers_path = set_dir / "primers.tsv"
         primers_path.write_text(primers_text, encoding="utf-8")
 
-    for idx, (rname, seq) in enumerate(full_records):
+    for idx, (rname, seq) in enumerate(full_records, start):
         # Prefix with the record index so two names that sanitize to the same stem
         # (e.g. 'clone/1' and 'clone_1', or headers sharing a long prefix) get distinct
         # files instead of the second silently overwriting the first -- which made both
@@ -258,6 +258,34 @@ def _write_set_files(db, rs, set_dir, full_records, inserts, primers_text):
             primers_path=str(primers_path) if primers_path else None,
         ))
     db.commit()
+
+
+def add_records(db: Session, rs: "models.ReferenceSet", texts) -> int:
+    """Add the designs in *texts* to *rs* (Add to this set). A name the set already has is
+    renamed as a second record of one upload is ("pA_2"). Raises ValueError, adding nothing,
+    when they can't be read or the set would pass its record or size limit. Returns how many
+    were added."""
+    texts = _texts(texts)
+    if sum(count_records(t, MAX_REF_RECORDS) for t in texts) > MAX_REF_RECORDS:
+        raise ValueError(f"those files hold more than {MAX_REF_RECORDS} sequences")
+    new = read_texts(texts, "designs")
+    if not new:
+        raise ValueError("they hold no sequence")
+    have = list(rs.references)
+    if len(have) + len(new) > MAX_REF_RECORDS:
+        raise ValueError(f"a reference set can hold up to {MAX_REF_RECORDS} sequences; it would "
+                         f"have {len(have) + len(new)}")
+    size = sum(r.full_length or 0 for r in have) + sum(len(seq) for _n, seq in new)
+    if size > MAX_REF_SET_BYTES:
+        raise ValueError(f"the set would be over {MAX_REF_SET_BYTES // 1024**2} MB")
+    named = _distinct_names([(r.name, "") for r in have] + new)[len(have):]
+    set_dir = settings.user_references_dir(rs.owner_id) / str(rs.id)
+    set_dir.mkdir(parents=True, exist_ok=True)
+    start = max([len(have)] + [int(p.name[:4]) + 1 for p in set_dir.glob("[0-9][0-9][0-9][0-9]_*")])
+    rs.content_hash = None               # worked out again when next compared
+    _write_set_files(db, rs, set_dir, named, {}, None, start=start)
+    db.refresh(rs)
+    return len(named)
 
 
 def list_sets(db: Session, owner_id: "int | None" = None,

@@ -53,6 +53,10 @@
   <div class="refadd">
     <form method="post" enctype="multipart/form-data" action="/runs/{{ run.id }}/references/upload">
       <input type="file" name="designs" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" required>
+      {% if run.ref_set %}
+      <button class="ghost" type="submit" formaction="/runs/{{ run.id }}/references/add"
+              title="Add these designs to {{ run.ref_set.name }}">Add to this set</button>
+      {% endif %}
       <button class="ghost" type="submit">{{ 'Upload other references' if run.ref_set else 'Upload references' }}</button>
     </form>
     {% set others = ref_sets|rejectattr('id', 'equalto', run.ref_set_id)|list %}
@@ -73,6 +77,19 @@
     {% endif %}
   </div>
   {% for p in ref_problems %}<div class="err" style="margin-top:10px">{{ p }}.</div>{% endfor %}
+</div>
+
+<div class="card refcard" id="samplesheet">
+  <div class="refhd"><b>Sample sheet</b> <span class="hint">optional: barcode, alias, approx_size, client, config, reference</span></div>
+  <p class="refnote">Forgot the sheet, or need a different one? Replacing it applies it as if the run had
+    been registered with it: the barcodes it lists become the samples, each with its alias, expected size,
+    client, configuration and reference. <a href="/samplesheet/example">Example ↓</a></p>
+  <div class="refadd">
+    <form method="post" enctype="multipart/form-data" action="/runs/{{ run.id }}/samplesheet">
+      <input type="file" name="sheet" accept=".csv,text/csv" required>
+      <button class="ghost" type="submit">Replace sample sheet</button>
+    </form>
+  </div>
 </div>
 {% endif %}
 
