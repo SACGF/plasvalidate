@@ -21,6 +21,10 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **A poly-A tail at base 1 is measured.** A plasmid with no origin starts at its longest A or T run, and runs at
+  base 1 or the last base were never measured, so exactly the tail users asked about was missing from the report's
+  homopolymer table and the size range. A run at or across base 1 is now measured read by read and listed ("across
+  base 1"); QC doesn't judge these runs yet, so no verdict changes.
 - **A long run's length the reads can't settle is a warning, not a difference.** Any difference from the reference
   FAILed, even an extra or missing base in a 24-A tail whose reads spread over 22 to 28, so clones that came out at
   23 or 25 failed "Identical? No" while a fifth of their reads showed the design's length. An insertion or deletion

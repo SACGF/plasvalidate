@@ -47,8 +47,12 @@ HOMOPOLYMER_MEASURE_MIN = 6
 
 def _homopolymer_spans(seq: str, min_run: int = HOMOPOLYMER_MEASURE_MIN):
     """Every run of *min_run* or more identical bases in *seq*, as (lo, hi, base), 0-based and
-    inclusive; a run across the origin is left out."""
+    inclusive. The plasmid is circular: a run across base 1 (lo > hi) is one run, the last
+    one listed. A plasmid with no origin is turned to start at its longest A or T run
+    (reorient's canonical frame), so its poly-A tail is just such a run."""
     out, i, n = [], 0, len(seq)
+    if n == 0 or len(set(seq)) == 1:
+        return out
     while i < n:
         j = i
         while j + 1 < n and seq[j + 1] == seq[i]:
@@ -56,6 +60,17 @@ def _homopolymer_spans(seq: str, min_run: int = HOMOPOLYMER_MEASURE_MIN):
         if j - i + 1 >= min_run and seq[i] in "ACGT" and i > 0 and j < n - 1:
             out.append((i, j, seq[i]))
         i = j + 1
+    head = next(k for k in range(n) if seq[k] != seq[0])            # bases at the start
+    tail = next(k for k in range(n) if seq[n - 1 - k] != seq[-1])   # and at the end
+    if seq[0] in "ACGT":
+        if seq[0] == seq[-1]:
+            if head + tail >= min_run:
+                out.append((n - tail, head - 1, seq[0]))            # one run, across base 1
+        else:
+            if head >= min_run:
+                out.insert(0, (0, head - 1, seq[0]))
+    if seq[-1] in "ACGT" and seq[0] != seq[-1] and tail >= min_run:
+        out.append((n - tail, n - 1, seq[-1]))
     return out
 _BIDX = {"A": 0, "C": 1, "G": 2, "T": 3}
 # byte -> base index (0-3) for A/C/G/T, 4 for anything else (N, IUPAC): not counted.
@@ -149,7 +164,9 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
                 if targets:
                     for j in range(bisect_left(tpos, r), bisect_left(tpos, r + take)):
                         t, k, side = targets[j]
-                        if at[k][side] is None:
+                        # the base after a span only once the base before it is passed: a
+                        # run across base 1 has its "after" flank first in the reference
+                        if at[k][side] is None and (side == 0 or at[k][0] is not None):
                             at[k][side] = qi + (t - r)
                 r += length
                 qi += length
@@ -362,7 +379,8 @@ def pileup_barcode(
     with open(out_dir / f"{barcode}.{HOMOPOLYMER_SUFFIX}", "w", encoding="utf-8") as fh:
         fh.write("start\tend\tbase\tlength\treads\tlengths\n")
         for (lo, hi, base), c in zip(homopolymers, runs[len(spans):]):
-            fh.write(f"{lo + 1}\t{hi + 1}\t{base}\t{hi - lo + 1}\t{sum(c.values())}\t"
+            # (end before start: the run crosses base 1)
+            fh.write(f"{lo + 1}\t{hi + 1}\t{base}\t{(hi - lo) % L + 1}\t{sum(c.values())}\t"
                      + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
 
     return SupportResult(
