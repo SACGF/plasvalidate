@@ -20,7 +20,9 @@ from plasvalidate import jobs, models, services
 from plasvalidate.config import settings
 
 
-class WorkerDecisionTest(PortalTest):
+class FakePipelineTest(PortalTest):
+    """One queued sample, run through run_sample_job with the pipeline faked (``_work``)."""
+
     def setUp(self):
         super().setUp()
         shutil.rmtree(settings.data_dir / "user", ignore_errors=True)
@@ -63,6 +65,8 @@ class WorkerDecisionTest(PortalTest):
         with mock.patch.object(jobs, "_tandem_copies_of", lambda sub, bc: copies):
             return jobs.run_sample_job(self.sample.id)
 
+
+class WorkerDecisionTest(FakePipelineTest):
     def test_a_job_is_configured_for_ram_backed_scratch(self):
         self.assertEqual(self._work(), "done")
         cfg = self.seen["config"]

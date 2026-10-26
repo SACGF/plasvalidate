@@ -146,6 +146,14 @@
   by git, and `scripts/check_private.py` fails on public IP addresses, personal email addresses and home-folder
   paths: the pre-commit hook runs it on what is staged, CI on every tracked file. Mark an intentional example with
   `private-ok` on its line.
+- **Usage statistics that outlast the purge.** Runs, samples and jobs are deleted after their retention, so the
+  server couldn't say how many samples it had processed, with what verdicts, errors or waiting times. Each run
+  submitted, sample finished or failed, validation, cancelled upload and new account now records an event that
+  names no one: the day (not the time), whether it was no-login, and for a sample its verdict or kind of error, how
+  long it waited and ran, and its size in whole kilobases; no account, run, IP address, file or sequence. The events
+  are kept when runs and accounts are deleted. Administrators see them per day on the new **Usage** page (from
+  Workers), with a CSV download, and `plasvalidate usage --since YYYY-MM-DD [--csv]` prints the same table. The
+  privacy page says so.
 
 ## 1.1.1
 
