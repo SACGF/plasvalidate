@@ -1665,9 +1665,11 @@ def _differences_csv(diffs: list[dict]) -> str:
     return differences_csv(diffs)
 
 
-def _marked_genbank(asm: Path, our: str, alias: str, diffs: list[dict]) -> str | None:
+def _marked_genbank(asm: Path, our: str, alias: str, diffs: list[dict],
+                    design_features=None) -> str | None:
     """The clone's GenBank (its pLannotate annotation) with each difference from the
-    reference added as a feature, for SnapGene; None without Biopython."""
+    reference added as a feature, and a GenBank design's own features carried over
+    (design_features, on the clone), for SnapGene; None without Biopython."""
     try:
         from Bio import SeqIO
         from Bio.Seq import Seq
@@ -1693,6 +1695,15 @@ def _marked_genbank(asm: Path, our: str, alias: str, diffs: list[dict]) -> str |
     rec.description = ((rec.description or alias or "plasmid").rstrip(". ")
                        + "; differences from the reference marked")
     n = len(our)
+    for f in design_features or ():
+        name, ftype, start, end, strand = f[:5]
+        if start <= end:
+            loc = FeatureLocation(start - 1, end, strand=strand)
+        else:                                  # across base 1
+            loc = FeatureLocation(start - 1, n, strand=strand) + FeatureLocation(0, end, strand=strand)
+        rec.features.append(SeqFeature(loc, type=ftype or "misc_feature", qualifiers={
+            "label": [name], "note": ["from the reference's own GenBank"
+                                      + (" (part of it)" if len(f) > 5 and f[5] else "")]}))
     for d in diffs:
         p = d.get("plasmid_pos")
         if not p:
@@ -1762,10 +1773,15 @@ def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, res, inser
     except Exception as exc:
         log.warning("validation %s VCF not written: %s", v.id, exc)
     asm_path = references_mod.assembly_path(sample)
-    gbk = _marked_genbank(asm_path, our, sample.alias or sample.barcode, diffs) if asm_path else None
+    gbk = (_marked_genbank(asm_path, our, sample.alias or sample.barcode, diffs,
+                           design_features=res.get("design_features"))
+           if asm_path else None)
     if gbk:
         (out_dir / f"{v.id}.gbk").write_text(gbk, encoding="utf-8")
         downloads.append(("GenBank with the differences marked", f"{base}/download/marked.gbk"))
+    if best_ref.genbank_path and Path(best_ref.genbank_path).is_file():
+        shutil.copyfile(best_ref.genbank_path, out_dir / f"{v.id}.design.gbk")
+        downloads.append(("The reference's own GenBank", f"{base}/download/design.gbk"))
 
     ctx = {
         "sample_alias": sample.alias, "sample_barcode": sample.barcode,
@@ -1860,8 +1876,14 @@ def run_reference_validation(validation_id: int) -> str:
             except ValueError:
                 run_ref = None
         rows, runs, features = _support_for(v.sample, asm)
+        # a design uploaded as GenBank brings its own features (lifted onto the clone)
+        from validation_engine.design_features import genbank_features
+        design_feats = {}
+        for k, r in by_key.items():
+            if r.genbank_path and Path(r.genbank_path).is_file():
+                design_feats[k] = next(iter(genbank_features(Path(r.genbank_path)).values()), [])
         res = _validate(our, {k: (seqs[r.id], r.is_insert) for k, r in by_key.items()},
-                        features=features, rows=rows, runs=runs,
+                        features=features, rows=rows, runs=runs, design_features=design_feats,
                         prefer=next((k for k, r in by_key.items() if r.name == run_ref), None))
         res["features"] = features
         ranked, check, full_detail = res["ranked"], res["check"], res["full_detail"]

@@ -1762,6 +1762,14 @@ def cmd_validate(args: argparse.Namespace) -> int:
                 return 1
         designs = {n: (q, False) for n, q in records}
         set_name = args.references.stem
+        # a GenBank design brings its own features (lifted onto the clone)
+        from .design_features import genbank_features
+        design_feats = {}
+        files = ([args.references] if args.references.is_file()
+                 else sorted(p for p in args.references.iterdir() if p.is_file()))
+        for f in files:
+            if f.suffix.lower() in (".gb", ".gbk", ".genbank", ".gbff"):
+                design_feats.update(genbank_features(f))
     else:
         design = next((f / "10a_reference" / f"{bc}.{REFERENCE_SUFFIX}"
                        for f in (run, run / "barcodes" / bc)
@@ -1774,8 +1782,9 @@ def cmd_validate(args: argparse.Namespace) -> int:
         designs = {match.get("chosen") or bc: (_longest_seq(design) or "",
                                                bool(match.get("insert")))}
         set_name = None
+        design_feats = {}
     res = validate(inp["seq"], designs, features=inp["features"], rows=inp["rows"],
-                   runs=inp["runs"])
+                   runs=inp["runs"], design_features=design_feats)
     check, best = res["check"], res["best"]
     qc = {}
     for f in (run / "qc_summary.tsv",):

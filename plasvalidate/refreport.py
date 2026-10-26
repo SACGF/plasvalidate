@@ -27,7 +27,7 @@ from html import escape
 
 # Every file a validation writes beside its report (jobs._bake_validation), by suffix on its
 # id: the purges delete them all, and only those a validation listed are ever served.
-VALIDATION_SUFFIXES = (".html", ".differences.csv", ".vcf", ".gbk")
+VALIDATION_SUFFIXES = (".html", ".differences.csv", ".vcf", ".gbk", ".design.gbk")
 
 _IMPACTS = ("protein broken", "protein changed", "regulatory element", "other feature",
             "silent", "between features")
@@ -184,7 +184,9 @@ def _places(d: dict) -> str:
     feats = d.get("features") or []
     if feats:
         items = "; ".join(f'<b>{escape(f["name"])}</b> ({escape(f["role"])}'
-                          + (", a partial copy" if f.get("partial") else "") + ")"
+                          + (", a partial copy" if f.get("partial") else "")
+                          + (", as your reference's GenBank names it"
+                             if f.get("source") == "design" else "") + ")"
                           for f in feats)
         return f'<div class="dc-where">Falls in {items}.</div>'
     near = d.get("nearest") or []
