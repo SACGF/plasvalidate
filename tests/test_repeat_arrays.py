@@ -53,16 +53,22 @@ class CopyNumber(unittest.TestCase):
         self.assertIsNone(c.problem())
 
     def test_most_reads_carry_one_unit_fewer(self):
-        c = R.check(self.a, Counter({1680: 25, 1920: 10}))
+        c = R.check(self.a, Counter({1680: 30, 1920: 4}))
         self.assertEqual(c.modal_diff, -1)
         self.assertIn("1 fewer copy than the sequence", c.problem())
         self.assertNotIn(";", c.problem())          # QC joins reasons with "; "
+
+    def test_long_array_reads_running_short_are_not_a_problem(self):
+        # an exact 76-copy ELP (p12): 34% of reads one copy short, 24% at its number
+        c = R.check(self.a, Counter({1680: 17, 1920: 12, 1440: 9, 2160: 1}))
+        self.assertEqual(c.modal_diff, -1)
+        self.assertIsNone(c.problem())
 
     def test_too_few_reads(self):
         self.assertIn("too few to check", R.check(self.a, Counter({1920: 4})).problem())
 
     def test_qc_reads_the_table(self):
         rows = [{"start": "2001", "end": str(2000 + 1920), "period": "240", "copies": "8.0",
-                 "reads": "35", "lengths": "2160:30;1920:5"}]
+                 "reads": "35", "lengths": "2160:32;1920:3"}]
         (p,) = qc.repeat_problems(rows)
         self.assertIn("1 more copy", p)
