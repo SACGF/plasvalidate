@@ -311,8 +311,9 @@ def _reap_scratch(subtree: Path) -> None:
     persistent disk. Scratch is transient tmpfs/RAM working space: a completed job serves
     the baked static report, so nothing reads the subtree afterwards, and holding it just
     accumulates RAM (one full intermediate tree per barcode). Best-effort and never raises -
-    a leftover tree is harmless (it's wiped at the start of the next run of the barcode).
-    NOT called on failure: a failed run keeps its scratch for the partial-report bake."""
+    a leftover tree is harmless (it's wiped at the start of the next run of the barcode, and
+    sweep_idle_scratch removes one left idle). On failure it is called after the partial
+    report is baked; the watchdog calls it for a job it reaps."""
     try:
         base = Path(subtree)
         parent, prefix = base.parent, base.name + "__size"
@@ -829,6 +830,7 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
 
     db = SessionLocal()
     reaped = 0
+    reaped_trees: list = []
     try:
         running = db.scalars(
             select(models.Job).where(models.Job.status == models.JOB_RUNNING)).all()
@@ -872,6 +874,7 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
                 if won:
                     _stop_rq_job(job.rq_id)
                     reaped += 1
+                    reaped_trees.append(job.subtree_path)
         # Recover QUEUED jobs orphaned from RQ: their RQ job vanished (a restart of the
         # non-persistent broker, a flush, the admin purge, a worker crash) or was never
         # registered (a failure mid-launch left rq_id None). Without this they hang QUEUED
@@ -952,6 +955,10 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
         if reaped:
             db.commit()
             log.warning("watchdog reaped/reconciled %d stalled/lost/orphaned job(s)", reaped)
+        # nothing reads a reaped job's scratch again, and it is RAM by default
+        for tree in reaped_trees:
+            if tree:
+                _reap_scratch(Path(tree))
         return reaped
     except Exception:
         db.rollback()
@@ -961,12 +968,109 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
         db.close()
 
 
-def try_monitor_lock(ttl: int) -> bool:
-    """Redis lock so exactly ONE web worker runs the watchdog per interval (SET NX EX)."""
+def try_monitor_lock(ttl: int) -> "bool | None":
+    """Redis lock so exactly ONE web worker runs the watchdog per interval (SET NX EX). None
+    when Redis can't be reached: the caller falls back to :func:`try_file_monitor_lock`, or
+    no worker would run the watchdog, and the retention purges the privacy page promises
+    would stop with it."""
     try:
         return bool(_redis.set("pv:monitor:lock", str(os.getpid()), nx=True, ex=ttl))
     except Exception:
+        return None
+
+
+WATCHDOG_STAMP = ".watchdog_last"
+
+
+def try_file_monitor_lock(ttl: int) -> bool:
+    """The watchdog's turn without Redis: under a lock file in the data directory, the
+    worker that finds the last tick at least *ttl* seconds old takes this one."""
+    import fcntl
+    stamp = settings.data_dir / WATCHDOG_STAMP
+    try:
+        with open(settings.data_dir / ".monitor.lock", "a+", encoding="utf-8") as fh:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False                    # another worker is deciding right now
+            try:
+                last = stamp.stat().st_mtime
+            except OSError:
+                last = 0.0
+            if time.time() - last < ttl:
+                return False
+            stamp.touch()
+            return True
+    except OSError:
         return False
+
+
+def record_watchdog_tick() -> None:
+    """When the watchdog last finished a tick (for /health/ready): a file, so it is there
+    when Redis isn't."""
+    try:
+        (settings.data_dir / WATCHDOG_STAMP).touch()
+    except OSError:
+        pass
+
+
+def last_watchdog_tick() -> "float | None":
+    try:
+        return (settings.data_dir / WATCHDOG_STAMP).stat().st_mtime
+    except OSError:
+        return None
+
+
+# Scratch with no queued or running job behind it, untouched this long, belongs to a job that
+# ended without cleaning up (a killed worker, a restart): nothing will read it again.
+IDLE_SCRATCH_SECONDS = 3600
+_SCRATCH_RUN_RE = re.compile(r"^run(\d+)$")
+
+
+def sweep_idle_scratch(idle_seconds: int = IDLE_SCRATCH_SECONDS) -> int:
+    """Remove scratch trees (``run<id>/<barcode>``, and its ``__size<N>`` candidates) whose
+    job is neither queued nor running and that have been idle over *idle_seconds*. Scratch
+    is RAM by default, and counts against the service's memory limit. Returns how many."""
+    from sqlalchemy import select
+
+    from .db import SessionLocal
+
+    root = settings.scratch_dir
+    if not root.is_dir():
+        return 0
+    db = SessionLocal()
+    removed = 0
+    try:
+        live = {(run_id, barcode) for run_id, barcode in db.execute(
+            select(models.Sample.run_id, models.Sample.barcode).join(models.Job)
+            .where(models.Job.status.in_((models.JOB_QUEUED, models.JOB_RUNNING)))).all()}
+        now = time.time()
+        for run_dir in root.iterdir():
+            m = _SCRATCH_RUN_RE.match(run_dir.name)
+            if not m or not run_dir.is_dir():
+                continue
+            run_id = int(m.group(1))
+            for tree in run_dir.iterdir():
+                barcode = tree.name.split("__size", 1)[0]
+                if (run_id, barcode) in live:
+                    continue
+                last = _subtree_last_activity(str(tree))
+                if last is not None and now - last < idle_seconds:
+                    continue
+                shutil.rmtree(tree, ignore_errors=True)
+                removed += 1
+            try:
+                run_dir.rmdir()                 # only once empty
+            except OSError:
+                pass
+        if removed:
+            log.info("removed %d idle scratch tree(s)", removed)
+        return removed
+    except Exception:
+        log.exception("idle scratch sweep failed")
+        return removed
+    finally:
+        db.close()
 
 
 def _write_sample_sheet(sample: "models.Sample", dest: Path, approx: int | None) -> Path:
