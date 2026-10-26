@@ -47,6 +47,18 @@
     </div>
   </div>
 
+  <div id="up-paused" class="up-keep" style="display:none">
+    <p id="paused-msg" style="margin:0 0 6px"></p>
+    <p class="hint" style="margin:0 0 8px">The files already sent are kept on the server for 6
+      hours. Resume sends only the rest. If you reload or close this page, choose the same
+      folder again (and the sample sheet and references, if they hadn't been sent), then
+      press Resume.</p>
+    <div style="display:flex;gap:8px">
+      <button id="paused-go" type="button">Resume upload →</button>
+      <button id="paused-drop" type="button" class="ghost danger">Discard the upload</button>
+    </div>
+  </div>
+
   <div id="up-progress" style="display:none">
     <div class="up-bar"><span id="up-fill"></span></div>
     <div class="up-stat" id="up-status">Preparing…</div>
@@ -154,47 +166,88 @@
   filesInput.addEventListener('change', function () { onPicked(filesInput); });
   pvDropZone(document.getElementById('up-drop'), onFiles);
 
-  function uploadOne(token, file) {
+  function uploadOne(token, file, signal) {
     return pvSendFile('/runs/upload/' + token + '/file', function () {
       var fd = new FormData();
       fd.append('relpath', pathOf(file));
       fd.append('file', file, file.name);
       return fd;
     }, pathOf(file), function (name, n) {
-      statusEl.textContent = 'Connection dropped on ' + name + '; trying again (' + n + ')…';
-    });
+      statusEl.textContent = 'Connection dropped on ' + name + '; trying again (' + n + ' of 5)…';
+    }, signal);
   }
 
-  // small concurrency pool so a big run uploads a few parts at once without a stampede
-  function pool(token, files, onProgress) {
-    var i = 0, active = 0, done = 0;
+  // A small pool, so a big run uploads a few files at once without a stampede. On a failure
+  // it stops: the files still being sent are cut off (the server keeps none of a file it
+  // didn't get whole), and it rejects once they have settled. A resumed upload sends one at a
+  // time until one gets through.
+  function pool(token, files, width, onProgress) {
+    var i = 0, active = 0, done = 0, stop = null, ctl = new AbortController();
     return new Promise(function (resolve, reject) {
-      var failed = false;
       function next() {
-        if (failed) return;
+        if (stop) { if (!active) reject(stop); return; }
         if (done === files.length) return resolve();
-        while (active < 3 && i < files.length) {
+        while (active < width && i < files.length) {
           var f = files[i++]; active++;
-          uploadOne(token, f).then(function () {
-            active--; done++; onProgress(done); next();
-          }).catch(function (e) { failed = true; reject(e); });
+          uploadOne(token, f, ctl.signal).then(function () {
+            active--; done++; width = 3; onProgress(done); next();
+          }, function (e) {
+            active--;
+            if (!stop && !e.aborted) { stop = e; ctl.abort(); }
+            next();
+          });
         }
       }
       next();
     });
   }
 
-  go.addEventListener('click', function () {
-    clearErr();
-    if (!picked.length) { showErr('Pick a fastq_pass folder, or choose FASTQ files.'); return; }
-    go.disabled = true; progress.style.display = 'block';
-    var total = picked.length, token = null;
-    statusEl.textContent = 'Starting upload…'; fill.style.width = '2%';
+  // A paused upload is remembered in this browser, so a reload (or a closed tab) can resume
+  // it while the server still holds it.
+  var SAVED = 'pv-upload';
+  function remember(token) {
+    try { localStorage.setItem(SAVED, JSON.stringify({ token: token, at: Date.now() })); } catch (e) {}
+  }
+  function forget() { try { localStorage.removeItem(SAVED); } catch (e) {} }
+  function saved() {
+    try { return JSON.parse(localStorage.getItem(SAVED) || 'null'); } catch (e) { return null; }
+  }
+  function uploadStatus(token) {
+    return fetch('/runs/upload/' + token + '/status').then(function (r) {
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error('could not reach the server');
+      return r.json();
+    });
+  }
+  // the files the server already holds, whole: same path and size
+  function stillToSend(files, held) {
+    return files.filter(function (f) {
+      var p = pathOf(f).replace(/\\/g, '/');
+      return !(p in held) || (held[p] !== null && held[p] !== f.size);
+    });
+  }
 
-    fetch('/runs/upload', { method: 'POST' })
-      .then(function (r) { if (!r.ok) throw new Error('could not start upload'); return r.json(); })
-      .then(function (d) {
-        token = d.token;
+  // Upload the picked folder and register it. *token* resumes a paused upload: the sheet and
+  // references picked now are sent (a resend replaces the copy), the reads the server
+  // already holds are not.
+  function upload(token) {
+    clearErr();
+    if (!picked.length) {
+      showErr(token ? 'Choose the same folder again, then press Resume.'
+                    : 'Pick a fastq_pass folder, or choose FASTQ files.');
+      return;
+    }
+    go.disabled = true; pausedBox.style.display = 'none'; progress.style.display = 'block';
+    var total = picked.length, resuming = !!token, held = 0;
+    statusEl.textContent = resuming ? 'Checking what the server already holds…' : 'Starting upload…';
+    fill.style.width = '2%';
+
+    (resuming ? Promise.resolve(token)
+      : fetch('/runs/upload', { method: 'POST' })
+        .then(function (r) { if (!r.ok) throw new Error('could not start upload'); return r.json(); })
+        .then(function (d) { return d.token; }))
+      .then(function (t) {
+        token = t; remember(token);
         // optional sample sheet first, read by the server as it lands: a problem in it is
         // said now, before any reads are sent
         if (sheetInput.files && sheetInput.files[0]) {
@@ -215,21 +268,83 @@
         }, Promise.resolve());
       })
       .then(function () {
-        return pool(token, picked, function (done) {
-          var pct = Math.round(done / total * 90) + 5;
+        if (!resuming) return picked;
+        return uploadStatus(token).then(function (st) {
+          if (!st) {
+            var gone = new Error('The paused upload is no longer on the server (an unfinished ' +
+              'upload is removed 6 hours after its last file). Upload the folder again.');
+            gone.gone = true;
+            throw gone;
+          }
+          return stillToSend(picked, st.files);
+        });
+      })
+      .then(function (todo) {
+        held = total - todo.length;
+        return pool(token, todo, resuming ? 1 : 3, function (done) {
+          var pct = Math.round((held + done) / total * 90) + 5;
           fill.style.width = pct + '%';
-          statusEl.textContent = 'Uploaded ' + done + ' / ' + total + ' file(s)…';
+          statusEl.textContent = 'Uploaded ' + (held + done) + ' / ' + total + ' file(s)…';
         });
       })
       .then(function () { return register(token); })
+      .then(forget)
       .catch(function (e) {
         if (e && e.keep) { keepUpload(token, e.message); return; }
+        if (e && e.paused) { pauseUpload(token, e.message); return; }
         // give the unfinished upload back, or its bytes count against the quota for 6 hours
-        if (token) fetch('/runs/upload/' + token + '/cancel', { method: 'POST' }).catch(function () {});
-        showErr(e.message || 'upload failed'); go.disabled = false;
+        if (token && !(e && e.gone)) {
+          fetch('/runs/upload/' + token + '/cancel', { method: 'POST' }).catch(function () {});
+        }
+        forget();
+        showErr(e.message || 'upload failed'); go.disabled = false; go.style.display = '';
         progress.style.display = 'none';
       });
-  });
+  }
+
+  go.addEventListener('click', function () { upload(null); });
+
+  // The connection kept dropping: keep what arrived and offer to send the rest.
+  var pausedBox = document.getElementById('up-paused');
+  function pauseUpload(token, message) {
+    progress.style.display = 'none';
+    uploadStatus(token).catch(function () { return null; }).then(function (st) {
+      var n = st ? Object.keys(st.files).length : 0;
+      showPaused(token, '<b>Upload paused.</b> ' + n + ' of ' + picked.length +
+        ' file(s) are saved on the server.', message);
+    });
+  }
+  function showPaused(token, html, why) {
+    var msg = document.getElementById('paused-msg');
+    msg.innerHTML = html;
+    if (why) msg.appendChild(document.createTextNode(' ' + why));
+    pausedBox.style.display = 'block';
+    go.style.display = 'none';
+    document.getElementById('paused-go').onclick = function () { upload(token); };
+    document.getElementById('paused-drop').onclick = function () {
+      if (!confirm('Discard this upload? The files already sent will be deleted.')) return;
+      forget();
+      fetch('/runs/upload/' + token + '/cancel', { method: 'POST' }).catch(function () {})
+        .then(function () {
+          pausedBox.style.display = 'none'; go.style.display = ''; go.disabled = false; clearErr();
+        });
+    };
+  }
+  // an upload paused before a reload: offer it back while the server holds it
+  (function () {
+    var s = saved();
+    if (!s || !s.token) return;
+    uploadStatus(s.token).then(function (st) {
+      if (!st) { forget(); return; }
+      var n = Object.keys(st.files).length, hours = Math.max(1, Math.round(st.expires_in / 3600));
+      var bits = [n + ' file(s)'];
+      if (st.sheet) bits.push('the sample sheet');
+      if (st.references) bits.push(st.references + ' reference file(s)');
+      showPaused(s.token, '<b>An upload you started was not finished.</b> The server holds ' +
+        bits.join(', ') + ' from it, for about ' + hours + ' more hour(s). Choose the same ' +
+        'folder below and press Resume to send the rest.', '');
+    }).catch(function () {});
+  })();
 
   function sendSheet(token, file) {
     var fd = new FormData(); fd.append('file', file, 'sample_sheet.csv');
@@ -273,6 +388,7 @@
       var f = newSheet.files && newSheet.files[0];
       (f ? sendSheet(token, f) : Promise.resolve())
         .then(function () { return register(token); })
+        .then(forget)
         .catch(function (e) {
           again.disabled = false;
           if (e && e.keep) { keepUpload(token, e.message); return; }
@@ -281,8 +397,11 @@
     };
     drop.onclick = function () {
       if (!confirm('Discard this upload? The reads will be deleted and you will need to upload again.')) return;
+      forget();
       fetch('/runs/upload/' + token + '/cancel', { method: 'POST' }).catch(function () {})
-        .then(function () { box.style.display = 'none'; go.disabled = false; clearErr(); });
+        .then(function () {
+          box.style.display = 'none'; go.style.display = ''; go.disabled = false; clearErr();
+        });
     };
   }
 })();

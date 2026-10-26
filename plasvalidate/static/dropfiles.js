@@ -6,11 +6,15 @@
 // that path the same way either way. A drop that misses the box is swallowed, so the browser
 // doesn't open the file and leave the page.
 //
-// pvSendFile(url, makeForm, name, onRetry): POST one file, retrying a dropped connection. The
-// portal's own refusals (a bad FASTQ, over the storage limit) carry a JSON message and fail at
-// once; a failure with no message (the network, or the web server in front of the portal
-// rejecting the request) is retried twice, after 2 s and 5 s. The server removes a partial file
-// and a resent file replaces it, so a retry is safe. Resolves with the JSON reply.
+// pvSendFile(url, makeForm, name, onRetry, signal): POST one file, retrying a dropped
+// connection. The portal's own refusals (a bad FASTQ, over the storage limit) carry a JSON
+// message and fail at once; a failure with no message (the network, or the web server in front
+// of the portal rejecting the request) is retried five times, after about 2, 5, 15, 30 and 60 s.
+// The wait is shared: when the connection drops, every file being sent waits it out together
+// rather than each spending its own retries. The server removes a partial file and a resent
+// file replaces it, so a retry is safe. Resolves with the JSON reply. When the retries run out
+// the error carries paused (the page keeps the upload and offers Resume); when *signal* aborts,
+// aborted.
 (function () {
   function readAll(reader) {
     // readEntries hands back at most ~100 entries per call: keep asking until it's empty
@@ -59,12 +63,25 @@
     return Promise.resolve(Array.prototype.slice.call(dt.files || []));
   }
 
-  var RETRY_WAITS = [2000, 5000];
+  var RETRY_WAITS = [2000, 5000, 15000, 30000, 60000];
   var RETRY_STATUS = { 0: 1, 408: 1, 429: 1, 500: 1, 502: 1, 503: 1, 504: 1 };
+  var holdUntil = 0;      // no file is sent before this: the shared wait after a drop
 
-  window.pvSendFile = function (url, makeForm, name, onRetry) {
+  function stopped() { var e = new Error('upload stopped'); e.aborted = true; return e; }
+  function sleep(ms, signal) {
+    return new Promise(function (res, rej) {
+      if (signal && signal.aborted) return rej(stopped());
+      if (ms <= 0) return res();
+      var t = setTimeout(res, ms);
+      if (signal) signal.addEventListener('abort', function () { clearTimeout(t); rej(stopped()); });
+    });
+  }
+
+  window.pvSendFile = function (url, makeForm, name, onRetry, signal) {
     function attempt(n) {
-      return fetch(url, { method: 'POST', body: makeForm() }).then(function (r) {
+      return sleep(holdUntil - Date.now(), signal).then(function () {
+        return fetch(url, { method: 'POST', body: makeForm(), signal: signal });
+      }).then(function (r) {
         if (r.ok) return r.json();
         return r.text().then(function (t) {
           var j = null;
@@ -74,18 +91,26 @@
           if (msg && !RETRY_STATUS[r.status]) throw { final: true, message: msg };
           throw { final: false, message: msg || ('HTTP ' + r.status) };
         });
-      }, function () {
+      }, function (e) {
+        if (e && e.aborted) throw e;
+        if (signal && signal.aborted) throw stopped();
         throw { final: false, message: 'network error' };
       }).catch(function (e) {
-        if (e.final || n >= RETRY_WAITS.length) {
-          if (e.final) throw new Error(e.message);
-          throw new Error(name + ': the connection dropped while uploading it (tried ' + (n + 1) +
-            ' times; ' + e.message + '). If the folder is still syncing (for example from OneDrive) ' +
-            'or being written by MinKNOW, wait until it has finished and upload again.');
+        if (e.aborted || (signal && signal.aborted)) throw (e.aborted ? e : stopped());
+        if (e.final) throw new Error(e.message);
+        if (n >= RETRY_WAITS.length) {
+          var err = new Error(name + ': the connection dropped while uploading it (tried ' +
+            (n + 1) + ' times over about 2 minutes; ' + e.message + '). If the folder is still ' +
+            'syncing (for example from OneDrive) or being written by MinKNOW, wait until it has ' +
+            'finished, then resume.');
+          err.paused = true;
+          throw err;
         }
         if (onRetry) onRetry(name, n + 1);
-        return new Promise(function (res) { setTimeout(res, RETRY_WAITS[n]); })
-          .then(function () { return attempt(n + 1); });
+        // a little jitter, so files cut off together don't all come back at the same instant
+        var wait = RETRY_WAITS[n] * (0.8 + 0.4 * Math.random());
+        holdUntil = Math.max(holdUntil, Date.now() + wait);
+        return attempt(n + 1);
       });
     }
     return attempt(0);

@@ -67,8 +67,8 @@ class RetryTest(PortalTest):
     502 is retried; a connection that never recovers stops after 3 tries with the message below."""
 
     def test_the_helper_retries_only_failures_without_a_portal_message(self):
-        self.assertIn("window.pvSendFile = function (url, makeForm, name, onRetry)", JS)
-        self.assertIn("var RETRY_WAITS = [2000, 5000];", JS)
+        self.assertIn("window.pvSendFile = function (url, makeForm, name, onRetry, signal)", JS)
+        self.assertIn("var RETRY_WAITS = [2000, 5000, 15000, 30000, 60000];", JS)
         self.assertIn("if (msg && !RETRY_STATUS[r.status]) throw { final: true, message: msg };", JS)
         self.assertIn("the connection dropped while uploading it", JS)
 
