@@ -183,7 +183,7 @@ function refTallyHtml(t) {
     var key = c[0], n = t[key] || 0;
     if (key !== 'identical' && !n) return;
     var cls = key === 'identical' ? 'ok' : ((key === 'differs' || key === 'no_match') && n) ? 'bad'
-      : (key === 'identical_qc' || key === 'read_errors') ? 'warn' : '';
+      : (key === 'identical_qc' || key === 'run_length' || key === 'read_errors') ? 'warn' : '';
     var words = n + ' ' + (n === 1 ? c[1] : c[2]);
     parts.push(cls ? '<span class="' + cls + '">' + words + '</span>' : words);
   });

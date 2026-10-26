@@ -98,6 +98,7 @@ class QCRecord:
     ref_variants: int | None = None
     ref_status: str | None = None          # variants verdict: ok|identical|partial|low_coverage|...
     ref_differences: list[str] = field(default_factory=list)   # each difference, in a sentence
+    ref_described: list[dict] = field(default_factory=list)    # reference_support.describe dicts
     ref_len: int | None = None
     ref_plasmid_covered: float | None = None   # share of the plasmid the reference covers
     ref_covered: float | None = None           # share of the reference the plasmid covers
@@ -844,7 +845,8 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         status=record.ref_status, identity=record.ref_identity,
         n_differences=record.ref_variants, ref_len=record.ref_len,
         plasmid_len=record.length, plasmid_covered=record.ref_plasmid_covered,
-        ref_covered=record.ref_covered, difference_texts=record.ref_differences)
+        ref_covered=record.ref_covered, difference_texts=record.ref_differences,
+        differences=record.ref_described or None)
     fail += ref_fail
     warn += ref_warn
 
@@ -1021,8 +1023,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
                 ref_cov = _to_float(var.get("ref_covered_pct"))
                 rec.ref_covered = ref_cov / 100 if ref_cov is not None else None
                 if rec.ref_variants:
-                    rec.ref_differences = [summarise(d) for d in
-                                           describe_differences(run_dir, bc)]
+                    rec.ref_described = describe_differences(run_dir, bc)
+                    rec.ref_differences = [summarise(d) for d in rec.ref_described]
 
         het = heterogeneity.get(bc, {})
         rec.heterogeneous = het.get("verdict") == "mixed"

@@ -235,11 +235,13 @@
         nothing about the plasmid itself.</li>
       <li><b>Damaged read files (WARN).</b> A truncated or corrupt FASTQ was read up to the damage. The report
         names each file and how many complete reads were kept from it.</li>
-      <li><b>Comparison to a reference (FAIL for any difference).</b> Add references with the run (above), or
+      <li><b>Comparison to a reference (FAIL for any difference; WARN for a long run's length the reads don't settle).</b> Add references with the run (above), or
         choose <b>Compare to a design</b> for a finished sample (<b>Validate</b> on the run page with an account)
         and upload the design. To confirm an intended point mutation, use the mutated design, not the parent
         plasmid: no differences then means the mutation is there and nothing else changed. With a design sequence supplied, any
-        difference between it and the delivered plasmid FAILs the sample, and the report lists each one: its
+        difference between it and the delivered plasmid FAILs the sample, except an extra or missing base in a run of 8
+        or more of one base where at least 15% of the reads show the design's length: nanopore reads can't settle such
+        a run's length, so that is a WARN, consistent with the design. The report lists each difference: its
         position on the plasmid, the change, the share of reads carrying each version, the feature it falls in
         (and, in a gene, whether an insertion or deletion shifts the frame or what a substitution does to the
         protein, such as missense Leu3Pro; not for a partial copy of a gene, whose frame isn't known), and

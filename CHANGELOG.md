@@ -21,6 +21,12 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **A long run's length the reads can't settle is a warning, not a difference.** Any difference from the reference
+  FAILed, even an extra or missing base in a 24-A tail whose reads spread over 22 to 28, so clones that came out at
+  23 or 25 failed "Identical? No" while a fifth of their reads showed the design's length. An insertion or deletion
+  in a run of 8 or more of one base where at least 15% of the reads show the reference's length is now a WARN, "run
+  length unresolved, consistent with the reference", counted on the run page as "matches apart from a run length the
+  reads can't settle". A clone whose reads mostly show another length still FAILs.
 - **"Named for pA; closest is pB".** Checked against the closest of several designs, a mislabelled clone or a
   swapped tube read "identical to pB" with nothing to say it was meant to be pA. When a sample's alias names another
   design (as a whole word) than the one it is closest to, the reference check now warns, the run's tally counts it

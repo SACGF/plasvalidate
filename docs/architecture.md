@@ -128,7 +128,9 @@ support).
 Further checks cover circularity, the share of consensus positions the reads agree with, the
 delivered length against the size the reads show, and, with an expected size, a size window.
 A design, given as FASTA or GenBank, is compared with the finished plasmid circularly and is
-never used to build it: any difference FAILs and is listed with the feature it falls in.
+never used to build it: any difference FAILs and is listed with the feature it falls in,
+except a long run's length the reads don't settle (a run of 8 or more of one base where at least
+15% of the reads show the design's length), which is a WARN.
 Without a design, the verdict comes from the reads alone, so a PASS means the reads support
 the sequence, not that it is the intended design. The thresholds that can be changed, and
 their ranges, are in [Pipeline settings](pipeline-settings.md).
