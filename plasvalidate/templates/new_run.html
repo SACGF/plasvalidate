@@ -36,6 +36,17 @@
     differs from least, or the one you choose for it on the next screen (or in the sheet's
     <code>reference</code> column), and comes out rotated and turned to match it.</p>
 
+  <div id="up-keep" class="up-keep" style="display:none">
+    <p class="hint" style="margin:0 0 8px">Your reads are uploaded and kept. Fix the problem above,
+      then register again (an unfinished upload is removed after 6 hours).</p>
+    <label style="margin:0">Replace sample sheet
+      <input id="keep-sheet" type="file" accept=".csv,text/csv"></label>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <button id="keep-go" type="button">Register again →</button>
+      <button id="keep-drop" type="button" class="ghost danger">Discard the upload</button>
+    </div>
+  </div>
+
   <div id="up-progress" style="display:none">
     <div class="up-bar"><span id="up-fill"></span></div>
     <div class="up-stat" id="up-status">Preparing…</div>
@@ -184,10 +195,10 @@
       .then(function (r) { if (!r.ok) throw new Error('could not start upload'); return r.json(); })
       .then(function (d) {
         token = d.token;
-        // optional sample sheet first
+        // optional sample sheet first, read by the server as it lands: a problem in it is
+        // said now, before any reads are sent
         if (sheetInput.files && sheetInput.files[0]) {
-          var fd = new FormData(); fd.append('file', sheetInput.files[0], 'sample_sheet.csv');
-          return fetch('/runs/upload/' + token + '/sheet', { method: 'POST', body: fd });
+          return sendSheet(token, sheetInput.files[0]);
         }
       })
       .then(function () {
@@ -210,25 +221,70 @@
           statusEl.textContent = 'Uploaded ' + done + ' / ' + total + ' file(s)…';
         });
       })
-      .then(function () {
-        statusEl.textContent = 'Registering run…'; fill.style.width = '97%';
-        var fd = new FormData();
-        fd.append('name', document.getElementById('run-name').value || '');
-        return fetch('/runs/upload/' + token + '/finalize', { method: 'POST', body: fd });
-      })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-      .then(function (res) {
-        if (!res.ok || !res.d.ok) throw new Error(res.d.error || 'registration failed');
-        fill.style.width = '100%'; statusEl.textContent = 'Done - opening run…';
-        window.location = '/runs/' + res.d.run_id;
-      })
+      .then(function () { return register(token); })
       .catch(function (e) {
+        if (e && e.keep) { keepUpload(token, e.message); return; }
         // give the unfinished upload back, or its bytes count against the quota for 6 hours
         if (token) fetch('/runs/upload/' + token + '/cancel', { method: 'POST' }).catch(function () {});
         showErr(e.message || 'upload failed'); go.disabled = false;
         progress.style.display = 'none';
       });
   });
+
+  function sendSheet(token, file) {
+    var fd = new FormData(); fd.append('file', file, 'sample_sheet.csv');
+    return fetch('/runs/upload/' + token + '/sheet', { method: 'POST', body: fd })
+      .then(function (r) {
+        if (r.ok) return;
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          throw new Error((j && j.detail) || 'the sample sheet could not be read');
+        });
+      });
+  }
+
+  // Register the uploaded folder as a run. A problem the user can fix (the sheet names none
+  // of the barcodes, a bad cell) keeps the upload: the error carries keep.
+  function register(token) {
+    statusEl.textContent = 'Registering run…'; fill.style.width = '97%';
+    var fd = new FormData();
+    fd.append('name', document.getElementById('run-name').value || '');
+    return fetch('/runs/upload/' + token + '/finalize', { method: 'POST', body: fd })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.d.ok) {
+          var err = new Error(res.d.error || 'registration failed');
+          err.keep = !!res.d.keep;
+          throw err;
+        }
+        fill.style.width = '100%'; statusEl.textContent = 'Done - opening run…';
+        window.location = '/runs/' + res.d.run_id;
+      });
+  }
+
+  function keepUpload(token, message) {
+    showErr(message);
+    progress.style.display = 'none';
+    var box = document.getElementById('up-keep');
+    box.style.display = 'block';
+    var again = document.getElementById('keep-go'), drop = document.getElementById('keep-drop');
+    var newSheet = document.getElementById('keep-sheet');
+    again.onclick = function () {
+      clearErr(); again.disabled = true; progress.style.display = 'block';
+      var f = newSheet.files && newSheet.files[0];
+      (f ? sendSheet(token, f) : Promise.resolve())
+        .then(function () { return register(token); })
+        .catch(function (e) {
+          again.disabled = false;
+          if (e && e.keep) { keepUpload(token, e.message); return; }
+          showErr(e.message || 'registration failed'); progress.style.display = 'none';
+        });
+    };
+    drop.onclick = function () {
+      if (!confirm('Discard this upload? The reads will be deleted and you will need to upload again.')) return;
+      fetch('/runs/upload/' + token + '/cancel', { method: 'POST' }).catch(function () {})
+        .then(function () { box.style.display = 'none'; go.disabled = false; clearErr(); });
+    };
+  }
 })();
 </script>
 {% endblock %}

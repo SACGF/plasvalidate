@@ -74,12 +74,14 @@ class NoLoginRoutingTest(_UploadRoutingBase):
         self.assertEqual(self._stored(), ["barcode01/y.fastq"])
 
     def test_a_flat_folder_of_two_samples_is_refused_not_merged(self):
+        # refused at the second sample's first file (it used to be at finalize, after every
+        # read had been sent)
         self.assertEqual(self._send("mine/sampleA.fastq").status_code, 200)
-        self.assertEqual(self._send("mine/sampleB.fastq").status_code, 200)
-        r = self._finalize()
+        r = self._send("mine/sampleB.fastq")
         self.assertEqual(r.status_code, 400)
         self.assertIn("sampleA", r.json()["detail"])
         self.assertIn("sampleB", r.json()["detail"])
+        self.assertEqual(self._finalize().status_code, 400)
 
     def test_sample_subfolders_without_barcodes_are_refused(self):
         self._send("run/clone7/reads.fastq")
@@ -111,8 +113,9 @@ class NoLoginRoutingTest(_UploadRoutingBase):
 
     def test_reads_directly_in_a_range_folder_are_a_flat_sample(self):
         self._send("plasmids_barcode13-24/reads.fastq")
-        self._send("barcode13-24/more.fastq")
-        self.assertEqual(self._stored(), ["barcode01/more.fastq", "barcode01/reads.fastq"])
+        self.assertEqual(self._stored(), ["barcode01/reads.fastq"])
+        # (a second such folder would be a second flat sample, refused: see above)
+        self.assertIsNone(webapp._barcode_of("barcode13-24/more.fastq"))
 
     def test_a_minknow_sample_id_folder_is_not_a_barcode(self):
         self._send("barcode01-12/20260101_1200_MN1_FAW1_abc/fastq_pass/barcode05/x.fastq")
