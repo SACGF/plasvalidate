@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Usage · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Usage</h1>
+  <span class="sp"></span>
+  <a class="btn ghost" href="/admin/usage.csv?since={{ since }}&amp;until={{ until }}">Download CSV</a>
+</div>
+
+<form method="get" action="/admin/usage" class="card" style="margin-bottom:22px;display:flex;gap:14px;align-items:end;flex-wrap:wrap">
+  <label>From <input type="date" name="since" value="{{ since }}"></label>
+  <label>To <input type="date" name="until" value="{{ until }}"></label>
+  <button class="btn" type="submit">Show</button>
+  <span class="hint">Blank: from the first event, to today. Days are UTC.</span>
+</form>
+
+{% set t = summary.totals %}
+{% if rows %}
+<h2 class="lh">{{ t.day }}</h2>
+<div class="card" style="margin-bottom:22px">
+  <div class="rescfg">
+    <div><span class="k">Runs</span><span class="v">{{ t.runs }}</span></div>
+    <div><span class="k">of them no-login</span><span class="v">{{ t.runs_no_login }}</span></div>
+    <div><span class="k">Samples finished</span><span class="v">{{ t.samples_done }}</span></div>
+    <div><span class="k">PASS / WARN / FAIL</span><span class="v">{{ t.pass }} / {{ t.warn }} / {{ t.fail }}</span></div>
+    <div><span class="k">Samples failed</span><span class="v">{{ t.samples_error }}</span></div>
+    <div><span class="k">Validations</span><span class="v">{{ t.validations }}</span></div>
+    <div><span class="k">Uploads cancelled</span><span class="v">{{ t.uploads_cancelled }}</span></div>
+    <div><span class="k">Accounts made</span><span class="v">{{ t.accounts }}</span></div>
+    <div><span class="k">Median wait / run</span><span class="v">{{ t.median_wait_min if t.median_wait_min is not none else '—' }} / {{ t.median_run_min if t.median_run_min is not none else '—' }} min</span></div>
+  </div>
+  {% if summary.sizes %}<div class="hint" style="margin-top:12px">Plasmids finished:
+    {% for k, n in summary.sizes %}{{ k }} {{ n }}{% if not loop.last %}; {% endif %}{% endfor %}</div>{% endif %}
+</div>
+
+{% if summary.errors %}
+<h2 class="lh">Errors by kind</h2>
+<table class="tbl" style="margin-bottom:22px">
+  <tbody>{% for kind, n in summary.errors %}
+    <tr><td>{{ kind }}</td><td class="mono" style="text-align:right">{{ n }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2 class="lh">By day</h2>
+<table class="tbl">
+  <thead><tr>{% for key, label in columns %}<th{% if not loop.first %} style="text-align:right"{% endif %}>{{ label }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for r in rows %}
+    <tr>{% for key, label in columns %}<td class="mono"{% if not loop.first %} style="text-align:right"{% endif %}>{{ r[key] if r[key] is not none else '—' }}</td>{% endfor %}</tr>{% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="hint">No usage recorded{% if since or until %} in this period{% endif %}.</p>
+{% endif %}
+
+<p class="hint" style="margin-top:22px">Recorded as it happens and kept when runs and accounts are
+  deleted. Each event has the day (not the time), whether the run was no-login, and for a sample its
+  verdict or kind of error, how long it waited and ran, and its size in whole kilobases. Nothing names
+  a person, a run, an address, a file or a sequence. <code>plasvalidate usage --since YYYY-MM-DD --csv</code>
+  gives the same table.</p>
+{% endblock %}

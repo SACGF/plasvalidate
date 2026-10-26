@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from validation_engine.fastq import is_fastq
 
-from . import configs as configs_mod, jobs, models
+from . import configs as configs_mod, jobs, models, usage
 from . import references as references_mod
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, redact_url, settings)
@@ -767,6 +767,7 @@ def force_kill_sample(db: Session, sample_id: int) -> str:
         job.finished_at = dt.datetime.now(dt.timezone.utc)
         job.rq_id = None
         db.commit()
+        usage.record_sample(db, s, job)
         # a killed job never reaches the worker's after-sample step: if it was the last one
         # running, the run-level labels are due now
         _recount_if_finished(db, s.run_id)
@@ -1182,7 +1183,9 @@ def submit_run(db: Session, run_id: int, *, low_priority: bool = False) -> int:
         raise ValueError("run not found")
     run.submitted = True
     db.commit()
-    return run_samples(db, run_id, None, low_priority=low_priority)   # queue every sample
+    n = run_samples(db, run_id, None, low_priority=low_priority)   # queue every sample
+    usage.record_run(db, run, n)
+    return n
 
 
 def is_anonymous_run(run: models.Run) -> bool:

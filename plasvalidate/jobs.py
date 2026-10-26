@@ -25,7 +25,7 @@ from rq import Queue
 
 from validation_engine.samplesheet import sanitize_alias
 
-from . import models
+from . import models, usage
 from .config import redact_url, settings
 
 log = logging.getLogger("plasvalidate.jobs")
@@ -126,6 +126,8 @@ JOB_TIMEOUT = int(os.environ.get("PLASVALIDATE_JOB_TIMEOUT", str(4 * 3600)))
 ANNOTATE_BUDGET = 30 * 60
 STALL_TIMEOUT = int(os.environ.get("PLASVALIDATE_STALL_TIMEOUT", str(40 * 60)))
 LOST_GRACE = int(os.environ.get("PLASVALIDATE_LOST_GRACE", "90"))
+# what a comparison the watchdog finds without a worker is ended with
+_LOST_COMPARISON = "the worker running this comparison was lost; start it again (auto-reaped)"
 # A queued job that looks orphaned is looked at again after this long before it is requeued.
 ORPHAN_RECHECK_SECONDS = 0.5
 
@@ -878,6 +880,8 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
     db = SessionLocal()
     reaped = 0
     reaped_trees: list = []
+    ended: list = []                  # (job, reason) and validations it ended, for usage.py
+    ended_validations: list = []
     try:
         running = db.scalars(
             select(models.Job).where(models.Job.status == models.JOB_RUNNING)).all()
@@ -922,6 +926,7 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
                     _stop_rq_job(job.rq_id)
                     reaped += 1
                     reaped_trees.append(job.subtree_path)
+                    ended.append((job, reason))
         # Recover QUEUED jobs orphaned from RQ: their RQ job vanished (a restart of the
         # non-persistent broker, a flush, the admin purge, a worker crash) or was never
         # registered (a failure mid-launch left rq_id None). Without this they hang QUEUED
@@ -993,15 +998,20 @@ def reap_stalled_jobs(stall_seconds: int = STALL_TIMEOUT) -> int:
                            models.RefValidation.status == v.status,
                            (models.RefValidation.rq_id == v.rq_id) if v.rq_id
                            else models.RefValidation.rq_id.is_(None))
-                    .values(status=models.JOB_ERROR,
-                            error="the worker running this comparison was lost; "
-                                  "start it again (auto-reaped)",
+                    .values(status=models.JOB_ERROR, error=_LOST_COMPARISON,
                             finished_at=models.dt.datetime.now(models.dt.timezone.utc))
                     .execution_options(synchronize_session=False)).rowcount
                 reaped += won
+                if won:
+                    ended_validations.append(v)
         if reaped:
             db.commit()
             log.warning("watchdog reaped/reconciled %d stalled/lost/orphaned job(s)", reaped)
+        now_dt = models.dt.datetime.now(models.dt.timezone.utc)
+        for job, reason in ended:
+            usage.record_sample(db, job.sample, job, error=reason, finished_at=now_dt)
+        for v in ended_validations:
+            usage.record_validation(db, v, error=_LOST_COMPARISON)
         # nothing reads a reaped job's scratch again, and it is RAM by default
         for tree in reaped_trees:
             if tree:
@@ -1611,6 +1621,7 @@ def run_sample_job(sample_id: int) -> str:
         job.deliverables_path = str(deliv)
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()
+        usage.record_sample(db, sample, job)
         _after_sample(db, run.id)
         _auto_validate(db, sample)
 
@@ -1647,6 +1658,7 @@ def run_sample_job(sample_id: int) -> str:
             except Exception:
                 log.warning("partial report for %s failed (non-fatal)", sample_id)
             db.commit()
+            usage.record_sample(db, sample, job)
             _after_sample(db, sample.run_id)
         log.exception("job failed for sample %s", sample_id)
         # The partial report is now baked to persistent disk, so the intermediate tree is
@@ -1938,6 +1950,7 @@ def run_reference_validation(validation_id: int) -> str:
         v.error = None
         v.finished_at = _now()
         db.commit()
+        usage.record_validation(db, v)
         return "done"
     except Exception as exc:
         db.rollback()
@@ -1947,6 +1960,7 @@ def run_reference_validation(validation_id: int) -> str:
             v.error = f"{type(exc).__name__}: {exc}"
             v.finished_at = _now()
             db.commit()
+            usage.record_validation(db, v)
         log.exception("reference validation %s failed", validation_id)
         return "error"
     finally:

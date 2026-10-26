@@ -362,6 +362,38 @@ def cmd_delete_user(args) -> int:
         db.close()
 
 
+def cmd_usage(args) -> int:
+    """What the portal has done, per day (usage.py): a table, or CSV with --csv."""
+    from .db import SessionLocal, init_db
+    from . import usage
+    try:
+        since, until = usage.check_day(args.since), usage.check_day(args.until)
+    except ValueError:
+        print("usage: dates are YYYY-MM-DD", file=sys.stderr)
+        return 2
+    init_db()
+    db = SessionLocal()
+    try:
+        rows = usage.daily(db, since, until)
+        if args.csv:
+            sys.stdout.write(usage.daily_csv(rows))
+            return 0
+        if not rows:
+            print("no usage recorded" + (" in this period" if since or until else ""))
+            return 0
+        total = usage.summary(db, since, until)["totals"]
+        keys = [k for k, _ in usage.COLUMNS]
+        table = [keys] + [["" if r[k] is None else str(r[k]) for k in keys]
+                          for r in rows + [dict(total, day="total")]]
+        widths = [max(len(row[i]) for row in table) for i in range(len(keys))]
+        for row in table:
+            print("  ".join(cell.rjust(w) if i else cell.ljust(w)
+                            for i, (cell, w) in enumerate(zip(row, widths))))
+        return 0
+    finally:
+        db.close()
+
+
 def _add_resource_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cores", type=int, default=None, help="total cores to use (default: all detected)")
     p.add_argument("--web-workers", type=int, default=None, help=f"web server workers (default: {DEFAULT_WEB_WORKERS})")
@@ -426,6 +458,13 @@ def build_parser() -> argparse.ArgumentParser:
     du.add_argument("email")
     du.add_argument("--yes", action="store_true", help="don't ask to confirm")
     du.set_defaults(func=cmd_delete_user)
+
+    us = sub.add_parser("usage", help="what the portal has done, per day: runs, samples, "
+                                      "verdicts, errors, waiting and run times")
+    us.add_argument("--since", help="first day, YYYY-MM-DD (default: the first event)")
+    us.add_argument("--until", help="last day, YYYY-MM-DD (default: today)")
+    us.add_argument("--csv", action="store_true", help="write CSV to standard output")
+    us.set_defaults(func=cmd_usage)
 
     ub = sub.add_parser("unblock-login",
                         help="clear login lockouts (failed-attempt throttle) - unlock yourself")

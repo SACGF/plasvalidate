@@ -46,7 +46,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
 
-from . import __version__, auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services
+from . import __version__, auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services, usage
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, is_internal_email,
                      settings)
@@ -1267,6 +1267,8 @@ def _find_or_create_github_user(db: Session, gh_sub, email: str | None):
             models.User.oauth_provider == "github", models.User.oauth_sub == gh_sub))
         if user is None:
             return None, "exists"
+    else:
+        usage.record(db, usage.ACCOUNT_CREATED, signed_in=True)
     return user, None
 
 
@@ -1839,6 +1841,7 @@ def demo_upload_cancel(token: str, db: Session = Depends(get_session)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     with _anon_client_lock(su.id, _session_client_key(base) or ""):
         shutil.rmtree(base, ignore_errors=True)
+    usage.record(db, usage.UPLOAD_CANCELLED, signed_in=False)
     return JSONResponse({"ok": True})
 
 
@@ -2002,6 +2005,7 @@ def register(request: Request, email: str = Form(""), password: str = Form(""),
             auth.release_register_slot(client)
 
     log.info("registered new user %s (uid %s)", user.email, user.id)
+    usage.record(db, usage.ACCOUNT_CREATED, signed_in=True)
     request.session.clear()
     auth.login_session(request, user)         # sign them straight in
     return RedirectResponse("/dashboard", status_code=302)
@@ -3185,6 +3189,7 @@ def cancel_upload(token: str, op=Depends(auth.current_user), db: Session = Depen
     if _is_run_upload(db, base):
         raise HTTPException(status.HTTP_409_CONFLICT, "this upload is already a run")
     shutil.rmtree(base, ignore_errors=True)
+    usage.record(db, usage.UPLOAD_CANCELLED, signed_in=True)
     return JSONResponse({"ok": True})
 
 
@@ -3428,6 +3433,36 @@ def logs_page(request: Request, op=Depends(auth.require_superuser),
          "throttles": auth.list_login_throttles(),
          "my_ip": _anon_client_key(_client_ip(request))},
     )
+
+
+def _usage_period(since: str, until: str) -> tuple[str | None, str | None]:
+    try:
+        return usage.check_day(since), usage.check_day(until)
+    except ValueError:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "dates are YYYY-MM-DD")
+
+
+@app.get("/admin/usage", response_class=HTMLResponse)
+def admin_usage(request: Request, since: str = "", until: str = "",
+                op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
+    """What the portal has done, per day, from the usage events (usage.py), which outlast
+    the runs."""
+    first, last = _usage_period(since, until)
+    return templates.TemplateResponse(
+        request, "admin_usage.html",
+        {"user": op, "since": first or "", "until": last or "", "columns": usage.COLUMNS,
+         "rows": list(reversed(usage.daily(db, first, last))),
+         "summary": usage.summary(db, first, last)},
+    )
+
+
+@app.get("/admin/usage.csv")
+def admin_usage_csv(since: str = "", until: str = "", op=Depends(auth.require_superuser),
+                    db: Session = Depends(get_session)):
+    first, last = _usage_period(since, until)
+    name = f"plasvalidate_usage_{first or 'start'}_{last or 'today'}.csv"
+    return Response(usage.daily_csv(usage.daily(db, first, last)), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.post("/admin/login-throttles/reset")

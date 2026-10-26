@@ -417,3 +417,24 @@ class RefCandidate(Base):
 
     validation: Mapped["RefValidation"] = relationship(back_populates="candidates")
     reference: Mapped["Reference"] = relationship()
+
+
+class UsageEvent(Base):
+    """One thing the portal did, for usage statistics (usage.py): a run submitted, a sample
+    finished or failed, a validation, a cancelled upload, an account made. It names no one: the
+    day only (no time), and no account, run, IP address, file name or sequence, so it is kept
+    when the run, and the account, are deleted."""
+
+    __tablename__ = "usage_event"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)          # YYYY-MM-DD, UTC
+    event: Mapped[str] = mapped_column(String(30))
+    signed_in: Mapped[Optional[bool]] = mapped_column(default=None)    # False: no-login
+    n_samples: Mapped[Optional[int]] = mapped_column(default=None)     # run_submitted
+    verdict: Mapped[Optional[str]] = mapped_column(String(10), default=None)
+    error_class: Mapped[Optional[str]] = mapped_column(String(100), default=None)
+    queue_wait_s: Mapped[Optional[int]] = mapped_column(default=None)
+    run_s: Mapped[Optional[int]] = mapped_column(default=None)
+    size_kb: Mapped[Optional[int]] = mapped_column(default=None)       # plasmid, whole kb
+    version: Mapped[Optional[str]] = mapped_column(String(20), default=None)
