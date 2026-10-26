@@ -1690,11 +1690,22 @@ async def demo_upload_file(token: str, request: Request, db: Session = Depends(g
     return await _receive_fastq(request, base, granted, MAX_ANON_UPLOAD_FILES)
 
 
+@app.get("/demo/upload/{token}/status")
+def demo_upload_status(token: str, db: Session = Depends(get_session)):
+    """The files an unfinished no-login upload holds, so a paused upload sends only the rest.
+    The token is the capability, as for the file route."""
+    su = _sample_user(db)
+    base = _upload_session_dir(su.id, token)
+    if not (base / "fastq_pass").is_dir() or (base / _FINALISED_FILE).exists():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    return _upload_status(base)
+
+
 @app.post("/demo/upload/{token}/cancel")
 def demo_upload_cancel(token: str, db: Session = Depends(get_session)):
-    """Drop an unfinished no-login upload, which the page does when a file fails: the session
-    and its bytes used to count against the client's allowance for 6 hours, so the retry was
-    refused. The token is the capability, as for the file route; a session that became a
+    """Drop an unfinished no-login upload, which the page does when a file is refused or the
+    user discards a paused upload: the session and its bytes used to count against the
+    client's allowance for 6 hours, so the retry was refused. The token is the capability, as for the file route; a session that became a
     run is never touched."""
     import shutil
     su = _sample_user(db)
@@ -2125,10 +2136,63 @@ def _tally_session(session_dir: Path, *, decoded: int = 0, received: int = 0, fi
                                   "this file; start the upload again")
 
 
+# The files an upload session holds, one JSON line each as it is kept ({"relpath", "bytes"}):
+# an upload that paused (the connection kept dropping), resumed in the page or after a reload,
+# sends only the rest.
+_COMMITTED_FILE = ".committed.jsonl"
+
+
+def _note_committed(session_dir: Path, relpath: str, nbytes: int | None) -> None:
+    """Add a kept file to the session's record, under the counter's lock (files arrive three
+    at a time). A session that has gone (discarded) is left gone."""
+    import fcntl
+    try:
+        with open(session_dir / ".uploaded_bytes", "a+", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            with open(session_dir / _COMMITTED_FILE, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"relpath": relpath, "bytes": nbytes}) + "\n")
+    except OSError:
+        pass
+
+
+def _committed_files(session_dir: Path) -> dict[str, int | None]:
+    """{relpath: bytes} of the files the session holds; a resent file's latest copy."""
+    out: dict[str, int | None] = {}
+    try:
+        lines = (session_dir / _COMMITTED_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            rec = json.loads(line)
+            out[str(rec["relpath"])] = rec.get("bytes")
+        except (ValueError, KeyError, TypeError):
+            continue                    # a line cut short by a crash
+    return out
+
+
+def _upload_status(base: Path) -> JSONResponse:
+    """What an unfinished upload already holds, for the page to resume it: the files kept
+    (relpath and size), whether a sample sheet and designs arrived, and how long until the
+    sweep removes it (6 hours after its last file)."""
+    import time
+    try:
+        idle = time.time() - services._tree_mtime(base)
+    except OSError:
+        idle = 0
+    return JSONResponse({"files": _committed_files(base), "bytes": _session_bytes(base),
+                         "sheet": (base / "sample_sheet.csv").is_file(),
+                         "references": len(_session_designs(base)),
+                         "expires_in": max(0, int(services.ORPHAN_UPLOAD_AGE - idle))})
+
+
 def _upload_session_dir(uid: int, token: str) -> Path:
     if not _TOKEN_RE.match(token or ""):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad upload token")
     return settings.user_uploads_dir(uid) / f"session-{token}"
+
+
+_DISCARDED = "this upload was discarded; start it again"
 
 
 class _UploadSink:
@@ -2163,6 +2227,7 @@ class _UploadSink:
         self.written = 0
         self._first_ok = require_first is None
         self._raw = None
+        self._raw_opened = False
         self._out = None
         self._inflate = _GzipCheck() if input_gz else None
         self.session = session
@@ -2205,8 +2270,13 @@ class _UploadSink:
             if self.session is not None and not self.dest.exists():
                 _tally_session(self.session, files=1, max_files=self.max_files)
                 self._tallied[2] = 1
-            self.dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                # in a session, only the barcode folder: a discarded session stays gone
+                self.dest.parent.mkdir(parents=self.session is None, exist_ok=True)
+            except FileNotFoundError:
+                raise _UploadRejected(status.HTTP_409_CONFLICT, _DISCARDED) from None
             self._raw = self._part.open("wb")
+            self._raw_opened = True
             self._out = (gzip_open(self._raw, "wb", compresslevel=1)
                          if self.compress else self._raw)
         self._out.write(chunk)
@@ -2224,8 +2294,11 @@ class _UploadSink:
             self._inflate.finish()
         if self.session is not None:
             self._tally(final=True)
-        if self._part.exists():                 # nothing is written for an empty part
-            os.replace(self._part, self.dest)   # last: a refusal above leaves no file behind
+        if self._raw_opened:                    # nothing is written for an empty part
+            try:
+                os.replace(self._part, self.dest)   # last: a refusal above leaves no file behind
+            except FileNotFoundError:           # the session was discarded meanwhile
+                raise _UploadRejected(status.HTTP_409_CONFLICT, _DISCARDED) from None
 
     def _close(self) -> None:
         # Close the gzip wrapper (writing its trailer) THEN the file, each independently, so a
@@ -2577,6 +2650,7 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
 
     def open_sink(fields: dict, filename: str):
         relpath = (fields.get("relpath") or filename).replace("\\", "/")
+        placed["relpath"] = relpath
         if "\x00" in relpath or "\x00" in (filename or ""):
             # open() raises ValueError on an embedded NUL, which was a 500
             raise _UploadRejected(status.HTTP_400_BAD_REQUEST,
@@ -2645,6 +2719,8 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
         # Give back whatever was reserved but not kept (a skipped or rejected file, or a
         # client that sent fewer bytes than it declared), so the total tracks bytes on disk.
         _release_session_bytes(base, granted - (sink.written if sink is not None else 0))
+    if placed.get("relpath") and "\x00" not in placed["relpath"]:
+        _note_committed(base, placed["relpath"], sink.written if sink is not None else None)
     if sink is None or not sink.written:
         return JSONResponse({"skipped": True})
     return JSONResponse({"ok": True, "barcode": placed["barcode"], "bytes": sink.written})
@@ -2827,16 +2903,32 @@ async def upload_run_references(token: str, request: Request, op=Depends(auth.cu
         min(references_mod.MAX_REF_SET_BYTES, max(0, settings.user_quota_remaining(op.id))))
 
 
+def _is_run_upload(db: Session, base: Path) -> bool:
+    """True once the upload session has become a run."""
+    return db.scalar(select(models.Run.id).where(models.Run.raw_path.in_(
+        [str(base), str(base / "fastq_pass")]))) is not None
+
+
+@app.get("/runs/upload/{token}/status")
+def upload_status(token: str, op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """The files an unfinished upload holds, so a paused upload sends only the rest (404 once
+    it is gone or has become a run)."""
+    base = _upload_session_dir(op.id, token)
+    if not (base / "fastq_pass").is_dir() or _is_run_upload(db, base):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
+    return _upload_status(base)
+
+
 @app.post("/runs/upload/{token}/cancel")
 def cancel_upload(token: str, op=Depends(auth.current_user), db: Session = Depends(get_session)):
-    """Drop an unfinished upload, which the page does when a file fails, so its bytes stop
-    counting against the quota. A session that became a run is refused (409)."""
+    """Drop an unfinished upload, which the page does when a file is refused or the user
+    discards a paused upload, so its bytes stop counting against the quota. A session that
+    became a run is refused (409)."""
     import shutil
     base = _upload_session_dir(op.id, token)
     if not base.is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
-    if db.scalar(select(models.Run.id).where(models.Run.raw_path.in_(
-            [str(base), str(base / "fastq_pass")]))) is not None:
+    if _is_run_upload(db, base):
         raise HTTPException(status.HTTP_409_CONFLICT, "this upload is already a run")
     shutil.rmtree(base, ignore_errors=True)
     return JSONResponse({"ok": True})

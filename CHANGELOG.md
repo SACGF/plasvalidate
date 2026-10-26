@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **An upload whose connection keeps dropping pauses instead of being thrown away.** A dropped file used to be
+  retried twice (after 2 and 5 seconds), and then the whole upload was cancelled, deleting every file already sent
+  (16 Oct: 413 files, 47 minutes). Now every file waits out a drop together for about 2 minutes (5 retries), then
+  the upload pauses, showing how many files are saved, with **Resume** and **Discard**; only Discard deletes. The
+  server records each file it keeps, so Resume sends only the rest, one file at a time until one gets through. The
+  page remembers a paused upload, so after a reload or a closed tab it offers it back: choose the same folder and
+  press Resume, within the 6 hours an unfinished upload is kept. The same applies to the upload without an account.
 - **A problem you can fix no longer throws away an upload.** The sample sheet is read the moment it arrives, so a
   typo in it is said before any reads are sent. When registration hits a fixable problem (the sheet names none of
   the uploaded barcodes, a bad cell), the reads are kept and New run offers **Replace sample sheet** and

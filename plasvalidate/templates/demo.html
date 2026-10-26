@@ -87,6 +87,7 @@
       carry a barcode (as MinKNOW names them) go to that barcode; the rest are one sample.</p>
     {% endif %}
     <p class="hint" id="anon-status" style="margin:14px 0 0"></p>
+    <p class="hint" id="anon-resume" role="status" style="margin:8px 0 0;display:none"></p>
   </div>
   <script src="/static/dropfiles.js"></script>
   <script>
@@ -103,40 +104,67 @@
     document.getElementById('anon-status').textContent = files.length + ' file(s) ready to upload.';
   });
   function anonPath(f){ return f.pvPath || f.webkitRelativePath || f.name; }
-  function startAnonUpload(){
+  // A paused upload is remembered in this browser, so a reload can resume it while the
+  // server still holds it.
+  var ANON_SAVED = 'pv-demo-upload';
+  function anonRemember(token){ try { localStorage.setItem(ANON_SAVED, JSON.stringify({token: token, at: Date.now()})); } catch (e) {} }
+  function anonForget(){ try { localStorage.removeItem(ANON_SAVED); } catch (e) {} }
+  function anonStatus(token){
+    return fetch('/demo/upload/' + token + '/status').then(function(r){
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error('could not reach the server');
+      return r.json();
+    });
+  }
+  function anonFiles(){
     var input = anonChosen || document.getElementById('anon-fastq');
-    var status = document.getElementById('anon-status');
-    var btn = document.getElementById('anon-run-btn');
     // the server skips these too: reads that failed basecalling QC, and macOS "._" twins
     // (Chrome's folder picker includes them), which only used up the upload allowance
-    var files = (anonDropped || Array.prototype.slice.call((input && input.files) || [])).filter(function(f){
+    return (anonDropped || Array.prototype.slice.call((input && input.files) || [])).filter(function(f){
       var path = anonPath(f), parts = path.split('/');
       return /\.(fastq|fq)(\.gz)?$/i.test(f.name) && !/(^|\/)fastq_fail(\/|$)/i.test(path)
         && parts[parts.length - 1].indexOf('._') !== 0 && parts.slice(0, -1).indexOf('__MACOSX') < 0;
     });
-    if (!files.length){ status.textContent = 'Choose a folder, or files, containing FASTQ (.fastq/.fq[.gz]) reads.'; return false; }
+  }
+  // *resumeToken* resumes a paused upload: the reads the server already holds (same path and
+  // size) are not sent again.
+  function startAnonUpload(resumeToken){
+    var status = document.getElementById('anon-status');
+    var btn = document.getElementById('anon-run-btn');
+    var files = anonFiles();
+    if (!files.length){
+      if (resumeToken) anonPaused(resumeToken, 'Choose the same folder again first.', 0);
+      else status.textContent = 'Choose a folder, or files, containing FASTQ (.fastq/.fq[.gz]) reads.';
+      return false;
+    }
     btn.disabled = true; btn.innerHTML = '<span class="sp-ring"></span> Uploading…';
-    var token = null, done = 0, stopped = false;
+    document.getElementById('anon-resume').style.display = 'none';
+    var token = resumeToken || null, held = 0;
+    function reset(){ btn.disabled = false; btn.innerHTML = 'Upload &amp; validate'; }
     function fail(e){
       // Stop everything and give the session back: its bytes would otherwise count against
       // this address's allowance for 6 hours, and the retry be refused.
-      stopped = true;
-      if (token) fetch('/demo/upload/' + token + '/cancel', {method:'POST'}).catch(function(){});
+      if (token && !(e && e.gone)) fetch('/demo/upload/' + token + '/cancel', {method:'POST'}).catch(function(){});
+      anonForget();
       status.textContent = 'Upload failed: ' + (e && e.message ? e.message : e);
-      btn.disabled = false; btn.innerHTML = 'Upload &amp; validate';
+      reset();
     }
     function asErr(r){ return r.json().catch(function(){ return {}; }).then(function(j){
       var e = new Error((j && j.detail) || ('HTTP ' + r.status)); e.keep = !!(j && j.keep); throw e; }); }
+    function button(text, cls, onclick){
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = cls; b.textContent = text; b.onclick = onclick;
+      b.style.marginLeft = '6px';
+      return b;
+    }
     // the upload is kept when the server says so (your earlier run is still going): offer
     // to try again rather than throwing the reads away
     function keepIt(e){
       status.innerHTML = '';
       status.appendChild(document.createTextNode(e.message + ' Your reads are uploaded and kept. '));
-      var again = document.createElement('button');
-      again.type = 'button'; again.className = 'btn'; again.textContent = 'Try again';
-      again.onclick = function(){ again.disabled = true; finalize().catch(function(e2){ if (e2 && e2.keep) keepIt(e2); else fail(e2); }); };
+      var again = button('Try again', 'btn', function(){ again.disabled = true; finalize().catch(function(e2){ if (e2 && e2.keep) keepIt(e2); else fail(e2); }); });
       status.appendChild(again);
-      btn.disabled = false; btn.innerHTML = 'Upload &amp; validate';
+      reset();
     }
     function finalize(){
       status.textContent = 'Queuing run…';
@@ -145,15 +173,15 @@
       fd.append('auto_validate', (auto && !auto.checked) ? '0' : '1');
       return fetch('/demo/upload/' + token + '/finalize', {method:'POST', body: fd})
         .then(function(r){ return r.ok ? r.json() : asErr(r); })
-        .then(function(d){ if (d && d.report_url){ window.location = d.report_url; } else { throw new Error('could not queue run'); } });
+        .then(function(d){ if (d && d.report_url){ anonForget(); window.location = d.report_url; } else { throw new Error('could not queue run'); } });
     }
     var designs = Array.prototype.slice.call((document.getElementById('anon-designs') || {}).files || []);
-    fetch('/demo/upload', {method:'POST'})
-      .then(function(r){ return r.ok ? r.json() : asErr(r); })
+    (token ? Promise.resolve({token: token})
+      : fetch('/demo/upload', {method:'POST'}).then(function(r){ return r.ok ? r.json() : asErr(r); }))
       .then(function(d){
-        token = d.token;
+        token = d.token; anonRemember(token);
         // the designs first, each read as it lands, so a file that isn't one is refused
-        // before any reads are sent
+        // before any reads are sent (a resend replaces the copy)
         return designs.reduce(function(p, f){
           return p.then(function(){
             status.textContent = 'Uploading reference ' + f.name + '…';
@@ -164,39 +192,103 @@
         }, Promise.resolve());
       })
       .then(function(){
+        if (!resumeToken) return files;
+        status.textContent = 'Checking what the server already holds…';
+        return anonStatus(token).then(function(st){
+          if (!st){
+            var gone = new Error('the paused upload is no longer on the server (an unfinished ' +
+              'upload is removed 6 hours after its last file). Upload the folder again.');
+            gone.gone = true; throw gone;
+          }
+          return files.filter(function(f){
+            var p = anonPath(f).replace(/\\/g, '/');
+            return !(p in st.files) || (st.files[p] !== null && st.files[p] !== f.size);
+          });
+        });
+      })
+      .then(function(todo){
+        held = files.length - todo.length;
+        // a few at a time (one at a time on a resume, until one gets through); on a failure
+        // the rest are cut off and it rejects once they have settled
         return new Promise(function(resolve, reject){
-          var i = 0, active = 0, N = 3;
+          var i = 0, active = 0, done = 0, N = resumeToken ? 1 : 3, stop = null, ctl = new AbortController();
           function pump(){
-            if (stopped) return;
-            if (done >= files.length && active === 0){ resolve(); return; }
-            while (active < N && i < files.length){
-              var f = files[i++]; active++;
-              (function(f){
-                return pvSendFile('/demo/upload/' + token + '/file', function(){
-                  var fd = new FormData();
-                  fd.append('relpath', anonPath(f));
-                  fd.append('file', f, f.name);
-                  return fd;
-                }, anonPath(f), function(name, n){
-                  status.textContent = 'Connection dropped on ' + name + '; trying again (' + n + ')…';
-                });
-              })(f)
+            if (stop){ if (!active) reject(stop); return; }
+            if (done >= todo.length && active === 0){ resolve(); return; }
+            while (active < N && i < todo.length){
+              var f = todo[i++]; active++;
+              pvSendFile('/demo/upload/' + token + '/file', (function(f){ return function(){
+                var fd = new FormData();
+                fd.append('relpath', anonPath(f));
+                fd.append('file', f, f.name);
+                return fd;
+              }; })(f), anonPath(f), function(name, n){
+                status.textContent = 'Connection dropped on ' + name + '; trying again (' + n + ' of 5)…';
+              }, ctl.signal)
                 .then(function(){
-                  active--; done++;
-                  if (stopped) return;
-                  status.textContent = 'Uploaded ' + done + ' / ' + files.length + ' files…';
+                  active--; done++; N = 3;
+                  if (!stop) status.textContent = 'Uploaded ' + (held + done) + ' / ' + files.length + ' files…';
                   pump();
-                })
-                .catch(function(e){ active--; stopped = true; reject(e); });
+                }, function(e){
+                  active--;
+                  if (!stop && !e.aborted){ stop = e; ctl.abort(); }
+                  pump();
+                });
             }
           }
           pump();
         });
       })
       .then(finalize)
-      .catch(function(e){ if (e && e.keep) keepIt(e); else fail(e); });
+      .catch(function(e){
+        if (e && e.keep) keepIt(e);
+        else if (e && e.paused) anonPaused(token, e.message, files.length);
+        else fail(e);
+      });
     return false;
   }
+  // The connection kept dropping: keep what arrived and offer to send the rest. (Its own
+  // line, so a folder dropped to resume doesn't wipe the buttons.)
+  function anonPaused(token, why, total){
+    var box = document.getElementById('anon-resume');
+    var btn = document.getElementById('anon-run-btn');
+    if (btn){ btn.disabled = true; btn.innerHTML = 'Upload &amp; validate'; }
+    document.getElementById('anon-status').textContent = '';
+    (token ? anonStatus(token).catch(function(){ return null; }) : Promise.resolve(null)).then(function(st){
+      var n = st ? Object.keys(st.files).length : 0;
+      box.innerHTML = '';
+      var b = document.createElement('strong');
+      b.textContent = total ? 'Upload paused: ' + n + ' of ' + total + ' files are saved on the server. '
+                            : 'An upload you started was not finished: the server holds ' + n + ' of its files. ';
+      box.appendChild(b);
+      box.appendChild(document.createTextNode((why ? why + ' ' : '') + 'They are kept for 6 ' +
+        'hours; Resume sends only the rest (after a reload, choose the same folder first). '));
+      var go = document.createElement('button');
+      go.type = 'button'; go.className = 'btn'; go.textContent = 'Resume';
+      go.onclick = function(){ startAnonUpload(token); };
+      var drop = document.createElement('button');
+      drop.type = 'button'; drop.className = 'btn ghost'; drop.textContent = 'Discard'; drop.style.marginLeft = '6px';
+      drop.onclick = function(){
+        if (!confirm('Discard this upload? The files already sent will be deleted.')) return;
+        anonForget();
+        fetch('/demo/upload/' + token + '/cancel', {method:'POST'}).catch(function(){})
+          .then(function(){ box.style.display = 'none'; if (btn) btn.disabled = false; });
+      };
+      box.appendChild(go); box.appendChild(drop);
+      box.style.display = 'block';
+    });
+  }
+  // an upload paused before a reload: offer it back while the server holds it
+  (function(){
+    if (!document.getElementById('anon-run-btn')) return;
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem(ANON_SAVED) || 'null'); } catch (e) { s = null; }
+    if (!s || !s.token) return;
+    anonStatus(s.token).then(function(st){
+      if (!st){ anonForget(); return; }
+      anonPaused(s.token, '', 0);
+    }).catch(function(){});
+  })();
   </script>
 
   <div class="card">

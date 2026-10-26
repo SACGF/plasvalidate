@@ -836,7 +836,12 @@ def prune_annotate_cache() -> None:
                                              max_age_days=settings.annotate_cache_days))
 
 
-def purge_orphan_uploads(min_age_seconds: int = 6 * 3600) -> int:
+# An unfinished upload is kept this long after its last file arrived (the upload pages say
+# "resume within 6 hours").
+ORPHAN_UPLOAD_AGE = 6 * 3600
+
+
+def purge_orphan_uploads(min_age_seconds: int = ORPHAN_UPLOAD_AGE) -> int:
     """Sweep upload sessions left behind by abandoned uploads (started, never finalised).
 
     Removes ``session-*`` dirs under ``uploads_dir`` that no run references and that
