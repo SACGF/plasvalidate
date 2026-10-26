@@ -9,7 +9,7 @@
     a flat folder of FASTQs with no barcode sub-folders is treated as a <b>single barcode</b>.
     Add a sample sheet to name/route them (<a href="/samplesheet/example">example ↓</a>); without one, aliases default to the barcode.</p>
 
-  <div id="up-err" class="err" style="display:none"></div>
+  <div id="up-err" class="err" role="alert" style="display:none"></div>
 
   <label>Run name <span class="hint">(optional)</span>
     <input id="run-name" placeholder="e.g. 2026-04-14 clone batch">
@@ -21,13 +21,17 @@
     <div class="hint" style="margin-top:8px">or choose FASTQ files: files
       whose names carry a barcode, as MinKNOW names them, go to that barcode; the rest are one sample.</div>
     <input id="fastq-files" type="file" multiple>
-    <div id="up-summary" class="up-stat" style="margin-top:8px">No folder selected.</div>
+    <div id="up-summary" class="up-stat" style="margin-top:8px" aria-live="polite">No folder selected.</div>
     <div class="up-list" id="up-list" style="display:none"></div>
   </div>
+
+  <div id="up-pre" class="err" role="alert" style="display:none;margin-top:8px"></div>
 
   <label style="margin-top:14px">Sample sheet <span class="hint">(optional - barcode, alias, approx_size, client, config, reference)</span>
     <input id="sheet-file" type="file" accept=".csv,text/csv">
   </label>
+  <label id="up-unlisted" class="hint" style="display:none;margin:6px 0 0;font-weight:400">
+    <input type="checkbox" id="skip-unlisted" checked style="width:auto;margin-right:6px"><span id="up-unlisted-txt"></span></label>
 
   <label style="margin-top:14px">References <span class="hint">(optional - your designs as FASTA or GenBank, one file or several, any number of sequences)</span>
     <input id="design-files" type="file" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt">
@@ -52,7 +56,7 @@
     <p class="hint" style="margin:0 0 8px">The files already sent are kept on the server for 6
       hours. Resume sends only the rest. If you reload or close this page, choose the same
       folder again (and the sample sheet and references, if they hadn't been sent), then
-      press Resume.</p>
+      press Resume. See <a href="/guide#large-uploads">Large uploads</a> in the guide.</p>
     <div style="display:flex;gap:8px">
       <button id="paused-go" type="button">Resume upload →</button>
       <button id="paused-drop" type="button" class="ghost danger">Discard the upload</button>
@@ -61,7 +65,7 @@
 
   <div id="up-progress" style="display:none">
     <div class="up-bar"><span id="up-fill"></span></div>
-    <div class="up-stat" id="up-status">Preparing…</div>
+    <div class="up-stat" id="up-status" role="status" aria-live="polite">Preparing…</div>
   </div>
 
   <button id="up-go" type="button" style="margin-top:8px">Upload &amp; register →</button>
@@ -97,23 +101,8 @@
 <script src="/static/dropfiles.js"></script>
 <script>
 (function () {
-  var FASTQ = /\.(fastq|fq)(\.gz)?$/i,
-      FAIL = /(^|\/)fastq_fail(\/|$)/i;     // the server skips reads that failed basecalling QC
-  // The same rules as the server (app._barcode_of, app._is_mac_metadata): the innermost
-  // folder named exactly barcodeNN, else a barcodeNN word in the file name; macOS "._" twins
-  // and __MACOSX folders are metadata, not reads.
-  function barcodeOf(path) {
-    var parts = path.split('/');
-    for (var k = parts.length - 2; k >= 0; k--) {
-      if (/^(barcode\d+|unclassified)$/i.test(parts[k])) return parts[k].toLowerCase();
-    }
-    var m = parts[parts.length - 1].match(/(?:^|[^A-Za-z0-9])(barcode\d+|unclassified)(?![A-Za-z0-9])/i);
-    return m ? m[1].toLowerCase() : null;
-  }
-  function isMacMetadata(path) {
-    var parts = path.split('/');
-    return parts[parts.length - 1].indexOf('._') === 0 || parts.slice(0, -1).indexOf('__MACOSX') >= 0;
-  }
+  // the upload limits and the quota left, for the preflight (the server enforces them too)
+  var LIMITS = {{ limits | tojson }};
   var folder = document.getElementById('fastq-folder');
   var sheetInput = document.getElementById('sheet-file');
   var designInput = document.getElementById('design-files');
@@ -124,14 +113,15 @@
   var progress = document.getElementById('up-progress');
   var fill = document.getElementById('up-fill');
   var statusEl = document.getElementById('up-status');
-  var picked = [];
-
-  function fmtBytes(n) {
-    if (n >= 1e9) return (n / 1e9).toFixed(2) + ' GB';
-    if (n >= 1e6) return (n / 1e6).toFixed(1) + ' MB';
-    if (n >= 1e3) return (n / 1e3).toFixed(0) + ' KB';
-    return n + ' B';
-  }
+  var preEl = document.getElementById('up-pre');
+  var unlistedBox = document.getElementById('up-unlisted');
+  var skipUnlisted = document.getElementById('skip-unlisted');
+  var chosen = [];        // the FASTQ files chosen, each with its barcode (pvReadsToSend)
+  var unclassified = 0;   // files basecalling couldn't assign: never processed, not sent
+  var sheetKeys = null;   // the chosen sample sheet's barcodes, or null
+  var picked = [];        // what will be sent
+  var guard = pvUploadGuard();
+  var fmtBytes = pvFmtBytes;
   function showErr(msg) { errEl.textContent = msg; errEl.style.display = 'block'; }
   function clearErr() { errEl.style.display = 'none'; }
 
@@ -140,26 +130,71 @@
   function pathOf(f) { return f.pvPath || f.webkitRelativePath || f.name; }
   function onPicked(input) { onFiles(Array.prototype.slice.call(input.files)); }
   function onFiles(files) {
-    picked = files.filter(function (f) {
-      var path = pathOf(f);
-      return FASTQ.test(f.name) && !FAIL.test(path) && !isMacMetadata(path);
-    });
-    var bcs = {}, bytes = 0;
-    picked.forEach(function (f) {
-      bytes += f.size;
-      bcs[barcodeOf(pathOf(f)) || 'barcode01'] = 1;   // flat folder → single barcode
-    });
+    var r = pvReadsToSend(files, pathOf);
+    chosen = r.send; unclassified = r.skipped.unclassified;
+    preflight();
+  }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  // What will be sent, against the limits, before a byte moves: a folder over a limit was
+  // refused only part-way through, and barcodes the sheet doesn't list were sent and then
+  // dropped.
+  function preflight() {
+    var bytesOf = {};
+    chosen.forEach(function (f) { bytesOf[f.pvBarcode] = (bytesOf[f.pvBarcode] || 0) + f.size; });
+    var all = Object.keys(bytesOf).sort();
+    var unlisted = sheetKeys ? all.filter(function (bc) { return !sheetKeys[pvBarcodeKey(bc)]; }) : [];
+    var none = sheetKeys && all.length && unlisted.length === all.length;
+    var skip = {};
+    if (unlisted.length && !none && skipUnlisted.checked) unlisted.forEach(function (bc) { skip[bc] = 1; });
+    picked = chosen.filter(function (f) { return !skip[f.pvBarcode]; });
+    var bytes = 0, bcs = {};
+    picked.forEach(function (f) { bytes += f.size; bcs[f.pvBarcode] = 1; });
     var nbc = Object.keys(bcs).length;
-    if (!picked.length) {
-      summary.textContent = 'No FASTQ (.fastq/.fq[.gz]) files were found in that selection.';
-      listEl.style.display = 'none';
+    if (!chosen.length) {
+      summary.textContent = unclassified ? 'Only unclassified reads were found; they are not processed.'
+        : 'No FASTQ (.fastq/.fq[.gz]) files were found in that selection.';
+      listEl.style.display = 'none'; unlistedBox.style.display = 'none'; preEl.style.display = 'none';
       return;
     }
     summary.innerHTML = '<b>' + picked.length + '</b> FASTQ file(s) · <b>' + nbc +
       '</b> barcode(s) · ' + fmtBytes(bytes) + ' total';
+    if (unclassified) {
+      summary.appendChild(document.createTextNode(' · ' + plural(unclassified, 'unclassified file', 'unclassified files') +
+        ' not uploaded (they are not processed)'));
+    }
     listEl.style.display = 'block';
     listEl.textContent = Object.keys(bcs).sort().join('  ');
+    if (unlisted.length && !none) {
+      var spare = 0;
+      unlisted.forEach(function (bc) { spare += bytesOf[bc]; });
+      document.getElementById('up-unlisted-txt').textContent = 'Don\'t upload the ' +
+        plural(unlisted.length, 'barcode', 'barcodes') + ' the sample sheet doesn\'t list (' +
+        unlisted.slice(0, 6).join(', ') + (unlisted.length > 6 ? ', …' : '') + '; ' + fmtBytes(spare) +
+        '). They wouldn\'t be processed.';
+      unlistedBox.style.display = 'block';
+    } else {
+      unlistedBox.style.display = 'none';
+    }
+    var problem = null;
+    if (none) problem = 'None of the folder\'s barcodes are in the sample sheet. Check its barcode column, or choose another sheet.';
+    else if (bytes > LIMITS.bytes) problem = 'This is ' + fmtBytes(bytes) + ', more than the ' + fmtBytes(LIMITS.bytes) +
+      ' one run can hold. Upload fewer barcodes, or split them across runs.';
+    else if (picked.length > LIMITS.files) problem = 'This is ' + picked.length.toLocaleString() +
+      ' files, more than the ' + LIMITS.files.toLocaleString() + ' one upload can hold. Join each barcode\'s files into ' +
+      'one (for example, cat *.fastq.gz > barcode01.fastq.gz) and choose them again.';
+    else if (bytes > LIMITS.quota) problem = 'This is ' + fmtBytes(bytes) + ', more than the ' + fmtBytes(LIMITS.quota) +
+      ' left in your storage. Delete old runs or reference sets on the console to make room.';
+    preEl.textContent = problem || '';
+    preEl.style.display = problem ? 'block' : 'none';
+    go.disabled = !!problem;
   }
+  skipUnlisted.addEventListener('change', preflight);
+  sheetInput.addEventListener('change', function () {
+    var f = sheetInput.files && sheetInput.files[0];
+    if (!f) { sheetKeys = null; preflight(); return; }
+    f.text().then(function (t) { sheetKeys = pvSheetBarcodes(t); preflight(); },
+                  function () { sheetKeys = null; preflight(); });
+  });
   // a folder, or files chosen one by one (a phone or tablet has no folder picker)
   folder.addEventListener('change', function () { onPicked(folder); });
   var filesInput = document.getElementById('fastq-files');
@@ -189,14 +224,17 @@
         if (done === files.length) return resolve();
         while (active < width && i < files.length) {
           var f = files[i++]; active++;
-          uploadOne(token, f, ctl.signal).then(function () {
-            active--; done++; width = 3; onProgress(done); next();
-          }, function (e) {
-            active--;
-            if (!stop && !e.aborted) { stop = e; ctl.abort(); }
-            next();
-          });
+          send(f);
         }
+      }
+      function send(f) {
+        uploadOne(token, f, ctl.signal).then(function () {
+          active--; done++; width = 3; onProgress(done, f); next();
+        }, function (e) {
+          active--;
+          if (!stop && !e.aborted) { stop = e; ctl.abort(); }
+          next();
+        });
       }
       next();
     });
@@ -238,6 +276,7 @@
       return;
     }
     go.disabled = true; pausedBox.style.display = 'none'; progress.style.display = 'block';
+    guard.start();
     var total = picked.length, resuming = !!token, held = 0;
     statusEl.textContent = resuming ? 'Checking what the server already holds…' : 'Starting upload…';
     fill.style.width = '2%';
@@ -286,15 +325,18 @@
       })
       .then(function (todo) {
         held = total - todo.length;
-        return pool(token, todo, resuming ? 1 : 3, function (done) {
+        var tr = pvTransfer(todo.reduce(function (n, f) { return n + f.size; }, 0));
+        return pool(token, todo, resuming ? 1 : 3, function (done, f) {
+          tr.add(f.size);
           var pct = Math.round((held + done) / total * 90) + 5;
           fill.style.width = pct + '%';
-          statusEl.textContent = 'Uploaded ' + (held + done) + ' / ' + total + ' file(s)…';
+          statusEl.textContent = 'Uploaded ' + (held + done) + ' / ' + total + ' file(s) · ' + tr.text();
         });
       })
       .then(function () { return register(token); })
       .then(forget)
       .catch(function (e) {
+        guard.stop();
         if (e && e.keep) { keepUpload(token, e.message); return; }
         if (e && e.paused) { pauseUpload(token, e.message); return; }
         // give the unfinished upload back, or its bytes count against the quota for 6 hours
@@ -377,6 +419,7 @@
           throw err;
         }
         fill.style.width = '100%'; statusEl.textContent = 'Done - opening run…';
+        guard.stop();
         window.location = '/runs/' + res.d.run_id;
       });
   }

@@ -69,6 +69,29 @@
       <b>reverse complement</b> from the report.</p>
   </div>
 
+  <div class="card" id="large-uploads">
+    <p style="margin:0 0 10px"><b>Large uploads.</b> Before anything is sent, the upload page totals
+      the files, barcodes and gigabytes you chose and says if they are over a limit: a run can hold
+      20 GB of reads with an account (5 GB and 96 barcodes without one), and an upload up to 20,000
+      files (9,600 without an account). Reads in <code>fastq_fail</code> and <code>unclassified</code>
+      are never processed, so they aren't sent. With a sample sheet, barcodes it doesn't list aren't
+      processed either, and the page offers to leave them out.</p>
+    <ul class="gbul">
+      <li><b>Keep the page open.</b> The page asks before you leave it mid-upload, and keeps the screen
+        awake where the browser allows. A computer that goes to sleep stops the upload.</li>
+      <li><b>If the connection drops,</b> each file is tried again for about 2 minutes. After that the
+        upload pauses and shows how many files are saved on the server; <b>Resume</b> sends only the
+        rest. The saved files are kept for 6 hours, so you can also resume after reloading or reopening
+        the page: choose the same folder again and press Resume.</li>
+      <li><b>Wait for the folder to finish.</b> A folder still syncing (for example from OneDrive) or
+        still being written by MinKNOW changes while it uploads, and its files fail. Let it finish
+        first.</li>
+      <li><b>Thousands of small files?</b> Join each barcode's files into one first (for example,
+        <code>cat *.fastq.gz &gt; barcode01.fastq.gz</code> inside each barcode folder). Fewer, larger
+        files upload faster.</li>
+    </ul>
+  </div>
+
   <h2 class="gh"><span class="gnum">3</span> Reading the report</h2>
   <div class="card">
     <p style="margin:0 0 12px">Open a live, interactive <a href="/demo/report">example report</a> as you

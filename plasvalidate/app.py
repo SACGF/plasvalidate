@@ -1358,7 +1358,10 @@ def demo_page(request: Request, busy: int = 0, user=Depends(auth.optional_user))
         {"user": user, "report_available": _DEMO_REPORT.is_file(),
          "sample_available": _SAMPLE_READS.is_file(),
          "anon_busy": _ANON_BUSY_MESSAGE if busy else None,
-         "anon_paused": _anon_paused_message() if _anon_uploads_paused() else None},
+         "anon_paused": _anon_paused_message() if _anon_uploads_paused() else None,
+         # the page checks a chosen folder against these before sending it
+         "anon_limits": {"bytes": MAX_ANON_RUN_BYTES, "barcodes": MAX_ANON_BARCODES,
+                         "files": MAX_ANON_UPLOAD_FILES}},
     )
 
 
@@ -1999,9 +2002,18 @@ def _unsubmitted(db: Session, op: models.User) -> list[dict]:
     return out
 
 
+def _upload_limits(op: models.User) -> dict:
+    """What the New run page checks a chosen folder against before sending it (the server
+    enforces them too)."""
+    return {"bytes": MAX_RUN_BYTES, "files": MAX_UPLOAD_FILES,
+            "quota": settings.user_quota_remaining(op.id)}
+
+
 @app.get("/runs/new", response_class=HTMLResponse)
 def new_run_form(request: Request, op=Depends(auth.current_user)):
-    return templates.TemplateResponse(request, "new_run.html", {"request": request, "user": op, "error": None})
+    return templates.TemplateResponse(request, "new_run.html",
+                                      {"request": request, "user": op, "error": None,
+                                       "limits": _upload_limits(op)})
 
 
 @app.post("/runs")
@@ -2020,7 +2032,8 @@ def create_run(
         )
     except (FileNotFoundError, ValueError) as exc:
         return templates.TemplateResponse(
-            request, "new_run.html", {"user": op, "error": str(exc)},
+            request, "new_run.html", {"user": op, "error": str(exc),
+                                      "limits": _upload_limits(op)},
             status_code=status.HTTP_400_BAD_REQUEST,
         )
     log.info("registered run %s (%s) with %d sample(s)", run.id, run.name, n)
@@ -2813,6 +2826,8 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
             return None                     # reads that failed basecalling QC are not used
         if _is_mac_metadata(relpath) or _is_mac_metadata(filename or ""):
             return None                     # a macOS "._" twin, not reads
+        if _barcode_of(relpath) == "unclassified":
+            return None                     # reads basecalling couldn't assign: never processed
         name = _normalised_fastq_name(Path(filename or "reads").name)
         if name.startswith("."):
             # the pipeline skips hidden files (fastq.is_fastq), so a folder of them used to

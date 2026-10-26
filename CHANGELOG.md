@@ -15,6 +15,12 @@
   minutes on their own). New command: `plasvalidate uploads pause|wait|resume`. The part file a cut-off file
   leaves behind is removed when its upload is registered, and hourly once it is an hour old; it used to stay and
   count against the quota.
+- **The upload pages check a folder before sending it.** Both pages total the files, barcodes and gigabytes chosen
+  and say, before anything is sent, when they are over a limit (without an account a 6 GB or 97-barcode folder used
+  to be refused only once it had been sent). Reads in `unclassified` are not sent, as they are never processed.
+  With a sample sheet, New run offers to leave out the barcodes the sheet doesn't list, which used to be sent and
+  then dropped. During an upload the page asks before it is left, keeps the screen awake where the browser allows,
+  and shows MB/s and the time left. The guide has a new **Large uploads** section.
 - **The console links back to an unsubmitted upload.** An upload registered but not yet submitted from its configure
   screen (a closed tab, a crash) had no link to it anywhere until it was removed 12 hours later. The console now
   shows "You have an unsubmitted upload" with **Continue to configure** and when it will be removed. The configure

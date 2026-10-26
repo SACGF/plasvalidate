@@ -140,3 +140,116 @@
     window.addEventListener(ev, function (e) { e.preventDefault(); });
   });
 })();
+
+// Helpers both upload pages share.
+//
+// pvBarcodeOf(path), pvIsMacMetadata(path) and pvReadsToSend(files, pathOf) apply the server's
+// own rules (app._barcode_of, app._is_mac_metadata, and what _receive_fastq skips): the
+// innermost folder named exactly barcodeNN (or unclassified), else a barcodeNN word in the
+// file name; only FASTQ files, and not reads basecalling failed (fastq_fail), couldn't assign
+// (unclassified) or macOS "._" twins. pvSheetBarcodes(text) reads the barcode column of a
+// sample sheet the way the server does (comma, semicolon or tab; any case or zero-padding).
+// pvTransfer(total) gives bytes, MB/s and time left; pvUploadGuard() warns before the page is
+// left mid-upload and keeps the screen from sleeping.
+(function () {
+  var FASTQ = /\.(fastq|fq)(\.gz)?$/i, FAIL = /(^|\/)fastq_fail(\/|$)/i;
+
+  window.pvBarcodeOf = function (path) {
+    var parts = path.split('/');
+    for (var k = parts.length - 2; k >= 0; k--) {
+      if (/^(barcode\d+|unclassified)$/i.test(parts[k])) return parts[k].toLowerCase();
+    }
+    var m = parts[parts.length - 1].match(/(?:^|[^A-Za-z0-9])(barcode\d+|unclassified)(?![A-Za-z0-9])/i);
+    return m ? m[1].toLowerCase() : null;
+  };
+  window.pvIsMacMetadata = function (path) {
+    var parts = path.split('/');
+    return parts[parts.length - 1].indexOf('._') === 0 || parts.slice(0, -1).indexOf('__MACOSX') >= 0;
+  };
+  // barcode1, Barcode01 and BARCODE001 are all barcode01 (samplesheet.barcode_key)
+  window.pvBarcodeKey = function (name) {
+    var s = String(name || '').trim(), m = s.match(/^barcode0*(\d+)$/i);
+    if (!m) return s.toLowerCase();
+    var n = parseInt(m[1], 10);
+    return 'barcode' + (n < 10 ? '0' : '') + n;
+  };
+  // {send: files to upload, skipped: {unclassified: n}}; each kept file's barcode (a flat
+  // folder is barcode01) is set as f.pvBarcode
+  window.pvReadsToSend = function (files, pathOf) {
+    var send = [], unclassified = 0;
+    files.forEach(function (f) {
+      var path = pathOf(f);
+      if (!FASTQ.test(f.name) || FAIL.test(path) || pvIsMacMetadata(path)) return;
+      var bc = pvBarcodeOf(path);
+      if (bc === 'unclassified') { unclassified++; return; }
+      f.pvBarcode = bc || 'barcode01';
+      send.push(f);
+    });
+    return { send: send, skipped: { unclassified: unclassified } };
+  };
+  window.pvFmtBytes = function (n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + ' GB';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + ' MB';
+    if (n >= 1e3) return (n / 1e3).toFixed(0) + ' KB';
+    return n + ' B';
+  };
+  // the sheet's barcodes, as keys; null when it has no barcode column
+  window.pvSheetBarcodes = function (text) {
+    text = String(text || '').replace(/^﻿/, '');
+    var lines = text.split(/\r\n|\r|\n/).filter(function (l) { return l.trim(); });
+    if (!lines.length) return null;
+    var header = lines[0], best = ',', most = 0;
+    [',', ';', '\t'].forEach(function (d) {
+      var n = header.split(d).length - 1;
+      if (n > most) { most = n; best = d; }
+    });
+    function cells(line) {
+      return line.split(best).map(function (c) { return c.trim().replace(/^"(.*)"$/, '$1').trim(); });
+    }
+    var col = cells(header).map(function (c) { return c.toLowerCase(); }).indexOf('barcode');
+    if (col < 0) return null;
+    var out = {};
+    lines.slice(1).forEach(function (l) {
+      var bc = cells(l)[col];
+      if (bc) out[pvBarcodeKey(bc)] = 1;
+    });
+    return out;
+  };
+  window.pvTransfer = function (total) {
+    var start = Date.now(), done = 0;
+    function dur(s) {
+      if (s < 90) return 'under 2 min';
+      if (s < 3600) return 'about ' + Math.round(s / 60) + ' min';
+      return 'about ' + (s / 3600).toFixed(1) + ' h';
+    }
+    return {
+      add: function (n) { done += n; },
+      text: function () {
+        var secs = (Date.now() - start) / 1000, rate = secs > 0 ? done / secs : 0;
+        var out = pvFmtBytes(done) + ' of ' + pvFmtBytes(total);
+        if (secs >= 5 && rate > 0) {
+          out += ' · ' + (rate / 1e6).toFixed(1) + ' MB/s · ' + dur((total - done) / rate) + ' left';
+        }
+        return out;
+      }
+    };
+  };
+  window.pvUploadGuard = function () {
+    var on = false, lock = null;
+    function warn(e) { if (on) { e.preventDefault(); e.returnValue = ''; } }
+    function wake() {
+      if (!on || !navigator.wakeLock || document.hidden) return;
+      navigator.wakeLock.request('screen').then(function (l) { lock = l; }).catch(function () {});
+    }
+    window.addEventListener('beforeunload', warn);
+    // a wake lock ends when the tab is hidden: take it again when it is shown
+    document.addEventListener('visibilitychange', wake);
+    return {
+      start: function () { on = true; wake(); },
+      stop: function () {
+        on = false;
+        if (lock) { lock.release().catch(function () {}); lock = null; }
+      }
+    };
+  };
+})();
