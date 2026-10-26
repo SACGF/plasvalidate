@@ -51,17 +51,25 @@
       <a class="linkbtn" href="/r/run/{{ share_id }}/reference-summary.csv" title="Each sample's reference, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
     </div>
     {% endif %}
-    <p style="margin:0 0 8px"><a class="linkbtn" href="/r/run/{{ share_id }}/results.csv" title="Every sample's verdict, reason, size and reference check, as a spreadsheet">Results (CSV) ↓</a></p>
+    <div class="rsum" id="share-sum"></div>
+    <p style="margin:8px 0">
+      <a class="linkbtn" href="/r/run/{{ share_id }}/export" title="Every finished sample's report and files as one zip">Export all ↓</a>
+      <a class="linkbtn" href="/r/run/{{ share_id }}/results.csv" title="Every sample's verdict, reason, size and reference check, as a spreadsheet">Results (CSV) ↓</a></p>
     <table class="tbl" id="run-share-table">
-      <thead><tr><th>Sample</th><th>Status</th><th style="text-align:right">Recovered size</th>{% if with_ref %}<th>Reference</th>{% endif %}<th></th></tr></thead>
+      <thead><tr><th>Sample</th><th>Config</th><th style="text-align:right">Approx size</th>
+        <th style="text-align:right">Recovered size</th>{% if with_ref %}<th>Reference</th>{% endif %}
+        <th>Status</th><th>Time</th><th>Deliverables</th></tr></thead>
       <tbody>
       {% for r in rows %}
         <tr data-barcode="{{ r.barcode }}">
           <td><div class="bc">{{ r.alias }}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
-          <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}{% if r.same_as %}<span class="sameflag" title="{{ r.same_as[:1]|upper }}{{ r.same_as[1:] }}">SAME</span>{% endif %}</td>
-          <td class="ln"></td>
+          <td class="cf">{{ r.config }}</td>
+          <td class="ln ap">{{ '{:,}'.format(r.approx_size) if r.approx_size else 'predict' }}</td>
+          <td class="ln rs"></td>
           {% if with_ref %}<td class="rf"></td>{% endif %}
-          <td class="lk"><a href="{{ r.report_url }}">Open report</a>{% if r.validation_url %} · <a class="vrep" href="{{ r.validation_url }}">Validation report</a>{% endif %}{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Compare to a design</a>{% endif %}</td>
+          <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}{% if r.same_as %}<span class="sameflag" title="{{ r.same_as[:1]|upper }}{{ r.same_as[1:] }}">SAME</span>{% endif %}</td>
+          <td class="mono tm"></td>
+          <td class="lk"><a href="{{ r.report_url }}">Report</a>{% if r.validation_url %} · <a class="vrep" href="{{ r.validation_url }}">Validation report</a>{% endif %}{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Compare to a design</a>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
@@ -76,14 +84,66 @@
     var span = document.createElement('span');
     if (r.status === 'done' && r.verdict){
       span.className = 'pl ' + r.verdict.toLowerCase(); span.textContent = r.verdict;
+      if (r.reason) span.title = r.reason;
     } else if (r.status === 'running'){
       span.className = 'pl run'; span.textContent = 'Running' + (r.stage ? ' · ' + r.stage : '');
     } else if (r.status === 'error'){
       span.className = 'pl fail'; span.textContent = 'Error';
     } else {
-      span.className = 'pl pend'; span.textContent = LABEL[r.status] || r.status;
+      span.className = 'pl pend';
+      span.textContent = (LABEL[r.status] || r.status) + (r.status === 'queued' && r.queue_pos ? ' · #' + r.queue_pos : '');
     }
     return span;
+  }
+  // why: a WARN or FAIL's reason, or an error in plain words with the raw text under Details
+  function why(r){
+    var box = document.createElement('div'); box.className = 'bc sub why';
+    if (r.status === 'error' && r.error_help){
+      var b = document.createElement('b'); b.textContent = r.error_help.headline + '. ';
+      box.appendChild(b); box.appendChild(document.createTextNode(r.error_help.advice));
+      if (r.error){
+        var det = document.createElement('details'), sm = document.createElement('summary');
+        sm.textContent = 'Details'; det.appendChild(sm);
+        var pre = document.createElement('pre'); pre.className = 'errraw'; pre.textContent = r.error;
+        det.appendChild(pre); box.appendChild(det);
+      }
+      return box;
+    }
+    if (r.status === 'done' && r.reason && r.verdict !== 'PASS'){
+      box.textContent = r.reason.length > 220 ? r.reason.slice(0, 217) + '…' : r.reason;
+      box.title = r.reason;
+      return box;
+    }
+    return null;
+  }
+  function dur(s){
+    if (s == null) return '';
+    s = Math.round(s); if (s < 60) return s + 's';
+    var m = Math.floor(s / 60), r2 = s % 60;
+    if (m < 60) return m + 'm ' + (r2 < 10 ? '0' : '') + r2 + 's';
+    return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+  }
+  // the counts the owner's run page shows above its table
+  function paintSummary(rows){
+    var el = document.getElementById('share-sum'); if (!el) return;
+    var c = {PASS: 0, WARN: 0, FAIL: 0}, st = {done: 0, running: 0, queued: 0, pending: 0, error: 0}, sum = 0, n = 0;
+    rows.forEach(function(r){
+      st[r.status] = (st[r.status] || 0) + 1;
+      if (r.status === 'done' && c[r.verdict] != null) c[r.verdict]++;
+      if (r.length){ sum += r.length; n++; }
+    });
+    el.innerHTML = '';
+    [['Samples', String(rows.length)],
+     ['QC', c.PASS + ' ✓ · ' + c.WARN + ' ⚠ · ' + c.FAIL + ' ✗'],
+     ['Avg recovered', n ? Math.round(sum / n).toLocaleString() + ' bp' : '-'],
+     ['Progress', st.done + ' finished · ' + st.running + ' running · ' + st.queued + ' queued' +
+       (st.pending ? ' · ' + st.pending + ' pending' : '') + (st.error ? ' · ' + st.error + ' errored' : '')]
+    ].forEach(function(kv){
+      var d = document.createElement('div'); d.className = 'rcell';
+      var k = document.createElement('div'); k.className = 'rk'; k.textContent = kv[0];
+      var v = document.createElement('div'); v.className = 'rv'; v.textContent = kv[1];
+      d.appendChild(k); d.appendChild(v); el.appendChild(d);
+    });
   }
   // the cross-contamination card, live from the poll
   function paintMixes(rows){
@@ -163,6 +223,8 @@
       var tr = document.querySelector('tr[data-barcode="' + CSS.escape(r.barcode) + '"]');
       if (!tr) return;
       var st = tr.querySelector('.st'); st.textContent = ''; st.appendChild(pill(r));
+      var w = why(r); if (w) st.appendChild(w);
+      var tm = tr.querySelector('.tm'); if (tm) tm.textContent = dur(r.elapsed);
       if (r.second_plasmid){
         var xc = document.createElement('span');
         xc.className = 'mixflag'; xc.textContent = 'MIX'; xc.title = r.mix_tip || r.second_plasmid;
@@ -174,7 +236,7 @@
         sf.title = r.same_as.charAt(0).toUpperCase() + r.same_as.slice(1);
         st.appendChild(sf);
       }
-      var ln = tr.querySelector('.ln');
+      var ln = tr.querySelector('.rs');
       ln.textContent = r.length ? r.length.toLocaleString() + ' bp' : '';
       if (r.length && r.length_range){
         // the sizes its long homopolymers' reads allow, as the owner's run page shows them
@@ -189,6 +251,19 @@
       var rf = tr.querySelector('.rf');
       if (rf) paintRef(rf, r);
       var td = tr.lastElementChild;
+      // the files, once finished (as the owner's Deliverables cell), and the report's link
+      if (r.fasta_url && !td.querySelector('.dlf')){
+        [['FASTA', r.fasta_url], ['GBK', r.gbk_url], ['Export', r.export_url]].forEach(function(p){
+          if (!p[1]) return;
+          var a = document.createElement('a'); a.className = 'dlf'; a.href = p[1]; a.textContent = p[0];
+          td.appendChild(document.createTextNode(' · ')); td.appendChild(a);
+        });
+        var cp = document.createElement('a'); cp.href = '#'; cp.className = 'dlf';
+        cp.textContent = 'Copy link'; cp.title = "Copy this report's link";
+        cp.onclick = function(e){ e.preventDefault();
+          navigator.clipboard.writeText(location.origin + r.report_url); cp.textContent = 'Copied'; };
+        td.appendChild(document.createTextNode(' · ')); td.appendChild(cp);
+      }
       if (r.validation_url && !td.querySelector('.vrep')){
         var v = document.createElement('a');
         v.className = 'vrep'; v.href = r.validation_url; v.textContent = 'Validation report';
@@ -205,6 +280,7 @@
     });
     paintMixes(rows);
     paintTally(rows);
+    paintSummary(rows);
     return active;
   }
   var initial = {{ rows|tojson }};

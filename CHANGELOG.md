@@ -21,6 +21,11 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **The run's share page shows what the run page shows, and says why.** Each sample now has its configuration,
+  expected and recovered size, reference, status with the reason for a WARN or FAIL (or its place in the queue), time,
+  and its report, FASTA, GenBank, export and link, under the run's counts, with **Export all** for the whole run. An
+  error is said in plain words with what to do ("A read file is damaged or isn't a FASTQ: export the reads again..."),
+  the raw text under Details, on the share page and in the console. Nothing on the share page changes the run.
 - **Share a run's validation reports.** A signed-in run's share links never reached its validation reports, so a
   core facility couldn't pass them on with the results. The run page now has **Share validation reports with this
   run's links** (off by default): turned on, the run's link and each report's link open the samples' validation

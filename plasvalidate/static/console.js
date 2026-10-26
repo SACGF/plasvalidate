@@ -15,7 +15,12 @@ function pill(r) {
   if (r.status === 'pending') return '<span class="pl pend">Pending</span>';
   if (r.status === 'queued')  return '<span class="pl pend">Queued' + (r.queue_pos ? ' · #' + r.queue_pos : '') + '</span>' + killBtn(r.sample_id);
   if (r.status === 'running') return '<span class="pl run"><span class="sp-ring"></span>' + (r.stage || 'Running') + '</span>' + killBtn(r.sample_id);
-  if (r.status === 'error')   return '<span class="pl fail err-pill" title="click for the error" data-err="' + escAttr(r.error) + '">Error ⓘ</span>';
+  if (r.status === 'error') {
+    // the error in plain words, with the raw text after it (jobs.explain_error)
+    var h = r.error_help, txt = h ? h.headline + '.\n' + h.advice + '\n\nDetails:\n' + (r.error || '') : r.error;
+    return '<span class="pl fail err-pill" title="' + escAttr(h ? h.headline : 'click for the error') +
+      '" data-err="' + escAttr(txt) + '">Error ⓘ</span>';
+  }
   var v = r.verdict || 'Done';
   var c = v === 'PASS' ? 'pass' : (v === 'WARN' ? 'warn' : (v === 'FAIL' ? 'fail' : 'pend'));
   // Explain a WARN/FAIL at a glance: hover the pill for the reason (e.g. un-polished draft).
