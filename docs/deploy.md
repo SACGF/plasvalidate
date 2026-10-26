@@ -529,16 +529,40 @@ lines of step 2, and step 3.
 
 Back up daily:
 
-- **The database.** SQLite runs in WAL mode, so copy it with SQLite's own backup command, not
-  `cp`. Run it as the service user so the database files keep their owner:
+- **The database.** `scripts/backup.sh` copies it with SQLite's own backup command (safe while
+  the portal runs; WAL mode), checks the copy with `PRAGMA integrity_check`, compresses it,
+  encrypts it when `BACKUP_GPG_RECIPIENT` is set, copies it to `BACKUP_DEST` (rsync, for example
+  the lab NAS) and deletes local copies older than 30 days. Run it nightly from a timer, as the
+  service user so the files keep their owner:
 
-  ```bash
-  sudo -u plasvalidate sqlite3 /var/lib/plasvalidate/plasvalidate.db \
-      ".backup /var/lib/plasvalidate/plasvalidate.db.bak"
+  ```ini
+  # /etc/systemd/system/plasvalidate-backup.service
+  [Unit]
+  Description=PlasValidate database backup
+  [Service]
+  Type=oneshot
+  User=plasvalidate
+  EnvironmentFile=/etc/plasvalidate.env
+  Environment=BACKUP_DEST=nas:/volume1/backups/plasvalidate/
+  ExecStart=/opt/plasvalidate/scripts/backup.sh
+
+  # /etc/systemd/system/plasvalidate-backup.timer
+  [Unit]
+  Description=Nightly PlasValidate database backup
+  [Timer]
+  OnCalendar=*-*-* 03:15
+  Persistent=true
+  [Install]
+  WantedBy=timers.target
   ```
 
-  Then back up `plasvalidate.db.bak`, not the live `plasvalidate.db*` files. With PostgreSQL,
-  use `pg_dump`.
+  `sudo systemctl enable --now plasvalidate-backup.timer`; `systemctl list-timers` shows the
+  next run, and `systemctl status plasvalidate-backup` a failed one. Once a month, restore the
+  latest copy into a scratch folder and open it (`sqlite3 copy.sqlite 'select count(*) from
+  run'`): a backup is only as good as its last restore. With PostgreSQL, use `pg_dump`.
+  `scripts/redeploy.sh` also snapshots the database beside itself
+  (`db-pre-<commit>.sqlite`, the last 5 kept) before each update, and the portal refuses to
+  start if a column the release needs could not be added.
 - **The keys.** `/var/lib/plasvalidate/.secret_key` (unless `PLASVALIDATE_SECRET_KEY` is set)
   and `/etc/plasvalidate.env`. Losing the session key only signs everyone out.
 - **Results.** `/var/lib/plasvalidate/user/` holds each user's results, reference sets and
@@ -549,7 +573,8 @@ Back up daily:
 Keep the backups on machines you run and expire them within the results retention (step 7).
 Redis needs no backup: the portal queues its waiting barcodes again when it finds them missing
 from the queue. To restore, stop the service, put the files back owned by
-`plasvalidate:plasvalidate` (the database from its `.bak` copy, renamed to `plasvalidate.db`),
+`plasvalidate:plasvalidate` (the database from a decompressed backup copy, renamed to
+`plasvalidate.db`),
 and start it.
 
 ## Logs

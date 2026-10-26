@@ -86,6 +86,32 @@ def init_db() -> None:
     from . import configs
     configs.ensure_default()
     _ensure_anon_owner()
+    verify_schema()
+
+
+class SchemaError(RuntimeError):
+    """The database lacks columns this release's models need."""
+
+
+def verify_schema() -> None:
+    """Refuse to start on a database missing a column the models need. _ensure_columns only
+    logs an ALTER that fails (a concurrent worker adding the column is harmless), so a column
+    that really couldn't be added surfaced later as 500s on the first query that read it."""
+    from sqlalchemy import inspect
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    missing = []
+    for table in Base.metadata.sorted_tables:
+        if table.name not in tables:
+            missing.append(f"{table.name} (the whole table)")
+            continue
+        have = {c["name"] for c in insp.get_columns(table.name)}
+        missing += [f"{table.name}.{c.name}" for c in table.columns if c.name not in have]
+    if missing:
+        raise SchemaError(
+            "the database is missing columns this release needs, so PlasValidate won't start: "
+            + ", ".join(missing) + ". See the log for the ALTER that failed; restore the "
+            "snapshot redeploy.sh took (db-pre-<commit>.sqlite) or add the columns by hand.")
 
 
 def _ensure_anon_owner() -> None:

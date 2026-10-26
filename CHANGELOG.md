@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Safer deploys and real backups.** The portal now refuses to start, naming the columns, when its database lacks
+  a column the release needs (an ALTER that failed used to be only logged and surfaced later as errors); a test
+  upgrades a 1.0.3-shaped database. `scripts/redeploy.sh` snapshots a SQLite database beside itself
+  (`db-pre-<commit>.sqlite`, the last 5 kept) before updating the code, and waits on a new `/health/ready`
+  (database with this release's columns, and the queue) instead of a page. `scripts/backup.sh` makes a nightly,
+  integrity-checked, compressed copy, optionally encrypted and copied to the lab NAS, deleted after 30 days; the
+  deploy guide gives the systemd timer and a monthly restore check.
+
 ## 1.1.1
 
 Fixes to 1.1.0, found by the review for 1.2 before 1.1.0 was deployed. No change to sequences or verdicts.

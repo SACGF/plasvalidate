@@ -51,6 +51,7 @@ from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTIO
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, is_internal_email,
                      settings)
 from .db import get_session, init_db
+from . import db as db_mod
 
 log = logging.getLogger("plasvalidate")
 _HERE = Path(__file__).resolve().parent
@@ -898,6 +899,30 @@ def _scope_to_run(run: models.Run, sample_ids: list[int]) -> list[int]:
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "version": app.version}
+
+
+def _readiness() -> tuple[bool, dict]:
+    """Whether the portal can do its work, check by check (for /health/ready)."""
+    checks: dict = {}
+    try:
+        db_mod.verify_schema()
+        with db_mod.SessionLocal() as s:
+            s.execute(select(models.Run.ref_set_id).limit(1)).all()
+        checks["database"] = "ok"
+    except Exception as exc:                       # noqa: BLE001 - reported, not raised
+        checks["database"] = f"failed: {type(exc).__name__}"
+    checks["queue"] = "ok" if jobs.queue_available() else "unreachable"
+    ok = all(v == "ok" for v in checks.values())
+    return ok, checks
+
+
+@app.get("/health/ready")
+def health_ready() -> Response:
+    """Readiness for monitoring and redeploys: the database (with this release's columns) and
+    the queue answer. 503 with the failing checks named when not; no paths or secrets."""
+    ok, checks = _readiness()
+    return JSONResponse({"status": "ok" if ok else "not ready", "version": app.version,
+                         "checks": checks}, status_code=200 if ok else 503)
 
 
 @app.get("/robots.txt")
