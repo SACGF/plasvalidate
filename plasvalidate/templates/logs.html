@@ -113,6 +113,10 @@
             onclick="return confirm('{{ 'Restore access for this user' if u.banned else 'Suspend this user' }}?{% if not u.banned %} They will be signed out and unable to sign in until restored. Their data is kept.{% endif %}')">
             {{ 'Restore' if u.banned else 'Suspend' }}</button>
         </form>
+        <form method="post" action="/admin/users/{{ u.id }}/delete" style="margin:4px 0 0">
+          <button class="ghost danger" type="submit"
+            onclick="return confirm('Delete {{ u.email }} and ALL their data (runs, reports, reads, reference sets, configurations)? This cannot be undone.')">Delete</button>
+        </form>
         {% else %}<span class="hint">you</span>{% endif %}
       </td>
     </tr>

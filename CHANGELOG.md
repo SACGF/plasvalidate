@@ -21,6 +21,11 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **An Account page: change your password, or delete the account with all its data.** The privacy page promised
+  removal on request, but an account could only be suspended. The new **Account** page (your email in the top bar)
+  changes the password (other devices are signed out), signs out everywhere, and deletes the account with every run,
+  report, upload, validation report, reference set and configuration it holds. Administrators have a Delete button
+  for a removal request, and `plasvalidate delete-user EMAIL` does it from the shell.
 - **Hardening.** Signing out everywhere now ends every session of an account (a ban does too); an install can make
   administrators sign in with GitHub only (`PLASVALIDATE_ADMIN_GITHUB_ONLY`); **Reset links** on the run page makes new
   links for a run and its reports and the old ones stop working. The deploy guide adds NGINX rate limits under the

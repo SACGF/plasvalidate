@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Account · PlasValidate{% endblock %}
+{% block content %}
+<div class="head"><h1>Account</h1></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+{% if notice %}<div class="card" role="status"><p class="hint" style="margin:0">{{ notice }}</p></div>{% endif %}
+
+<div class="card" style="max-width:640px">
+  <p style="margin:0 0 6px"><b>{{ user.email }}</b>{% if user.oauth_provider %} <span class="hint">(signs in with {{ user.oauth_provider|capitalize }}{% if has_password %} or a password{% endif %})</span>{% endif %}</p>
+  <p class="hint" style="margin:0">{{ runs }} run{{ '' if runs == 1 else 's' }} · {{ storage }} stored of the {{ quota }} an account can keep</p>
+</div>
+
+{% if has_password %}
+<div class="card" style="max-width:640px" id="password">
+  <h2 style="margin-top:0;font-size:17px">Change your password</h2>
+  <form method="post" action="/account/password">
+    <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
+    <label>New password <span class="hint">(at least 8 characters)</span>
+      <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <label>New password again <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+    <button type="submit">Change password</button>
+    <p class="hint" style="margin:8px 0 0">Any other device signed in to this account is signed out.</p>
+  </form>
+</div>
+{% endif %}
+
+<div class="card" style="max-width:640px" id="sessions">
+  <h2 style="margin-top:0;font-size:17px">Sign out everywhere</h2>
+  <p class="hint" style="margin:0 0 10px">Signs this account out on every device it is signed in on,
+    this one too: for a lost laptop, or a shared computer left signed in.</p>
+  <form method="post" action="/account/signout-everywhere" style="margin:0">
+    <button class="ghost" type="submit">Sign out everywhere</button>
+  </form>
+</div>
+
+<div class="card" style="max-width:640px" id="delete">
+  <h2 style="margin-top:0;font-size:17px">Delete your account</h2>
+  <p class="hint" style="margin:0 0 10px">Deletes the account and everything it holds: every run with its
+    reports, reads and validation reports, your reference sets and your configurations. It cannot be undone,
+    so download anything you want to keep first. Share links to your reports stop working.</p>
+  <form method="post" action="/account/delete"
+        onsubmit="return confirm('Delete this account and all its data? This cannot be undone.')">
+    <label>Type your email address to confirm <input name="email" autocomplete="off" required></label>
+    {% if has_password %}<label>Your password <input type="password" name="password" autocomplete="current-password" required></label>{% endif %}
+    <button class="danger" type="submit">Delete my account and all its data</button>
+  </form>
+</div>
+{% endblock %}

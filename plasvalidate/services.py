@@ -1109,6 +1109,38 @@ def _older_than(a, b, seconds: float) -> bool:
     return (b - a).total_seconds() > seconds
 
 
+def delete_user(db: Session, user_id: int) -> dict:
+    """Delete an account and everything it holds: each run (its samples, reports, uploads and
+    validation reports, as delete_run removes them), each reference set and configuration,
+    the account's whole data folder, then the account. Returns the counts removed. Raises
+    ValueError for the portal's own no-login owner, which holds every visitor's runs.
+    (Annotation-cache entries hold no account; they expire on their own.)"""
+    from .config import is_internal_email
+    user = db.get(models.User, user_id)
+    if user is None:
+        raise ValueError("no such account")
+    if is_internal_email(user.email):
+        raise ValueError("the portal's own no-login account can't be deleted")
+    counts = {"runs": 0, "reference_sets": 0, "configurations": 0}
+    for (rid,) in db.execute(select(models.Run.id).where(models.Run.owner_id == user_id)).all():
+        if delete_run(db, rid):
+            counts["runs"] += 1
+    for (sid,) in db.execute(select(models.ReferenceSet.id)
+                             .where(models.ReferenceSet.owner_id == user_id)).all():
+        references_mod.delete_set(db, sid)
+        counts["reference_sets"] += 1
+    for (cid,) in db.execute(select(models.Configuration.id)
+                             .where(models.Configuration.owner_id == user_id)).all():
+        configs_mod.delete_config(db, cid)
+        counts["configurations"] += 1
+    shutil.rmtree(settings.user_root(user_id), ignore_errors=True)
+    db.delete(db.get(models.User, user_id))
+    db.commit()
+    log.info("deleted account %s: %d run(s), %d reference set(s), %d configuration(s)",
+             user_id, counts["runs"], counts["reference_sets"], counts["configurations"])
+    return counts
+
+
 def delete_run(db: Session, run_id: int) -> bool:
     """Delete a whole run: stop its jobs (killing a RUNNING work-horse, cancelling a queued
     one), remove its outputs, drop it (its samples + jobs cascade)."""
