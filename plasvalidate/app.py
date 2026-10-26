@@ -842,12 +842,13 @@ def _input_expiry_iso(run: models.Run) -> str | None:
     return (last + _dt.timedelta(hours=services.input_retention_hours(run))).isoformat()
 
 
-def _augment_eta(rows: list[dict], workers: int) -> dict:
+def _augment_eta(rows: list[dict], workers: int, *, fill: list[dict] = ()) -> dict:
     """Fill per-running-job ETAs and compute a batch ETA from finished-job timings.
 
     ETA = average completed-job duration − time already elapsed. The batch estimate
     spreads the remaining running + pending work across the worker count. Returns
-    ``{eta, avg}`` (None if nothing has finished yet to learn a duration from).
+    ``{eta, avg}`` (None if nothing has finished yet to learn a duration from). The running
+    rows in *fill* (the rows sent, when the timings come from more) get their ETA too.
     """
     durations = [r["elapsed"] for r in rows
                  if r["status"] == models.JOB_DONE and r["elapsed"]]
@@ -862,6 +863,10 @@ def _augment_eta(rows: list[dict], workers: int) -> dict:
         elif r["status"] in (models.JOB_PENDING, models.JOB_QUEUED):
             pending += 1
 
+    if avg is not None:
+        for r in fill:
+            if r["status"] == models.JOB_RUNNING:
+                r["eta"] = max(0.0, avg - (r["elapsed"] or 0.0))
     batch = ((pending * avg + running_remaining) / max(1, workers)) if avg is not None else None
     return {"eta": batch, "avg": round(avg) if avg else None}
 
@@ -2530,6 +2535,52 @@ def _anon_paused_message() -> str:
     return why + " Sign in or create a free account to upload now, or try again later."
 
 
+# An upload's quota, worked out once when it starts (the whole-tree walk used to run for every
+# file, on the event loop): {"left": the user's quota left then, "peers": the other upload
+# sessions' byte counters then}. What those sessions add later, and the counters of sessions
+# started since, count against this one too, so two uploads at once can't each fill the quota.
+_QUOTA_FILE = ".quota.json"
+
+
+@contextlib.contextmanager
+def _user_upload_lock(uid: int):
+    """Serialise one user's quota reservations across sessions and workers."""
+    import fcntl
+    root = settings.user_uploads_dir(uid)
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / ".quota.lock", "a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def _peer_sessions(uid: int, base: Path) -> list[Path]:
+    root = settings.user_uploads_dir(uid)
+    return [d for d in root.glob("session-*") if d != base and d.is_dir()] if root.is_dir() else []
+
+
+def _start_quota(uid: int, base: Path) -> None:
+    with _user_upload_lock(uid):
+        rec = {"left": settings.user_quota_remaining(uid),
+               "peers": {d.name: _session_bytes(d) for d in _peer_sessions(uid, base)
+                         if (d / ".uploaded_bytes").exists()}}
+        (base / _QUOTA_FILE).write_text(json.dumps(rec), encoding="utf-8")
+
+
+def _session_quota(uid: int, base: Path) -> int | None:
+    """The quota left for this session's files (its own counter is taken off by the reserve),
+    or None for a session started before this was recorded. Call under _user_upload_lock."""
+    try:
+        rec = json.loads((base / _QUOTA_FILE).read_text(encoding="utf-8"))
+        left, peers = int(rec["left"]), dict(rec["peers"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    added = 0
+    for d in _peer_sessions(uid, base):
+        if (d / ".uploaded_bytes").exists():
+            added += max(0, _session_bytes(d) - int(peers.get(d.name, 0)))
+    return left - added
+
+
 @app.post("/runs/upload")
 def create_upload_session(op=Depends(auth.current_user)):
     """Start an upload session; returns the token the client uploads files into."""
@@ -2550,8 +2601,9 @@ def create_upload_session(op=Depends(auth.current_user)):
             "Delete old runs or reference sets to free space, then start a new upload.")
     settings.ensure_user_dirs(op.id)
     token = uuid.uuid4().hex
-    (settings.user_uploads_dir(op.id) / f"session-{token}" / "fastq_pass").mkdir(
-        parents=True, exist_ok=True)
+    base = settings.user_uploads_dir(op.id) / f"session-{token}"
+    (base / "fastq_pass").mkdir(parents=True, exist_ok=True)
+    _start_quota(op.id, base)
     return JSONResponse({"token": token})
 
 
@@ -2764,11 +2816,16 @@ async def upload_run_file(token: str, request: Request, op=Depends(auth.current_
     base = _upload_session_dir(op.id, token)
     if not (base / "fastq_pass").is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
-    # The quota left outside this session: the walk counts the session's own files, and the
-    # reserve subtracts the session's byte counter, so leaving them in counted them twice.
-    granted = _reserve_for_request(
-        request, base, MAX_RUN_BYTES,
-        quota_remaining=settings.user_quota_remaining(op.id) + _dir_size(base))
+    def reserve() -> int:
+        with _user_upload_lock(op.id):
+            quota = _session_quota(op.id, base)
+            if quota is None:
+                # started before the quota was recorded: walked, as it was. The quota left
+                # outside this session: the walk counts the session's own files, and the
+                # reserve subtracts the session's byte counter.
+                quota = settings.user_quota_remaining(op.id) + _dir_size(base)
+            return _reserve_for_request(request, base, MAX_RUN_BYTES, quota_remaining=quota)
+    granted = await anyio.to_thread.run_sync(reserve)
     if granted < 0:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -2877,14 +2934,16 @@ async def _receive_design(request: Request, base: Path, max_total: int) -> JSONR
                             f"{shown}: a design must be a FASTA (.fasta, .fa, .fna) or GenBank "
                             "(.gb, .gbk) file")
     try:
-        texts = _session_design_texts(base)
-        if sum(references_mod.count_records(t, references_mod.MAX_REF_RECORDS)
-               for t in texts) > references_mod.MAX_REF_RECORDS:
+        # the files before it were read as they arrived: count theirs (cheap), parse this one
+        counts = [references_mod.count_records(t, references_mod.MAX_REF_RECORDS)
+                  for t in _session_design_texts(base)]
+        if sum(counts) > references_mod.MAX_REF_RECORDS:
             raise ValueError(f"the designs hold more than {references_mod.MAX_REF_RECORDS} "
                              "sequences, the most a run can be checked against")
-        n = len(references_mod.read_texts(texts, shown))
-        if not n:
+        text = sink.dest.read_text(encoding="utf-8", errors="replace")
+        if not references_mod.read_texts([text], shown):
             raise ValueError("it holds no sequence")
+        n = sum(counts)
     except ValueError as exc:
         sink.dest.unlink(missing_ok=True)
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
@@ -3066,7 +3125,12 @@ def discard_run_route(run_id: int, op=Depends(auth.current_user), db: Session = 
 
 
 @app.get("/api/jobs")
-def api_jobs(op=Depends(auth.current_user), db: Session = Depends(get_session)):
+def api_jobs(runs: str = "", op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """The console poll. ``runs`` (comma-separated ids: the runs on the page) limits the rows
+    to those runs; without it every run is sent. The summary line always covers every
+    submitted run the user can see, from the jobs alone (it used to need a full row for
+    every sample the user had ever run, every 1.5 s)."""
+    wanted = [int(x) for x in runs.split(",")[:200] if x.strip().isdigit()] if runs else None
     q = (select(models.Sample).join(models.Run).where(models.Run.is_archived.is_(False))
          # eager-load what every row reads: otherwise each sample costs 2-3 more queries
          .options(selectinload(models.Sample.job), joinedload(models.Sample.client),
@@ -3074,6 +3138,8 @@ def api_jobs(op=Depends(auth.current_user), db: Session = Depends(get_session)):
                   .selectinload(models.Sample.job)))
     if not op.is_superuser:          # a user's console shows only their own samples
         q = q.where(models.Run.owner_id == op.id)
+    if wanted is not None:
+        q = q.where(models.Run.id.in_(wanted))
     samples = db.scalars(q).unique().all()
     positions = jobs.queue_positions()
     expiry: dict[int, tuple] = {}
@@ -3082,12 +3148,25 @@ def api_jobs(op=Depends(auth.current_user), db: Session = Depends(get_session)):
             expiry[s.run_id] = (_run_expiry_iso(s.run), _input_expiry_iso(s.run))
     rows = [_job_row(s, positions, expiry.get(s.run_id), full_error=op.is_superuser)
             for s in samples]
-    eta = _augment_eta(rows, settings.resources.pipeline_workers)
+    # the summary: status and timings of every submitted run's samples, one query
+    jq = (select(models.Job.status, models.Job.started_at, models.Job.finished_at)
+          .select_from(models.Sample).join(models.Run)
+          .outerjoin(models.Job, models.Job.sample_id == models.Sample.id)
+          .where(models.Run.is_archived.is_(False), models.Run.submitted.is_(True)))
+    if not op.is_superuser:
+        jq = jq.where(models.Run.owner_id == op.id)
+    every = []
+    for st, started, finished in db.execute(jq).all():
+        st = st or models.JOB_PENDING
+        elapsed = (_elapsed(started, None) if st == models.JOB_RUNNING else
+                   _elapsed(started, finished) if st == models.JOB_DONE else None)
+        every.append({"status": st, "elapsed": elapsed})
+    eta = _augment_eta(every, settings.resources.pipeline_workers, fill=rows)
     summary = {
-        "total": len(rows),
-        "running": sum(1 for r in rows if r["status"] == models.JOB_RUNNING),
-        "pending": sum(1 for r in rows if r["status"] in (models.JOB_PENDING, models.JOB_QUEUED)),
-        "done": sum(1 for r in rows if r["status"] in (models.JOB_DONE, models.JOB_ERROR)),
+        "total": len(every),
+        "running": sum(1 for r in every if r["status"] == models.JOB_RUNNING),
+        "pending": sum(1 for r in every if r["status"] in (models.JOB_PENDING, models.JOB_QUEUED)),
+        "done": sum(1 for r in every if r["status"] in (models.JOB_DONE, models.JOB_ERROR)),
         "pipeline_workers": settings.resources.pipeline_workers,
         **eta,
     }

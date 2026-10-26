@@ -15,6 +15,12 @@
   minutes on their own). New command: `plasvalidate uploads pause|wait|resume`. The part file a cut-off file
   leaves behind is removed when its upload is registered, and hourly once it is an hour old; it used to stay and
   count against the quota.
+- **Less work for the web server.** The storage quota is worked out once when an upload starts, not by walking the
+  account's whole storage for every file (which also held up every other request on that worker); what other uploads
+  add at the same time counts against it, so two uploads at once can no longer each fill the quota. A reference
+  file is parsed once, as it arrives, not again with every later one. The console asks only for the runs on its
+  page, every 1.5 s while something is queued or running and every 15 s otherwise, and stops while its tab is
+  hidden; its summary line now counts submitted runs only.
 - **A dropped upload says what happened.** A file whose connection dropped left a bare traceback in the log; it is
   now one line with the session, the file, how many of its bytes arrived and how long it took. The deploy guide's
   NGINX configuration logs each request's time, length and connection, and gives the upload routes a 5-minute body

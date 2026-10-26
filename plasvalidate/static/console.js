@@ -423,12 +423,34 @@ function applySummary(s) {
   }
 }
 
-function poll() {
-  fetch('/api/jobs', { cache: 'no-store' })
-    .then(function (r) { return r.json(); })
-    .then(function (d) { applyRows(d.rows || []); applySummary(d.summary); setTimeout(poll, 1500); })
-    .catch(function () { setTimeout(poll, 2500); });
+// Only the runs on the page; every 1.5 s while something is queued or running, every 15 s
+// otherwise, and not at all while the tab is hidden (it catches up the moment it is shown).
+var pollTimer = null;
+function pollRuns() {
+  var ids = [];
+  document.querySelectorAll('.runsec').forEach(function (sec) { ids.push(sec.id.replace('runsec-', '')); });
+  return ids.length ? ids.join(',') : 'none';
 }
+function schedulePoll(ms) {
+  clearTimeout(pollTimer);
+  pollTimer = document.hidden ? null : setTimeout(poll, ms);
+}
+function poll() {
+  fetch('/api/jobs?runs=' + pollRuns(), { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var rows = d.rows || [], s = d.summary || {};
+      applyRows(rows); applySummary(d.summary);
+      var busy = (s.running || 0) + (s.pending || 0) > 0 || rows.some(function (r) {
+        return r.status === 'running' || r.status === 'queued';   // a draft's rows are pending
+      });
+      schedulePoll(busy ? 1500 : 15000);
+    })
+    .catch(function () { schedulePoll(2500); });
+}
+document.addEventListener('visibilitychange', function () {
+  if (!document.hidden) { clearTimeout(pollTimer); poll(); }
+});
 
 // select-all + selected-count, scoped to each run's form.
 function selCount(form) {
