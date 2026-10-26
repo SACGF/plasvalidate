@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **How many samples fit on a flow cell.** The guide has a calculator: expected yield, largest plasmid, the share
+  of bases in plasmid-length reads, the depth to aim for and how lean the leanest barcode runs give the number of
+  samples per flow cell (at most 96). Below 60x every sample still FAILs: on the benchmark thinned to 50x and
+  30x, 4 sequences one base off the design failed on depth alone, so a softer "low depth" state would have
+  let them through.
 - **An insert is named in its backbone.** With a set of one backbone and a library of inserts, the bare backbone
   (lacking the insert's bases) always ranked before a perfectly matching insert, so the clone failed against the
   backbone and its insert went unnamed. The insert is now chosen when the backbone matches the plasmid with that
