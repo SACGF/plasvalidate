@@ -47,6 +47,10 @@ class Candidate:
     unaligned_bp: int = 0
     ref_covered: float = 0.0       # share of the design the plasmid holds
     ambiguous: int = 0             # IUPAC codes in the design (a library design, NNK...)
+    # an insert chosen over the backbone it went into (backbone + insert): the backbone's name
+    # and its differences from the plasmid
+    backbone: str = ""
+    backbone_differences: int | None = None
 
     @property
     def tier(self) -> int:
@@ -90,13 +94,64 @@ def score(assembly: str, name: str, seq: str, *, insert: bool = False) -> Candid
     return cand
 
 
+# Backbone + insert (1.2 #35): a set of one backbone and a library of inserts. A whole design
+# that aligns always ranked before an insert, so for backbone + insA the bare backbone, with
+# insA's length of plasmid bases it lacks, beat insA with none: the clone failed and its insert
+# went unnamed. An insert that matches (BACKBONE_INSERT_MAX_DIFF) is now chosen when the
+# closest whole design matches the plasmid with that insert cut out (BACKBONE_MAX_DIFF), and
+# that backbone is recorded with its differences outside the insert.
+BACKBONE_INSERT_MAX_DIFF = 0.005     # of the insert's length (at least 2 bases)
+BACKBONE_MAX_DIFF = 0.01             # of the backbone's length (at least 10 bases)
+
+
+def _without(assembly: str, insert: str) -> str | None:
+    """*assembly* (circular) with the stretch *insert* aligns to cut out, or None."""
+    try:
+        import mappy
+    except ImportError:
+        return None
+    L = len(assembly)
+    a = mappy.Aligner(seq=assembly + assembly, preset="asm5")
+    hits = [h for h in a.map(insert) if h.is_primary] if a else []
+    if not hits:
+        return None
+    h = max(hits, key=lambda h: h.mlen)
+    st, en = h.r_st % L, h.r_st % L + (h.r_en - h.r_st)
+    if en - st >= L:
+        return None
+    return (assembly + assembly)[en:st + L]
+
+
+def _backbone_insert(assembly: str, records: dict, ranked: list[Candidate]) -> list[Candidate]:
+    """*ranked* with the insert first when the closest whole design is the backbone it went
+    into (see BACKBONE_INSERT_MAX_DIFF); unchanged otherwise."""
+    if not ranked or ranked[0].tier != 0 or ranked[0].differences <= 0:
+        return ranked
+    bb = ranked[0]
+    fits = sorted((c for c in ranked if c.tier == 1 and c.differences < bb.differences
+                   and c.differences <= max(2, BACKBONE_INSERT_MAX_DIFF * c.length)),
+                  key=lambda c: (c.differences, -c.length, c.name))
+    for ins in fits:
+        rest = _without(assembly, records[ins.name])
+        if not rest:
+            continue
+        outside = score(rest, bb.name, records[bb.name])
+        if (outside.aligned and outside.ref_covered >= 0.95
+                and outside.differences <= max(10, BACKBONE_MAX_DIFF * bb.length)):
+            ins.backbone, ins.backbone_differences = bb.name, outside.differences
+            return [ins] + [c for c in ranked if c is not ins]
+    return ranked
+
+
 def rank(assembly: str, records: list[tuple[str, str]], inserts=()) -> list[Candidate]:
     """Every design in *records* ((name, sequence) pairs) scored against *assembly*,
-    closest first. *inserts* names the designs to check as inserts."""
+    closest first. *inserts* names the designs to check as inserts. An insert goes first
+    when the closest whole design is just the backbone it went into (_backbone_insert)."""
     inserts = set(inserts or ())
     assembly = assembly.upper()
-    return sorted((score(assembly, name, seq, insert=name in inserts) for name, seq in records),
-                  key=_key)
+    ranked = sorted((score(assembly, name, seq, insert=name in inserts) for name, seq in records),
+                    key=_key)
+    return _backbone_insert(assembly, {n: s.upper() for n, s in records}, ranked)
 
 
 def intended_name(alias: str | None, names, barcode: str | None = None) -> str | None:
@@ -221,6 +276,9 @@ def resolve(references: Path | None, barcode: str, assembly: str, out_dir: Path,
             fh.write(seq[i:i + 80] + "\n")
     chosen = next(c for c in candidates if c.name == name)
     record = {"barcode": barcode, "mode": mode, "chosen": name, "insert": chosen.insert,
+              **({"backbone": chosen.backbone,
+                  "backbone_differences": chosen.backbone_differences}
+                 if chosen.backbone else {}),
               "length": len(seq), "n_references": len(candidates),
               "candidates": [asdict(c) | {"tier": c.tier} for c in candidates]}
     if mode == "closest":
@@ -231,7 +289,8 @@ def resolve(references: Path | None, barcode: str, assembly: str, out_dir: Path,
             record["intended_differences"] = other.differences if other.aligned else None
     (out_dir / f"{barcode}.{MATCH_SUFFIX}").write_text(json.dumps(record, indent=1),
                                                      encoding="utf-8")
-    log.info("%s: checked against %s (%s of %d)", barcode, name,
+    log.info("%s: checked against %s%s (%s of %d)", barcode, name,
+             f" in {chosen.backbone}" if chosen.backbone else "",
              {"closest": "closest", "chosen": "chosen in the sheet"}.get(mode, "named"),
              len(candidates))
     return ref_path

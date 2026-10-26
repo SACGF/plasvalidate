@@ -286,6 +286,8 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
         "verdict": "FAIL" if fail else ("WARN" if warn else "PASS"),
         "failures": fail, "warnings": warn,
         "runner_up": None,
+        # an insert chosen over the backbone it went into (reference_match._backbone_insert)
+        "backbone": (match or {}).get("backbone") or "",
     }
     # the alias names another design than the closest (a tube swap, or a mislabelled clone)
     if (match or {}).get("intended"):
@@ -324,6 +326,8 @@ def summary_chosen(rr: dict | None) -> str:
         text = "chosen"
     else:
         return ""
+    if rr.get("backbone"):
+        text += f"; insert in {rr['backbone']}"
     if rr.get("intended"):
         text += f"; named for {rr['intended']}"
     return text

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **An insert is named in its backbone.** With a set of one backbone and a library of inserts, the bare backbone
+  (lacking the insert's bases) always ranked before a perfectly matching insert, so the clone failed against the
+  backbone and its insert went unnamed. The insert is now chosen when the backbone matches the plasmid with that
+  insert cut out; the backbone and its differences outside the insert are recorded, and the reference summary says
+  "insert in pBB". The plasmid is still rotated to the insert's start, as before.
 - **An upload whose connection keeps dropping pauses instead of being thrown away.** A dropped file used to be
   retried twice (after 2 and 5 seconds), and then the whole upload was cancelled, deleting every file already sent
   (16 Oct: 413 files, 47 minutes). Now every file waits out a drop together for about 2 minutes (5 retries), then
