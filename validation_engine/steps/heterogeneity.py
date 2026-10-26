@@ -46,6 +46,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .. import crosscheck
+from . import coseg
 from ..config import HET_MIN_SITES
 from ..fastq import find_barcode_files, hash_ordered_reads, iter_records
 
@@ -72,6 +73,8 @@ class HetParams:
     min_fraction: float = 0.10   # the minority haplotype must be at least this share of reads
     min_minority_reads: int = 2  # >=2 reads must co-segregate: a single noisy read is not a clone
     max_coverage: float = 300.0  # cap the alignment pass (0 = no cap); detection needs few reads
+    # the exact co-segregation test (steps/coseg.py), reported beside the verdict as information
+    coseg_test: bool = True
     # second-species share (see the module docstring)
     informative_frac: float = 0.3    # a read >= this x the plasmid length is informative
     explained_span: float = 0.9      # explained: >= this x min(read, plasmid) aligns ...
@@ -111,6 +114,11 @@ class HetResult:
     reads_nonplasmid: int = 0            # of those, reads that barely align to this plasmid at all
     reads_ecoli: int | None = None       # of those, E. coli (estimated from a sample; None: no split)
     reads_small_foreign: int = 0         # reads of a smaller second molecule (estimated; in the share)
+    # the exact co-segregation test (1.2 #8), reported, no verdict
+    coseg_p: float | None = None
+    coseg_fraction: float | None = None
+    coseg_sites: int | None = None
+    coseg_flagged: bool | None = None
 
     @property
     def label(self) -> str:
@@ -273,11 +281,12 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
     L = len(consensus)
     aligner = mappy.Aligner(seq=consensus + consensus, preset="map-ont")
     if not aligner:
-        return [], [], 0, 0, [], 0, [], 0, 0, [], [], [], 0
+        return [], [], 0, 0, [], 0, [], 0, 0, [], [], [], 0, []
     buf = mappy.ThreadBuffer()
     counts = [Counter() for _ in range(L)]
     strand_counts = [[Counter(), Counter()] for _ in range(L)]
     reads: list = []
+    strands: list = []           # each pileup read's strand (0 forward, 1 reverse), for coseg
     explained = informative = foreign_seen = 0
     seen = nonplasmid = 0
     foreign: list[str] = []
@@ -353,11 +362,12 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
                     r += length
             st = r_start % L
             reads.append((st, st + min(r - r_start, L), mm))
+            strands.append(si)
             covered_bp += best.q_en - best.q_st
         if cap_bp is not None and covered_bp >= cap_bp:
             break
     return (counts, reads, explained, informative, foreign, foreign_seen, strand_counts,
-            seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen)
+            seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen, strands)
 
 
 @lru_cache(maxsize=2)
@@ -407,12 +417,17 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         return HetResult(barcode, status="no_seq")
 
     (counts, reads, explained, informative, foreign, foreign_seen, strand_counts,
-     seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen) = _pileup(
+     seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen, strands) = _pileup(
         consensus, Path(reads_path), p)
     crosscheck.write_sample(out_dir, barcode, unexplained,
                             unexplained=informative - explained, informative=informative)
     res = classify(barcode, consensus, counts, reads, p, n_peaks=n_peaks,
                    strand_counts=strand_counts)
+    if p.coseg_test and reads:
+        cs = coseg.coseg_check(consensus, reads, strands)
+        if cs.status == "ok":
+            res.coseg_p, res.coseg_fraction = cs.p_value, cs.fraction
+            res.coseg_sites, res.coseg_flagged = len(cs.sites), cs.flagged
     coherent = _coherent_count(foreign, p)
     # the overlap test ran on a bounded sample of the foreign reads: scale it to all of them
     coherent_est = coherent / len(foreign) * foreign_seen if foreign else 0.0
@@ -432,19 +447,26 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     return res
 
 
+def _blank(v) -> str:
+    return "" if v is None else str(v)
+
+
 def write_summary(path: Path, results: list[HetResult]) -> None:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("barcode\tverdict\tminority_fraction\tpurity\tn_variable\treads_phased\t"
                  "n_peaks\tstatus\tsecond_species_share\treads_informative\treads_explained\t"
                  "foreign_coherent\treads_seen\treads_nonplasmid\treads_ecoli\t"
-                 "reads_small_foreign\n")
+                 "reads_small_foreign\tcoseg_p\tcoseg_fraction\t"
+                 "coseg_sites\tcoseg_flagged\n")
         for r in results:
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.minority_fraction}\t{r.purity}\t"
                      f"{r.n_variable}\t{r.reads_phased}\t{r.n_peaks}\t{r.status}\t"
                      f"{r.second_species_share}\t{r.reads_informative}\t{r.reads_explained}\t"
                      f"{r.foreign_coherent}\t{r.reads_seen}\t{r.reads_nonplasmid}\t"
                      f"{'' if r.reads_ecoli is None else r.reads_ecoli}\t"
-                     f"{r.reads_small_foreign}\n")
+                     f"{r.reads_small_foreign}\t"
+                     f"{_blank(r.coseg_p)}\t{_blank(r.coseg_fraction)}\t{_blank(r.coseg_sites)}\t"
+                     f"{'' if r.coseg_flagged is None else ('yes' if r.coseg_flagged else 'no')}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *, params: HetParams | None = None,

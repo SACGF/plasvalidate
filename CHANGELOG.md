@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The exact co-segregation test for a minority clone is reported** (issue #1), as information beside the
+  verdict: `coseg_p`, `coseg_fraction` and `coseg_sites` in qc_summary.tsv and the heterogeneity summary. The
+  mixed-clone check fails a sample only when the second clone reaches about 22%; the exact test, which needs a
+  candidate site on both strands, found a 5% mixed clone in all 36 limits-of-detection runs (500x and 2,000x, sup
+  and hac) and flagged no clean control, nor any of the 646 benchmark samples it tested. A warning on it waits
+  for a decision on the threshold. Samples with a minority take longer, as the test draws more resamples.
 - **A second plasmid near the 10% line is a warning, not a failure, at any depth.** From 50 plasmid-length reads
   the share was read flat against 10%, so a clean clone carrying a small second plasmid (barcode26, 8.5%) crossed
   the line on about one draw in seven. A second plasmid is now called only when even the low end of its share's
