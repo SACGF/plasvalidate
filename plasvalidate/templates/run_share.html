@@ -51,6 +51,7 @@
       <a class="linkbtn" href="/r/run/{{ share_id }}/reference-summary.csv" title="Each sample's reference, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
     </div>
     {% endif %}
+    <p style="margin:0 0 8px"><a class="linkbtn" href="/r/run/{{ share_id }}/results.csv" title="Every sample's verdict, reason, size and reference check, as a spreadsheet">Results (CSV) ↓</a></p>
     <table class="tbl" id="run-share-table">
       <thead><tr><th>Sample</th><th>Status</th><th style="text-align:right">Recovered size</th>{% if with_ref %}<th>Reference</th>{% endif %}<th></th></tr></thead>
       <tbody>

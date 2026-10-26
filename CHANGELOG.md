@@ -21,6 +21,11 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **A results CSV for every run, and validation reports in exports.** **Results (CSV)** on the run page and the share
+  page gives every sample's status, verdict and reason, the plasmid's size and size range, other plasmids in its
+  reads, a sample with the same plasmid, and its reference check (the reference summary came only with references,
+  and without the reason). A sample's export now holds its validation reports with their differences CSV and VCF,
+  and a run's export adds `results.csv` and an `index.html` linking each sample's report.
 - **Sample sheets and reference sets on the configure screen, and without an account.** **Replace sample sheet** on
   the configure screen applies a new sheet as if the run had been registered with it (a forgotten or mistaken sheet
   meant uploading again). The upload without an account takes a sample sheet too (barcode, alias, approx_size and
