@@ -165,8 +165,15 @@ class TestTooFewReadsToCheckForAMixture(unittest.TestCase):
                 if k / n > 0.10:
                     self.assertTrue(any("plasmid" in r for r in rec.reasons), (n, k, rec.reasons))
 
-    def test_the_same_share_from_many_reads_is(self):
+    def test_the_same_share_from_many_reads_is_still_a_warning(self):
+        # 1.2 #24: 12.5% of 320 reads has a 95% interval reaching below 10%
         rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.125\t320\t280\t")
+        self.assertFalse(any("not a single plasmid" in r for r in rec.reasons), rec.reasons)
+        self.assertIn("possible second plasmid: about 12% of 320 plasmid-length reads come from "
+                      "a different molecule, too close to the 10% line to be sure", rec.reasons)
+
+    def test_a_clear_share_from_many_reads_fails(self):
+        rec = self._run("barcode01\thomogeneous\t0\t1\t0\t0\t1\tok\t0.2\t320\t256\t")
         self.assertTrue(any("not a single plasmid" in r for r in rec.reasons), rec.reasons)
 
     def test_a_clean_30x_sample_is_not_warned(self):
