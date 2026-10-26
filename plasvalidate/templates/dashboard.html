@@ -8,6 +8,13 @@
   <a class="btn" href="/runs/new">+ New run</a>
 </div>
 {% if github_notice %}<div class="card"><p class="hint" style="margin:0">{{ github_notice }}</p></div>{% endif %}
+{% for d in drafts %}
+<div class="cfgbanner draftnote">
+  <b>You have an unsubmitted upload:</b> {{ d.run.name }} ({{ d.n }} sample{{ '' if d.n == 1 else 's' }}).
+  It isn't queued yet, and is removed {{ d.left }} unless you submit it.
+  <a class="btn" href="/runs/{{ d.run.id }}" style="margin-left:6px">Continue to configure →</a>
+</div>
+{% endfor %}
 <div class="sumbar" id="sum">Loading…</div>
 
 <datalist id="clients">
