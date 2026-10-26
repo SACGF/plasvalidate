@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A second plasmid near the 10% line is a warning, not a failure, at any depth.** From 50 plasmid-length reads
+  the share was read flat against 10%, so a clean clone carrying a small second plasmid (barcode26, 8.5%) crossed
+  the line on about one draw in seven. A second plasmid is now called only when even the low end of its share's
+  95% interval is above 10%, at every read count from 25; above the line but not clearly, the sample WARNs
+  ("too close to the 10% line to be sure"). In the limits-of-detection mixtures, an unrelated plasmid at 10-13%
+  of the reads now WARNs; from 15% it FAILs as before. On the benchmark nothing changes.
 - **How many samples fit on a flow cell.** The guide has a calculator: expected yield, largest plasmid, the share
   of bases in plasmid-length reads, the depth to aim for and how lean the leanest barcode runs give the number of
   samples per flow cell (at most 96). Below 60x every sample still FAILs: on the benchmark thinned to 50x and

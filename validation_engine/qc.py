@@ -50,9 +50,9 @@ MIN_CREDIBLE_PEAK = 1000     # a read peak below this is fragment noise, not a m
 # the benchmark the two-plasmid mixtures sit at 0.30-0.55 on every flow cell and every clean
 # clone at or below 0.085 (barcode26 carries a ~5-8% second plasmid of its own).
 SECOND_SPECIES_FAIL = 0.10
-MIN_INFORMATIVE_READS = 50   # from here the second-plasmid share is read as it stands
+MIN_INFORMATIVE_READS = 50   # phased reads needed to read the mixed-clone check as it stands
 MIN_SPANNING_READS = 5       # whole-molecule reads that resolve near-identical copies
-MIN_CALL_READS = 25          # 25-49: only a share clearly above the line counts; fewer: WARN
+MIN_CALL_READS = 25          # from here a second plasmid is called when clearly above the line
 
 
 @dataclass
@@ -462,15 +462,23 @@ def uncertain_homopolymers(rows: list[dict]) -> list[UncertainRun]:
 
 
 def _lower_bound(k: int, n: int, alpha: float = 0.05) -> float:
-    """Clopper-Pearson lower end of the two-sided (1 - alpha) interval for k of n."""
-    from math import comb
+    """Clopper-Pearson lower end of the two-sided (1 - alpha) interval for k of n. The
+    binomial tail is summed in logs, so a deep sample (thousands of reads) doesn't overflow."""
+    from math import exp, lgamma, log, log1p
     if k <= 0:
         return 0.0
+    k = min(k, n)
+    lc = lgamma(n + 1)
+    terms = [lc - lgamma(i + 1) - lgamma(n - i + 1) for i in range(k, n + 1)]
+
+    def tail(p: float) -> float:                    # P(X >= k), X ~ Binomial(n, p)
+        lp, lq = log(p), log1p(-p)
+        return sum(exp(t + i * lp + (n - i) * lq) for t, i in zip(terms, range(k, n + 1)))
+
     lo, hi = 0.0, 1.0
     for _ in range(50):
         p = (lo + hi) / 2
-        tail = 1.0 - sum(comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k))
-        if tail < alpha / 2:
+        if tail(p) < alpha / 2:
             lo = p
         else:
             hi = p
@@ -478,12 +486,10 @@ def _lower_bound(k: int, n: int, alpha: float = 0.05) -> float:
 
 
 def _second_species_called(share: float, n: int) -> bool:
-    """Enough plasmid-length reads to call a second plasmid at this share? From 50 the share
-    is read as it stands. From 25 (a 30x sample has 25-40) only when even the low end of its
-    95% interval is above the line: on the 30x benchmark that keeps all 8 known mixtures
-    (27-59%) and drops barcode26 FBC24981, 4 of 32 reads (13%) but 7.8% at full coverage."""
-    if n >= MIN_INFORMATIVE_READS:
-        return True
+    """Is a second plasmid called at this share of n plasmid-length reads? Only when even the
+    low end of the share's 95% interval is above the line, at every read count from 25 (1.2
+    #24): read flat against 10% from 50 reads, a clean clone's 8.5% (barcode26) crossed the
+    line on about one draw in seven. Above the line but not clearly is a WARN (the caller)."""
     if n < MIN_CALL_READS:
         return False
     return _lower_bound(round(share * n), n) > SECOND_SPECIES_FAIL
@@ -744,9 +750,11 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
           and record.second_species_share > SECOND_SPECIES_FAIL
           and (record.reads_informative or 0) >= MIN_CALL_READS):
         # above the line, but too few reads to be sure of it: say so rather than pass
+        n = record.reads_informative or 0
         warn.append(f"possible second plasmid: about {record.second_species_share * 100:.0f}% "
-                    f"of {record.reads_informative} plasmid-length reads come from a different "
-                    f"molecule, too few reads to be sure" + _source_note(record))
+                    f"of {n} plasmid-length reads come from a different molecule, "
+                    + ("too few reads to be sure" if n < MIN_INFORMATIVE_READS
+                       else "too close to the 10% line to be sure") + _source_note(record))
 
     # Mixed clone: two versions of the plasmid whose differences line up in the same reads at
     # 3 or more positions, so the consensus averages them. A mixed colony shouldn't be used,

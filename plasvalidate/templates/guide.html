@@ -183,10 +183,10 @@
         molecule: reads the delivered sequence doesn't explain, which overlap each other as reads of one plasmid
         do. The sample holds more than one plasmid, for example a second clone or a contaminant.
         The report gives the share of reads that match. A second plasmid much smaller than the delivered one
-        counts too: its whole reads, at least 1 kb long, are recognised because they overlap each other. With
-        25 to 49 plasmid-length reads the sample FAILs only when the share is clearly above 10%, and otherwise
-        WARNs that a second plasmid is possible; with fewer than 25 the report says there are too few reads to
-        check. When the other plasmid is another sample of the same run, the run page says which (see MIX below).</li>
+        counts too: its whole reads, at least 1 kb long, are recognised because they overlap each other. The sample
+        FAILs only when the share is clearly above 10% (even the low end of
+        its 95% range is), and otherwise WARNs that a second plasmid is possible; with fewer than 25
+        plasmid-length reads the report says there are too few reads to check. When the other plasmid is another sample of the same run, the run page says which (see MIX below).</li>
       <li><b>MIX (label, not a verdict).</b> Beside a sample's verdict on the run page. Once every sample of the
         run has finished, PlasValidate checks the reads each sample's plasmid doesn't explain against the other
         plasmids in the run. A sample is flagged when another sample's plasmid makes up 2% or more of its plasmid-length reads, from at

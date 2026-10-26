@@ -116,7 +116,7 @@ support).
 
 | Check | FAIL | WARN |
 |---|---|---|
-| Second plasmid | more than 10% of the plasmid-length reads | more than 10%, but from too few reads to be sure (25-49 plasmid-length reads; under 25 it is not judged) |
+| Second plasmid | more than 10% of the plasmid-length reads, clearly (the low end of the share's 95% interval is above 10%) | more than 10%, but not clearly (from 25 plasmid-length reads; under 25 it is not judged) |
 | Mixed clone | 3 or more positions whose alternate bases travel together on the same reads | |
 | Second version | | one position (outside a homopolymer or a Dam or Dcm site) where 20% or more of the reads carry another base |
 | Deletion or insertion in part of the molecules | carried by 20% or more of the reads that could show it, 10 or more, with each strand carrying a fifth | from 15% |
