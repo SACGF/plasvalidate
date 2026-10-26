@@ -298,11 +298,19 @@ NGINX won't start while a certificate file it names is missing, so this takes tw
 4. Add the first `server` block, then test and reload again.
 
 ```nginx
+# Each request's timing and the connection it came on. When an upload fails, these show how long
+# each file took, how much of it arrived, and whether files cut off together shared a connection.
+log_format pv '$remote_addr [$time_local] "$request" $status $body_bytes_sent '
+              'rt=$request_time rl=$request_length us=$upstream_status '
+              'urt=$upstream_response_time conn=$connection reqs=$connection_requests '
+              '$server_protocol';
+
 server {
     listen 443 ssl;
     http2 on;
     server_name plasvalidate.com;
     server_tokens off;                     # no NGINX version in headers or error pages
+    access_log /var/log/nginx/plasvalidate.access.log pv;
 
     ssl_certificate     /etc/letsencrypt/live/plasvalidate.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/plasvalidate.com/privkey.pem;
@@ -341,7 +349,22 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # 4. X-ACCEL. Downloads are authorised by the app, then handed to NGINX to stream, so a
+    # 4. UPLOADS. A file whose body stops arriving for 5 minutes is cut off; the default, 60 s,
+    #    can pass between packets on a busy Wi-Fi or a phone. (The upload page retries a cut-off
+    #    file for about 2 minutes, then pauses with Resume.) This location's errors are logged
+    #    at info level, so a cut-off upload says why ("client timed out", "client prematurely
+    #    closed connection"). The proxy headers are repeated: a location that sets any of its
+    #    own inherits none from the server.
+    location ~ ^/(runs|demo)/upload/ {
+        client_body_timeout 300s;
+        error_log /var/log/nginx/plasvalidate.upload-error.log info;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 5. X-ACCEL. Downloads are authorised by the app, then handed to NGINX to stream, so a
     #    multi-GB export never occupies a Python worker. The app only ever redirects to a file
     #    inside the run owner's deliverables folder (user/<id>/deliverables/...), so this
     #    location covers user/ and nothing else: the database and the session key stay out of
@@ -429,7 +452,8 @@ workers the `plasvalidate` group from step 1.
   - backups stay on machines you run and expire within the results retention (30 days by
     default), as under [Backups](#backups);
   - NGINX's access log records every visitor's address and the share-link URLs they open, so
-    rotate it within a week (`daily` and `rotate 7` in `/etc/logrotate.d/nginx`);
+    rotate it within a week (`daily` and `rotate 7` in `/etc/logrotate.d/nginx`, which covers
+    every `/var/log/nginx/*.log`, the portal's own access and upload logs included);
   - the portal's own log, the systemd journal, names the client address of each no-login
     sample run, and journald keeps up to 10% of the filesystem (at most 4 GB) by default,
     which can be months: set `MaxRetentionSec=7day` in `/etc/systemd/journald.conf`.
