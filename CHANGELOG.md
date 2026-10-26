@@ -15,6 +15,12 @@
   minutes on their own). New command: `plasvalidate uploads pause|wait|resume`. The part file a cut-off file
   leaves behind is removed when its upload is registered, and hourly once it is an hour old; it used to stay and
   count against the quota.
+- **Housekeeping keeps going when Redis is down.** The watchdog (stall reaping, the upload sweep and the retention
+  purges the privacy page promises) ran only on the web worker holding a Redis lock, so with Redis down none ran
+  it; a lock file in the data directory now stands in. A job it stops gives back its scratch space (RAM by
+  default) at once, and scratch with no queued or running job behind it is removed after an hour idle.
+  `/health/ready`, asked from the host itself or with `PLASVALIDATE_HEALTH_TOKEN`, also reports the pipeline
+  workers, the oldest queued barcode, disk use and the watchdog's last pass, with a warning for each problem.
 - **Less work for the web server.** The storage quota is worked out once when an upload starts, not by walking the
   account's whole storage for every file (which also held up every other request on that worker); what other uploads
   add at the same time counts against it, so two uploads at once can no longer each fill the quota. A reference

@@ -482,8 +482,12 @@ _MONITOR_INTERVAL = int(os.environ.get("PLASVALIDATE_MONITOR_INTERVAL", "60"))
 
 
 async def _watchdog_tick() -> None:
-    """One watchdog pass, on the web worker that holds the lock this tick."""
-    if jobs.try_monitor_lock(_MONITOR_INTERVAL - 5):
+    """One watchdog pass, on the web worker that holds the lock this tick (a lock file in the
+    data directory while Redis is down)."""
+    won = jobs.try_monitor_lock(_MONITOR_INTERVAL - 5)
+    if won is None:
+        won = await asyncio.to_thread(jobs.try_file_monitor_lock, _MONITOR_INTERVAL - 5)
+    if won:
         await asyncio.to_thread(jobs.reap_stalled_jobs)
         # storage hygiene: drop upload sessions abandoned before finalize,
         # delete runs past the retention window (or abandoned drafts), and age
@@ -493,6 +497,8 @@ async def _watchdog_tick() -> None:
         await asyncio.to_thread(services.purge_expired_inputs)
         await asyncio.to_thread(services.purge_expired_runs)
         await asyncio.to_thread(services.prune_annotate_cache)
+        await asyncio.to_thread(jobs.sweep_idle_scratch)
+        jobs.record_watchdog_tick()
 
 
 @app.on_event("startup")
@@ -922,13 +928,68 @@ def _readiness() -> tuple[bool, dict]:
     return ok, checks
 
 
+def _health_details() -> dict:
+    """How the portal is coping, for a monitor: pipeline workers, the oldest queued barcode,
+    the data disk, and the watchdog's last tick (which runs the reaping and the retention
+    purges). Each problem is also named under ``warnings``; none of them makes the portal
+    not ready (a redeploy's workers register a moment after the site answers)."""
+    import shutil
+    import time
+    out: dict = {"warnings": []}
+    try:
+        from .queue_drain import worker_count
+        out["pipeline_workers"] = worker_count(jobs._redis)
+        if out["pipeline_workers"] == 0:
+            out["warnings"].append("no pipeline workers registered")
+    except Exception:                              # noqa: BLE001
+        out["pipeline_workers"] = None
+    try:
+        with db_mod.SessionLocal() as s:
+            oldest = s.scalar(select(func.min(models.Job.queued_at))
+                              .where(models.Job.status == models.JOB_QUEUED))
+        age = _elapsed(oldest, None) if oldest is not None else None
+        out["oldest_queued_seconds"] = round(age) if age is not None else None
+        if age is not None and age > 3600:
+            out["warnings"].append("a barcode has waited in the queue over an hour")
+    except Exception:                              # noqa: BLE001
+        out["oldest_queued_seconds"] = None
+    try:
+        du = shutil.disk_usage(settings.data_dir)
+        out["disk_used_pct"] = round(100 * du.used / du.total, 1)
+        if out["disk_used_pct"] >= _MAX_DISK_PCT:
+            out["warnings"].append(f"the data disk is at its {_MAX_DISK_PCT}% upload limit")
+    except OSError:
+        out["disk_used_pct"] = None
+    last = jobs.last_watchdog_tick()
+    out["watchdog_last_tick_seconds"] = round(time.time() - last) if last else None
+    if last is None or time.time() - last > 5 * _MONITOR_INTERVAL:
+        out["warnings"].append("the watchdog (reaping, retention purges) hasn't run lately")
+    return out
+
+
+def _health_details_allowed(request: Request) -> bool:
+    """The details are for the host itself (a request that didn't come through the proxy)
+    or a monitor holding PLASVALIDATE_HEALTH_TOKEN; to anyone else they are deployment
+    topology, as /api/resources is."""
+    import hmac
+    token = os.environ.get("PLASVALIDATE_HEALTH_TOKEN", "")
+    given = request.headers.get("x-health-token", "")
+    if token and given and hmac.compare_digest(token.encode(), given.encode()):
+        return True
+    host = request.client.host if request.client else ""
+    return host in ("127.0.0.1", "::1") and "x-forwarded-for" not in request.headers
+
+
 @app.get("/health/ready")
-def health_ready() -> Response:
+def health_ready(request: Request) -> Response:
     """Readiness for monitoring and redeploys: the database (with this release's columns) and
-    the queue answer. 503 with the failing checks named when not; no paths or secrets."""
+    the queue answer. 503 with the failing checks named when not; no paths or secrets. From
+    the host itself, or with the health token, also how it is coping (_health_details)."""
     ok, checks = _readiness()
-    return JSONResponse({"status": "ok" if ok else "not ready", "version": app.version,
-                         "checks": checks}, status_code=200 if ok else 503)
+    body = {"status": "ok" if ok else "not ready", "version": app.version, "checks": checks}
+    if _health_details_allowed(request):
+        body["details"] = _health_details()
+    return JSONResponse(body, status_code=200 if ok else 503)
 
 
 @app.get("/robots.txt")

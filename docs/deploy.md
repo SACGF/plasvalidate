@@ -466,6 +466,7 @@ workers the `plasvalidate` group from step 1.
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://plasvalidate.com/    # 301 https://plasvalidate.com/
 curl -s -o /dev/null -w '%{http_code}\n' https://plasvalidate.com/                  # 200 (the landing page)
 curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.1.1"}
+curl -s http://127.0.0.1:8000/health/ready                                          # on the host: "status":"ok", and "warnings":[] in its details
 curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://plasvalidate.com/demo | grep -i '^content-encoding'   # gzip
 curl -s https://plasvalidate.com/demo | grep -c 'id="anon-paused"'                   # 0: no-login uploads are open
 curl -sI https://plasvalidate.com/demo | grep -i '^strict-transport-security'        # max-age=86400 (or what you set)
