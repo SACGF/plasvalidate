@@ -4024,6 +4024,60 @@ def download_reference_summary(run_id: int, op=Depends(auth.current_user),
                              _attachment(f"{_safe_filename(run.name)}_reference_summary.csv")})
 
 
+RESULTS_COLUMNS = [
+    "barcode", "alias", "client", "status", "qc_verdict", "reason", "plasmid_bp",
+    "plasmid_bp_range", "other_plasmids", "same_as", "reference", "identity_pct",
+    "differences", "reference_check", "error",
+]
+
+
+def _run_results_csv(run: models.Run, *, public: bool = False) -> str:
+    """Every sample of the run, one row each: its verdict and why, the plasmid's size, other
+    plasmids in its reads, a sample delivering the same plasmid, and its check against its
+    reference. From the console's own rows, so the two can't disagree. Through a share link
+    the client column is left blank (it names the owner's customers)."""
+    import csv
+    import io
+    safe = services._sheet_safe
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(RESULTS_COLUMNS)
+    expiry = (_run_expiry_iso(run), _input_expiry_iso(run))
+    for s in sorted(run.samples, key=lambda x: x.barcode):
+        r = _job_row(s, None, expiry)
+        ref = r["ref"] or {}
+        w.writerow([
+            s.barcode, safe(r["alias"] or s.barcode), "" if public else safe(r["client"] or ""),
+            r["status"], r["verdict"] or "", safe(r["reason"] or ""), r["length"] or "",
+            r["length_range"] or "", safe(r["mix_summary"] or ""), safe(r["same_as"] or ""),
+            safe(ref.get("name", "")),
+            "" if ref.get("identity") is None else f"{ref['identity']:.3f}",
+            "" if ref.get("n_differences") is None else ref["n_differences"],
+            ref.get("verdict", ""), safe(r["error"] or ""),
+        ])
+    return buf.getvalue()
+
+
+@app.get("/runs/{run_id}/results.csv")
+def download_run_results(run_id: int, op=Depends(auth.current_user),
+                         db: Session = Depends(get_session)):
+    """Every sample's results as a CSV, for any run (the reference summary only comes with
+    references)."""
+    run = _owned_run(db, run_id, op)
+    return Response(_run_results_csv(run), media_type="text/csv",
+                    headers={"Content-Disposition":
+                             _attachment(f"{_safe_filename(run.name)}_results.csv")})
+
+
+@app.get("/r/run/{share_id}/results.csv")
+def public_run_results(share_id: str, request: Request, db: Session = Depends(get_session)):
+    """The run share page's results as a CSV."""
+    run = _public_run_or_404(db, share_id, request)
+    return Response(_run_results_csv(run, public=True), media_type="text/csv",
+                    headers={"Content-Disposition":
+                             _attachment(f"{_safe_filename(run.name)}_results.csv")})
+
+
 @app.get("/r/run/{share_id}/reference-summary.csv")
 def public_reference_summary(share_id: str, request: Request,
                              db: Session = Depends(get_session)):
@@ -4848,6 +4902,34 @@ def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str) -> Non
         for f in sorted(ddir.iterdir()):
             if f.is_file() and f.name != "report.html":
                 zs.add_path(f, f"{folder}/{f.name}")
+    _add_validations(zs, sample, folder)
+
+
+def _add_validations(zs: ZipStream, sample: models.Sample, folder: str) -> None:
+    """The sample's finished validation reports, with their downloads, under
+    ``folder/validation/`` (one per design checked, in its own folder when there are
+    several)."""
+    db = object_session(sample)
+    if db is None:
+        return
+    done = db.scalars(select(models.RefValidation).where(
+        models.RefValidation.sample_id == sample.id,
+        models.RefValidation.status == models.JOB_DONE).order_by(models.RefValidation.id)).all()
+    for i, v in enumerate(done, 1):
+        sub = (f"{folder}/validation" if len(done) == 1 else
+               f"{folder}/validation_{i}_{_safe_filename(v.ref_name or 'reference')}")
+        zs.add(_ref_report_html(sample, v).encode("utf-8"), f"{sub}/report.html")
+        try:
+            listed = (json.loads(v.details or "{}") or {}).get("downloads") or []
+        except ValueError:
+            listed = []
+        for name in listed:
+            if name not in _REF_DOWNLOADS:
+                continue
+            suffix, out, _media = _REF_DOWNLOADS[name]
+            path = settings.user_refval_dir(sample.run.owner_id) / f"{v.id}{suffix}"
+            if path.is_file():
+                zs.add_path(path, f"{sub}/{out}")
 
 
 def _export_size(sample: models.Sample, size: int) -> StreamingResponse:
@@ -4886,7 +4968,8 @@ def _export_run(run: models.Run) -> StreamingResponse:
     per sample."""
     zs = ZipStream(compress_type=ZIP_DEFLATED)
     n = 0
-    for sample in run.samples:
+    folders = []
+    for sample in sorted(run.samples, key=lambda x: x.barcode):
         job = sample.job
         if job is None or not job.is_viewable:
             continue
@@ -4894,13 +4977,33 @@ def _export_run(run: models.Run) -> StreamingResponse:
         folder = f"{sample.barcode}_{alias}" if alias else sample.barcode
         try:
             _add_sample_bundle(zs, sample, folder)
+            folders.append((sample, folder))
             n += 1
         except Exception:
             log.warning("run export: skipped sample %s", sample.id)
     if n == 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "no finished samples to export")
+    zs.add(_run_results_csv(run).encode("utf-8"), "results.csv")
+    zs.add(_export_index_html(run, folders).encode("utf-8"), "index.html")
     rname = _safe_filename(run.name or f"run{run.id}")
     return _zip_download(zs, f"{rname}_all_validations.zip")
+
+
+def _export_index_html(run: models.Run, folders: list[tuple]) -> str:
+    """A page at the top of a run's export linking each sample's report (works offline)."""
+    rows = "".join(
+        f'<tr><td><a href="{quote(folder)}/report.html">{escape(s.barcode)}</a></td>'
+        f"<td>{escape(s.alias or '')}</td><td>{escape((s.job.verdict if s.job else '') or '')}</td>"
+        f"<td>{escape((s.job.verdict_reason if s.job else '') or '')}</td></tr>"
+        for s, folder in folders)
+    title = escape(run.name or f"run {run.id}")
+    return ("<!doctype html><html><head><meta charset='utf-8'><title>" + title + "</title>"
+            "<style>body{font:14px system-ui,sans-serif;margin:24px}table{border-collapse:"
+            "collapse}td,th{border-bottom:1px solid #ddd;padding:6px 10px;text-align:left}"
+            "</style></head><body><h1>" + title + "</h1><p>Each sample's report, and "
+            "<a href='results.csv'>results.csv</a> with every sample in one table.</p>"
+            "<table><thead><tr><th>Sample</th><th>Alias</th><th>Verdict</th><th>Why</th></tr>"
+            "</thead><tbody>" + rows + "</tbody></table></body></html>")
 
 
 def _publicise_data_urls(data: dict, sample_id: int, public_id: str) -> None:
