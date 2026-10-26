@@ -177,8 +177,8 @@
   homopolymers, hac reads, ELP repeats) through the real pipeline and compares each delivered sequence, verdict,
   length and QC reason with `golden.tsv`, per Medaka backend. `scripts/redeploy.sh` runs it on the incoming code
   before it stops anything, and a weekly workflow runs the bundled sample through the locked toolchain. Golden
-  values are recorded for the bundled sample (CPU and GPU give the same sequence); the public samples' are recorded
-  on the lab workstation.
+  values are recorded for all 16 (GPU; the bundled sample on CPU too, which gives the same sequence), from the
+  benchmark-checked code: each sequence matches the benchmark run of the same reads.
 - **Email when a run finishes, and before its results are deleted (optional).** Nothing told anyone that a
   multi-hour run had finished, or that its results were about to go. With an SMTP server configured
   (`PLASVALIDATE_SMTP_URL`, `PLASVALIDATE_MAIL_FROM` and `PLASVALIDATE_BASE_URL`), **Email me** on the configure
