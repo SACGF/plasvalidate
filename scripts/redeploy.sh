@@ -25,7 +25,12 @@
 #   REDIS_URL                   the queue's Redis            (default: the unit's REDIS_URL)
 #   PLASVALIDATE_DRAIN_TIMEOUT  seconds to wait for running barcodes      (default: 1200)
 #   PLASVALIDATE_HEALTH_URL     page that must answer before resuming
-#                               (default: http://127.0.0.1:8000/demo)
+#                               (default: http://127.0.0.1:8000/health/ready)
+#   DATABASE_URL                the portal's database        (default: the unit's DATABASE_URL)
+#
+# Before the new code starts, a SQLite database is snapshotted beside itself as
+# db-pre-<commit>.sqlite (the last 5 are kept): the new release may add columns on its first
+# start, and a release that has to be rolled back then has the database it ran on.
 #
 # The whole body runs inside main() so bash parses the entire file up front: a
 # git-pull that updates this script mid-run can't corrupt the execution.
@@ -36,7 +41,7 @@ SERVICE="${PLASVALIDATE_SERVICE:-plasvalidate}"
 REPO_DIR="${PLASVALIDATE_REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 BRANCH="${PLASVALIDATE_BRANCH:-}"
 DRAIN_TIMEOUT="${PLASVALIDATE_DRAIN_TIMEOUT:-1200}"
-HEALTH_URL="${PLASVALIDATE_HEALTH_URL:-http://127.0.0.1:8000/demo}"
+HEALTH_URL="${PLASVALIDATE_HEALTH_URL:-http://127.0.0.1:8000/health/ready}"
 NOW=0
 DRAINED=0
 PV=""
@@ -147,6 +152,36 @@ kill_strays() {
   fi
 }
 
+# The database, copied with SQLite's own backup command while the service is stopped, before
+# the new code can change its schema. PostgreSQL: use pg_dump yourself (said, not done).
+snapshot_db() {
+  local url path dir sha out
+  url="${DATABASE_URL:-$(service_env DATABASE_URL)}"
+  url="${url:-sqlite:////var/lib/plasvalidate/plasvalidate.db}"
+  case "$url" in
+    sqlite:*) path="${url#sqlite:///}" ;;
+    *) warn "the database isn't SQLite, so no snapshot was taken: pg_dump it before"
+       warn "redeploying if the release changes the schema."
+       return ;;
+  esac
+  if [ ! -f "$path" ]; then
+    warn "no database at $path, so no snapshot was taken"
+    return
+  fi
+  dir="$(dirname "$path")"
+  sha="$(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || true)"
+  sha="${sha:-unknown}"
+  out="$dir/db-pre-${sha}.sqlite"
+  say "Snapshotting the database to $out"
+  local owner
+  owner="$(stat -c %U "$path")"
+  sudo -u "$owner" sqlite3 "$path" ".backup '$out'"
+  # keep the last 5 snapshots
+  { ls -1t "$dir"/db-pre-*.sqlite 2>/dev/null || true; } | tail -n +6 | while read -r old; do
+    sudo rm -f "$old"
+  done
+}
+
 update_code() {
   say "Updating code in $REPO_DIR"
   cd "$REPO_DIR"
@@ -219,6 +254,7 @@ main() {
   drain_queue
   stop_service
   kill_strays
+  snapshot_db
   update_code
   start_service
   resume_queue

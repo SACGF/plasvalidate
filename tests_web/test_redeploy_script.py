@@ -10,7 +10,8 @@ is checked without touching a real service:
 - a site that doesn't answer after the restart keeps the workers suspended, and says how to
   resume them;
 - --now skips the drain, and a stopped service has nothing to drain;
-- the drain talks to the Redis the service uses, read from its unit.
+- the drain talks to the Redis the service uses, read from its unit;
+- a SQLite database is snapshotted after the service stops and before the code updates.
 
 Run (web env, repo root):  python -m unittest tests_web.test_redeploy_script -v
 """
@@ -45,7 +46,8 @@ case "$1" in
     esac ;;
 esac
 exit 0''',
-    "sudo": r'''exec "$@"''',
+    "sudo": r'''[ "$1" = "-u" ] && shift 2; exec "$@"''',
+    "sqlite3": r'''echo "sqlite3 $*" >> "$LOG"; exit 0''',
     "journalctl": r'''exit 0''',
     "pkill": r'''exit 0''',
     "pgrep": r'''exit 1''',
@@ -167,3 +169,22 @@ class RedeployScriptTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SnapshotTest(RedeployScriptTest):
+    def test_the_database_is_snapshotted_between_the_stop_and_the_pull(self):
+        dbfile = self.tmp / "pv.db"
+        dbfile.write_text("")
+        proc, calls = self._run(DATABASE_URL=f"sqlite:///{dbfile}")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        order = [self._index(calls, p) for p in ("systemctl stop", "sqlite3", "git pull")]
+        self.assertNotIn(None, order, calls)
+        self.assertEqual(order, sorted(order), calls)
+        self.assertIn("db-pre-", calls[order[1]])
+
+    def test_a_non_sqlite_database_is_said_not_snapshotted(self):
+        proc, calls = self._run(DATABASE_URL="postgresql://u@h/db")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("isn't SQLite", proc.stdout)
+        self.assertIsNone(self._index(calls, "sqlite3"))
+
