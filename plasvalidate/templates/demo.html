@@ -86,7 +86,7 @@
     <p class="hint" style="margin:10px 0 0">Choosing files instead of a folder: files whose names
       carry a barcode (as MinKNOW names them) go to that barcode; the rest are one sample.</p>
     {% endif %}
-    <p class="hint" id="anon-status" style="margin:14px 0 0"></p>
+    <p class="hint" id="anon-status" role="status" aria-live="polite" style="margin:14px 0 0"></p>
     <p class="hint" id="anon-resume" role="status" style="margin:8px 0 0;display:none"></p>
   </div>
   <script src="/static/dropfiles.js"></script>
@@ -94,15 +94,39 @@
   // Whichever was used last: a folder, files chosen one by one (a phone or tablet has no
   // folder picker), or a folder or files dragged onto the box.
   var anonChosen = null, anonDropped = null;
+  var ANON_LIMITS = {{ anon_limits | tojson }};
+  var anonGuard = pvUploadGuard();
   ['anon-fastq', 'anon-files'].forEach(function(id){
     var el = document.getElementById(id);
-    if (el) el.addEventListener('change', function(){ anonChosen = el; anonDropped = null; });
+    if (el) el.addEventListener('change', function(){ anonChosen = el; anonDropped = null; anonPreflight(); });
   });
   var anonPicker = document.getElementById('anon-fastq');
   if (anonPicker) pvDropZone(anonPicker.closest('.card'), function(files){
     anonDropped = files; anonChosen = null;
-    document.getElementById('anon-status').textContent = files.length + ' file(s) ready to upload.';
+    anonPreflight();
   });
+  // What will be sent, against the no-login limits, before a byte moves: a folder over one
+  // used to be refused only once it had been sent.
+  function anonPreflight(){
+    var status = document.getElementById('anon-status');
+    var btn = document.getElementById('anon-run-btn');
+    var r = pvReadsToSend(anonAll(), anonPath), files = r.send, bytes = 0, bcs = {};
+    files.forEach(function(f){ bytes += f.size; bcs[f.pvBarcode] = 1; });
+    var nbc = Object.keys(bcs).length, problem = null;
+    if (nbc > ANON_LIMITS.barcodes) problem = 'That is ' + nbc + ' barcodes; without an account a run can hold ' +
+      ANON_LIMITS.barcodes + '. Choose fewer, or create a free account.';
+    else if (bytes > ANON_LIMITS.bytes) problem = 'That is ' + pvFmtBytes(bytes) + '; without an account a run can hold ' +
+      pvFmtBytes(ANON_LIMITS.bytes) + '. Upload only the barcodes you need, or create a free account.';
+    else if (files.length > ANON_LIMITS.files) problem = 'That is ' + files.length.toLocaleString() +
+      ' files; without an account an upload can hold ' + ANON_LIMITS.files.toLocaleString() +
+      '. Join each barcode\'s files into one (cat *.fastq.gz > barcode01.fastq.gz).';
+    var line = files.length ? files.length + ' FASTQ file(s) · ' + nbc + ' barcode(s) · ' + pvFmtBytes(bytes) : '';
+    if (r.skipped.unclassified) line += (line ? ' · ' : '') + r.skipped.unclassified + ' unclassified file(s) not uploaded (they are not processed)';
+    status.textContent = problem || (line ? line + '. Ready to upload.' : '');
+    // (a paused upload keeps the button for Resume and Discard)
+    if (btn && document.getElementById('anon-resume').style.display === 'none') btn.disabled = !!problem;
+    return !problem;
+  }
   function anonPath(f){ return f.pvPath || f.webkitRelativePath || f.name; }
   // A paused upload is remembered in this browser, so a reload can resume it while the
   // server still holds it.
@@ -116,16 +140,13 @@
       return r.json();
     });
   }
-  function anonFiles(){
+  function anonAll(){
     var input = anonChosen || document.getElementById('anon-fastq');
-    // the server skips these too: reads that failed basecalling QC, and macOS "._" twins
-    // (Chrome's folder picker includes them), which only used up the upload allowance
-    return (anonDropped || Array.prototype.slice.call((input && input.files) || [])).filter(function(f){
-      var path = anonPath(f), parts = path.split('/');
-      return /\.(fastq|fq)(\.gz)?$/i.test(f.name) && !/(^|\/)fastq_fail(\/|$)/i.test(path)
-        && parts[parts.length - 1].indexOf('._') !== 0 && parts.slice(0, -1).indexOf('__MACOSX') < 0;
-    });
+    return anonDropped || Array.prototype.slice.call((input && input.files) || []);
   }
+  // the server skips these too: reads that failed basecalling QC or couldn't be assigned
+  // (unclassified), and macOS "._" twins (Chrome's folder picker includes them)
+  function anonFiles(){ return pvReadsToSend(anonAll(), anonPath).send; }
   // *resumeToken* resumes a paused upload: the reads the server already holds (same path and
   // size) are not sent again.
   function startAnonUpload(resumeToken){
@@ -137,10 +158,12 @@
       else status.textContent = 'Choose a folder, or files, containing FASTQ (.fastq/.fq[.gz]) reads.';
       return false;
     }
+    if (!resumeToken && !anonPreflight()) return false;
     btn.disabled = true; btn.innerHTML = '<span class="sp-ring"></span> Uploading…';
     document.getElementById('anon-resume').style.display = 'none';
+    anonGuard.start();
     var token = resumeToken || null, held = 0;
-    function reset(){ btn.disabled = false; btn.innerHTML = 'Upload &amp; validate'; }
+    function reset(){ anonGuard.stop(); btn.disabled = false; btn.innerHTML = 'Upload &amp; validate'; }
     function fail(e){
       // Stop everything and give the session back: its bytes would otherwise count against
       // this address's allowance for 6 hours, and the retry be refused.
@@ -173,7 +196,7 @@
       fd.append('auto_validate', (auto && !auto.checked) ? '0' : '1');
       return fetch('/demo/upload/' + token + '/finalize', {method:'POST', body: fd})
         .then(function(r){ return r.ok ? r.json() : asErr(r); })
-        .then(function(d){ if (d && d.report_url){ anonForget(); window.location = d.report_url; } else { throw new Error('could not queue run'); } });
+        .then(function(d){ if (d && d.report_url){ anonForget(); anonGuard.stop(); window.location = d.report_url; } else { throw new Error('could not queue run'); } });
     }
     var designs = Array.prototype.slice.call((document.getElementById('anon-designs') || {}).files || []);
     (token ? Promise.resolve({token: token})
@@ -208,6 +231,7 @@
       })
       .then(function(todo){
         held = files.length - todo.length;
+        var tr = pvTransfer(todo.reduce(function(n, f){ return n + f.size; }, 0));
         // a few at a time (one at a time on a resume, until one gets through); on a failure
         // the rest are cut off and it rejects once they have settled
         return new Promise(function(resolve, reject){
@@ -225,11 +249,11 @@
               }; })(f), anonPath(f), function(name, n){
                 status.textContent = 'Connection dropped on ' + name + '; trying again (' + n + ' of 5)…';
               }, ctl.signal)
-                .then(function(){
-                  active--; done++; N = 3;
-                  if (!stop) status.textContent = 'Uploaded ' + (held + done) + ' / ' + files.length + ' files…';
+                .then((function(f){ return function(){
+                  active--; done++; N = 3; tr.add(f.size);
+                  if (!stop) status.textContent = 'Uploaded ' + (held + done) + ' / ' + files.length + ' files · ' + tr.text();
                   pump();
-                }, function(e){
+                }; })(f), function(e){
                   active--;
                   if (!stop && !e.aborted){ stop = e; ctl.abort(); }
                   pump();
@@ -241,6 +265,7 @@
       })
       .then(finalize)
       .catch(function(e){
+        anonGuard.stop();
         if (e && e.keep) keepIt(e);
         else if (e && e.paused) anonPaused(token, e.message, files.length);
         else fail(e);
@@ -263,6 +288,10 @@
       box.appendChild(b);
       box.appendChild(document.createTextNode((why ? why + ' ' : '') + 'They are kept for 6 ' +
         'hours; Resume sends only the rest (after a reload, choose the same folder first). '));
+      var help = document.createElement('a');
+      help.href = '/guide#large-uploads'; help.textContent = 'Large uploads';
+      box.appendChild(help);
+      box.appendChild(document.createTextNode(' in the guide. '));
       var go = document.createElement('button');
       go.type = 'button'; go.className = 'btn'; go.textContent = 'Resume';
       go.onclick = function(){ startAnonUpload(token); };
