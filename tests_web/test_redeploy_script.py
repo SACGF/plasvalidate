@@ -61,6 +61,7 @@ case "$1" in
   status) printf '%s' "${FAKE_DIRTY:-}" ;;
   merge-base) exit "${FAKE_FF:-0}" ;;
   log) echo "abc1234 the new release" ;;
+  worktree) [ "$2" = add ] && mkdir -p "$5" ;;
 esac
 exit 0''',
     "plasvalidate": r'''
@@ -101,6 +102,41 @@ class RedeployScriptTest(unittest.TestCase):
                               text=True, timeout=60)
         calls = self.log.read_text().splitlines()
         return proc, calls
+
+    def _with_python(self, rc=0):
+        """A python beside the plasvalidate command, as in a conda environment: the regression
+        panel runs (it logs and exits with *rc*)."""
+        py = self.bin / "python"
+        py.write_text(f'#!/usr/bin/env bash\necho "python $* DATA=${{PLASVALIDATE_REGRESSION_DATA:-}}" >> "$LOG"\nexit {rc}\n')
+        py.chmod(py.stat().st_mode | stat.S_IXUSR)
+
+    def test_the_regression_panel_runs_on_the_incoming_code_before_anything_stops(self):
+        self._with_python()
+        proc, calls = self._run(PLASVALIDATE_REGRESSION_DATA="/data/plasmid_2025.04")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        order = [self._index(calls, p) for p in (
+            "git fetch", "git worktree add", "python scripts/regression/run_regression.py",
+            "git worktree remove", "plasvalidate drain", "systemctl stop", "git pull")]
+        self.assertNotIn(None, order, calls)
+        self.assertEqual(order, sorted(order), calls)
+        run = calls[order[2]]
+        self.assertIn("--data /data/plasmid_2025.04", run)
+        self.assertIn("@{u}", calls[order[1]])
+
+    def test_a_changed_result_stops_the_redeploy_untouched(self):
+        self._with_python(rc=1)
+        proc, calls = self._run()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("nothing was", proc.stdout + proc.stderr)
+        for step in ("plasvalidate drain", "systemctl stop", "git pull"):
+            self.assertIsNone(self._index(calls, step), calls)
+        self.assertIsNotNone(self._index(calls, "git worktree remove"), calls)
+
+    def test_the_regression_panel_can_be_skipped(self):
+        self._with_python(rc=1)
+        proc, calls = self._run(PLASVALIDATE_REGRESSION="0")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIsNone(self._index(calls, "python "), calls)
 
     @staticmethod
     def _index(calls, prefix):

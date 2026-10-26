@@ -127,10 +127,11 @@ class ShareResetTest(_Users):
 class CITest(PortalTest):
     def test_actions_are_pinned_by_commit(self):
         ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
-        uses = re.findall(r"uses:\s*(\S+)", ci)
-        self.assertTrue(uses)
-        for u in uses:
-            self.assertRegex(u, r"@[0-9a-f]{40}$", u)
+        for wf in sorted((REPO / ".github" / "workflows").glob("*.yml")):   # every workflow
+            uses = re.findall(r"uses:\s*(\S+)", wf.read_text())
+            self.assertTrue(uses, wf.name)
+            for u in uses:
+                self.assertRegex(u, r"@[0-9a-f]{40}$", f"{wf.name}: {u}")
         self.assertIn("pip-audit -r constraints.txt", ci)
         self.assertTrue((REPO / ".github" / "dependabot.yml").is_file())
 

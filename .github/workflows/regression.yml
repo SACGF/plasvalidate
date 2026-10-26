@@ -1,0 +1,39 @@
+name: Regression
+
+# The bundled read set through the real tools, at the versions environment.lock.yml pins, and
+# its delivered sequence checked against scripts/regression/golden.tsv. The CI workflow fakes
+# every tool; this catches a change to what PlasValidate delivers. Weekly, and by hand. The
+# full panel needs the public datasets and runs on the lab workstation
+# (scripts/regression/README.md).
+on:
+  schedule:
+    - cron: "17 3 * * 1"           # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  example:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39  # v3.2.1
+        with:
+          environment-file: environment.lock.yml
+          cache-environment: true
+
+      - name: Install the package
+        run: pip install --no-deps -e .
+
+      # No pLannotate database here, so nothing is annotated and verdicts differ from a full
+      # install's: compare the delivered sequence only. Medaka on the CPU.
+      - name: The bundled sample against its golden sequence
+        run: python scripts/regression/run_regression.py --out "$RUNNER_TEMP/regression" --only example --cpu --threads 2 --sequence-only
