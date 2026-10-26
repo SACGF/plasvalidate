@@ -288,6 +288,9 @@ class ReferenceSet(Base):
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None, index=True)
     name: Mapped[str] = mapped_column(String(200))
     notes: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    # SHA-256 of its records (references.content_hash): designs uploaded again with another
+    # run reuse this set instead of adding a copy. NULL until first worked out.
+    content_hash: Mapped[Optional[str]] = mapped_column(String(64), default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     references: Mapped[list["Reference"]] = relationship(
@@ -315,11 +318,10 @@ class Reference(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     ref_set: Mapped["ReferenceSet"] = relationship(back_populates="references")
-    # NOT delete-orphan: a set validation can exist with reference_id NULL (queued, before
-    # the best match is chosen), which delete-orphan would wrongly reap. Parent-delete
-    # still cascades via "all".
+    # No delete cascade: a validation outlives its reference (its report keeps the design's
+    # name and length, copied when it finished), and deleting the reference only detaches it.
     validations: Mapped[list["RefValidation"]] = relationship(
-        back_populates="reference", cascade="all"
+        back_populates="reference", cascade="save-update, merge"
     )
 
 
@@ -352,6 +354,12 @@ class RefValidation(Base):
     # verdict reasons and each difference with its reads, so the report can be rebuilt
     # from the row alone. NULL for validations run before it was kept.
     details: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    # The design it was checked against and its set, copied when it finished: the report keeps
+    # them once the set is deleted (deleting a set detaches its validations, it doesn't delete
+    # them).
+    reference_name: Mapped[Optional[str]] = mapped_column(String(300), default=None)
+    reference_length: Mapped[Optional[int]] = mapped_column(default=None)
+    set_name: Mapped[Optional[str]] = mapped_column(String(200), default=None)
     report_path: Mapped[Optional[str]] = mapped_column(Text, default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)
     error: Mapped[Optional[str]] = mapped_column(Text, default=None)
@@ -365,6 +373,20 @@ class RefValidation(Base):
         back_populates="validation", cascade="all, delete-orphan",
         order_by="RefCandidate.rank",
     )
+
+    @property
+    def ref_name(self) -> Optional[str]:
+        """The design's name: from the reference while it exists, else the copy."""
+        return self.reference.name if self.reference is not None else self.reference_name
+
+    @property
+    def ref_length(self) -> Optional[int]:
+        return (self.reference.full_length if self.reference is not None
+                else self.reference_length)
+
+    @property
+    def ref_set_name(self) -> Optional[str]:
+        return self.ref_set.name if self.ref_set is not None else self.set_name
 
 
 class RefCandidate(Base):

@@ -173,7 +173,8 @@ def _ensure_columns() -> None:
                  # Social-login identity (nullable): provider name + its stable subject id.
                  # Additive only - existing local accounts get NULLs and are unaffected.
                  ("oauth_provider", "VARCHAR(20)"), ("oauth_sub", "VARCHAR(64)")],
-        "reference_set": [("owner_id", "INTEGER")],
+        "reference_set": [("owner_id", "INTEGER"),
+                          ("content_hash", "VARCHAR(64)")],   # reuse of identical sets
         "configuration": [("owner_id", "INTEGER")],
         "run": [
             ("token", "VARCHAR(32)"),
@@ -196,6 +197,9 @@ def _ensure_columns() -> None:
             ("insert_n_snp", "INTEGER"),
             ("insert_indel_bp", "INTEGER"),
             ("details", "TEXT"),          # the reference check as JSON (reasons, differences)
+            # the design and set, kept once the set is deleted
+            ("reference_name", "VARCHAR(300)"), ("reference_length", "INTEGER"),
+            ("set_name", "VARCHAR(200)"),
         ],
     }
     for table, spec in additive.items():

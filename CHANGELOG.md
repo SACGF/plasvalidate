@@ -15,6 +15,12 @@
   minutes on their own). New command: `plasvalidate uploads pause|wait|resume`. The part file a cut-off file
   leaves behind is removed when its upload is registered, and hourly once it is an hour old; it used to stay and
   count against the quota.
+- **Deleting a reference set keeps the validation reports made with it.** They were deleted with the set, on runs
+  long finished, and the confirmation didn't say so. A finished validation now keeps the design's name and length and
+  the set's name, and its report and downloads still open; the list marks the set "(deleted)".
+- **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
+  with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
+  account already keeps now use that set, on New run and on the configure screen.
 - **The upload pages check a folder before sending it.** Both pages total the files, barcodes and gigabytes chosen
   and say, before anything is sent, when they are over a limit (without an account a 6 GB or 97-barcode folder used
   to be refused only once it had been sent). Reads in `unclassified` are not sent, as they are never processed.

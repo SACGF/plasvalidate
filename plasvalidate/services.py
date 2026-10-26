@@ -1065,6 +1065,17 @@ def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     return n
 
 
+def _older_than(a, b, seconds: float) -> bool:
+    """True when timestamp *a* is more than *seconds* before *b* (naive ones are UTC)."""
+    if a is None or b is None:
+        return False
+    if a.tzinfo is None:
+        a = a.replace(tzinfo=dt.timezone.utc)
+    if b.tzinfo is None:
+        b = b.replace(tzinfo=dt.timezone.utc)
+    return (b - a).total_seconds() > seconds
+
+
 def delete_run(db: Session, run_id: int) -> bool:
     """Delete a whole run: stop its jobs (killing a RUNNING work-horse, cancelling a queued
     one), remove its outputs, drop it (its samples + jobs cascade)."""
@@ -1080,9 +1091,12 @@ def delete_run(db: Session, run_id: int) -> bool:
     # with it. A signed-in user's set is their library and stays.
     # So does the set a signed-in draft made from its own upload when the draft is discarded
     # before submitting (it would otherwise fill the account's 100-set limit).
+    # (Not a set it reused: identical designs reuse a set the account already kept, made
+    # before this run was; one made by this draft's own upload dates from its registration.)
     own_set = run.ref_set if (is_anonymous_run(run) or (
         not run.submitted and run.ref_set is not None
-        and (run.ref_set.notes or "") == "uploaded with a run")) else None
+        and (run.ref_set.notes or "") == "uploaded with a run"
+        and not _older_than(run.ref_set.created_at, run.created_at, 60))) else None
     db.delete(run)
     db.flush()
     if own_set is not None and not db.scalar(

@@ -57,10 +57,19 @@ class ValidationFilesTest(PortalTest):
         services.delete_run(self.db, run.id)
         self.assertEqual([f for f in files if f.exists()], [])
 
-    def test_deleting_the_set_deletes_them_too(self):
-        _run, _s, rs, _v, files = self._validation()
+    def test_deleting_the_set_keeps_a_finished_one_and_drops_an_unfinished_one(self):
+        # (1.2: a validation outlives its set; see test_reference_lifecycle)
+        _run, _s, rs, v, files = self._validation()
+        references.delete_set(self.db, rs.id)
+        self.assertEqual([f for f in files if not f.exists()], [])
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.get(models.RefValidation, v.id))
+        _run, _s, rs, v, files = self._validation()
+        v.status = models.JOB_QUEUED
+        self.db.commit()
         references.delete_set(self.db, rs.id)
         self.assertEqual([f for f in files if f.exists()], [])
+        self.assertIsNone(self.db.get(models.RefValidation, v.id))
 
     def test_only_the_files_a_validation_listed_are_served(self):
         _run, s, _rs, v, _files = self._validation()
