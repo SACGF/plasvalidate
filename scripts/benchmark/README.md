@@ -72,6 +72,9 @@ and strand don't matter (`validation_engine.benchmark.exact_match`). EPI2ME's ou
 scored the same way. The scripts score every sample with a design, 96 per flow cell. The
 published comparison is on 376 samples: it leaves out barcodes 02 and 19 on all four flow
 cells, whose reads and published designs differ at one base, so neither tool matches them.
+An IUPAC code in a design (N, R, Y ...) matches any base it stands for, as it does when a
+clone is checked against a user's design; none of the `plasmid_2025.04` designs holds one, so
+this changes no benchmark number.
 
 To score an existing run on its own:
 
