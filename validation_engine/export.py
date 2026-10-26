@@ -15,13 +15,17 @@ and, when the sample was checked against a reference:
   <alias>.differences.tsv    each difference from that design, on the plasmid
 
 The sequence is our final assembly (reorient output if it ran, else polish); the
-annotation files are the pLannotate outputs, copied and renamed.
+annotation files are the pLannotate outputs, copied and renamed, the GenBank named after the
+sample with the version, QC verdict and reference in its description.
 """
 
 from __future__ import annotations
 
+import csv
 import logging
+import re
 import shutil
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,6 +63,92 @@ def _write_fasta(path: Path, name: str, seq: str, width: int = 60) -> None:
             fh.write(seq[i : i + width] + "\n")
 
 
+# pLannotate names every record "construct" with an empty definition, so 96 clones imported
+# into Benchling or Geneious were 96 records called "construct". The exported copy is named
+# after the sample (the annotation cache keeps pLannotate's own file).
+_LOCUS = re.compile(r"^LOCUS\s+\S+\s+(\d+) bp(.*)$")
+_CONT = " " * 12                         # a GenBank continuation line's indent
+
+
+def locus_name(alias: str | None, barcode: str | None = None) -> str:
+    """A GenBank LOCUS name for the sample: its alias with anything but letters, digits,
+    '_', '-' and '.' made '_', at most 16 characters (what GenBank readers accept)."""
+    name = re.sub(r"[^A-Za-z0-9_.\-]", "_", (alias or barcode or "").strip())[:16]
+    return name or "plasmid"
+
+
+def _qc_verdict(run_dir: Path, barcode: str) -> str | None:
+    """The barcode's QC verdict from the run's qc_summary.tsv, when QC has run."""
+    for p in (run_dir / "qc_summary.tsv", run_dir.parent.parent / "qc_summary.tsv"):
+        if p.is_file():
+            with open(p, encoding="utf-8") as fh:
+                for row in csv.DictReader(fh, delimiter="\t"):
+                    if row.get("barcode") == barcode:
+                        return row.get("verdict") or None
+    return None
+
+
+def genbank_title(run_dir: Path, barcode: str, alias: str) -> tuple[str, str]:
+    """(definition, comment) for the sample's GenBank: its alias, the PlasValidate version,
+    the QC verdict and the reference it was checked against with the identity."""
+    from . import __version__
+    from .reference_validation import run_summary
+    verdict = _qc_verdict(Path(run_dir), barcode)
+    try:
+        ref = run_summary(Path(run_dir), barcode) or {}
+    except Exception:                    # the title informs; never lose the export to it
+        ref = {}
+    parts = [alias or barcode, f"PlasValidate {__version__} consensus"]
+    if verdict:
+        parts.append(f"QC {verdict}")
+    if ref.get("name"):
+        parts.append(f"vs {ref['name']}" + (f" {ref['identity']:.2f}%"
+                                            if ref.get("identity") is not None else ""))
+    comment = (f"Assembled from the reads of {barcode} by PlasValidate {__version__}"
+               + (f"; QC verdict {verdict}" if verdict else "")
+               + (f"; checked against {ref['name']}" if ref.get("name") else "") + ".")
+    return ", ".join(parts) + ".", comment
+
+
+def titled_genbank(text: str, name: str, definition: str, comment: str) -> str:
+    """*text* (a one-record GenBank) with its LOCUS name, DEFINITION and an added COMMENT
+    line set; the length, topology and everything else kept. Left as it was when its first
+    line isn't a LOCUS line."""
+    lines = text.splitlines()
+    if not lines:
+        return text
+    m = _LOCUS.match(lines[0])
+    if not m:
+        return text
+    out = [f"LOCUS       {name:<16} {m.group(1):>11} bp{m.group(2)}"]
+    wrapped = lambda head, words: [((head if i == 0 else _CONT) + w)                 # noqa: E731
+                                   for i, w in enumerate(textwrap.wrap(words, 67) or ["."])]
+    i, n, added = 1, len(lines), False
+    while i < n:
+        line = lines[i]
+        if line.startswith("DEFINITION"):
+            out += wrapped("DEFINITION  ", definition)
+            i += 1
+            while i < n and lines[i].startswith(_CONT):
+                i += 1
+            continue
+        if line.startswith("COMMENT") and not added:
+            out.append(line)
+            i += 1
+            while i < n and lines[i].startswith(_CONT):
+                out.append(lines[i])
+                i += 1
+            out += [_CONT + w for w in textwrap.wrap(comment, 67)]
+            added = True
+            continue
+        if line.startswith("FEATURES") and not added:
+            out += wrapped("COMMENT     ", comment)
+            added = True
+        out.append(line)
+        i += 1
+    return "\n".join(out) + "\n"
+
+
 def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
                    *, stem: str | None = None) -> ExportResult:
     # The barcode is a directory name from the uploaded run, so sanitise it too: a deliverable
@@ -86,7 +176,14 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
     ):
         src = annotate / f"{barcode}{src_suffix}"
         if src.exists():
-            shutil.copyfile(src, out_dir / dst_name)
+            if src_suffix.endswith(".gbk"):
+                definition, comment = genbank_title(run_dir, barcode, alias or barcode)
+                (out_dir / dst_name).write_text(
+                    titled_genbank(src.read_text(encoding="utf-8"),
+                                   locus_name(alias, barcode), definition, comment),
+                    encoding="utf-8")
+            else:
+                shutil.copyfile(src, out_dir / dst_name)
             files.append(dst_name)
 
     # the design it was checked against, and each difference from it
