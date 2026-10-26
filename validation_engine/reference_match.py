@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 MATCH_SUFFIX = "match.json"
 REFERENCE_SUFFIX = "reference.fasta"
-MODES = ("name", "closest")
+MODES = ("name", "closest")      # (and "chosen", recorded when the sheet names one)
 # A design under this share of the plasmid's length is an insert (as steps.variants
 # treats it: a region check).
 INSERT_FRACTION = 0.5
@@ -163,8 +163,13 @@ def all_records(references: Path) -> list[tuple[str, str]]:
     return named
 
 
+# A sample sheet's reference cell that asks for no check (as the portal reads it).
+NO_REFERENCE = ("none", "no", "-")
+
+
 def resolve(references: Path | None, barcode: str, assembly: str, out_dir: Path, *,
-            mode: str = "name", alias: str | None = None, inserts=()) -> Path | None:
+            mode: str = "name", alias: str | None = None, inserts=(),
+            named: str | None = None) -> Path | None:
     """The design *barcode* is checked against, written to ``out_dir`` as a one-record
     FASTA (with its match record beside it), or None when there is none to use: no
     references, none named for this barcode (``name``), or a file that can't be read. Then
@@ -177,7 +182,21 @@ def resolve(references: Path | None, barcode: str, assembly: str, out_dir: Path,
         raise ValueError(f"reference match must be one of {', '.join(MODES)}, not {mode!r}")
     inserts = tuple(inserts or ())
     try:
-        if mode == "closest":
+        chosen_name = None
+        if named and named.lower() not in ("", "closest", "auto"):
+            # the sample sheet names the design (its reference column): that one, scored
+            # alone; a name the set lacks falls back to the run's own way, with a warning
+            records = all_records(references)
+            chosen_name = next((n for n, _s in records if n.lower() == named.lower()), None)
+            if chosen_name is None:
+                log.warning("%s: the sample sheet names the reference %r, which isn't in %s; "
+                            "using the %s one", barcode, named, Path(references).name,
+                            "closest" if mode == "closest" else "named")
+        if chosen_name is not None:
+            name, seq = chosen_name, dict(records)[chosen_name]
+            candidates = [score(assembly.upper(), name, seq, insert=name in inserts)]
+            mode = "chosen"
+        elif mode == "closest":
             records = all_records(references)
             candidates = rank(assembly, records, inserts) if assembly else []
             if not candidates:
@@ -213,7 +232,8 @@ def resolve(references: Path | None, barcode: str, assembly: str, out_dir: Path,
     (out_dir / f"{barcode}.{MATCH_SUFFIX}").write_text(json.dumps(record, indent=1),
                                                      encoding="utf-8")
     log.info("%s: checked against %s (%s of %d)", barcode, name,
-             "closest" if mode == "closest" else "named", len(candidates))
+             {"closest": "closest", "chosen": "chosen in the sheet"}.get(mode, "named"),
+             len(candidates))
     return ref_path
 
 

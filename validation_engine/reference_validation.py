@@ -303,3 +303,70 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
                             "more": (nxt["differences"] - best["differences"]
                                      if nxt.get("tier") == best.get("tier") else None)}
     return out
+
+
+# One row per sample of a run's check against its designs: the portal's reference summary
+# CSV and the command line's reference_summary.tsv.
+SUMMARY_COLUMNS = [
+    "barcode", "alias", "reference", "chosen", "identity_pct", "differences", "substitutions",
+    "insertions_deletions", "where_reads_often_go_wrong", "reference_bp", "plasmid_bp",
+    "plasmid_bp_range", "size_difference_bp", "reference_check", "qc_verdict",
+]
+
+
+def summary_chosen(rr: dict | None) -> str:
+    """How the design was chosen, in a word or two: "closest of 3", "chosen", plus "named
+    for pA" when the sample's alias names another one."""
+    rr = rr or {}
+    if rr.get("mode") == "closest" and (rr.get("n_references") or 1) > 1:
+        text = f"closest of {rr['n_references']}"
+    elif rr:
+        text = "chosen"
+    else:
+        return ""
+    if rr.get("intended"):
+        text += f"; named for {rr['intended']}"
+    return text
+
+
+def summary_row(barcode: str, alias: str, rr: dict | None, *, chosen: str | None = None,
+                length_range: str = "", qc_verdict: str = "", cell=str) -> list:
+    """A sample's SUMMARY_COLUMNS row from its run_summary (*rr*, None when unchecked).
+    *cell* makes text safe for a spreadsheet (the portal's)."""
+    rr = rr or {}
+    delta = (rr["plasmid_len"] - rr["ref_len"]
+             if rr.get("plasmid_len") and rr.get("ref_len") and not rr.get("insert") else "")
+    num = lambda k: "" if rr.get(k) is None else rr[k]                     # noqa: E731
+    return [
+        barcode, cell(alias or barcode), cell(rr.get("name", "")),
+        summary_chosen(rr) if chosen is None else chosen,
+        "" if rr.get("identity") is None else f"{rr['identity']:.3f}",
+        num("n_differences"), num("snps"), num("indels"), num("likely_artifacts"),
+        rr.get("ref_len") or "", rr.get("plasmid_len") or "", length_range or "", delta,
+        rr.get("verdict", ""), qc_verdict or "",
+    ]
+
+
+def write_summary(run_dir: Path, path: Path, barcodes, aliases: dict | None = None) -> int:
+    """The run's reference_summary.tsv (SUMMARY_COLUMNS, tab-separated), one row per barcode
+    checked against a design, with its QC verdict from qc_summary.tsv. Returns the rows."""
+    import csv
+    verdicts = {}
+    qc = Path(run_dir) / "qc_summary.tsv"
+    if qc.is_file():
+        with open(qc, encoding="utf-8") as fh:
+            verdicts = {r.get("barcode"): r.get("verdict", "")
+                        for r in csv.DictReader(fh, delimiter="\t")}
+    rows = []
+    for bc in barcodes:
+        rr = run_summary(Path(run_dir), bc)
+        if rr:
+            rows.append(summary_row(bc, (aliases or {}).get(bc, ""), rr,
+                                    qc_verdict=verdicts.get(bc, "")))
+    if not rows:
+        return 0
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh, delimiter="\t", lineterminator="\n")
+        w.writerow(SUMMARY_COLUMNS)
+        w.writerows(rows)
+    return len(rows)

@@ -362,6 +362,7 @@ def run_barcode(
     force_size: int | None = None,
     start: str = "concat",
     alias: str | None = None,
+    reference_name: str | None = None,
 ) -> BarcodeResult:
     """Run every active stage for a single barcode inside its own subtree.
 
@@ -370,8 +371,11 @@ def run_barcode(
     batch of exactly one barcode, so the existing batch-shaped stages (predict,
     reconcile) work unchanged. ``approx_size`` is this barcode's operator-declared
     size (from the sample sheet), used as predict's fallback; ``alias`` its sample-sheet
-    alias, which is how a reference named after the sample is found.
+    alias, which is how a reference named after the sample is found. ``reference_name`` is
+    its sheet's reference cell: the design to check it against, or "none" for no check.
     """
+    if reference_name and reference_name.strip().lower() in reference_match.NO_REFERENCE:
+        references = None                     # the sheet asks for no check of this barcode
     subtree = Path(subtree)
     subtree.mkdir(parents=True, exist_ok=True)
     _clear_stale_stages(subtree, start)       # an earlier run's output must not feed this one
@@ -574,7 +578,8 @@ def run_barcode(
                         bc_reference = reference_match.resolve(
                             references, barcode, draft, d("reference"),
                             mode=config.reference_match, alias=alias,
-                            inserts=config.reference_inserts) or references
+                            inserts=config.reference_inserts,
+                            named=reference_name) or references
                 elif picked.exists():
                     bc_reference = picked
             if active("reorient") and config.assembly_needed:
@@ -746,13 +751,15 @@ def run_barcode(
 def _run_barcode_task(task: tuple) -> BarcodeResult:
     """Picklable process-pool entry point (spawn-safe on Windows). The task is
     ``(barcode, raw_dir, subtree, config, host_reference, references, approx, start)``
-    with an optional ninth element, the barcode's sample-sheet alias."""
+    with an optional ninth element, the barcode's sample-sheet alias, and tenth, its
+    sheet's reference cell."""
     barcode, raw_dir, subtree, config, host_reference, references, approx, start = task[:8]
     alias = task[8] if len(task) > 8 else None
+    ref_name = task[9] if len(task) > 9 else None
     return run_barcode(
         barcode, raw_dir, subtree, config,
         host_reference=host_reference, references=references,
-        approx_size=approx, start=start, alias=alias,
+        approx_size=approx, start=start, alias=alias, reference_name=ref_name,
     )
 
 

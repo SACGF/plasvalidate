@@ -13,6 +13,7 @@ and, when the sample was checked against a reference:
 
   <alias>.design.fasta       the design it was checked against (the closest, or its own)
   <alias>.differences.tsv    each difference from that design, on the plasmid
+  <alias>.consequences.tsv   what each difference does: codon, amino acid, HGVS, the reads
 
 The sequence is our final assembly (reorient output if it ran, else polish); the
 annotation files are the pLannotate outputs, copied and renamed, the GenBank named after the
@@ -194,6 +195,18 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
         if src.exists():
             shutil.copyfile(src, out_dir / dst_name)
             files.append(dst_name)
+
+    # what each of those differences does (the validation report's table, in a spreadsheet)
+    if f"{stem}.differences.tsv" in files:
+        try:
+            from .validation_report import consequences_tsv
+            table = consequences_tsv(run_dir, barcode)
+        except Exception as exc:                # the table informs; never lose the export
+            log.warning("%s: consequences table not written: %s", barcode, exc)
+            table = None
+        if table:
+            (out_dir / f"{stem}.consequences.tsv").write_text(table, encoding="utf-8")
+            files.append(f"{stem}.consequences.tsv")
 
     return ExportResult(barcode, alias, files=files)
 
