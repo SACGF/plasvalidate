@@ -206,7 +206,9 @@ class TestExportBarcode(_TmpMixin):
                 "My_Sample.annotations.csv",
             ],
         )
-        self.assertEqual((out_dir / "My_Sample.annotations.gbk").read_bytes(), gbk_bytes)
+        # the GenBank is renamed after the sample (test_genbank_title), the rest kept
+        self.assertEqual((out_dir / "My_Sample.annotations.gbk").read_text(),
+                         "LOCUS       My_Sample                120 bp DNA circular\n//\n")
         self.assertEqual((out_dir / "My_Sample.plasmid_map.html").read_bytes(), html_bytes)
         self.assertEqual((out_dir / "My_Sample.annotations.csv").read_bytes(), csv_bytes)
 

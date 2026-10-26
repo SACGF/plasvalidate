@@ -21,6 +21,11 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **Each GenBank is named after its sample.** pLannotate names every record "construct" with an empty definition, so
+  96 clones imported into Benchling or Geneious were 96 records called "construct". The delivered GenBank (and its
+  reverse complement and the validation's marked copy) now has the sample's LOCUS name and a DEFINITION giving the
+  alias, the PlasValidate version, the QC verdict and the reference with its identity, plus a COMMENT saying how it
+  was made.
 - **A poly-A tail at base 1 is measured.** A plasmid with no origin starts at its longest A or T run, and runs at
   base 1 or the last base were never measured, so exactly the tail users asked about was missing from the report's
   homopolymer table and the size range. A run at or across base 1 is now measured read by read and listed ("across

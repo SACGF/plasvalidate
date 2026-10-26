@@ -1665,10 +1665,15 @@ def _marked_genbank(asm: Path, our: str, alias: str, diffs: list[dict]) -> str |
             rec = next(SeqIO.parse(str(gbk[0]), "genbank"))
         except (StopIteration, ValueError):
             rec = None
+    from validation_engine.export import locus_name
     if rec is None or str(rec.seq).upper() != our:
-        rec = SeqRecord(Seq(our), id=(alias or "plasmid")[:16], name=(alias or "plasmid")[:16],
-                        description=f"{alias} with differences from the reference",
+        name = locus_name(alias)
+        rec = SeqRecord(Seq(our), id=name, name=name, description=alias or "plasmid",
                         annotations={"molecule_type": "DNA", "topology": "circular"})
+    # its own name and description (the exported GenBank's), and what was added
+    # (no full stop: the GenBank writer adds one)
+    rec.description = ((rec.description or alias or "plasmid").rstrip(". ")
+                       + "; differences from the reference marked")
     n = len(our)
     for d in diffs:
         p = d.get("plasmid_pos")
