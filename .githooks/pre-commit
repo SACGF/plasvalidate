@@ -26,6 +26,15 @@ if [ -z "$PY" ]; then
   fi
 fi
 
+# Nothing staged may name a person or a machine: a public IP address, a personal email, a
+# home-folder path (scripts/check_private.py; mark an intentional example "private-ok").
+echo "pre-commit: checking the staged files for private data..."
+if ! priv_out="$("$PY" scripts/check_private.py --staged 2>&1)"; then
+  echo "$priv_out" >&2
+  echo "pre-commit: private data in the staged files - commit aborted." >&2
+  exit 1
+fi
+
 # The report template is generated from plasvalidate/report/src/ (see report/README.md).
 # Fail fast if the committed report_template.html has drifted from its sources.
 echo "pre-commit: checking the report template is in sync with its sources..."

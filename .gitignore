@@ -74,3 +74,9 @@ dump.rdb
 *.db-shm
 *.sqlite3
 .claude/
+
+# ---- Private notes: never public ----
+# handoff notes name clients (addresses, emails); keep them in the private review folder
+docs/*handoff*.md
+docs/private/
+*handoff*.md

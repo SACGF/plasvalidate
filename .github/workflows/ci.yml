@@ -46,6 +46,10 @@ jobs:
           python -m validation_engine --help > /dev/null
           python -m plasvalidate --help > /dev/null
 
+      # Nothing in the repository may name a person or a machine (scripts/check_private.py).
+      - name: No private data in the repository
+        run: python scripts/check_private.py
+
       # The report template is a build artifact generated from plasvalidate/report/src/
       # (see report/README.md). Assert it is in sync with its sources.
       - name: Check report template is in sync with its sources
