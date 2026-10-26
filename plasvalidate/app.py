@@ -46,7 +46,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
 
-from . import __version__, auth, configs as configs_mod, jobs, models, references as references_mod, reporting, services, usage
+from . import __version__, auth, configs as configs_mod, jobs, labs as labs_mod, models, references as references_mod, reporting, services, usage
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, is_internal_email,
                      settings)
@@ -885,15 +885,31 @@ def _sample_or_404(db: Session, sample_id: int) -> models.Sample:
     return sample
 
 
-def _owned_run(db: Session, run_id: int, user: models.User) -> models.Run:
-    """Fetch a run and 404 unless *user* owns it (or is a superuser). The one gate every
-    run-scoped route goes through."""
-    return auth.authorize_run(db.get(models.Run, run_id), user)
+def _owned_run(db: Session, run_id: int, user: models.User, *,
+               manage: bool = False) -> models.Run:
+    """Fetch a run and 404 unless *user* owns it, is a superuser or is in the run's lab
+    (a manager, with *manage*: deleting, share links). The one gate every run-scoped route
+    goes through."""
+    return auth.authorize_run(db.get(models.Run, run_id), user, manage=manage)
 
 
-def _owned_sample(db: Session, sample_id: int, user: models.User) -> models.Sample:
-    """Fetch a sample and 404 unless *user* owns its run (or is a superuser)."""
-    return auth.authorize_sample(db.get(models.Sample, sample_id), user)
+def _may_use_set(db: Session, user: models.User, rs, *, manage: bool = False) -> bool:
+    """A reference set *user* may use (theirs, a superuser, or saved to one of their labs);
+    with *manage* (change or delete it), a lab member must be a manager."""
+    return rs is not None and labs_mod.may(db, user, rs.owner_id, rs.lab_id, manage=manage)
+
+
+def _sets_for(db: Session, user: models.User, *, every: bool = True) -> list:
+    """The reference sets *user* can choose from: their own and their labs' (every set, for a
+    superuser, unless not *every*)."""
+    return references_mod.list_sets(db, user.id, all_users=every and user.is_superuser,
+                                    lab_ids=list(labs_mod.memberships(db, user.id)))
+
+
+def _owned_sample(db: Session, sample_id: int, user: models.User, *,
+                  manage: bool = False) -> models.Sample:
+    """Fetch a sample and 404 unless *user* may see its run (_owned_run)."""
+    return auth.authorize_sample(db.get(models.Sample, sample_id), user, manage=manage)
 
 
 def _scope_to_run(run: models.Run, sample_ids: list[int]) -> list[int]:
@@ -1047,6 +1063,10 @@ def _show_github_link_bar(request: Request, user) -> bool:
 
 
 templates.env.globals["show_github_link_bar"] = _show_github_link_bar
+# a lab member who isn't a manager sees a lab run without its Delete button (labs.py)
+templates.env.globals["may_manage_run"] = lambda run, user: auth.owns_run(run, user, manage=True)
+templates.env.globals["may_manage_set"] = lambda rs, user: labs_mod.may(
+    object_session(rs), user, rs.owner_id, rs.lab_id, manage=True)
 
 # Messages for the ?github=<outcome> flag the link flow returns to the console with.
 _GITHUB_LINK_NOTICES = {
@@ -2025,8 +2045,8 @@ def dashboard(request: Request, page: int = 1, github: str = "", op=Depends(auth
     q = (select(models.Run)
          .where(models.Run.is_archived.is_(False), models.Run.submitted.is_(True))
          .order_by(models.Run.created_at.desc()))
-    if not op.is_superuser:
-        q = q.where(models.Run.owner_id == op.id)
+    if not op.is_superuser:                      # and their labs' (labs.py)
+        q = q.where(labs_mod.visible(models.Run.owner_id, models.Run.lab_id, db, op))
     # Paginate: every run renders its full sample table (collapsed runs are only hidden with
     # CSS), so an operator with a few 96-barcode runs - or a superuser, who sees everyone's -
     # was rendering thousands of rows per page load.
@@ -3308,8 +3328,8 @@ def api_jobs(runs: str = "", op=Depends(auth.current_user), db: Session = Depend
          .options(selectinload(models.Sample.job), joinedload(models.Sample.client),
                   joinedload(models.Sample.run).selectinload(models.Run.samples)
                   .selectinload(models.Sample.job)))
-    if not op.is_superuser:          # a user's console shows only their own samples
-        q = q.where(models.Run.owner_id == op.id)
+    if not op.is_superuser:          # a user's console: their own samples and their labs'
+        q = q.where(labs_mod.visible(models.Run.owner_id, models.Run.lab_id, db, op))
     if wanted is not None:
         q = q.where(models.Run.id.in_(wanted))
     samples = db.scalars(q).unique().all()
@@ -3326,7 +3346,7 @@ def api_jobs(runs: str = "", op=Depends(auth.current_user), db: Session = Depend
           .outerjoin(models.Job, models.Job.sample_id == models.Sample.id)
           .where(models.Run.is_archived.is_(False), models.Run.submitted.is_(True)))
     if not op.is_superuser:
-        jq = jq.where(models.Run.owner_id == op.id)
+        jq = jq.where(labs_mod.visible(models.Run.owner_id, models.Run.lab_id, db, op))
     every = []
     for st, started, finished in db.execute(jq).all():
         st = st or models.JOB_PENDING
@@ -3536,15 +3556,17 @@ def _clients_for(db: Session, op) -> list:
     if not op.is_superuser:
         q = (q.join(models.Sample, models.Sample.client_id == models.Client.id)
               .join(models.Run, models.Run.id == models.Sample.run_id)
-              .where(models.Run.owner_id == op.id).distinct())
+              .where(labs_mod.visible(models.Run.owner_id, models.Run.lab_id, db, op))
+              .distinct())
     return db.scalars(q).all()
 
 
 def _configs_for(db: Session, op) -> list:
-    """This user's configurations, seeding any built-in presets on first sight and retiring the
-    ones the portal no longer offers."""
+    """This user's configurations and their labs', seeding any built-in presets on first sight
+    and retiring the ones the portal no longer offers."""
     configs_mod.ensure_builtin_configs(db, op.id)
-    return configs_mod.list_configs(db, op.id, all_users=op.is_superuser)
+    return configs_mod.list_configs(db, op.id, all_users=op.is_superuser,
+                                    lab_ids=list(labs_mod.memberships(db, op.id)))
 
 
 def _upload_reference_problem(run: models.Run) -> list[str]:
@@ -3582,8 +3604,12 @@ def _run_detail_context(op, db: Session, run: models.Run, error: str | None = No
         "error": error,
         # the run's designs: the saved sets it can use instead, and any sample sheet cell
         # naming a design the set doesn't hold
-        "ref_sets": references_mod.list_sets(db, op.id),
+        "ref_sets": _sets_for(db, op, every=False),
         "ref_problems": _upload_reference_problem(run) + services.sheet_reference_problems(run),
+        # labs.py: where it is saved (its owner moves it), and whether this user may delete
+        "my_labs": labs_mod.user_labs(db, op.id),
+        "is_owner": op.is_superuser or run.owner_id == op.id,
+        "can_manage": auth.owns_run(run, op, manage=True),
     }
 
 
@@ -3652,7 +3678,7 @@ def clear_batch(
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    _owned_run(db, run_id, op)
+    _owned_run(db, run_id, op, manage=True)
     # "Clear" resets the selected samples' RESULTS but keeps the samples (re-runnable from the
     # retained 24h raw). Actual removal is handled by the input-expiry + spent-run reaper.
     n = services.clear_samples(db, run_id, sample_ids)
@@ -3668,7 +3694,7 @@ def delete_samples_batch(
     return_to: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    _owned_run(db, run_id, op)
+    _owned_run(db, run_id, op, manage=True)
     n = services.delete_samples(db, run_id, sample_ids)
     log.info("run %s: deleted %d sample(s)", run_id, n)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
@@ -3676,7 +3702,7 @@ def delete_samples_batch(
 
 @app.post("/runs/{run_id}/delete")
 def delete_run(run_id: int, op=Depends(auth.current_user), db: Session = Depends(get_session)):
-    _owned_run(db, run_id, op)
+    _owned_run(db, run_id, op, manage=True)
     services.delete_run(db, run_id)
     log.info("deleted run %s", run_id)
     return RedirectResponse("/dashboard", status_code=302)
@@ -3868,7 +3894,7 @@ async def run_references_add(run_id: int, request: Request, op=Depends(auth.curr
     instead of being replaced."""
     run = _draft_run(db, run_id, op)
     rs = run.ref_set
-    if rs is None or not (op.is_superuser or rs.owner_id == op.id):
+    if rs is None or not _may_use_set(db, op, rs):
         return _run_detail_error(request, op, db, run_id, "This run has no reference set to add to.")
     if _storage_full():
         return _run_detail_error(request, op, db, run_id, "The server is nearly full, so "
@@ -3901,6 +3927,81 @@ def _account_view(request: Request, op, db: Session, *, error: str | None = None
         "has_password": bool(op.password_hash) and op.password_hash != "x",
         "storage": _fmt_bytes(settings.user_usage_bytes(op.id)),
         "quota": _fmt_bytes(USER_QUOTA_BYTES)}, status_code=status_code)
+
+
+def _labs_view(request: Request, op, db: Session, *, error: str | None = None,
+               status_code: int = 200):
+    return templates.TemplateResponse(request, "labs.html", {
+        "user": op, "error": error, "labs": labs_mod.user_labs(db, op.id),
+        "roles": labs_mod.memberships(db, op.id)}, status_code=status_code)
+
+
+@app.get("/account/labs", response_class=HTMLResponse)
+def labs_page(request: Request, op=Depends(auth.current_user),
+              db: Session = Depends(get_session)):
+    """The user's labs (labs.py): members, roles, and making or leaving one."""
+    return _labs_view(request, op, db)
+
+
+def _lab_of(db: Session, lab_id: int, op, *, manage: bool = True) -> models.Lab:
+    """The lab, if *op* is in it (a manager, with *manage*); 404 otherwise."""
+    lab = db.get(models.Lab, lab_id)
+    r = labs_mod.role(db, op.id, lab_id) if lab is not None else None
+    if r is None or (manage and r != models.LAB_MANAGER):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return lab
+
+
+def _lab_action(request: Request, op, db: Session, fn):
+    try:
+        fn()
+    except ValueError as exc:
+        db.rollback()
+        return _labs_view(request, op, db, error=str(exc), status_code=400)
+    return RedirectResponse("/account/labs", status_code=303)
+
+
+@app.post("/labs")
+def lab_create(request: Request, name: str = Form(""), op=Depends(auth.current_user),
+               db: Session = Depends(get_session)):
+    return _lab_action(request, op, db, lambda: labs_mod.create_lab(db, op, name))
+
+
+@app.post("/labs/{lab_id}/rename")
+def lab_rename(lab_id: int, request: Request, name: str = Form(""),
+               op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    lab = _lab_of(db, lab_id, op)
+    return _lab_action(request, op, db, lambda: labs_mod.rename_lab(db, lab, name))
+
+
+@app.post("/labs/{lab_id}/members")
+def lab_add_member(lab_id: int, request: Request, email: str = Form(""),
+                   role: str = Form(models.LAB_MEMBER), op=Depends(auth.current_user),
+                   db: Session = Depends(get_session)):
+    lab = _lab_of(db, lab_id, op)
+    return _lab_action(request, op, db, lambda: labs_mod.add_member(db, lab, email, role))
+
+
+@app.post("/labs/{lab_id}/members/{uid}/role")
+def lab_member_role(lab_id: int, uid: int, request: Request, role: str = Form(""),
+                    op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    lab = _lab_of(db, lab_id, op)
+    return _lab_action(request, op, db, lambda: labs_mod.set_role(db, lab, uid, role))
+
+
+@app.post("/labs/{lab_id}/members/{uid}/remove")
+def lab_member_remove(lab_id: int, uid: int, request: Request,
+                      op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """A manager removes a member; anyone removes themselves (leaving)."""
+    lab = _lab_of(db, lab_id, op, manage=uid != op.id)
+    return _lab_action(request, op, db, lambda: labs_mod.remove_member(db, lab, uid))
+
+
+@app.post("/labs/{lab_id}/delete")
+def lab_delete(lab_id: int, request: Request, op=Depends(auth.current_user),
+               db: Session = Depends(get_session)):
+    lab = _lab_of(db, lab_id, op)
+    return _lab_action(request, op, db, lambda: labs_mod.delete_lab(db, lab))
 
 
 @app.get("/account", response_class=HTMLResponse)
@@ -3988,7 +4089,7 @@ def run_share_reset(run_id: int, op=Depends(auth.current_user),
                     db: Session = Depends(get_session)):
     """New links for the run's page and each of its reports: the old ones stop working (a
     link sent to the wrong person, or one that should no longer open)."""
-    run = _owned_run(db, run_id, op)
+    run = _owned_run(db, run_id, op, manage=True)
     run.share_id = models._public_id()
     for s in run.samples:
         s.public_id = models._public_id()
@@ -4000,7 +4101,7 @@ def run_share_reset(run_id: int, op=Depends(auth.current_user),
 def run_share_validations(run_id: int, on: str = Form(""), op=Depends(auth.current_user),
                           db: Session = Depends(get_session)):
     """The owner's switch: this run's share links open its validation reports too."""
-    run = _owned_run(db, run_id, op)
+    run = _owned_run(db, run_id, op, manage=True)
     run.share_validations = bool(on.strip())
     db.commit()
     return RedirectResponse(f"/runs/{run_id}#run-share", status_code=303)
@@ -4017,7 +4118,7 @@ def run_references_use(run_id: int, set_id: str = Form(""), op=Depends(auth.curr
             rs = db.get(models.ReferenceSet, int(set_id))
         except ValueError:
             rs = None
-        if rs is None or not (op.is_superuser or rs.owner_id == op.id):
+        if rs is None or not _may_use_set(db, op, rs):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "reference set not found")
     references_mod.use_set(db, run, rs)
     return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
@@ -4028,7 +4129,7 @@ def reference_insert_route(ref_id: int, on: str = Form(""), op=Depends(auth.curr
                            db: Session = Depends(get_session)):
     """Mark one design as an insert (checked as a region of the plasmid), or not."""
     ref = db.get(models.Reference, ref_id)
-    if ref is None or not (op.is_superuser or ref.ref_set.owner_id == op.id):
+    if ref is None or not _may_use_set(db, op, ref.ref_set, manage=True):
         return JSONResponse({"ok": False, "error": "reference not found"}, status_code=404)
     ref.is_insert = bool(on.strip()) and on.strip() != "0"
     db.commit()
@@ -4355,17 +4456,94 @@ def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: b
          # the built-in default is rendered read-only from the engine's hardcoded values
          "default_values": configs_mod.engine_defaults(), "default_name": configs_mod.DEFAULT_NAME,
          "selected": selected, "is_new": is_new, "show_default": (not is_new and selected is None),
+         # labs.py: a lab's configuration is its managers' and owner's to change
+         "can_edit": selected is None or configs_mod.owns_config(db, selected.id, op, manage=True),
+         "my_labs": labs_mod.user_labs(db, op.id),
          "prefill": prefill or {}, "prefill_approx": prefill_approx, "error": error},
         status_code=status_code,
     )
 
 
 def _owned_config(db: Session, config_id: int, user: models.User) -> models.Configuration:
-    """Fetch a config and 404 unless *user* owns it (or is a superuser)."""
+    """Fetch a config and 404 unless *user* may edit it: its owner, a superuser, or a
+    manager of the lab it is saved to."""
     cfg = db.get(models.Configuration, config_id)
-    if cfg is None or not (user.is_superuser or cfg.owner_id == user.id):
+    if cfg is None or not configs_mod.owns_config(db, config_id, user, manage=True):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
     return cfg
+
+
+def _lab_form_value(db: Session, op, lab_id: str) -> int | None:
+    try:
+        return labs_mod.check_lab_choice(db, op, int(lab_id) if lab_id.strip() else None)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+
+
+def _owner_only(op, owner_id) -> None:
+    """Moving a thing in or out of a lab is its owner's (or a superuser's) call."""
+    if not (op.is_superuser or owner_id == op.id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only its owner can move it")
+
+
+@app.post("/runs/{run_id}/lab")
+def run_lab_route(run_id: int, lab_id: str = Form(""), return_to: str = Form(""),
+                  op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Save a run to one of the owner's labs, or back to the owner alone (with its archived
+    copies)."""
+    run = _owned_run(db, run_id, op)
+    _owner_only(op, run.owner_id)
+    lab = _lab_form_value(db, op, lab_id)
+    run.lab_id = lab
+    for copy in db.scalars(select(models.Run).where(models.Run.archived_of == run.id)).all():
+        copy.lab_id = lab
+    db.commit()
+    return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=303)
+
+
+@app.post("/references/{set_id}/lab")
+def reference_set_lab_route(set_id: int, lab_id: str = Form(""), return_to: str = Form(""),
+                            op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    rs = db.get(models.ReferenceSet, set_id)
+    if not _may_use_set(db, op, rs):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    _owner_only(op, rs.owner_id)
+    rs.lab_id = _lab_form_value(db, op, lab_id)
+    db.commit()
+    return RedirectResponse(_safe_next(return_to, "/references"), status_code=303)
+
+
+@app.post("/configurations/{config_id}/lab")
+def configuration_lab_route(config_id: int, lab_id: str = Form(""), return_to: str = Form(""),
+                            op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    if not configs_mod.owns_config(db, config_id, op):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
+    cfg = db.get(models.Configuration, config_id)
+    _owner_only(op, cfg.owner_id)
+    cfg.lab_id = _lab_form_value(db, op, lab_id)
+    db.commit()
+    return RedirectResponse(_safe_next(return_to, f"/configurations/{config_id}"),
+                            status_code=303)
+
+
+@app.post("/runs/{run_id}/transfer")
+def run_transfer_route(run_id: int, request: Request, email: str = Form(""),
+                       op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Give a run to another account (services.transfer_run): its owner or a superuser."""
+    run = _owned_run(db, run_id, op)
+    _owner_only(op, run.owner_id)
+    target = db.scalar(select(models.User).where(
+        models.User.email == (email or "").strip().lower()))
+    try:
+        if target is None or target.banned:
+            raise ValueError(f"there is no account {(email or '').strip() or '(blank)'}")
+        services.transfer_run(db, run, target)
+    except ValueError as exc:
+        return _run_detail_error(request, op, db, run_id, f"Not transferred: {exc}")
+    log.info("run %s transferred by %s", run_id, op.email)
+    # a superuser still sees it; the old owner does only if it stayed in a lab of theirs
+    return RedirectResponse(f"/runs/{run_id}" if auth.owns_run(run, op) else "/dashboard",
+                            status_code=303)
 
 
 @app.get("/configurations", response_class=HTMLResponse)
@@ -4382,7 +4560,9 @@ def configurations_new(request: Request, op=Depends(auth.current_user), db: Sess
 @app.get("/configurations/{config_id}", response_class=HTMLResponse)
 def configurations_view(config_id: int, request: Request,
                         op=Depends(auth.current_user), db: Session = Depends(get_session)):
-    sel = _owned_config(db, config_id, op)
+    if not configs_mod.owns_config(db, config_id, op):      # a lab member may look
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
+    sel = db.get(models.Configuration, config_id)
     return _configs_view(request, op, db, selected=sel)
 
 
@@ -4434,7 +4614,7 @@ def delete_configuration(config_id: int, request: Request,
 def _refs_page(request: Request, op, db: Session, error: str | None = None, status_code: int = 200):
     return templates.TemplateResponse(
         request, "references.html",
-        {"user": op, "sets": references_mod.list_sets(db, op.id, all_users=op.is_superuser),
+        {"user": op, "sets": _sets_for(db, op), "my_labs": labs_mod.user_labs(db, op.id),
          "error": error},
         status_code=status_code,
     )
@@ -4491,7 +4671,7 @@ async def upload_reference_set(request: Request, op=Depends(auth.current_user),
 def delete_reference_set(set_id: int, op=Depends(auth.current_user),
                          db: Session = Depends(get_session)):
     rs = db.get(models.ReferenceSet, set_id)
-    if rs is not None and not (op.is_superuser or rs.owner_id == op.id):
+    if rs is not None and not _may_use_set(db, op, rs, manage=True):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")   # not yours
     references_mod.delete_set(db, set_id)
     return RedirectResponse("/references", status_code=302)
@@ -4504,7 +4684,7 @@ def validate_pick(sample_id: int, request: Request, op=Depends(auth.current_user
     return templates.TemplateResponse(
         request, "validate_pick.html",
         {"user": op, "sample": sample,
-         "sets": references_mod.list_sets(db, op.id, all_users=op.is_superuser), "error": None},
+         "sets": _sets_for(db, op), "error": None},
     )
 
 
@@ -4519,13 +4699,13 @@ def validate_run(sample_id: int, request: Request, op=Depends(auth.current_user)
         return templates.TemplateResponse(
             request, "validate_pick.html",
             {"user": op, "sample": sample,
-             "sets": references_mod.list_sets(db, op.id, all_users=op.is_superuser), "error": msg},
+             "sets": _sets_for(db, op), "error": msg},
             status_code=400)
 
     if reference_id.strip():
         ref = (db.get(models.Reference, int(reference_id)) if reference_id.strip().isdigit()
                else None)
-        if ref is None or not (op.is_superuser or ref.ref_set.owner_id == op.id):
+        if ref is None or not _may_use_set(db, op, ref.ref_set):
             return _err("Design not found.")
         try:
             references_mod.start_reference_validation(db, sample_id, ref.id)
@@ -4535,7 +4715,7 @@ def validate_run(sample_id: int, request: Request, op=Depends(auth.current_user)
     if not set_id.strip() or not set_id.strip().isdigit():
         return _err("Pick a reference set, or one design, to validate against.")
     rs = db.get(models.ReferenceSet, int(set_id))
-    if rs is None or not (op.is_superuser or rs.owner_id == op.id):
+    if rs is None or not _may_use_set(db, op, rs):
         return _err("Reference set not found.")          # not yours / doesn't exist
     try:
         references_mod.start_set_validation(db, sample_id, int(set_id))

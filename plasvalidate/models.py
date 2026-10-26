@@ -14,7 +14,7 @@ import secrets
 import uuid
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -106,6 +106,40 @@ class User(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+LAB_MEMBER = "member"      # sees the lab's runs, validates, exports, requeues; uses its designs
+LAB_MANAGER = "manager"    # also deletes the lab's runs, edits its designs, manages its members
+LAB_ROLES = (LAB_MEMBER, LAB_MANAGER)
+
+
+class Lab(Base):
+    """A group of accounts that work as a team (labs.py): runs, reference sets and
+    configurations saved to a lab (their ``lab_id``) are its members' as well as their owner's.
+    Ownership, quota and retention stay with the owner."""
+
+    __tablename__ = "lab"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    members: Mapped[list["LabMember"]] = relationship(
+        back_populates="lab", cascade="all, delete-orphan", order_by="LabMember.id")
+
+
+class LabMember(Base):
+    __tablename__ = "lab_member"
+    __table_args__ = (UniqueConstraint("lab_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lab_id: Mapped[int] = mapped_column(ForeignKey("lab.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
+    role: Mapped[str] = mapped_column(String(10), default=LAB_MEMBER)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    lab: Mapped["Lab"] = relationship(back_populates="members")
+    user: Mapped["User"] = relationship()
+
+
 class Run(Base):
     __tablename__ = "run"
 
@@ -129,6 +163,8 @@ class Run(Base):
     )
     name: Mapped[str] = mapped_column(String(300))
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None, index=True)
+    # The lab it is saved to (labs.py): its members see it too. NULL: the owner's alone.
+    lab_id: Mapped[Optional[int]] = mapped_column(ForeignKey("lab.id"), default=None, index=True)
     raw_path: Mapped[str] = mapped_column(Text)                         # fastq_pass on persistent disk
     sample_sheet_path: Mapped[Optional[str]] = mapped_column(Text, default=None)
     status: Mapped[str] = mapped_column(String(20), default="registered")
@@ -161,6 +197,7 @@ class Run(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     owner: Mapped[Optional["User"]] = relationship()
+    lab: Mapped[Optional["Lab"]] = relationship()
     samples: Mapped[list["Sample"]] = relationship(
         back_populates="run", cascade="all, delete-orphan"
     )
@@ -190,6 +227,7 @@ class Configuration(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None, index=True)
+    lab_id: Mapped[Optional[int]] = mapped_column(ForeignKey("lab.id"), default=None)   # labs.py
     name: Mapped[str] = mapped_column(String(120))
     is_default: Mapped[bool] = mapped_column(default=False)   # unused now (the default is built-in)
     settings_json: Mapped[str] = mapped_column(Text, default="{}")
@@ -198,6 +236,7 @@ class Configuration(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     samples: Mapped[list["Sample"]] = relationship(back_populates="configuration")
+    lab: Mapped[Optional["Lab"]] = relationship()
 
 
 class Sample(Base):
@@ -292,6 +331,7 @@ class ReferenceSet(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("user.id"), default=None, index=True)
+    lab_id: Mapped[Optional[int]] = mapped_column(ForeignKey("lab.id"), default=None)   # labs.py
     name: Mapped[str] = mapped_column(String(200))
     notes: Mapped[Optional[str]] = mapped_column(Text, default=None)
     # SHA-256 of its records (references.content_hash): designs uploaded again with another
@@ -302,6 +342,7 @@ class ReferenceSet(Base):
     references: Mapped[list["Reference"]] = relationship(
         back_populates="ref_set", cascade="all, delete-orphan"
     )
+    lab: Mapped[Optional["Lab"]] = relationship()
 
 
 class Reference(Base):

@@ -83,6 +83,7 @@ def init_db() -> None:
     _ensure_unique_index("run", "share_id")
     _ensure_index("sample", "run_id")           # was a full table scan on every run.samples
     _ensure_index("ref_validation", "sample_id")
+    _ensure_index("run", "lab_id")              # a lab member's console
     from . import configs
     configs.ensure_default()
     _ensure_anon_owner()
@@ -175,8 +176,9 @@ def _ensure_columns() -> None:
                  ("oauth_provider", "VARCHAR(20)"), ("oauth_sub", "VARCHAR(64)"),
                  ("session_gen", "INTEGER DEFAULT 0")],    # sign out everywhere
         "reference_set": [("owner_id", "INTEGER"),
-                          ("content_hash", "VARCHAR(64)")],   # reuse of identical sets
-        "configuration": [("owner_id", "INTEGER")],
+                          ("content_hash", "VARCHAR(64)"),    # reuse of identical sets
+                          ("lab_id", "INTEGER")],             # saved to a lab
+        "configuration": [("owner_id", "INTEGER"), ("lab_id", "INTEGER")],
         "run": [
             ("token", "VARCHAR(32)"),
             ("public_id", "VARCHAR(64)"),   # unguessable share token (backfilled + uniqued below)
@@ -190,6 +192,7 @@ def _ensure_columns() -> None:
             ("ref_set_id", "INTEGER"),               # the designs its samples are checked against
             ("auto_validate", "BOOLEAN DEFAULT TRUE"),
             ("share_validations", "BOOLEAN DEFAULT FALSE"),   # owner's opt-in for share links
+            ("lab_id", "INTEGER"),                   # saved to a lab
         ],
         "reference": [("is_insert", "BOOLEAN DEFAULT FALSE"),
                       ("genbank_path", "TEXT")],          # a GenBank design's own record

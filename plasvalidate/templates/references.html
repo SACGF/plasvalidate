@@ -30,12 +30,18 @@
   <div class="card cfgcard">
     <div class="cfghead">
       <b>{{ s.name }}</b>
-      <span class="hint" style="margin:0">{{ s.references|length }} reference(s){% if s.notes %} · {{ s.notes }}{% endif %}</span>
+      <span class="hint" style="margin:0">{{ s.references|length }} reference(s){% if s.notes %} · {{ s.notes }}{% endif %}{% if s.owner_id != user.id %} · {{ s.lab.name if s.lab else 'another account' }}'s{% endif %}</span>
       <span class="sp"></span>
+      {% if s.owner_id == user.id or user.is_superuser %}
+        {% with action="/references/" ~ s.id ~ "/lab", current=s.lab, return_to="/references" %}{% include "_lab_choice.html" %}{% endwith %}
+      {% endif %}
+      {% set can_edit = may_manage_set(s, user) %}
+      {% if can_edit %}
       <form method="post" action="/references/{{ s.id }}/delete" style="margin:0"
             onsubmit="return confirm('Delete this reference set and its files? Validation reports made with it are kept.')">
         <button class="linkbtn danger" type="submit">Delete</button>
       </form>
+      {% endif %}
     </div>
     <table class="tbl">
       <thead><tr><th>Reference</th><th style="text-align:right">Full (bp)</th><th style="text-align:right">Insert (bp)</th><th>Check as insert
@@ -46,7 +52,7 @@
           <td class="al">{{ r.name }}</td>
           <td class="ln mono">{{ '{:,}'.format(r.full_length) if r.full_length else '-' }}</td>
           <td class="ln mono">{{ '{:,}'.format(r.insert_length) if r.insert_length else '-' }}</td>
-          <td><input type="checkbox" class="refins" data-ref="{{ r.id }}" {{ 'checked' if r.is_insert else '' }} aria-label="Check {{ r.name }} as an insert"></td>
+          <td><input type="checkbox" class="refins" data-ref="{{ r.id }}" {{ 'checked' if r.is_insert else '' }}{{ '' if can_edit else ' disabled' }} aria-label="Check {{ r.name }} as an insert"></td>
         </tr>
       {% endfor %}
       </tbody>

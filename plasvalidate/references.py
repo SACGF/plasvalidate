@@ -324,12 +324,15 @@ def add_records(db: Session, rs: "models.ReferenceSet", texts) -> int:
 
 
 def list_sets(db: Session, owner_id: "int | None" = None,
-              all_users: bool = False) -> list["models.ReferenceSet"]:
-    """Reference sets visible to a user: their own (``owner_id``), or every set when
-    ``all_users`` (a superuser)."""
+              all_users: bool = False, lab_ids=()) -> list["models.ReferenceSet"]:
+    """Reference sets visible to a user: their own (``owner_id``) and those saved to their
+    labs (``lab_ids``), or every set when ``all_users`` (a superuser)."""
+    from sqlalchemy import or_
     q = db.query(models.ReferenceSet)
     if not all_users:
-        q = q.filter(models.ReferenceSet.owner_id == owner_id)
+        mine = models.ReferenceSet.owner_id == owner_id
+        q = q.filter(or_(mine, models.ReferenceSet.lab_id.in_(list(lab_ids))) if lab_ids
+                     else mine)
     return q.order_by(models.ReferenceSet.created_at.desc()).all()
 
 

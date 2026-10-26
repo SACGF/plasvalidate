@@ -1,0 +1,14 @@
+{# "Saved to: Only me | <lab>" for a run, reference set or configuration (labs.py).
+   Needs: action (the POST url), current (its lab or none), my_labs, return_to. #}
+{% if my_labs or current %}
+<form method="post" action="{{ action }}" class="labchoice" style="margin:0;display:inline-flex;gap:6px;align-items:center">
+  <span class="hint">Saved to</span>
+  <select name="lab_id" onchange="this.form.submit()" aria-label="Saved to">
+    <option value="">Only me</option>
+    {% for lab in my_labs %}<option value="{{ lab.id }}"{% if current and current.id == lab.id %} selected{% endif %}>{{ lab.name }}</option>{% endfor %}
+    {% if current and current not in my_labs %}<option value="{{ current.id }}" selected>{{ current.name }}</option>{% endif %}
+  </select>
+  <input type="hidden" name="return_to" value="{{ return_to }}">
+  <noscript><button class="ghost" type="submit">Save</button></noscript>
+</form>
+{% endif %}

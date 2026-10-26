@@ -30,8 +30,10 @@
     <div class="cfghead">
       <input name="name" value="{{ cfg.name if cfg else '' }}" class="cfgname" placeholder="e.g. 7kbp-plasmids" required>
       <span class="sp"></span>
+      {% if cfg and not can_edit %}<span class="hint">{{ cfg.lab.name if cfg.lab else 'Another account' }}'s: only its managers and owner can change it</span>{% else %}
       <button type="submit">{{ 'Save changes' if cfg else 'Create' }}</button>
-      {% if cfg %}
+      {% endif %}
+      {% if cfg and can_edit %}
         <button type="submit" class="linkbtn danger" formaction="/configurations/{{ cfg.id }}/delete"
                 formnovalidate onclick="return confirm('Delete this configuration? Samples using it fall back to the built-in default.')">Delete</button>
       {% endif %}
@@ -120,6 +122,7 @@
     {% for c in configs %}
       <a class="cfg-item {{ 'on' if selected and selected.id == c.id else '' }}" href="/configurations/{{ c.id }}">
         <span class="cfg-item-name">{{ c.name }}</span>
+        {% if c.lab %}<span class="hint" style="margin:0">{{ c.lab.name }}</span>{% endif %}
       </a>
     {% endfor %}
     <a class="cfg-add {{ 'on' if is_new else '' }}" href="/configurations/new">+ New configuration</a>
@@ -129,6 +132,9 @@
     {% if is_new %}
       {{ config_detail(none, prefill, prefill_approx) }}
     {% elif selected %}
+      {% if selected.owner_id == user.id or user.is_superuser %}
+        <div style="margin-bottom:10px">{% with action="/configurations/" ~ selected.id ~ "/lab", current=selected.lab, return_to="/configurations/" ~ selected.id %}{% include "_lab_choice.html" %}{% endwith %}</div>
+      {% endif %}
       {{ config_detail(selected, overrides_of(selected), selected.default_approx_size) }}
     {% else %}
       {{ default_detail(default_values) }}

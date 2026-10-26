@@ -5,6 +5,9 @@
 <div class="head">
   <h1>{{ run.name }}</h1>
   <span class="sp"></span>
+  {% if is_owner and not run.is_archived %}
+    {% with action="/runs/" ~ run.id ~ "/lab", current=run.lab, return_to="/runs/" ~ run.id %}{% include "_lab_choice.html" %}{% endwith %}
+  {% endif %}
   {% if configure %}
     <a class="nav-link" href="/dashboard" style="color:var(--muted)" onclick="return pvLeave(event)">Discard &amp; leave</a>
   {% else %}
@@ -100,6 +103,7 @@
 {{ run_section(run, clients, request, configs, proc[run.id], configure=configure, expires=(expiry.get(run.id) if not configure else None), input_expires=(input_expiry.get(run.id) if not configure else None)) }}
 
 {% if not configure %}
+{% if can_manage %}
 <div class="sharebox" id="run-share">
   <div class="sharehd"><b>Share this run</b> <span class="hint">Everyone with this link sees
     every sample in the run with its status and can open each report (read-only, no sign-in):
@@ -118,6 +122,7 @@
     <span class="hint">new links for the run and each report; the old ones stop working</span>
   </form>
 </div>
+{% endif %}
 <div class="sharebox">
   <div class="sharehd"><b>Share a report</b> <span class="hint">Each report opens at its own
     public link - that's the <b>Report</b> link in its Deliverables row (use <b>Copy link</b>
@@ -125,6 +130,18 @@
     report - no sign-in needed. Treat it like a password: forwarding it shares that report, and
     only that report. Managing the run - re-run, edit, delete - still needs your sign-in.</span></div>
 </div>
+
+{% if is_owner and not run.is_archived %}
+<div class="sharebox" id="run-transfer">
+  <form method="post" action="/runs/{{ run.id }}/transfer" style="margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"
+        onsubmit="return confirm('Give this run to ' + this.email.value + '? It becomes theirs: its files move to their account and count against their storage.')">
+    <b>Transfer this run</b>
+    <input type="email" name="email" required placeholder="their account's email" style="width:auto;min-width:240px">
+    <button class="ghost" type="submit">Transfer</button>
+    <span class="hint">to another account, e.g. the scientist whose clones these are. It stays in its lab only if they are a member.</span>
+  </form>
+</div>
+{% endif %}
 
 <div class="hint">Results are kept for {{ result_retention(run) }} and raw reads for
   {{ input_retention(run) }} after the run finishes, then removed. After the raw reads are gone,

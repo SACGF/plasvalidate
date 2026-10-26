@@ -154,6 +154,16 @@
   are kept when runs and accounts are deleted. Administrators see them per day on the new **Usage** page (from
   Workers), with a CSV download, and `plasvalidate usage --since YYYY-MM-DD [--csv]` prints the same table. The
   privacy page says so.
+- **Labs: work as a team, and hand a run over.** Runs, reference sets and configurations belonged to one account, so
+  a lab's students each uploaded the lab's designs again and a core facility couldn't give a run to the scientist
+  who owns the clones. Now anyone can make a lab (Account, **Your labs**) and add members by the email of their
+  account. A run, set or configuration saved to a lab (**Saved to**, on its page) is every member's to see and use:
+  open the reports, validate, export, re-run, and use the lab's designs and configurations. A lab's managers can
+  also delete its runs and reset their share links, change its designs and configurations, and manage its members.
+  It stays its owner's (their storage, their retention) and they can take it back to **Only me** at any time.
+  Leaving a lab ends access to what others saved to it; deleting a lab gives everything back to its owners.
+  **Transfer this run**, on a run's page, gives it to another account: its files move to theirs. The privacy page
+  says who can see what.
 
 ## 1.1.1
 
