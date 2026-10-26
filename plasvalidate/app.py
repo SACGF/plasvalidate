@@ -2225,6 +2225,7 @@ class _UploadSink:
         self.max_bytes = max_bytes
         self.require_first = require_first
         self.written = 0
+        self.arrived = 0                   # as written, but kept by abort (for the log)
         self._first_ok = require_first is None
         self._raw = None
         self._raw_opened = False
@@ -2281,6 +2282,7 @@ class _UploadSink:
                          if self.compress else self._raw)
         self._out.write(chunk)
         self.written += len(chunk)
+        self.arrived += len(chunk)
         if self.session is not None:
             self._tally()
 
@@ -2645,8 +2647,13 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
     """Stream one uploaded FASTQ into the session, placed by its barcode. Shared by the
     signed-in and no-login upload routes, which have already checked the session and reserved
     ``granted`` bytes; whatever isn't written is given back. The session holds at most
-    ``max_files`` files, and its files' expansion is bounded as a whole (_tally_session)."""
+    ``max_files`` files, and its files' expansion is bounded as a whole (_tally_session).
+    A connection that drops mid-file is logged as one line (session, file, bytes, time), not
+    a traceback."""
+    import time
+    from starlette.requests import ClientDisconnect
     placed: dict = {}
+    started = time.monotonic()
 
     def open_sink(fields: dict, filename: str):
         relpath = (fields.get("relpath") or filename).replace("\\", "/")
@@ -2703,9 +2710,11 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
         already_gz = name.endswith(".gz")
         compress = (not already_gz) and (_COMPRESS_UPLOADS or _disk_pct() >= _COMPRESS_ABOVE_PCT)
         placed["barcode"] = barcode
-        return _UploadSink(base / "fastq_pass" / barcode / (name + ".gz" if compress else name),
-                           compress=compress, input_gz=already_gz, max_bytes=granted,
-                           require_first=b"@", session=base, max_files=max_files)
+        placed["sink"] = _UploadSink(
+            base / "fastq_pass" / barcode / (name + ".gz" if compress else name),
+            compress=compress, input_gz=already_gz, max_bytes=granted, require_first=b"@",
+            session=base, max_files=max_files)
+        return placed["sink"]
 
     sink = None
     try:
@@ -2715,6 +2724,13 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
         # left the user to guess which of hundreds it was
         detail = f"{placed['name']}: {exc.detail}" if placed.get("name") else exc.detail
         raise HTTPException(exc.status_code, detail)
+    except ClientDisconnect:
+        # nobody reads the reply; the page retries the file, or pauses the upload
+        got = placed["sink"].arrived if placed.get("sink") is not None else 0
+        log.warning("upload cut off: session %s… file %r, %s of %s bytes received in %.1f s",
+                    base.name.removeprefix("session-")[:8], placed.get("relpath", "?"), got,
+                    _declared_length(request) or "?", time.monotonic() - started)
+        return JSONResponse({"detail": "the connection dropped"}, status_code=400)
     finally:
         # Give back whatever was reserved but not kept (a skipped or rejected file, or a
         # client that sent fewer bytes than it declared), so the total tracks bytes on disk.

@@ -17,6 +17,7 @@ from __future__ import annotations
 import tests_web  # noqa: F401  (first: the throwaway test environment before plasvalidate loads)
 
 import asyncio
+import re
 import shutil
 from collections import namedtuple
 from pathlib import Path
@@ -42,9 +43,10 @@ def _multipart(relpath: str, data: bytes, boundary: str = "pvresume") -> bytes:
         + data + f"\r\n--{boundary}--\r\n".encode()
 
 
-def _cut_off(path: str, body: bytes, cut: int) -> None:
-    """POST *body* to the app, but the connection drops after *cut* bytes."""
-    sent = []
+def _cut_off(path: str, body: bytes, cut: int, *, swallow: bool = True) -> list:
+    """POST *body* to the app, but the connection drops after *cut* bytes. Returns the ASGI
+    messages the app sent."""
+    sent, out = [], []
 
     async def receive():
         if not sent:
@@ -52,8 +54,8 @@ def _cut_off(path: str, body: bytes, cut: int) -> None:
             return {"type": "http.request", "body": body[:cut], "more_body": True}
         return {"type": "http.disconnect"}
 
-    async def send(_msg):
-        pass
+    async def send(msg):
+        out.append(msg)
 
     scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
              "method": "POST", "scheme": "http", "path": path, "raw_path": path.encode(),
@@ -64,8 +66,10 @@ def _cut_off(path: str, body: bytes, cut: int) -> None:
              "client": ("127.0.0.1", 50000), "server": ("testserver", 80)}
     try:
         asyncio.run(webapp.app(scope, receive, send))
-    except Exception:       # the cut-off request ends in an error, as a real one does
-        pass
+    except Exception:
+        if not swallow:
+            raise
+    return out
 
 
 class _Base(PortalTest):
@@ -118,6 +122,21 @@ class SignedInResumeTest(_Base):
         self.assertEqual(webapp._session_bytes(self.base), 0, "the reservation is given back")
         self.assertEqual(self.send(rel).status_code, 200)
         self.assertEqual(self.status().json()["files"], {rel: len(_READS)})
+
+    def test_a_dropped_connection_is_one_log_line_not_a_traceback(self):
+        rel = "fastq_pass/barcode01/a.fastq"
+        body = _multipart(rel, _READS)
+        with self.assertLogs("plasvalidate", "WARNING") as cm:
+            out = _cut_off(f"/runs/upload/{self.token}/file", body, len(body) // 2,
+                           swallow=False)
+        self.assertEqual(out[0]["status"], 400)
+        line, = [m for m in cm.output if "cut off" in m]
+        self.assertIn(f"session {self.token[:8]}…", line)
+        self.assertNotIn(self.token, line)                  # the token is a capability
+        self.assertIn(repr(rel), line)
+        got = int(re.search(r"(\d+) of \d+ bytes", line).group(1))
+        self.assertTrue(0 < got < len(_READS), line)
+        self.assertRegex(line, rf"of {len(body)} bytes received in \d+\.\d s")
 
     def test_a_refused_file_is_not_listed(self):
         r = self.send("fastq_pass/barcode01/bad.fastq", b">not a fastq\n")

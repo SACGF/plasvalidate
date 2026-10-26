@@ -9,6 +9,10 @@
   server records each file it keeps, so Resume sends only the rest, one file at a time until one gets through. The
   page remembers a paused upload, so after a reload or a closed tab it offers it back: choose the same folder and
   press Resume, within the 6 hours an unfinished upload is kept. The same applies to the upload without an account.
+- **A dropped upload says what happened.** A file whose connection dropped left a bare traceback in the log; it is
+  now one line with the session, the file, how many of its bytes arrived and how long it took. The deploy guide's
+  NGINX configuration logs each request's time, length and connection, and gives the upload routes a 5-minute body
+  timeout (the default is 60 s) with their own info-level error log.
 - **A problem you can fix no longer throws away an upload.** The sample sheet is read the moment it arrives, so a
   typo in it is said before any reads are sent. When registration hits a fixable problem (the sheet names none of
   the uploaded barcodes, a bad cell), the reads are kept and New run offers **Replace sample sheet** and
