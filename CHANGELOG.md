@@ -21,6 +21,10 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **Share a run's validation reports.** A signed-in run's share links never reached its validation reports, so a
+  core facility couldn't pass them on with the results. The run page now has **Share validation reports with this
+  run's links** (off by default): turned on, the run's link and each report's link open the samples' validation
+  reports and their downloads, read-only. Making a report or a new comparison stays the owner's.
 - **Report polish.** The checks table no longer shows a green "Identity ≥ 99%" beside a failed "Matches the
   reference": the identity is part of that row ("1 difference · identity 99.98%"). The reference summary says
   "Differences", with how many are likely read errors. The header gives the client, the date the run finished and the

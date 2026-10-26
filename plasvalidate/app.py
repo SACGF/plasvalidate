@@ -3810,6 +3810,16 @@ async def run_references_add(run_id: int, request: Request, op=Depends(auth.curr
     return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
 
 
+@app.post("/runs/{run_id}/share-validations")
+def run_share_validations(run_id: int, on: str = Form(""), op=Depends(auth.current_user),
+                          db: Session = Depends(get_session)):
+    """The owner's switch: this run's share links open its validation reports too."""
+    run = _owned_run(db, run_id, op)
+    run.share_validations = bool(on.strip())
+    db.commit()
+    return RedirectResponse(f"/runs/{run_id}#run-share", status_code=303)
+
+
 @app.post("/runs/{run_id}/references/use")
 def run_references_use(run_id: int, set_id: str = Form(""), op=Depends(auth.current_user),
                        db: Session = Depends(get_session)):
@@ -4789,16 +4799,20 @@ def _validation_info(sample: models.Sample, public_id: str | None) -> dict | Non
     if run is None:
         return None
     anonymous = services.is_anonymous_run(run)
-    if public_id and not anonymous:
+    # a signed-in run's share links see its validation reports only when the owner shares
+    # them, and never offer to make one
+    read_only = bool(public_id) and not anonymous
+    if read_only and not run.share_validations:
         return None
     if run.ref_set_id is None or sample.reference_mode == models.REF_NONE:
-        return _no_reference_info(sample, public_id)
+        info = _no_reference_info(sample, public_id)
+        return None if read_only and info and info["state"] == "compare" else info
     v = _run_reference_validation(sample)
     if v is not None:
         url = (f"/r/{public_id}/reference-validation/{v.id}" if public_id
                else f"/samples/{sample.id}/reference-validation/{v.id}/report")
         return {"state": "done" if v.status == models.JOB_DONE else "running", "url": url}
-    if not (sample.job and sample.job.status == models.JOB_DONE):
+    if read_only or not (sample.job and sample.job.status == models.JOB_DONE):
         return None
     return {"state": "none",
             "make_url": (f"/demo/validate/{public_id}" if public_id
@@ -5323,7 +5337,8 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             "ref_class": (services.reference_class(_ref_result(j) if st == models.JOB_DONE
                                                    else None, j)
                           if run.ref_set_id and s.reference_mode != models.REF_NONE else None),
-            "validation_url": _share_validation_url(s) if anonymous else None,
+            "validation_url": (_share_validation_url(s)
+                               if anonymous or run.share_validations else None),
         })
     return rows
 
@@ -5341,7 +5356,8 @@ def _validations_pending(run: models.Run) -> bool:
 
 
 def _share_validation_url(sample: models.Sample) -> str | None:
-    """A no-login run's sample's finished validation report against the run's designs."""
+    """A sample's finished validation report against the run's designs, for the share page
+    (a no-login run's, or a run whose owner shares its validation reports)."""
     v = _run_reference_validation(sample)
     if v is None or v.status != models.JOB_DONE:
         return None
@@ -5465,6 +5481,15 @@ def _anon_comparison_running(db: Session, key: str) -> bool:
 def _anon_sample_or_404(db: Session, public_id: str, request: Request) -> models.Sample:
     sample = _public_sample_or_404(db, public_id, request)
     if not services.is_anonymous_run(sample.run):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return sample
+
+
+def _shared_sample_or_404(db: Session, public_id: str, request: Request) -> models.Sample:
+    """A share link's sample whose validation reports the link may open: a no-login run's,
+    or one whose owner shares them (Run.share_validations)."""
+    sample = _public_sample_or_404(db, public_id, request)
+    if not (services.is_anonymous_run(sample.run) or sample.run.share_validations):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return sample
 
@@ -5615,7 +5640,7 @@ def public_run_validation(public_id: str, request: Request, db: Session = Depend
 @app.get("/r/{public_id}/reference-validation/{validation_id}", response_class=HTMLResponse)
 def public_design_report(public_id: str, validation_id: int, request: Request,
                          db: Session = Depends(get_session)):
-    sample = _anon_sample_or_404(db, public_id, request)
+    sample = _shared_sample_or_404(db, public_id, request)
     v = _anon_validation_or_404(db, sample, validation_id)
     alias = sample.alias or sample.barcode
     if v.status != models.JOB_DONE:
@@ -5633,7 +5658,7 @@ def public_design_report(public_id: str, validation_id: int, request: Request,
          response_class=HTMLResponse)
 def public_design_report_html(public_id: str, validation_id: int, request: Request,
                               db: Session = Depends(get_session)):
-    sample = _anon_sample_or_404(db, public_id, request)
+    sample = _shared_sample_or_404(db, public_id, request)
     v = _anon_validation_or_404(db, sample, validation_id)
     if v.status != models.JOB_DONE:
         raise HTTPException(status.HTTP_409_CONFLICT, "comparison not finished")
@@ -5647,7 +5672,7 @@ def public_ref_validation_download(public_id: str, validation_id: int, name: str
                                    request: Request, db: Session = Depends(get_session)):
     if name not in _REF_DOWNLOADS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    sample = _anon_sample_or_404(db, public_id, request)
+    sample = _shared_sample_or_404(db, public_id, request)
     v = _anon_validation_or_404(db, sample, validation_id)
     return _ref_download(sample, v, name)
 
@@ -5655,7 +5680,7 @@ def public_ref_validation_download(public_id: str, validation_id: int, name: str
 @app.get("/r/{public_id}/reference-validation/{validation_id}/report-data")
 def public_design_report_data(public_id: str, validation_id: int, request: Request,
                               db: Session = Depends(get_session)):
-    sample = _anon_sample_or_404(db, public_id, request)
+    sample = _shared_sample_or_404(db, public_id, request)
     v = _anon_validation_or_404(db, sample, validation_id)
     return JSONResponse({
         "status": v.status, "done": v.status == models.JOB_DONE,
