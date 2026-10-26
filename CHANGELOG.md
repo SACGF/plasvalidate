@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A deletion in part of the molecules of a small plasmid is seen more often.** On a plasmid under 4 kb, a read of
+  a molecule lacking 0.6-1.3 kb aligns its longer side and leaves the other unaligned and unsplit, so the deletion
+  had no signature. A read's unaligned end of 150 bases or more is now mapped again on its own; in the
+  limits-of-detection runs an 800 bp deletion in 30% of the molecules was found in 23 of 24 runs (17 before), and
+  at 20% in 11 of 24 (6 before). Nothing changes on the benchmark.
 - **The exact co-segregation test for a minority clone is reported** (issue #1), as information beside the
   verdict: `coseg_p`, `coseg_fraction` and `coseg_sites` in qc_summary.tsv and the heterogeneity summary. The
   mixed-clone check fails a sample only when the second clone reaches about 22%; the exact test, which needs a
