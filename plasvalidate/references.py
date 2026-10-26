@@ -216,7 +216,8 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
     if dup is not None:
         raise ValueError(f"You already have a reference set named '{name}'.")
 
-    rs = models.ReferenceSet(owner_id=owner_id, name=name, notes=(notes or None))
+    rs = models.ReferenceSet(owner_id=owner_id, name=name, notes=(notes or None),
+                             content_hash=None if inserts else content_hash(full_records))
     db.add(rs)
     db.flush()                           # need rs.id for the on-disk layout
 
@@ -332,26 +333,80 @@ def delete_set(db: Session, set_id: int) -> None:
     if ref_ids:
         db.query(models.Sample).filter(models.Sample.reference_id.in_(ref_ids)).update(
             {models.Sample.reference_id: None}, synchronize_session=False)
-    # the validations of these references go with them (the cascade below): their report and
-    # downloads too, which hold the plasmid's sequence
-    from .refreport import VALIDATION_SUFFIXES
+    # Its validations are reports on samples, not part of the set: they stay, detached, with
+    # the design's name and length and the set's name (copied when each finished; copied here
+    # for one that finished before that was kept). Their per-design scores go: the baked
+    # report holds them. One not yet finished has nothing left to check against.
     vals = db.query(models.RefValidation).filter(
         (models.RefValidation.set_id == set_id)
         | (models.RefValidation.reference_id.in_(ref_ids or [-1]))).all()
     for v in vals:
-        owner = v.sample.run.owner_id if v.sample is not None and v.sample.run is not None else None
-        paths = [v.report_path] + ([settings.user_refval_dir(owner) / f"{v.id}{x}"
-                                    for x in VALIDATION_SUFFIXES] if owner is not None else [])
-        for path in paths:
-            if path:
-                try:
-                    Path(path).unlink(missing_ok=True)
-                except OSError:
-                    pass
-        db.delete(v)
+        if v.status != models.JOB_DONE:
+            _drop_validation(db, v)
+            continue
+        if v.reference_name is None and v.reference is not None:
+            v.reference_name, v.reference_length = v.reference.name, v.reference.full_length
+        if v.set_name is None and v.ref_set is not None:
+            v.set_name = v.ref_set.name
+        v.candidates.clear()
+        v.reference_id = v.set_id = None
+    db.flush()
     shutil.rmtree(settings.user_references_dir(rs.owner_id) / str(rs.id), ignore_errors=True)
-    db.delete(rs)                        # cascades to references + their validations
+    db.delete(rs)                        # cascades to its references
     db.commit()
+
+
+def _drop_validation(db: Session, v: "models.RefValidation") -> None:
+    """Delete a validation and its report and downloads (they hold the plasmid's sequence)."""
+    from .refreport import VALIDATION_SUFFIXES
+    owner = v.sample.run.owner_id if v.sample is not None and v.sample.run is not None else None
+    paths = [v.report_path] + ([settings.user_refval_dir(owner) / f"{v.id}{x}"
+                                for x in VALIDATION_SUFFIXES] if owner is not None else [])
+    for path in paths:
+        if path:
+            try:
+                Path(path).unlink(missing_ok=True)
+            except OSError:
+                pass
+    db.delete(v)
+
+
+def content_hash(records) -> str:
+    """SHA-256 of a set's (name, sequence) records, in any order: two uploads of the same
+    designs hash alike."""
+    import hashlib
+    h = hashlib.sha256()
+    for name, seq in sorted((n, s.upper()) for n, s in records):
+        h.update(f"{name}\t{seq}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _stored_hash(db: Session, rs: "models.ReferenceSet") -> str:
+    """The set's content hash, worked out from its files (and kept) the first time."""
+    if not rs.content_hash:
+        records = []
+        for r in rs.references:
+            records.append((r.name, load_seq(r.full_path)))
+            if r.insert_path:
+                records.append((r.name + "#insert", load_seq(r.insert_path)))
+        rs.content_hash = content_hash(records)
+        db.flush()
+    return rs.content_hash
+
+
+def identical_set(db: Session, owner_id: int, texts) -> "models.ReferenceSet | None":
+    """The owner's set holding exactly these designs (by name and sequence), or None.
+    Designs uploaded again with another run reuse it instead of adding a copy to the
+    account's 100 sets. Raises ValueError, as create_set would, when they can't be read."""
+    records = _distinct_names(read_texts(_texts(texts), "designs"))
+    if not records:
+        return None
+    want = content_hash(records)
+    for rs in (db.query(models.ReferenceSet).filter(models.ReferenceSet.owner_id == owner_id)
+               .order_by(models.ReferenceSet.id)):
+        if _stored_hash(db, rs) == want:
+            return rs
+    return None
 
 
 # --------------------------------------------------------------------------- #

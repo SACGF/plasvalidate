@@ -37,7 +37,7 @@
     {% for v in validations %}
       <tr>
         <td class="bc">{{ v.created_at.strftime('%Y-%m-%d %H:%M UTC') if v.created_at else '' }}</td>
-        <td>{{ v.reference.name if v.reference and v.status == 'done' else '' }}</td>
+        <td>{{ v.ref_name if v.status == 'done' and v.ref_name else '' }}</td>
         <td>{% if v.status == 'done' and v.verdict %}<span class="pl {{ v.verdict|lower }}">{{ v.verdict }}</span>{% else %}{{ v.status }}{% endif %}</td>
         <td><a href="/r/{{ public_id }}/reference-validation/{{ v.id }}">Open</a></td>
       </tr>

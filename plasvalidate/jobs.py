@@ -1790,7 +1790,7 @@ def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, chec
     ctx = {
         "sample_alias": sample.alias, "sample_barcode": sample.barcode,
         "run_name": None if anonymous else run.name, "version": __version__,
-        "set_name": (None if anonymous or not v.ref_set else v.ref_set.name)
+        "set_name": (None if anonymous else v.ref_set_name)
                     if v.set_id else (None if anonymous else best_ref.ref_set.name),
         "reference_name": best_ref.name, "reference_len": len(best_full),
         "insert_reference": bool(best_ref.is_insert), "mode": mode,
@@ -1922,6 +1922,8 @@ def run_reference_validation(validation_id: int) -> str:
         ident = (check.identity if check.identity is not None
                  else round(full_detail["identity"] * 100, 3))
         v.reference_id = best_ref.id
+        v.reference_name, v.reference_length = best_ref.name, best_ref.full_length
+        v.set_name = v.ref_set.name if v.ref_set is not None else None
         v.n_candidates = len(ranked)
         v.identity = ident
         v.n_snp = sum(1 for d in check.differences if d["kind"] == "SNP")

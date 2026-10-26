@@ -3046,15 +3046,22 @@ async def _receive_design(request: Request, base: Path, max_total: int) -> JSONR
 
 
 def _session_reference_set(db: Session, base: Path, owner_id: int, name: str,
-                           problems: list | None = None):
+                           problems: list | None = None, *, reuse: bool = False):
     """The session's designs as a reference set owned by *owner_id* (None when it has none).
     A set that can't be made (the owner's set limit, a file gone bad) leaves the run without
     references, to add on the configure screen: the reads are never thrown away for it. Why
-    is added to *problems*, for the configure screen to say."""
+    is added to *problems*, for the configure screen to say. With *reuse*, the owner's set
+    already holding exactly these designs is used instead (marked ``pv_reused``, so a failed
+    registration doesn't delete it)."""
     texts = _session_design_texts(base)
     if not texts:
         return None
     try:
+        if reuse:
+            same = references_mod.identical_set(db, owner_id, texts)
+            if same is not None:
+                same.pv_reused = True
+                return same
         if (db.query(models.ReferenceSet).filter(models.ReferenceSet.owner_id == owner_id)
                 .count() >= references_mod.MAX_REF_SETS_PER_USER):
             raise ValueError(f"your account already keeps {references_mod.MAX_REF_SETS_PER_USER} "
@@ -3137,14 +3144,15 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
     sheet = base / "sample_sheet.csv"
     ref_problems: list[str] = []
     rs = _session_reference_set(db, base, op.id,
-                                f"{(name or '').strip() or 'Run'} designs", ref_problems)
+                                f"{(name or '').strip() or 'Run'} designs", ref_problems,
+                                reuse=True)
     try:
         run, n = services.register_run(
             db, name=name, raw_path=str(base),
             sample_sheet=str(sheet) if sheet.exists() else None, owner=op, ref_set=rs,
         )
     except (FileNotFoundError, ValueError) as exc:
-        if rs is not None:
+        if rs is not None and not getattr(rs, "pv_reused", False):
             references_mod.delete_set(db, rs.id)
         # The reads are there: a sheet that names none of the barcodes, or a bad cell, is
         # fixed by replacing the sheet, so the upload is kept (it goes with the 6-hour sweep
@@ -3692,11 +3700,6 @@ async def run_references_upload(run_id: int, request: Request, op=Depends(auth.c
     if _storage_full():
         return _run_detail_error(request, op, db, run_id, "The server is nearly full, so "
                                  "uploads are paused. Try again later.")
-    if (db.query(models.ReferenceSet).filter(models.ReferenceSet.owner_id == op.id).count()
-            >= references_mod.MAX_REF_SETS_PER_USER):
-        return _run_detail_error(request, op, db, run_id,
-                                 "You have the most reference sets one account can keep. "
-                                 "Delete one on the References page, or use a saved set.")
     form = await request.form()
     cap = references_mod.MAX_REF_SET_BYTES
     quota_left = settings.user_quota_remaining(op.id)
@@ -3705,9 +3708,17 @@ async def run_references_upload(run_id: int, request: Request, op=Depends(auth.c
         if not texts:
             return _run_detail_error(request, op, db, run_id,
                                      "Choose one or more design files (FASTA or GenBank).")
-        rs = references_mod.create_set(
-            db, op.id, references_mod.unique_set_name(db, op.id, f"{run.name} designs"),
-            "uploaded with a run", texts)
+        # the same designs as a set the account already keeps: that set, not a copy
+        rs = references_mod.identical_set(db, op.id, texts)
+        if rs is None:
+            if (db.query(models.ReferenceSet).filter(models.ReferenceSet.owner_id == op.id)
+                    .count() >= references_mod.MAX_REF_SETS_PER_USER):
+                return _run_detail_error(
+                    request, op, db, run_id, "You have the most reference sets one account "
+                    "can keep. Delete one on the References page, or use a saved set.")
+            rs = references_mod.create_set(
+                db, op.id, references_mod.unique_set_name(db, op.id, f"{run.name} designs"),
+                "uploaded with a run", texts)
     except _UploadRejected as exc:
         return _run_detail_error(request, op, db, run_id, exc.detail)
     except ValueError as exc:
@@ -4318,7 +4329,6 @@ def _ref_report_html(sample: models.Sample, v: "models.RefValidation") -> str:
     if v.report_path and Path(v.report_path).exists():
         return Path(v.report_path).read_text(encoding="utf-8")
     from . import refreport
-    ref = v.reference
     check = None
     if v.details:
         try:
@@ -4329,10 +4339,10 @@ def _ref_report_html(sample: models.Sample, v: "models.RefValidation") -> str:
     return refreport.build_ref_report({
         "check": check,
         "sample_alias": sample.alias, "sample_barcode": sample.barcode,
-        "reference_name": ref.name if ref else "-", "verdict": v.verdict,
-        "set_name": None if anonymous or not v.ref_set else v.ref_set.name,
+        "reference_name": v.ref_name or "-", "verdict": v.verdict,
+        "set_name": None if anonymous else v.ref_set_name,
         "identity": v.identity, "assembly_len": None,
-        "reference_len": ref.full_length if ref else None,
+        "reference_len": v.ref_length,
         "snps": v.n_snp, "indel_bp": v.indel_bp,
         "created_at": v.created_at.strftime("%Y-%m-%d %H:%M UTC") if v.created_at else "",
         "candidates": [{"name": c.reference.name if c.reference else "-",
@@ -4384,7 +4394,7 @@ def _ref_download(sample: models.Sample, v: "models.RefValidation", name: str) -
     path = settings.user_refval_dir(sample.run.owner_id) / f"{v.id}{suffix}"
     if not path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    ref = _safe_filename(v.reference.name) if v.reference else "reference"
+    ref = _safe_filename(v.ref_name) if v.ref_name else "reference"
     fn = f"{_safe_filename(sample.alias or sample.barcode)}.{ref}.{out}"
     return Response(path.read_text(encoding="utf-8"), media_type=media,
                     headers={"Content-Disposition": _attachment(fn)})
@@ -4415,7 +4425,7 @@ def ref_validation_report_data(sample_id: int, validation_id: int,
         "status": v.status, "done": v.status == models.JOB_DONE,
         "error": jobs.public_error(v.error),
         "verdict": v.verdict, "identity": v.identity,
-        "reference": v.reference.name if v.reference else None,
+        "reference": v.ref_name,
     })
 
 
@@ -5421,5 +5431,5 @@ def public_design_report_data(public_id: str, validation_id: int, request: Reque
         "status": v.status, "done": v.status == models.JOB_DONE,
         "error": jobs.public_error(v.error),
         "verdict": v.verdict, "identity": v.identity,
-        "reference": v.reference.name if v.reference else None,
+        "reference": v.ref_name,
     })
