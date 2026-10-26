@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A problem you can fix no longer throws away an upload.** The sample sheet is read the moment it arrives, so a
+  typo in it is said before any reads are sent. When registration hits a fixable problem (the sheet names none of
+  the uploaded barcodes, a bad cell), the reads are kept and New run offers **Replace sample sheet** and
+  **Register again** (or Discard); an abandoned upload goes with the 6-hour sweep. A flat folder holding two samples
+  is refused at the second sample's first file, not after the whole upload. Without an account, a refusal because
+  your earlier run is still going keeps the upload and offers **Try again**, and the `unclassified` folder no longer
+  counts towards the 96-barcode limit.
 - **Safer deploys and real backups.** The portal now refuses to start, naming the columns, when its database lacks
   a column the release needs (an ALTER that failed used to be only logged and surfaced later as errors); a test
   upgrades a 1.0.3-shaped database. `scripts/redeploy.sh` snapshots a SQLite database beside itself

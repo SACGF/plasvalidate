@@ -125,7 +125,28 @@
       status.textContent = 'Upload failed: ' + (e && e.message ? e.message : e);
       btn.disabled = false; btn.innerHTML = 'Upload &amp; validate';
     }
-    function asErr(r){ return r.json().catch(function(){ return {}; }).then(function(j){ throw new Error((j && j.detail) || ('HTTP ' + r.status)); }); }
+    function asErr(r){ return r.json().catch(function(){ return {}; }).then(function(j){
+      var e = new Error((j && j.detail) || ('HTTP ' + r.status)); e.keep = !!(j && j.keep); throw e; }); }
+    // the upload is kept when the server says so (your earlier run is still going): offer
+    // to try again rather than throwing the reads away
+    function keepIt(e){
+      status.innerHTML = '';
+      status.appendChild(document.createTextNode(e.message + ' Your reads are uploaded and kept. '));
+      var again = document.createElement('button');
+      again.type = 'button'; again.className = 'btn'; again.textContent = 'Try again';
+      again.onclick = function(){ again.disabled = true; finalize().catch(function(e2){ if (e2 && e2.keep) keepIt(e2); else fail(e2); }); };
+      status.appendChild(again);
+      btn.disabled = false; btn.innerHTML = 'Upload &amp; validate';
+    }
+    function finalize(){
+      status.textContent = 'Queuing run…';
+      var fd = new FormData();
+      var auto = document.getElementById('anon-autoval');
+      fd.append('auto_validate', (auto && !auto.checked) ? '0' : '1');
+      return fetch('/demo/upload/' + token + '/finalize', {method:'POST', body: fd})
+        .then(function(r){ return r.ok ? r.json() : asErr(r); })
+        .then(function(d){ if (d && d.report_url){ window.location = d.report_url; } else { throw new Error('could not queue run'); } });
+    }
     var designs = Array.prototype.slice.call((document.getElementById('anon-designs') || {}).files || []);
     fetch('/demo/upload', {method:'POST'})
       .then(function(r){ return r.ok ? r.json() : asErr(r); })
@@ -172,16 +193,8 @@
           pump();
         });
       })
-      .then(function(){
-        status.textContent = 'Queuing run…';
-        var fd = new FormData();
-        var auto = document.getElementById('anon-autoval');
-        fd.append('auto_validate', (auto && !auto.checked) ? '0' : '1');
-        return fetch('/demo/upload/' + token + '/finalize', {method:'POST', body: fd});
-      })
-      .then(function(r){ return r.ok ? r.json() : asErr(r); })
-      .then(function(d){ if (d && d.report_url){ window.location = d.report_url; } else { throw new Error('could not queue run'); } })
-      .catch(fail);
+      .then(finalize)
+      .catch(function(e){ if (e && e.keep) keepIt(e); else fail(e); });
     return false;
   }
   </script>

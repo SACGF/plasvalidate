@@ -1732,8 +1732,8 @@ def demo_upload_finalize(request: Request, token: str, auto_validate: str = Form
     base = _upload_session_dir(su.id, token)
     if not (base / "fastq_pass").is_dir() or (base / _FINALISED_FILE).exists():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
-    bc_dirs = [d for d in (base / "fastq_pass").iterdir()
-               if d.is_dir() and any(d.iterdir())]
+    # reads basecalling couldn't assign aren't a sample: not counted against the limit
+    bc_dirs = [d for d in _present_fastq_dirs(base) if d.name.lower() != "unclassified"]
     refusal = None
     if not bc_dirs:
         refusal = "no FASTQ reads were uploaded"
@@ -1752,8 +1752,11 @@ def demo_upload_finalize(request: Request, token: str, auto_validate: str = Form
     acquired, existing = _claim_anon_slot(db, key)
     if not acquired:
         # One anonymous run in flight per client. Say so rather than silently sending them to
-        # the old run, which would look as though this upload had been accepted.
-        return _anon_busy_response()
+        # the old run, which would look as though this upload had been accepted. The upload
+        # is kept: the page offers to try again once the other run finishes.
+        busy = _anon_busy_response()
+        return JSONResponse(status_code=busy.status_code,
+                            content={"detail": _ANON_BUSY_MESSAGE, "keep": True})
     rs = None
     try:
         if not (base / _ANON_KEY_FILE).exists():
@@ -2513,6 +2516,14 @@ def _note_flat_sample(base: Path, relpath: str, name: str) -> None:
         pass
 
 
+def _present_fastq_dirs(base: Path) -> list[Path]:
+    """The session's barcode folders that hold a file."""
+    root = base / "fastq_pass"
+    if not root.is_dir():
+        return []
+    return [d for d in root.iterdir() if d.is_dir() and any(d.iterdir())]
+
+
 def _flat_sample_problem(base: Path) -> str | None:
     """Why this session can't be registered as uploaded, or None: its barcode-less FASTQs
     look like more than one sample (a flat folder of sampleA/sampleB files, or sample
@@ -2608,6 +2619,10 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
         if barcode is None:
             barcode = "barcode01"
             _note_flat_sample(base, relpath, name)
+            # say so with the second sample's first file, not after the whole upload
+            problem = _flat_sample_problem(base)
+            if problem:
+                raise _UploadRejected(status.HTTP_400_BAD_REQUEST, problem)
         # Store uploads AS-IS for speed while the volume has room; once it passes the compress
         # threshold (default 50%), gzip plain FASTQ on arrival to slow the fill. Already-gzipped
         # uploads are never recompressed. The pipeline reads both plain and .gz natively.
@@ -2686,7 +2701,19 @@ async def upload_run_sheet(token: str, request: Request, op=Depends(auth.current
         raise HTTPException(exc.status_code, exc.detail)
     if wrong_type or sink is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "sample sheet must be a .csv file")
-    return JSONResponse({"ok": True})
+    # Read it now, before any reads are sent: a typo found at finalize used to cost the
+    # whole upload. (Whether its barcodes match the folders is only known at finalize.)
+    try:
+        rows = services._read_sheet(base / "sample_sheet.csv")
+    except ValueError as exc:
+        (base / "sample_sheet.csv").unlink(missing_ok=True)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    if not rows:
+        (base / "sample_sheet.csv").unlink(missing_ok=True)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "sample sheet: no rows with a barcode were found (it needs a "
+                            "barcode column)")
+    return JSONResponse({"ok": True, "samples": len(rows)})
 
 
 # --------------------------------------------------------------------------- #
@@ -2828,6 +2855,10 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
     if problem:
         shutil.rmtree(base, ignore_errors=True)
         return JSONResponse({"ok": False, "error": problem}, status_code=400)
+    if not _present_fastq_dirs(base):
+        shutil.rmtree(base, ignore_errors=True)
+        return JSONResponse({"ok": False, "error": "no FASTQ reads were uploaded"},
+                            status_code=400)
     sheet = base / "sample_sheet.csv"
     ref_problems: list[str] = []
     rs = _session_reference_set(db, base, op.id,
@@ -2840,8 +2871,10 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
     except (FileNotFoundError, ValueError) as exc:
         if rs is not None:
             references_mod.delete_set(db, rs.id)
-        shutil.rmtree(base, ignore_errors=True)
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        # The reads are there: a sheet that names none of the barcodes, or a bad cell, is
+        # fixed by replacing the sheet, so the upload is kept (it goes with the 6-hour sweep
+        # of unfinished uploads if it's abandoned) and the page offers to.
+        return JSONResponse({"ok": False, "error": str(exc), "keep": True}, status_code=400)
     log.info("registered uploaded run %s (%s) with %d sample(s)", run.id, run.name, n)
     if ref_problems:
         (base / ".reference_problem").write_text(ref_problems[0], encoding="utf-8")
