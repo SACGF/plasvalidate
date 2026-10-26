@@ -190,7 +190,9 @@
 
 ## 1.1.1
 
-Fixes to 1.1.0, found by the review for 1.2 before 1.1.0 was deployed. No change to sequences or verdicts.
+Fixes to 1.1.0, found by the review for 1.2 before 1.1.0 was deployed. No change to sequences or verdicts:
+checked on the benchmark, all 768 runs (384 sup, 384 hac, no references) give the same sequences, verdicts
+and reasons as 1.0.2.
 
 - **A validation's downloads go with it.** Its CSV, VCF and marked GenBank (which hold the plasmid's sequence) were
   left behind when the validation, its sample, its run or its reference set was deleted, and on SQLite a validation
