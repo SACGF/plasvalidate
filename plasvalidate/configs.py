@@ -611,12 +611,16 @@ def get_default(db: Session) -> "models.Configuration | None":
     return None
 
 
-def owns_config(db: Session, config_id: "int | None", user: "models.User") -> bool:
-    """True if *user* may edit/delete config *config_id* (its owner, or a superuser)."""
+def owns_config(db: Session, config_id: "int | None", user: "models.User", *,
+                manage: bool = False) -> bool:
+    """True if *user* may use config *config_id* on a sample (its owner, a superuser, or a
+    member of the lab it is saved to); with *manage* (edit or delete it), a lab member must be
+    a manager."""
     if not config_id:
         return False
+    from . import labs
     cfg = db.get(models.Configuration, config_id)
-    return cfg is not None and (user.is_superuser or cfg.owner_id == user.id)
+    return cfg is not None and labs.may(db, user, cfg.owner_id, cfg.lab_id, manage=manage)
 
 
 def ensure_builtin_configs(db: Session, owner_id: "int | None") -> None:
@@ -660,12 +664,16 @@ def _retire_legacy_presets(db: Session, owner_id: int) -> None:
 
 
 def list_configs(db: Session, owner_id: "int | None" = None,
-                 all_users: bool = False) -> list["models.Configuration"]:
-    """A user's own configurations (or everyone's, for a superuser). The built-in default
-    is NOT a row - it's rendered separately as read-only."""
+                 all_users: bool = False, lab_ids=()) -> list["models.Configuration"]:
+    """A user's own configurations and those saved to their labs (``lab_ids``), or everyone's
+    for a superuser. The built-in default is NOT a row - it's rendered separately as
+    read-only."""
+    from sqlalchemy import or_
     q = db.query(models.Configuration)
     if not all_users:
-        q = q.filter(models.Configuration.owner_id == owner_id)
+        mine = models.Configuration.owner_id == owner_id
+        q = q.filter(or_(mine, models.Configuration.lab_id.in_(list(lab_ids))) if lab_ids
+                     else mine)
     return q.order_by(models.Configuration.name).all()
 
 

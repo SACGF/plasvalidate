@@ -681,6 +681,7 @@ def archive_run(db: Session, run: models.Run) -> models.Run:
         token=models._short_token(),
         name=run.name,
         owner_id=run.owner_id,
+        lab_id=run.lab_id,
         raw_path=run.raw_path,
         sample_sheet_path=run.sample_sheet_path,
         status="archived",
@@ -1134,12 +1135,79 @@ def delete_user(db: Session, user_id: int) -> dict:
                              .where(models.Configuration.owner_id == user_id)).all():
         configs_mod.delete_config(db, cid)
         counts["configurations"] += 1
+    from . import labs
+    labs.forget_user(db, user_id)
     shutil.rmtree(settings.user_root(user_id), ignore_errors=True)
     db.delete(db.get(models.User, user_id))
     db.commit()
     log.info("deleted account %s: %d run(s), %d reference set(s), %d configuration(s)",
              user_id, counts["runs"], counts["reference_sets"], counts["configurations"])
     return counts
+
+
+def transfer_run(db: Session, run: models.Run, new_owner: models.User) -> None:
+    """Give *run* (and its archived copies) to *new_owner*, as a core facility hands a run to
+    the scientist whose clones it holds. Its files (reads, sample sheet, reports, validation
+    reports) move into the new owner's folder and count against their quota from now on. The
+    run stays in its lab only if the new owner is a member. Its reference set stays its
+    owner's. Refused (ValueError) while a sample is queued or running, for the no-login
+    account, and to the same owner."""
+    from . import labs
+    from .config import is_internal_email
+    from .refreport import VALIDATION_SUFFIXES
+    if new_owner.id == run.owner_id:
+        raise ValueError("it is already theirs")
+    if is_internal_email(new_owner.email) or (run.owner is not None
+                                              and is_internal_email(run.owner.email)):
+        raise ValueError("runs without an account can't be transferred")
+    if run.is_archived:
+        raise ValueError("transfer the live run; its archived copies go with it")
+    group = [run] + db.scalars(select(models.Run).where(models.Run.archived_of == run.id)).all()
+    if any(s.job is not None and s.job.status in (models.JOB_QUEUED, models.JOB_RUNNING)
+           for r in group for s in r.samples):
+        raise ValueError("wait until its samples have finished")
+    old_root, new_root = settings.user_root(run.owner_id), settings.user_root(new_owner.id)
+    validations = db.scalars(select(models.RefValidation).join(models.Sample)
+                             .where(models.Sample.run_id.in_([r.id for r in group]))).all()
+
+    def move(path) -> None:
+        """Move the item *path* is in (uploads/session-x, deliverables/run5, ...), whole."""
+        try:
+            rel = Path(path).relative_to(old_root)
+        except ValueError:
+            return                                  # not in the old owner's folder
+        if len(rel.parts) < 2:
+            return
+        item = Path(*rel.parts[:2])
+        if (old_root / item).exists() and not (new_root / item).exists():
+            (new_root / item).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old_root / item), str(new_root / item))
+
+    for r in group:
+        for p in (r.raw_path, r.sample_sheet_path,
+                  settings.user_deliverables_dir(run.owner_id) / f"run{r.id}"):
+            if p:
+                move(p)
+    for v in validations:
+        for x in VALIDATION_SUFFIXES:
+            move(settings.user_refval_dir(run.owner_id) / f"{v.id}{x}")
+
+    old, new = str(old_root) + "/", str(new_root) + "/"
+
+    def swap(text):
+        return text.replace(old, new, 1) if text and text.startswith(old) else text
+
+    lab = run.lab_id if labs.role(db, new_owner.id, run.lab_id) is not None else None
+    for r in group:
+        r.raw_path, r.sample_sheet_path = swap(r.raw_path), swap(r.sample_sheet_path)
+        r.owner_id, r.lab_id = new_owner.id, lab
+        for s in r.samples:
+            if s.job is not None:
+                s.job.deliverables_path = swap(s.job.deliverables_path)
+    for v in validations:
+        v.report_path = swap(v.report_path)
+    db.commit()
+    log.info("run %s transferred to account %s", run.id, new_owner.id)
 
 
 def delete_run(db: Session, run_id: int) -> bool:

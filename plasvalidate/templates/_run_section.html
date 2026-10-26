@@ -69,6 +69,7 @@
     <h2>{{ run.name }}</h2>
     <span class="rtok" title="run id">{{ run.token or run.id }}</span>
     {% if run.owner %}<span class="rown" title="owner">{{ run.owner.email }}</span>{% endif %}
+    {% if run.lab %}<span class="rown rlab" title="saved to this lab: its members see it">lab: {{ run.lab.name }}</span>{% endif %}
     <span class="runmeta">{{ run.samples|length }} sample(s) ·
       <span title="total time spent processing this run's samples">Σ <span id="runtime-{{ run.id }}">{{ proc_label }}</span></span></span>
     <span class="sp"></span>
@@ -76,10 +77,12 @@
     <a class="linkbtn" href="/runs/{{ run.id }}/export" title="Download every finished sample's report + deliverables as one zip">Export all ↓</a>
     <a class="linkbtn" href="/runs/{{ run.id }}/results.csv" title="Every sample's verdict, reason, size and reference check, as a spreadsheet">Results (CSV) ↓</a>
     {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
+    {% if not user or may_manage_run(run, user) %}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
           onsubmit="return confirm('Delete this run and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
       <button class="linkbtn danger" type="submit">Delete{% if run.is_archived %} archive{% else %} run{% endif %}</button>
     </form>
+    {% endif %}
   </div>
 
   {# minimised summary - shown when the section is collapsed #}

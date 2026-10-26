@@ -413,24 +413,36 @@ def require_superuser(user: models.User = Depends(current_user)) -> models.User:
     return user
 
 
-def owns_run(run: "models.Run | None", user: models.User) -> bool:
-    """True if *user* may see/act on *run* - its owner, or any superuser."""
-    return run is not None and (user.is_superuser or run.owner_id == user.id)
+def owns_run(run: "models.Run | None", user: models.User, *, manage: bool = False) -> bool:
+    """True if *user* may see/act on *run*: its owner, any superuser, or a member of the lab
+    it is saved to (labs.py). With *manage* (deleting it or its samples, its share links), a
+    lab member must be a manager."""
+    if run is None:
+        return False
+    if user.is_superuser or run.owner_id == user.id:
+        return True
+    if run.lab_id is None:
+        return False
+    from sqlalchemy.orm import object_session
+    from . import labs
+    db = object_session(run)
+    return db is not None and labs.may(db, user, run.owner_id, run.lab_id, manage=manage)
 
 
-def authorize_run(run: "models.Run | None", user: models.User) -> "models.Run":
-    """Return *run* if *user* owns it (or is a superuser), else raise 404.
+def authorize_run(run: "models.Run | None", user: models.User, *,
+                  manage: bool = False) -> "models.Run":
+    """Return *run* if *user* may see it (owns_run; *manage* to change it), else raise 404.
 
     404 (not 403) so a user can't probe which run ids exist by guessing URLs."""
-    if not owns_run(run, user):
+    if not owns_run(run, user, manage=manage):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return run
 
 
-def authorize_sample(sample: "models.Sample | None", user: models.User) -> "models.Sample":
-    """Return *sample* if *user* owns the run it belongs to (or is a superuser), else 404.
-    Access is by RUN OWNER now - a user sees only what they uploaded."""
-    if sample is None or not owns_run(sample.run, user):
+def authorize_sample(sample: "models.Sample | None", user: models.User, *,
+                     manage: bool = False) -> "models.Sample":
+    """Return *sample* if *user* may see the run it belongs to (owns_run), else 404."""
+    if sample is None or not owns_run(sample.run, user, manage=manage):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return sample
 

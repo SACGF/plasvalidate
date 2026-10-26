@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Labs · PlasValidate{% endblock %}
+{% block content %}
+<div class="head"><h1>Labs</h1><span class="sp"></span>
+  <a class="nav-link" href="/account" style="color:var(--muted)">← Account</a></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+
+<div class="card" style="max-width:760px">
+  <p class="hint" style="margin:0">A lab lets a group work as a team. Save a run, a reference set or a
+    configuration to a lab (<b>Saved to</b>, on its page) and every member can see and use it: open the
+    run's reports, validate, export and re-run its samples, and use the lab's designs and configurations.
+    A lab's <b>managers</b> can also delete its runs and change its designs and configurations, and add or
+    remove members. What you save to a lab stays yours: it counts against your storage, and you can take it
+    back to <b>Only me</b> at any time.</p>
+</div>
+
+{% for lab in labs %}
+{% set mine = roles[lab.id] %}
+<div class="card" style="max-width:760px" id="lab-{{ lab.id }}">
+  <div class="cfghead">
+    <h2 style="margin:0;font-size:17px">{{ lab.name }}</h2>
+    <span class="hint" style="margin:0">{{ lab.members|length }} member{{ '' if lab.members|length == 1 else 's' }} · you are a {{ mine }}</span>
+    <span class="sp"></span>
+    <form method="post" action="/labs/{{ lab.id }}/members/{{ user.id }}/remove" style="margin:0"
+          onsubmit="return confirm('Leave {{ lab.name }}? You will no longer see what others saved to it. What you saved to it stays in the lab.')">
+      <button class="linkbtn" type="submit">Leave</button>
+    </form>
+    {% if mine == 'manager' %}
+    <form method="post" action="/labs/{{ lab.id }}/delete" style="margin:0"
+          onsubmit="return confirm('Delete {{ lab.name }}? Its runs, reference sets and configurations stay, each with its owner alone.')">
+      <button class="linkbtn danger" type="submit">Delete lab</button>
+    </form>
+    {% endif %}
+  </div>
+  <table class="tbl">
+    <thead><tr><th>Member</th><th>Role</th><th></th></tr></thead>
+    <tbody>
+    {% for m in lab.members %}
+      <tr>
+        <td>{{ m.user.email }}{% if m.user_id == user.id %} <span class="hint">(you)</span>{% endif %}</td>
+        <td>
+          {% if mine == 'manager' %}
+          <form method="post" action="/labs/{{ lab.id }}/members/{{ m.user_id }}/role" style="margin:0">
+            <select name="role" onchange="this.form.submit()" aria-label="Role of {{ m.user.email }}">
+              <option value="member"{% if m.role == 'member' %} selected{% endif %}>member</option>
+              <option value="manager"{% if m.role == 'manager' %} selected{% endif %}>manager</option>
+            </select>
+            <noscript><button class="ghost" type="submit">Save</button></noscript>
+          </form>
+          {% else %}{{ m.role }}{% endif %}
+        </td>
+        <td style="text-align:right">
+          {% if mine == 'manager' and m.user_id != user.id %}
+          <form method="post" action="/labs/{{ lab.id }}/members/{{ m.user_id }}/remove" style="margin:0"
+                onsubmit="return confirm('Remove {{ m.user.email }} from {{ lab.name }}?')">
+            <button class="linkbtn danger" type="submit">Remove</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if mine == 'manager' %}
+  <form method="post" action="/labs/{{ lab.id }}/members" style="margin:12px 0 0;display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+    <label style="margin:0">Add a member <span class="hint">(the email of their PlasValidate account)</span>
+      <input type="email" name="email" required placeholder="name@lab.org"></label>
+    <select name="role" aria-label="Role"><option value="member">member</option><option value="manager">manager</option></select>
+    <button type="submit">Add</button>
+  </form>
+  <form method="post" action="/labs/{{ lab.id }}/rename" style="margin:10px 0 0;display:flex;gap:8px;align-items:end">
+    <label style="margin:0">Name <input name="name" value="{{ lab.name }}" maxlength="120" required></label>
+    <button class="ghost" type="submit">Rename</button>
+  </form>
+  {% endif %}
+</div>
+{% endfor %}
+
+<div class="card" style="max-width:760px">
+  <h2 style="margin-top:0;font-size:17px">Make a lab</h2>
+  <form method="post" action="/labs" style="margin:0;display:flex;gap:8px;align-items:end">
+    <label style="margin:0">Name <input name="name" maxlength="120" required placeholder="e.g. Smith lab"></label>
+    <button type="submit">Make lab</button>
+  </form>
+  <p class="hint" style="margin:8px 0 0">You will be its manager. Add members by the email of their account;
+    they need to have signed up first. Nothing is emailed.</p>
+</div>
+{% endblock %}
