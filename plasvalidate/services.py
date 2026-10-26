@@ -23,7 +23,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from validation_engine.fastq import is_fastq
+from validation_engine.fastq import is_reads
 
 from . import configs as configs_mod, jobs, models, usage
 from . import references as references_mod
@@ -93,13 +93,13 @@ def _resolve_fastq_pass(raw_path: Path) -> Path:
 
 
 def _present_barcodes(fastq_pass: Path) -> set[str]:
-    # Use the engine's suffix set (.fastq/.fq/.fastq.gz/.fq.gz) so this gate stays in
-    # sync with the upload filter and the engine reader. A bare glob("*.fastq*") misses
+    # Use the engine's suffix sets (.fastq/.fq/.fastq.gz/.fq.gz, and .bam) so this gate stays
+    # in sync with the upload filter and the engine reader. A bare glob("*.fastq*") misses
     # .fq/.fq.gz entirely, which silently dropped those barcodes at registration.
     return {
         d.name for d in fastq_pass.iterdir()
         if d.is_dir() and d.name.startswith("barcode")
-        and any(f.is_file() and is_fastq(f) for f in d.iterdir())
+        and any(f.is_file() and is_reads(f) for f in d.iterdir())
     }
 
 

@@ -54,7 +54,7 @@ class PortalGzipTest(unittest.TestCase):
     def test_the_upload_check_uses_the_helper_backend(self):
         chk = webapp._GzipCheck()
         self.assertIsInstance(chk._d, type(fastq.gzip_decompressor()))
-        self.assertEqual(chk.feed(gzip.compress(_READS)), b"@")
+        self.assertEqual(chk.feed(gzip.compress(_READS)), _READS[:4])   # enough for a BAM's magic
         chk.finish()
 
     def test_corrupt_data_from_the_backend_is_refused(self):

@@ -146,13 +146,13 @@
 // pvBarcodeOf(path), pvIsMacMetadata(path) and pvReadsToSend(files, pathOf) apply the server's
 // own rules (app._barcode_of, app._is_mac_metadata, and what _receive_fastq skips): the
 // innermost folder named exactly barcodeNN (or unclassified), else a barcodeNN word in the
-// file name; only FASTQ files, and not reads basecalling failed (fastq_fail), couldn't assign
+// file name; only FASTQ and BAM files, and not reads basecalling failed (fastq_fail, bam_fail), couldn't assign
 // (unclassified) or macOS "._" twins. pvSheetBarcodes(text) reads the barcode column of a
 // sample sheet the way the server does (comma, semicolon or tab; any case or zero-padding).
 // pvTransfer(total) gives bytes, MB/s and time left; pvUploadGuard() warns before the page is
 // left mid-upload and keeps the screen from sleeping.
 (function () {
-  var FASTQ = /\.(fastq|fq)(\.gz)?$/i, FAIL = /(^|\/)fastq_fail(\/|$)/i;
+  var FASTQ = /\.((fastq|fq)(\.gz)?|bam)$/i, FAIL = /(^|\/)(fastq|bam)_fail(\/|$)/i;
 
   window.pvBarcodeOf = function (path) {
     var parts = path.split('/');

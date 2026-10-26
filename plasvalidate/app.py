@@ -1914,7 +1914,7 @@ def demo_upload_finalize(request: Request, token: str, auto_validate: str = Form
         refusal = (f"no-login runs are limited to {MAX_ANON_BARCODES} barcodes; this upload has "
                    f"{len(bc_dirs)}. Create a free account to validate larger sets.")
     else:
-        refusal = _flat_sample_problem(base)
+        refusal = _flat_sample_problem(base) or _bam_problem(base)
     if refusal:
         # This session can never become a run, and its bytes counted against the client's
         # allowance for 6 hours: the re-upload the message asks for was refused as too big.
@@ -2130,6 +2130,9 @@ def create_run(
 # whole), then finalises. Files land under uploads/session-<token>/fastq_pass/<barcode>/.
 _TOKEN_RE = re.compile(r"^[0-9a-f]{16,64}$")
 _FASTQ_RE = re.compile(r"\.(fastq|fq)(\.gz)?$", re.IGNORECASE)
+# what an upload keeps: FASTQ, or unaligned BAM as Dorado writes it (validation_engine/bam.py)
+_READS_RE = re.compile(r"\.((fastq|fq)(\.gz)?|bam)$", re.IGNORECASE)
+_BAM_MAGIC = b"BAM\x01"         # a BAM file's first bytes, once its BGZF (gzip) is unpacked
 _UPLOAD_CHUNK = 1 << 20      # 1 MiB
 
 
@@ -2391,9 +2394,9 @@ _DISCARDED = "this upload was discarded; start it again"
 class _UploadSink:
     """One uploaded file on its way to *dest*.
 
-    Validates it as it arrives: a FASTQ must start with '@' (read through gzip when the source
-    is gzip, which must also decode cleanly to its end), and the stream is aborted with 413
-    past ``max_bytes`` source bytes. ``compress`` gzips a plain source at a fast level. The file
+    Validates it as it arrives: a FASTQ must start with '@' and a BAM with its magic bytes
+    (read through gzip when the source is gzip, which must also decode cleanly to its end),
+    and the stream is aborted with 413 past ``max_bytes`` source bytes. ``compress`` gzips a plain source at a fast level. The file
     is opened on the first byte, so an empty part leaves nothing behind, and writes run off
     the event loop (gzip at level 1 is ~10-15 ms per MiB, which inline would stall every other
     request the worker is serving). ``abort`` removes the partial file; ``written`` is the
@@ -2420,6 +2423,7 @@ class _UploadSink:
         self.written = 0
         self.arrived = 0                   # as written, but kept by abort (for the log)
         self._first_ok = require_first is None
+        self._head = b""                   # the first decoded bytes, for require_first
         self._raw = None
         self._raw_opened = False
         self._out = None
@@ -2450,12 +2454,19 @@ class _UploadSink:
     def _write(self, chunk: bytes) -> None:
         decoded = self._inflate.feed(chunk) if self._inflate is not None else chunk
         if not self._first_ok and decoded:
-            self._first_ok = True
-            if decoded[:1] != self.require_first:
-                raise _UploadRejected(
-                    status.HTTP_400_BAD_REQUEST,
-                    f"not a valid FASTQ - each file must start with "
-                    f"'{self.require_first.decode()}'")
+            want = len(self.require_first)
+            if self._inflate is not None:
+                self._head = decoded              # the checker's first bytes so far
+            else:
+                self._head += decoded[:want - len(self._head)]
+            if len(self._head) >= want:
+                self._first_ok = True
+                if self._head[:want] != self.require_first:
+                    raise _UploadRejected(
+                        status.HTTP_400_BAD_REQUEST,
+                        "not a valid BAM file" if self.require_first == _BAM_MAGIC else
+                        f"not a valid FASTQ - each file must start with "
+                        f"'{self.require_first.decode()}'")
         if self.max_bytes is not None and self.written + len(chunk) > self.max_bytes:
             raise _UploadRejected(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                                   "upload would exceed your available storage")
@@ -2537,7 +2548,7 @@ _DECODED_STEP = 4 * 1024**2             # decoded bytes a file adds to the sessi
 
 class _GzipCheck:
     """Decompress a gzip source as it streams in, without keeping the output: returns the
-    first decoded byte (for the FASTQ check), refuses a stream that is corrupt, truncated or
+    first decoded bytes (up to four, for the FASTQ or BAM check), refuses a stream that is corrupt, truncated or
     expands past _MAX_GZ_EXPANSION, and follows multi-member files (bgzip, concatenated .gz)."""
 
     _STEP = 1 << 20
@@ -2565,8 +2576,8 @@ class _GzipCheck:
                     status.HTTP_400_BAD_REQUEST,
                     "not a valid gzip file - it may be corrupt, or not gzip at all")
             self._out += len(out)
-            if not self._head and out:
-                self._head = out[:1]
+            if len(self._head) < len(_BAM_MAGIC) and out:     # enough for either check
+                self._head += out[:len(_BAM_MAGIC) - len(self._head)]
             if self._out > max(_GZ_EXPANSION_FLOOR, _MAX_GZ_EXPANSION * self._in):
                 raise _UploadRejected(
                     status.HTTP_400_BAD_REQUEST,
@@ -2783,7 +2794,7 @@ def create_upload_session(op=Depends(auth.current_user)):
     return JSONResponse({"token": token})
 
 
-_FAIL_DIR_RE = re.compile(r"(^|/)fastq_fail(/|$)", re.IGNORECASE)
+_FAIL_DIR_RE = re.compile(r"(^|/)(fastq|bam)_fail(/|$)", re.IGNORECASE)
 _BARCODE_DIR_RE = re.compile(r"^(barcode\d+|unclassified)$", re.IGNORECASE)
 _BARCODE_IN_NAME_RE = re.compile(r"(?<![A-Za-z0-9])(barcode\d+|unclassified)(?![A-Za-z0-9])",
                                  re.IGNORECASE)
@@ -2812,9 +2823,9 @@ _CHUNK_INDEX_RE = re.compile(r"(_\d+)+$")      # MinKNOW's ..._0, ..._1 chunk nu
 
 
 def _normalised_fastq_name(name: str) -> str:
-    """Lower-case the FASTQ extension ("READS.FASTQ.GZ" -> "READS.fastq.gz"): uploads accept
-    any case, and the pipeline's FASTQ test matches the lower-case extensions."""
-    m = _FASTQ_RE.search(name)
+    """Lower-case the FASTQ or BAM extension ("READS.FASTQ.GZ" -> "READS.fastq.gz"): uploads
+    accept any case, and the pipeline's tests match the lower-case extensions."""
+    m = _READS_RE.search(name)
     return name[: m.start()] + m.group(0).lower() if m else name
 
 
@@ -2823,7 +2834,7 @@ def _note_flat_sample(base: Path, relpath: str, name: str) -> None:
     without the extension and any MinKNOW chunk number. Finalize refuses a session whose
     barcode-less files look like more than one sample, rather than merging them."""
     folder = relpath.rsplit("/", 1)[0] if "/" in relpath else ""
-    stem = _CHUNK_INDEX_RE.sub("", name[: _FASTQ_RE.search(name).start()])
+    stem = _CHUNK_INDEX_RE.sub("", name[: _READS_RE.search(name).start()])
     key = f"{folder}/{stem}" if folder else stem
     try:
         with open(base / ".flat_samples", "a", encoding="utf-8") as fh:
@@ -2855,6 +2866,19 @@ def _flat_sample_problem(base: Path) -> str | None:
             f"different samples ({shown}). Put each sample's reads in its own barcode01, "
             "barcode02, ... folder and upload again, or upload one sample at a time, so that "
             "separate samples are never merged into one.")
+
+
+def _bam_problem(base: Path) -> str | None:
+    """Why an uploaded BAM can't be used, or None: an aligned one (its reads may be clipped
+    to the reference), or one samtools can't read. Said at once, not when the run fails."""
+    from validation_engine import bam
+    root = base / "fastq_pass"
+    for f in sorted(root.glob("*/*.bam")) if root.is_dir() else []:
+        try:
+            bam.check_unaligned(f)
+        except bam.BamInputError as exc:
+            return str(exc)
+    return None
 
 
 def _reserve_for_request(request: Request, base: Path, cap: int, *, disk_pct: int | None = None,
@@ -2904,8 +2928,8 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
             raise _UploadRejected(status.HTTP_400_BAD_REQUEST,
                                   "a file or folder name contains a NUL character; rename it "
                                   "and upload it again")
-        if not _FASTQ_RE.search(filename or relpath or ""):
-            return None                     # not a FASTQ: skipped, not an error
+        if not _READS_RE.search(filename or relpath or ""):
+            return None                     # not FASTQ or BAM: skipped, not an error
         if _FAIL_DIR_RE.search(relpath):
             return None                     # reads that failed basecalling QC are not used
         if _is_mac_metadata(relpath) or _is_mac_metadata(filename or ""):
@@ -2921,7 +2945,8 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
                 f"{name}: its name starts with a dot, which marks a hidden file, and the "
                 "pipeline skips hidden files. Rename it without the leading dot and upload "
                 "it again.")
-        stored = name if name.endswith(".gz") else name + ".gz"
+        is_bam = name.endswith(".bam")
+        stored = name if name.endswith(".gz") or is_bam else name + ".gz"
         if len(stored.encode("utf-8")) > _MAX_NAME_BYTES:
             # the filesystem can't hold the name (ENAMETOOLONG was a 500); ".gz" because a
             # plain FASTQ may be gzipped on arrival, a gzipped one is stored as sent
@@ -2950,13 +2975,15 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
         # Store uploads AS-IS for speed while the volume has room; once it passes the compress
         # threshold (default 50%), gzip plain FASTQ on arrival to slow the fill. Already-gzipped
         # uploads are never recompressed. The pipeline reads both plain and .gz natively.
-        already_gz = name.endswith(".gz")
+        # A BAM is BGZF, a gzip: stored as sent, and unpacked as it arrives like a .gz, to
+        # check it is a BAM and bound what it unpacks to.
+        already_gz = name.endswith(".gz") or is_bam
         compress = (not already_gz) and (_COMPRESS_UPLOADS or _disk_pct() >= _COMPRESS_ABOVE_PCT)
         placed["barcode"] = barcode
         placed["sink"] = _UploadSink(
             base / "fastq_pass" / barcode / (name + ".gz" if compress else name),
-            compress=compress, input_gz=already_gz, max_bytes=granted, require_first=b"@",
-            session=base, max_files=max_files)
+            compress=compress, input_gz=already_gz, max_bytes=granted,
+            require_first=_BAM_MAGIC if is_bam else b"@", session=base, max_files=max_files)
         return placed["sink"]
 
     sink = None
@@ -3223,7 +3250,7 @@ def finalize_upload(token: str, op=Depends(auth.current_user),
     if not base.is_dir():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "upload session not found")
     services.remove_parts(base)        # left by a file cut off when its worker stopped
-    problem = _flat_sample_problem(base)
+    problem = _flat_sample_problem(base) or _bam_problem(base)
     if problem:
         shutil.rmtree(base, ignore_errors=True)
         return JSONResponse({"ok": False, "error": problem}, status_code=400)

@@ -27,7 +27,7 @@ from . import pipeline as pipeline_mod
 from .config import (COMPRESS_CHOICES, GPU_ERRORS, HET_MIN_SITES, HYBRID_PASS_FAILED,
                      QC_SETTING_OFF, QC_SETTING_RANGES,
                      PipelineConfig, _compress_from_args)
-from .fastq import find_barcode_files, is_fastq
+from .fastq import find_barcode_files, is_reads
 from .progress import BarcodeProgress
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
@@ -2010,11 +2010,11 @@ def _sheet_for_run(sheet: Path | None, barcode_names: list[str], out: Path, *,
 
 
 def _input_bytes(directory: Path) -> int:
-    """Total size of the FASTQ files in *directory* (0 if it is missing): the scheduling
-    estimate of how long a barcode will take."""
+    """Total size of the read files (FASTQ or BAM) in *directory* (0 if it is missing): the
+    scheduling estimate of how long a barcode will take."""
     try:
         return sum(p.stat().st_size for p in Path(directory).iterdir()
-                   if p.is_file() and is_fastq(p))
+                   if p.is_file() and is_reads(p))
     except OSError:
         return 0
 

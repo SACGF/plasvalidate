@@ -164,6 +164,13 @@
   Leaving a lab ends access to what others saved to it; deleting a lab gives everything back to its owners.
   **Transfer this run**, on a run's page, gives it to another account: its files move to theirs. The privacy page
   says who can see what.
+- **Unaligned BAM is read as well as FASTQ.** Dorado writes BAM unless told `--emit-fastq`, and re-basecalling to
+  sup (the advice for HAC's homopolymer lengths) is done with Dorado, but a `bam_pass` folder was "no FASTQ files
+  found". BAM chunks are now turned into FASTQ by `samtools fastq` as a barcode's chunks are joined, keeping the read
+  tags Dorado puts in its own FASTQ header, including the one naming the basecaller model, so Medaka picks the same
+  model as for the FASTQ. FASTQ input goes through exactly as before. The upload pages and the command line take
+  `.bam` files and `bam_pass` folders, skip `bam_fail`, and check each upload is a BAM as it arrives. A BAM aligned
+  to a reference is refused, when the upload is finished, because its reads may have been clipped to fit it.
 
 ## 1.1.1
 
