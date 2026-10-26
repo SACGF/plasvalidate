@@ -58,17 +58,19 @@ class TestDifferencesInTheReport(unittest.TestCase):
         self.assertAlmostEqual(d["plasmid_share"], 1.0)
         self.assertTrue(d["reading"].startswith("The reads agree"))
         rows = {i[0]: i for i in data["checks"]["items"]}
-        self.assertEqual(rows["Matches the reference"][1], "1 difference")
+        # one difference is one failed check, the identity said in the same row (1.2: the
+        # separate green "Identity >= 99%" row beside a failed match is gone)
+        self.assertEqual(rows["Matches the reference"][1], "1 difference · identity 99.98%")
         self.assertEqual(rows["Matches the reference"][2], "fail")
-        # one difference is one failed check: 99.98% identity is above the 99% line
-        self.assertEqual(rows["Identity ≥ 99%"][2], "pass")
+        self.assertNotIn("Identity ≥ 99%", rows)
 
-    def test_identity_below_99_is_amber_and_below_95_red(self):
-        for ident, sev in (("97.500", "warn"), ("93.000", "fail")):
+    def test_the_identity_is_said_in_the_match_row(self):
+        for ident in ("97.500", "93.000"):
             run, _ = _with_reference(
                 f"barcode01\t5000\t5000\t3\t0\t0\t3\t0\t{ident}\tok\t100.0\t100.0", [])
             rows = {i[0]: i for i in gr.extract(run, "barcode01")["checks"]["items"]}
-            self.assertEqual(rows["Identity ≥ 99%"][2], sev, ident)
+            self.assertEqual(rows["Matches the reference"][1:],
+                             [f"3 differences · identity {float(ident):.2f}%", "fail"], ident)
 
     def test_a_size_conflict_does_not_colour_the_read_length_row(self):
         # the replicates disagreeing with the reads' size is not the reads disagreeing with
@@ -105,7 +107,6 @@ class TestDifferencesInTheReport(unittest.TestCase):
         self.assertEqual(rows["Matches the reference"][1],
                          "identical over the 316 bp it covers (6% of the plasmid)")
         self.assertEqual(rows["Matches the reference"][2], "warn")
-        self.assertEqual(rows["Identity ≥ 99%"][2], "pass")
 
     def test_a_reference_covering_part_of_the_plasmid_says_so(self):
         run, _ = _with_reference("barcode01\t3000\t5000\t0\t0\t0\t0\t0\t100.000\tpartial\t100.0\t60.0",

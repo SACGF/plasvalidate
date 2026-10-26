@@ -21,6 +21,10 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **Report polish.** The checks table no longer shows a green "Identity ≥ 99%" beside a failed "Matches the
+  reference": the identity is part of that row ("1 difference · identity 99.98%"). The reference summary says
+  "Differences", with how many are likely read errors. The header gives the client, the date the run finished and the
+  PlasValidate version, and a **Print / PDF** button prints the report without its buttons, tables kept whole.
 - **A report checked against no reference says so.** It showed a green PASS with nothing about what it meant; it now
   says "Not checked against a reference: a PASS means the reads support this sequence, not that it is your design",
   with **Compare to a design**. A comparison made afterwards used to leave the report saying no reference was
