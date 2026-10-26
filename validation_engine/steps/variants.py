@@ -299,12 +299,6 @@ def annotate_variants(variants: list[Variant], reference: str) -> list[Variant]:
 
 
 _COMP = str.maketrans("ACGT", "TGCA")
-_CODON = {a + b + c: aa for (a, b, c), aa in zip(
-    ((x, y, z) for x in "TCAG" for y in "TCAG" for z in "TCAG"),
-    "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG")}
-_AA3 = {"A": "Ala", "R": "Arg", "N": "Asn", "D": "Asp", "C": "Cys", "Q": "Gln", "E": "Glu",
-        "G": "Gly", "H": "His", "I": "Ile", "L": "Leu", "K": "Lys", "M": "Met", "F": "Phe",
-        "P": "Pro", "S": "Ser", "T": "Thr", "W": "Trp", "Y": "Tyr", "V": "Val", "*": "*"}
 
 
 def _design_base(v: Variant, assembly: str) -> str:
@@ -321,37 +315,23 @@ def _protein_change(v: Variant, feature, assembly: str,
     reading the codon from the delivered plasmid (the gene may be on either strand and may
     cross the origin). *design_at* holds the reference's base at every substitution
     (plasmid position -> base), so two changes in one codon are read together. None if the
-    codon can't be read."""
-    n = len(assembly)
-    start, end = feature[2], feature[3]
-    strand = feature[4] if len(feature) > 4 else 1
-    span = (list(range(start, end + 1)) if start <= end
-            else list(range(start, n + 1)) + list(range(1, end + 1)))
-    if strand == -1:
-        span = span[::-1]
-    try:
-        k = span.index(v.plasmid_pos)
-    except ValueError:
-        return None
-    codon_pos = span[k - k % 3: k - k % 3 + 3]
-    if len(codon_pos) < 3:
-        return None
+    codon can't be read. The codon is read by consequence, the validation report's
+    translator, so the two reports can't disagree."""
+    from ..consequence import _substitution
     design_at = dict(design_at or {})
     design_at.setdefault(v.plasmid_pos, _design_base(v, assembly))
-    comp = (lambda b: b.translate(_COMP)) if strand == -1 else (lambda b: b)
-    clone = "".join(comp(assembly[q - 1]) for q in codon_pos)
-    design = "".join(comp(design_at.get(q, assembly[q - 1])) for q in codon_pos)
-    a, b = _CODON.get(design), _CODON.get(clone)
-    if a is None or b is None:
+    c = _substitution({"plasmid_pos": v.plasmid_pos, "plasmid": assembly[v.plasmid_pos - 1]},
+                      feature, assembly, design_at)
+    if c is None:
         return None
-    no = k // 3 + 1
-    if a == b:
-        return f"synonymous {_AA3[a]}{no}"
-    if b == "*":
-        return f"nonsense {_AA3[a]}{no}*"
-    if a == "*":
-        return f"stop lost *{no}{_AA3[b]}"
-    return f"missense {_AA3[a]}{no}{_AA3[b]}"
+    a, b, no = c["aa_ref"].replace("Ter", "*"), c["aa_alt"].replace("Ter", "*"), c["codon_no"]
+    if c["effect"] == "synonymous":
+        return f"synonymous {a}{no}"
+    if c["effect"] == "nonsense":
+        return f"nonsense {a}{no}*"
+    if c["effect"] == "stop lost":
+        return f"stop lost *{no}{b}"
+    return f"missense {a}{no}{b}"
 
 
 def _place(variants: list[Variant], features, assembly: str = "") -> None:
