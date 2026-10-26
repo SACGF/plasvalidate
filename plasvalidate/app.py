@@ -1056,23 +1056,32 @@ _GITHUB_LINK_NOTICES = {
 }
 
 
+def _admin_github_only() -> bool:
+    """PLASVALIDATE_ADMIN_GITHUB_ONLY: superusers may sign in only with GitHub."""
+    return os.environ.get("PLASVALIDATE_ADMIN_GITHUB_ONLY", "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
 def _login_view(request: Request, *, error: str | None = None, next: str = "",
-                status_code: int = 200):
+                status_code: int = 200, notice: str | None = None):
     """Render the sign-in page with the GitHub button shown iff GitHub OAuth is enabled."""
     return templates.TemplateResponse(
         request, "login.html",
-        {"error": error, "next": next, "github_oauth_enabled": settings.github_oauth_enabled},
+        {"error": error, "next": next, "github_oauth_enabled": settings.github_oauth_enabled,
+         "notice": notice},
         status_code=status_code)
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_form(request: Request, next: str = "", oauth_error: str = "",
+def login_form(request: Request, next: str = "", oauth_error: str = "", signed_out: str = "",
                user=Depends(auth.optional_user)):
     if user is not None:
         return RedirectResponse(_safe_next(next, "/"), status_code=302)
     error = (_OAUTH_LOGIN_ERRORS.get(oauth_error, _OAUTH_ERROR_FALLBACK)
              if oauth_error else None)
-    return _login_view(request, error=error, next=next)
+    notice = ("You are signed out everywhere: every device this account was signed in on "
+              "will ask to sign in again." if signed_out == "everywhere" else None)
+    return _login_view(request, error=error, next=next, notice=notice)
 
 
 @app.post("/login", response_class=HTMLResponse)
@@ -1125,6 +1134,13 @@ def login(
     if user.banned:
         return _login_view(
             request, error="This account has been suspended. Contact an administrator.", next=next,
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    # An install can require administrators to sign in with GitHub (its two-factor sign-in),
+    # so a leaked password alone can't reach every user's data.
+    if (user.is_superuser and _admin_github_only() and settings.github_oauth_enabled):
+        return _login_view(
+            request, error="Administrators sign in with GitHub on this site.", next=next,
             status_code=status.HTTP_403_FORBIDDEN,
         )
     # Record the sign-in (shown in the admin per-user view) before establishing the session.
@@ -3438,6 +3454,8 @@ def admin_ban_user(uid: int, op=Depends(auth.require_superuser),
     if u.id == op.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "you can't suspend your own account")
     u.banned = (ban == "1")
+    if u.banned:
+        auth.end_all_sessions(u)            # and every session it has ends now
     db.commit()
     log.info("admin %s %s user %s", op.email, "suspended" if u.banned else "restored", u.email)
     return RedirectResponse("/logs", status_code=302)
@@ -3837,6 +3855,30 @@ async def run_references_add(run_id: int, request: Request, op=Depends(auth.curr
                                  f"Those designs couldn't be added: {exc}")
     references_mod.use_set(db, run, rs)          # the sheet may name the new ones
     return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
+
+
+@app.post("/account/signout-everywhere")
+def signout_everywhere(request: Request, op=Depends(auth.current_user),
+                       db: Session = Depends(get_session)):
+    """End every session of this account, on every device (this one too): for a lost laptop,
+    or a shared computer left signed in."""
+    auth.end_all_sessions(op)
+    db.commit()
+    auth.logout_session(request)
+    return RedirectResponse("/login?signed_out=everywhere", status_code=303)
+
+
+@app.post("/runs/{run_id}/share/reset")
+def run_share_reset(run_id: int, op=Depends(auth.current_user),
+                    db: Session = Depends(get_session)):
+    """New links for the run's page and each of its reports: the old ones stop working (a
+    link sent to the wrong person, or one that should no longer open)."""
+    run = _owned_run(db, run_id, op)
+    run.share_id = models._public_id()
+    for s in run.samples:
+        s.public_id = models._public_id()
+    db.commit()
+    return RedirectResponse(f"/runs/{run_id}#run-share", status_code=303)
 
 
 @app.post("/runs/{run_id}/share-validations")

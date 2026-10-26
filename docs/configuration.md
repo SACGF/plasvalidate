@@ -42,6 +42,7 @@ steps 4 and 5).
 | `PLASVALIDATE_STALL_TIMEOUT` | 2400 | A running barcode with no file activity for this long, in seconds, is stopped. Keep it above the longest step that can write nothing while it runs: pLannotate's first attempt and its retry (30 minutes together), or an assembly at the 30-minute cap. Lower, and the watchdog can stop a step its own time limit still allows. |
 | `PLASVALIDATE_LOST_GRACE` | 90 | Seconds before a running barcode whose worker has gone is marked lost, and before a queued one missing from the queue is queued again. |
 | `PLASVALIDATE_MONITOR_INTERVAL` | 60 | How often the watchdog and the retention clean-up run, in seconds. One web worker runs each pass: the one holding a lock in Redis, or, while Redis is down, a lock file in the data directory. |
+| `PLASVALIDATE_ADMIN_GITHUB_ONLY` | unset | Set to 1 to let administrators (superusers) sign in only with GitHub, not with a password, when GitHub sign-in is set up. |
 | `PLASVALIDATE_HEALTH_TOKEN` | unset | Lets a monitor elsewhere read `/health/ready`'s details (pipeline workers, the oldest queued barcode, disk use, the watchdog's last pass, and warnings) by sending it in an `X-Health-Token` header. Requests from the host itself, not through NGINX, always get them. |
 | `PLASVALIDATE_PARK_SECONDS` | 5 | How often an idle pipeline worker checks whether a drain has suspended the queue, in seconds. A drain of an idle queue takes about this long. |
 

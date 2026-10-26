@@ -45,6 +45,7 @@
         <h2>Sign in</h2>
         <p class="signin-sub">Welcome back - enter your details to continue.</p>
         {% if error %}<div class="err">{{ error }}</div>{% endif %}
+        {% if notice %}<div class="hint" role="status" style="margin:0 0 12px">{{ notice }}</div>{% endif %}
         <form method="post" action="/login">
           <input type="hidden" name="next" value="{{ next or '' }}">
           <label>Email
