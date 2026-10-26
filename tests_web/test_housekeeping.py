@@ -131,7 +131,7 @@ class HealthDetailsTest(PortalTest):
     def test_details_for_the_host_itself_or_with_the_token_only(self):
         allowed = webapp._health_details_allowed
         self.assertTrue(allowed(_request("127.0.0.1")))
-        self.assertFalse(allowed(_request("127.0.0.1", [("x-forwarded-for", "8.8.8.8")])))
+        self.assertFalse(allowed(_request("127.0.0.1", [("x-forwarded-for", "8.8.8.8")])))  # private-ok
         self.assertFalse(allowed(_request("203.0.113.5")))
         with mock.patch.dict(os.environ, {"PLASVALIDATE_HEALTH_TOKEN": "s3cret"}):
             self.assertTrue(allowed(_request("203.0.113.5", [("x-health-token", "s3cret")])))

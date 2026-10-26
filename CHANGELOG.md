@@ -141,6 +141,11 @@
   (database with this release's columns, and the queue) instead of a page. `scripts/backup.sh` makes a nightly,
   integrity-checked, compressed copy, optionally encrypted and copied to the lab NAS, deleted after 30 days; the
   deploy guide gives the systemd timer and a monthly restore check.
+- **Nothing that names a person or a machine gets into the repository.** A handoff note naming clients' IP
+  addresses sat untracked in docs/, one `git add` away from the public repository. Handoff notes are now ignored
+  by git, and `scripts/check_private.py` fails on public IP addresses, personal email addresses and home-folder
+  paths: the pre-commit hook runs it on what is staged, CI on every tracked file. Mark an intentional example with
+  `private-ok` on its line.
 
 ## 1.1.1
 
