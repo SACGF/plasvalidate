@@ -541,7 +541,8 @@
         (h.lo!=null&&h.hi!=null&&h.lo!==h.hi?' <span class="hp-rng">('+h.lo+'–'+h.hi+')</span>':''));
       var back=h.backed==null?'<span class="hp-few">too few reads</span>':(h.backed?'<span class="hp-ok">yes</span>':'<span class="hp-no">uncertain</span>');
       var ref=withRef?('<td style="text-align:right">'+(h.reference==null?'-':(h.reference+' '+esc(h.base)+(h.reference!==h.length?' <span class="hp-no">differs</span>':'')))+'</td>'):'';
-      return '<tr onclick="pvGoto('+(h.start-1)+','+h.length+')" title="Show its reads"><td style="text-align:right">'+n(h.start)+'</td>'+
+      return '<tr onclick="pvGoto('+(h.start-1)+','+h.length+')" title="Show its reads"><td style="text-align:right">'+n(h.start)+
+        (h.across_origin?' <span class="hp-few">across base 1</span>':'')+'</td>'+
         '<td style="text-align:right"><b>'+h.length+' '+esc(h.base)+'</b></td><td style="text-align:right">'+reads+'</td>'+ref+'<td>'+back+'</td></tr>';
     }).join('');
     return '<div class="hpbox"><div class="subh">Long homopolymers <span>8 or more of one base, measured read by read; nanopore reads often miscount runs this long, so clones of one plasmid can differ by a base or two here</span></div>'+

@@ -425,6 +425,16 @@ class UncertainRun:
                 f"show {self.alt_length}, {self.here * 100:.0f}% show {self.length})")
 
 
+def _at_origin(row: dict, length: int | None) -> bool:
+    """A homopolymers.tsv row whose run crosses base 1 (its end is before its start), or
+    starts at base 1 or ends at the last base."""
+    try:
+        start, end = int(row["start"]), int(row["end"])
+    except (KeyError, ValueError):
+        return False
+    return end < start or start == 1 or (length is not None and end == length)
+
+
 def uncertain_homopolymers(rows: list[dict]) -> list[UncertainRun]:
     """Runs whose delivered length the reads don't back: another length has at least
     HOMOPOLYMER_RATIO of the delivered length's reads. *rows* are the support step's
@@ -1031,7 +1041,10 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         for hp in (subtrees / bc / "13_support" / f"{bc}.homopolymers.tsv",
                    run_dir / "13_support" / f"{bc}.homopolymers.tsv"):
             if hp.exists():
-                rec.uncertain_homopolymers = uncertain_homopolymers(_read_rows(hp))
+                # a run at or across base 1 is measured for the report, not judged (yet):
+                # only runs inside the sequence were judged before
+                rec.uncertain_homopolymers = uncertain_homopolymers(
+                    [r for r in _read_rows(hp) if not _at_origin(r, rec.length)])
                 break
         sites = decode_sites(support_sum.get(bc, {}).get("split_sites", ""))
         rec.split_sites = [s.label() for s in sites if not s.most_reads_disagree()]

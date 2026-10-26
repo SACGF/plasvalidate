@@ -79,7 +79,8 @@ def table(run_dir: Path, barcode: str, *, min_length: int = LIST_MIN,
         n = sum(counts.values())
         item = {"start": start, "end": end, "base": r.get("base", ""), "length": length,
                 "reads": n, "mode": None, "mode_share": None, "lo": None, "hi": None,
-                "backed": None, "reference": None}
+                "backed": None, "reference": None,
+                "across_origin": end < start}      # runs over base 1: measured, report only
         if n:
             mode = max(counts, key=lambda k: (counts[k], -abs(k - length)))
             shown = [k for k, v in counts.items() if v >= RANGE_SHARE * n] or [mode]
@@ -96,7 +97,8 @@ def table(run_dir: Path, barcode: str, *, min_length: int = LIST_MIN,
                     continue
                 # bases of this run's base that an insertion adds inside it, or a deletion
                 # (placed on the base before its gap) takes from it
-                if (kind == "INS" and start <= p <= end) or (kind == "DEL" and start - 1 <= p <= end):
+                if ((kind == "INS" and _in_span(p, (start, end)))
+                        or (kind == "DEL" and _in_span(p, (start - 1, end)))):
                     ref_len += len(changed) if kind == "DEL" else -len(changed)
             item["reference"] = ref_len
         out.append(item)
