@@ -645,6 +645,7 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         "eta": None,
         "viewable": bool(job and job.is_viewable),
         "error": (job.error if full_error else jobs.public_error(job.error)) if job else None,
+        "error_help": jobs.explain_error(job.error) if job else None,
         # Passed in by the caller, computed ONCE per run: both walk every sample of the run,
         # so computing them per sample made the console poll quadratic in run size.
         "expires": expiry[0] if expiry else _run_expiry_iso(sample.run),
@@ -4948,7 +4949,8 @@ def _zip_download(zs: ZipStream, filename: str) -> StreamingResponse:
     )
 
 
-def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str) -> None:
+def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str, *,
+                       with_validations: bool = True) -> None:
     """Add one sample's baked report + its other deliverables under `folder/` in the stream.
     Members are registered lazily (files are read during streaming, not now), mirroring the
     old writestr(report.html)+write(deliverables) pairing exactly."""
@@ -4961,7 +4963,8 @@ def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str) -> Non
         for f in sorted(ddir.iterdir()):
             if f.is_file() and f.name != "report.html":
                 zs.add_path(f, f"{folder}/{f.name}")
-    _add_validations(zs, sample, folder)
+    if with_validations:
+        _add_validations(zs, sample, folder)
 
 
 def _add_validations(zs: ZipStream, sample: models.Sample, folder: str) -> None:
@@ -5014,15 +5017,23 @@ def _download_report_html(sample: models.Sample) -> HTMLResponse:
     )
 
 
-def _export_sample(sample: models.Sample) -> StreamingResponse:
-    """Zip a sample's report + all deliverables (FASTA, annotations, VCF, QC)."""
+def _shares_validations(run: models.Run) -> bool:
+    """A run's share links may carry its validation reports: a no-login run's, or the
+    owner has said so."""
+    return services.is_anonymous_run(run) or bool(run.share_validations)
+
+
+def _export_sample(sample: models.Sample, *, shared: bool = False) -> StreamingResponse:
+    """Zip a sample's report + all deliverables (FASTA, annotations, VCF, QC). Through a
+    share link (*shared*) the validation reports come only when the run shares them."""
     stem = _safe_filename(sample.alias or sample.barcode)
     zs = ZipStream(compress_type=ZIP_DEFLATED)
-    _add_sample_bundle(zs, sample, stem)
+    _add_sample_bundle(zs, sample, stem,
+                       with_validations=not shared or _shares_validations(sample.run))
     return _zip_download(zs, f"{stem}_validation.zip")
 
 
-def _export_run(run: models.Run) -> StreamingResponse:
+def _export_run(run: models.Run, *, shared: bool = False) -> StreamingResponse:
     """Zip every finished sample in a run - each sample's report + deliverables, one folder
     per sample."""
     zs = ZipStream(compress_type=ZIP_DEFLATED)
@@ -5035,14 +5046,15 @@ def _export_run(run: models.Run) -> StreamingResponse:
         alias = _safe_filename(sample.alias) if sample.alias else ""
         folder = f"{sample.barcode}_{alias}" if alias else sample.barcode
         try:
-            _add_sample_bundle(zs, sample, folder)
+            _add_sample_bundle(zs, sample, folder,
+                               with_validations=not shared or _shares_validations(run))
             folders.append((sample, folder))
             n += 1
         except Exception:
             log.warning("run export: skipped sample %s", sample.id)
     if n == 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "no finished samples to export")
-    zs.add(_run_results_csv(run).encode("utf-8"), "results.csv")
+    zs.add(_run_results_csv(run, public=shared).encode("utf-8"), "results.csv")
     zs.add(_export_index_html(run, folders).encode("utf-8"), "index.html")
     rname = _safe_filename(run.name or f"run{run.id}")
     return _zip_download(zs, f"{rname}_all_validations.zip")
@@ -5314,10 +5326,27 @@ def _run_share_rows(run: models.Run) -> list[dict]:
     link. Nothing beyond what each report link already exposes."""
     rows = []
     anonymous = services.is_anonymous_run(run)       # only a no-login run can add a comparison
+    positions = jobs.queue_positions()
     for s in sorted(run.samples, key=lambda x: x.barcode):
         j = s.job
         st = j.status if j else models.JOB_PENDING
+        done = st == models.JOB_DONE
+        elapsed = (_elapsed(j.started_at, None) if j and st == models.JOB_RUNNING else
+                   _elapsed(j.started_at, j.finished_at) if j and done else None)
         rows.append({
+            # what the owner's table shows too: the configuration, sizes, time, the reason
+            # for a verdict, the place in the queue and an error in plain words
+            "config": s.configuration.name if s.configuration else "Default",
+            "approx_size": s.approx_size,
+            "elapsed": round(elapsed) if elapsed is not None else None,
+            "reason": (j.verdict_reason or "") if j and done else "",
+            "queue_pos": (positions.get(j.rq_id)
+                          if (positions and j and st == models.JOB_QUEUED) else None),
+            "error": jobs.public_error(j.error) if j and st == models.JOB_ERROR else None,
+            "error_help": jobs.explain_error(j.error) if j and st == models.JOB_ERROR else None,
+            "fasta_url": f"/r/{s.public_id}/download/fasta" if done else None,
+            "gbk_url": f"/r/{s.public_id}/download/gbk" if done else None,
+            "export_url": f"/r/{s.public_id}/export" if done else None,
             "barcode": s.barcode, "alias": s.alias, "status": st,
             "stage": (j.stage or "") if j and st == models.JOB_RUNNING else "",
             "verdict": (j.verdict or "") if j and st == models.JOB_DONE else "",
@@ -5393,6 +5422,14 @@ def public_run_status(share_id: str, request: Request, db: Session = Depends(get
     return JSONResponse({"samples": _run_share_rows(run), "waiting": _crosscheck_pending(run) or _validations_pending(run)})
 
 
+@app.get("/r/run/{share_id}/export")
+def public_run_export(share_id: str, request: Request, db: Session = Depends(get_session)):
+    """Export all, through the run's share link: every finished sample's report and files,
+    as the owner's export (the client column blank; validation reports only when shared)."""
+    run = _public_run_or_404(db, share_id, request)
+    return _export_run(run, shared=True)
+
+
 @app.get("/r/{public_id}", response_class=HTMLResponse)
 def public_report(public_id: str, request: Request, db: Session = Depends(get_session)):
     """The login-free view of ONE shared report - its own report only, no siblings, no run
@@ -5416,7 +5453,7 @@ def public_report_data(public_id: str, request: Request, db: Session = Depends(g
 @app.get("/r/{public_id}/export")
 def public_export_sample(public_id: str, request: Request, db: Session = Depends(get_session)):
     sample = _public_sample_or_404(db, public_id, request)
-    return _export_sample(sample)
+    return _export_sample(sample, shared=True)
 
 
 @app.get("/r/{public_id}/size/{size}/report", response_class=HTMLResponse)

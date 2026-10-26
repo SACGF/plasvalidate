@@ -612,3 +612,8 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .lrange{color:var(--warn);font-size:11.5px;font-weight:600;cursor:help}
 .reftally .warn{color:var(--warn);font-weight:600}
 .up-keep{border:1px solid #b7791f55;background:var(--warn-soft);border-radius:10px;padding:12px 14px;margin:10px 0}
+/* run share page: why a sample warned, failed or stopped, under its status */
+#run-share-table .why{max-width:340px;white-space:normal;margin-top:4px;line-height:1.35}
+#run-share-table .why details{margin-top:3px}
+#run-share-table .errraw{white-space:pre-wrap;font-size:11px;margin:4px 0 0;color:var(--muted)}
+#share-sum{margin:0 0 4px}

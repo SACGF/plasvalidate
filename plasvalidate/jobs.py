@@ -63,6 +63,52 @@ def public_error(msg: str | None) -> str | None:
     return _ERROR_PATH.sub(lambda m: m.group("url") or "<path>", msg)
 
 
+# What a stored job error means, for someone who isn't an administrator: matched on the
+# error's own words (lower case), most specific first. (headline, advice)
+_ERROR_HELP = (
+    (("jobtimeoutexception", "maximum timeout"),
+     "It ran longer than the 4-hour limit for one sample",
+     "Very long or repeat-rich plasmids can take hours. Run it with fewer reads (a lower depth "
+     "configuration), or get in touch."),
+    (("stalled",),
+     "It stopped making progress and was stopped",
+     "Requeue it. If it stalls again, get in touch with the report link."),
+    (("worker lost",),
+     "The server stopped while it was running (a restart or an update)",
+     "Nothing is wrong with your reads: requeue it."),
+    (("no space left", "errno 28"),
+     "The server ran out of storage while it was running",
+     "Try again later, or get in touch."),
+    (("memoryerror", "cannot allocate memory", "out of memory", "killed"),
+     "It ran out of memory",
+     "Requeue it. If it happens again, get in touch with the report link."),
+    (("fastqformaterror", "malformed fastq", "truncated fastq", "badgzipfile",
+      "compressed file ended", "not a gzipped file", "invalid gzip"),
+     "A read file is damaged or isn't a FASTQ",
+     "Export the reads from MinKNOW or Dorado again and upload them again."),
+    (("no reads", "too few reads", "no fastq", "not enough reads"),
+     "There were too few reads to work with",
+     "Check that the barcode received reads; a sample needs at least a few hundred reads "
+     "of its plasmid."),
+    (("force-killed",),
+     "It was stopped by the run's owner",
+     "Requeue it to run it again."),
+)
+
+
+def explain_error(msg: str | None) -> dict | None:
+    """A job error in plain words: ``{"headline", "advice"}``, the raw text (paths hidden,
+    :func:`public_error`) kept for the details. None without an error."""
+    if not msg:
+        return None
+    low = msg.lower()
+    for keys, headline, advice in _ERROR_HELP:
+        if any(k in low for k in keys):
+            return {"headline": headline, "advice": advice}
+    return {"headline": "The pipeline stopped with an error",
+            "advice": "Requeue it. If it fails again, get in touch with the report link."}
+
+
 # Pipelines take minutes (Flye + Medaka); give jobs plenty of headroom. The largest repeat
 # plasmid we have (22 kb, ELP p12) took 3 h 14 min on one thread, so 4 h, not 2.
 JOB_TIMEOUT = int(os.environ.get("PLASVALIDATE_JOB_TIMEOUT", str(4 * 3600)))
