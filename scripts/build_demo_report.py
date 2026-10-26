@@ -2,10 +2,13 @@
 """Rebuild the /demo example report and its deliverables from the bundled example reads.
 
 Runs the bundled example barcode through the same path a portal job takes (the portal's
-pipeline config, then ``pipeline.run_barcode`` on a scratch subtree), then writes:
+pipeline config, then ``pipeline.run_barcode`` on a scratch subtree, checked against
+example_data/demo/demo_design.fasta: the example's design with one base changed), then
+writes:
 
   plasvalidate/example_data/demo_report.html   the baked report served at /demo/report
-  plasvalidate/example_data/demo/barcode01.*   the four files /demo/download/<kind> serves
+  plasvalidate/example_data/demo/barcode01.*   the files /demo/download/<kind> serves
+  plasvalidate/example_data/demo/demo_validation.html   the validation report at /demo/validation
 
     python scripts/build_demo_report.py [--threads N] [--work DIR] [--set KEY=VALUE ...]
 
@@ -29,9 +32,18 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 BARCODE = "barcode01"
 EXAMPLE = REPO / "plasvalidate" / "example_data"
-DEMO_KINDS = {"FASTA": "fasta", "GBK": "gbk", "HTML": "map", "CSV": "csv"}   # app._DEMO_FILES
+# The example's own design with one base changed (in AmpR), so the demo shows the check
+# against a reference and how a difference is reported (the demo page says it was planted).
+DESIGN = EXAMPLE / "demo" / "demo_design.fasta"
+DEMO_KINDS = {"FASTA": "fasta", "GBK": "gbk", "HTML": "map", "CSV": "csv",   # app._DEMO_FILES
+              "REF": "design", "TSV": "differences"}
 DEMO_FILES = (f"{BARCODE}.final.fasta", f"{BARCODE}.annotations.gbk",
-              f"{BARCODE}.plasmid_map.html", f"{BARCODE}.annotations.csv")
+              f"{BARCODE}.plasmid_map.html", f"{BARCODE}.annotations.csv",
+              f"{BARCODE}.design.fasta", f"{BARCODE}.differences.tsv",
+              f"{BARCODE}.consequences.tsv")
+# written by write_revcomp; app._DEMO_FILES serves these too
+REVCOMP_FILES = (f"{BARCODE}.final.revcomp.fasta", f"{BARCODE}.annotations.revcomp.gbk",
+                 f"{BARCODE}.annotations.revcomp.csv")
 
 
 def point_deliverables_at_demo(data: dict) -> dict:
@@ -47,7 +59,53 @@ def point_deliverables_at_demo(data: dict) -> dict:
                 f["url"] = f"/demo/download/{kind}"
                 kept.append(f)
         d["files"] = kept
+        for f in d.get("revcomp", []):              # the files turned round (made here)
+            f["url"] = f"/demo/download/{f['key']}"
     return data
+
+
+def write_revcomp(demo_dir: Path) -> None:
+    """The demo's files read from the other strand (the portal makes them as they download)."""
+    from validation_engine import revcomp
+    fasta = (demo_dir / f"{BARCODE}.final.fasta").read_text(encoding="utf-8")
+    (demo_dir / f"{BARCODE}.final.revcomp.fasta").write_text(revcomp.fasta(fasta), encoding="utf-8")
+    gbk = (demo_dir / f"{BARCODE}.annotations.gbk").read_text(encoding="utf-8")
+    (demo_dir / f"{BARCODE}.annotations.revcomp.gbk").write_text(revcomp.genbank(gbk),
+                                                                encoding="utf-8")
+    csv = (demo_dir / f"{BARCODE}.annotations.csv").read_text(encoding="utf-8")
+    (demo_dir / f"{BARCODE}.annotations.revcomp.csv").write_text(
+        revcomp.plannotate_csv(csv, revcomp.sequence_length(fasta)), encoding="utf-8")
+
+
+def write_validation(subtree: Path, demo_dir: Path) -> str:
+    """The demo's validation report against its design (what the planted difference does),
+    as the portal's Validate makes it; returns the verdict."""
+    import datetime as _dt
+    from plasvalidate import refreport
+    from validation_engine import __version__
+    from validation_engine.reference_match import all_records
+    from validation_engine.validation_report import candidates, run_inputs, validate
+    inp = run_inputs(subtree, BARCODE)
+    designs = {n: (q, False) for n, q in all_records(DESIGN)}
+    res = validate(inp["seq"], designs, features=inp["features"], rows=inp["rows"],
+                   runs=inp["runs"])
+    check = res["check"]
+    ctx = {
+        "sample_alias": BARCODE, "sample_barcode": BARCODE, "run_name": "Example run",
+        "version": __version__, "set_name": None, "reference_name": res["best"],
+        "reference_len": len(designs[res["best"]][0]), "insert_reference": False,
+        "mode": "only", "verdict": check.verdict, "assembly_len": len(inp["seq"]),
+        "created_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "check": check.to_dict(), "msa": res["full_detail"].get("msa"),
+        "candidates": candidates(res["ranked"]), "runner": res["runner"],
+        "iupac": res["iupac"], "insert": None,
+        "sample_result": {"verdict": None, "reasons": "", "length_range": None,
+                          "crosscheck": None},
+        "downloads": [],
+    }
+    (demo_dir / "demo_validation.html").write_text(refreport.build_ref_report(ctx),
+                                                    encoding="utf-8")
+    return check.verdict
 
 
 def _coerce(value: str, current):
@@ -87,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     # the portal's worker settings (jobs.run_sample_job): scratch is disposable
     config.compress = False
     config.free_consumed_reads = True
+    config.reference_match = "closest"                 # the design file names no barcode
 
     work = args.work or Path(tempfile.mkdtemp(prefix="pv-demo-"))
     subtree = work / "barcodes" / BARCODE
@@ -97,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
 
     raw_dir = EXAMPLE / "fastq_pass" / BARCODE
     print(f"running {BARCODE} from {raw_dir} in {subtree} ...", flush=True)
-    result = pipeline.run_barcode(BARCODE, raw_dir, subtree, config)
+    result = pipeline.run_barcode(BARCODE, raw_dir, subtree, config, references=DESIGN)
     if result.status != "ok" or not result.produced:
         print(f"pipeline did not produce an assembly: {result.status} {result.error}",
               file=sys.stderr)
@@ -108,15 +167,20 @@ def main(argv: list[str] | None = None) -> int:
 
     deliv = work / "deliverables"
     deliv.mkdir(exist_ok=True)
-    export_mod.export_barcode(subtree, BARCODE, BARCODE, deliv)
+    export_mod.export_barcode(subtree, BARCODE, BARCODE, deliv,
+                              verdict=(data.get("verdict") or {}).get("status"))
     demo_dir = EXAMPLE / "demo"
     demo_dir.mkdir(exist_ok=True)
     for name in DEMO_FILES:
         shutil.copyfile(deliv / name, demo_dir / name)
+    write_revcomp(demo_dir)
+    vverdict = write_validation(subtree, demo_dir)
 
     v = data.get("verdict") or {}
-    print(f"{BARCODE}: {v.get('status')} · {result.length:,} bp · {data.get('assembler')}")
-    print(f"wrote {EXAMPLE / 'demo_report.html'} and {len(DEMO_FILES)} files in {demo_dir}")
+    print(f"{BARCODE}: {v.get('status')} · {result.length:,} bp · {data.get('assembler')}"
+          f" · against {DESIGN.name}: {vverdict}")
+    print(f"wrote {EXAMPLE / 'demo_report.html'}, {len(DEMO_FILES)} files, the reverse "
+          f"complements and demo_validation.html in {demo_dir}")
     if not args.work:
         shutil.rmtree(work, ignore_errors=True)
     return 0

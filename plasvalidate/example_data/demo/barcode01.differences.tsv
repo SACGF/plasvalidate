@@ -1,0 +1,2 @@
+ref_pos	plasmid_pos	kind	ref	alt	context	likely_artifact	feature	frame	strand
+1667	1667	SNP	G	A		no	AmpR	missense Leu70Phe	+

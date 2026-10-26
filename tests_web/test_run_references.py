@@ -328,7 +328,7 @@ class WorkerTest(_Base):
     def test_a_finished_sample_queues_its_validation_report(self):
         with mock.patch.object(references, "start_set_validation") as by_set, \
                 mock.patch("validation_engine.qc.run", return_value=[]), \
-                mock.patch.object(jobs, "_flush_deliverables", side_effect=lambda st, s, sh: st):
+                mock.patch.object(jobs, "_flush_deliverables", side_effect=lambda st, s, sh, *a, **k: st):
             _seen, sample = self._run("closest", ok=True)
         self.assertEqual(self.reload(sample.job).status, models.JOB_DONE)
         by_set.assert_called_once()

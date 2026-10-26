@@ -21,6 +21,11 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **The front door shows references.** The landing page says you can add your designs and each clone is checked
+  against the closest, with every difference and what it does. The example report is now checked against its design,
+  given one changed base on purpose (in AmpR) so it shows how a difference is reported (a missense change, Leu70Phe),
+  with its validation report, the design and differences downloads and the reverse complements; the demo page
+  explains the planted base. A portal GenBank's description now includes its QC verdict (it was left out).
 - **A GenBank reference's own features are used.** A reference uploaded as GenBank was reduced to its sequence, so
   what each difference does came from pLannotate alone, and a change in your own gene that pLannotate doesn't know
   came out "between features". The reference's features are now lifted onto the clone through the alignment and used

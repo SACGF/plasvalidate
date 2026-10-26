@@ -45,9 +45,15 @@ class DemoBundleTest(PortalTest):
         self.client = TestClient(webapp.app)
         self.data = _baked_data()
 
-    def test_baked_report_is_a_finished_pass(self):
+    def test_baked_report_is_finished_and_checked_against_its_design(self):
+        # (1.2) the example is checked against its design with one base changed on purpose,
+        # so it FAILs on that one difference and nothing else
         self.assertTrue(self.data["_done"])
-        self.assertEqual(self.data["verdict"]["status"], "PASS")
+        self.assertEqual(self.data["verdict"]["status"], "FAIL")
+        ref = self.data["reference"]
+        self.assertEqual((ref["name"], ref["n_differences"]), ("demo_design", 1))
+        (d,) = self.data["verification"]["differences"]
+        self.assertEqual(d["plasmid_pos"], 1667)
 
     def test_baked_report_uses_the_current_report_wording(self):
         self.assertIn("methods", self.data)
@@ -66,18 +72,28 @@ class DemoBundleTest(PortalTest):
         # the methods text is baked data, not template: a wording change needs a rebuild too
         text = self.data["methods"]["text"]
         self.assertNotIn("signed-in users can", text)
-        self.assertIn("compare it with a design from the sample's run page", text)
+        self.assertIn("The sequence was compared with the supplied reference.", text)
 
     def test_baked_report_says_research_use_only(self):
         html = (EXAMPLE / "demo_report.html").read_text(encoding="utf-8")
         self.assertIn("For research use only", html)
 
     def test_every_deliverable_link_resolves(self):
-        files = self.data["deliverables"]["files"]
-        self.assertEqual(sorted(f["ext"] for f in files), ["CSV", "FASTA", "GBK", "HTML"])
-        for f in files:
+        d = self.data["deliverables"]
+        files = d["files"]
+        self.assertEqual(sorted(f["ext"] for f in files),
+                         ["CSV", "FASTA", "GBK", "HTML", "REF", "TSV"])
+        for f in files + d["revcomp"]:
             self.assertTrue(f["url"].startswith("/demo/download/"), f)
             self.assertEqual(self.client.get(f["url"]).status_code, 200, f["url"])
+
+    def test_its_validation_report_is_linked_and_served(self):
+        page = self.client.get("/demo/report").text
+        self.assertIn('window.PV_VALIDATION={"state": "done", "url": "/demo/validation"}', page)
+        r = self.client.get("/demo/validation")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("missense", r.text)
+        self.assertIn("demo_design", r.text)
 
     def test_the_downloadable_sequence_is_the_reported_one(self):
         fasta = (EXAMPLE / "demo" / "barcode01.final.fasta").read_text(encoding="utf-8")
@@ -96,7 +112,8 @@ class DemoScriptTest(unittest.TestCase):
 
     def test_the_script_serves_the_same_files_as_the_app(self):
         names = {name for name, _ in webapp._DEMO_FILES.values()}
-        self.assertEqual(set(_script().DEMO_FILES), names)
+        script = _script()
+        self.assertEqual(set(script.DEMO_FILES) | set(script.REVCOMP_FILES), names)
 
 
 if __name__ == "__main__":

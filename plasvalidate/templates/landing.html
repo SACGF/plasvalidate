@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>PlasValidate · plasmid validation from nanopore reads</title>
-  <meta name="description" content="Upload Oxford Nanopore reads and get a validated plasmid sequence, an annotated map and a clear PASS, WARN or FAIL. No reference, expected size or account needed.">
+  <meta name="description" content="Upload Oxford Nanopore reads and get a validated plasmid sequence, an annotated map and a clear PASS, WARN or FAIL. No reference, expected size or account needed; add your designs to check every clone against them.">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body class="lp-body">
@@ -24,8 +24,9 @@
       <h1>Validated plasmid sequences from your nanopore reads, in minutes.</h1>
       <p class="lp-sub">Upload a basecalled run. PlasValidate assembles every plasmid, checks each base
         against the reads and gives you the sequence with a clear PASS, WARN or FAIL, and the reason.
-        No reference, expected size or account needed. Without a design, a PASS means the reads
-        support the sequence, not that it is your design.</p>
+        No reference, expected size or account needed. Add your designs and each clone is checked
+        against the closest, with every difference and what it does. Without a design, a PASS means
+        the reads support the sequence, not that it is your design.</p>
       <div class="lp-cta">
         <a class="lp-btn lp-btn-main" href="/demo#upload">Validate your reads &rarr;</a>
         <a class="lp-btn lp-btn-line" href="/demo/report">See an example report</a>
@@ -127,7 +128,8 @@
     <div class="lp-step-grid">
       <div class="lp-step"><span class="lp-num">1</span><b>Drop your fastq_pass folder</b>
         <p>Drag it onto the upload box, or pick it. Every barcode becomes a sample; a sample sheet is
-          optional.</p></div>
+          optional, and so are your designs (FASTA or GenBank): add them and each sample is checked
+          against the closest.</p></div>
       <div class="lp-step"><span class="lp-num">2</span><b>PlasValidate does the rest</b>
         <p>Size from the reads, assembly, a read-guided consensus, Medaka polishing, annotation and 15
           quality checks.</p></div>

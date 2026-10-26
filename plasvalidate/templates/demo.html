@@ -334,9 +334,13 @@
 
   <div class="card">
     <p style="margin:0 0 12px"><strong>What this example shows.</strong> The plasmid was
-      assembled de novo from the reads alone, with no reference sequence and no expected
-      size supplied. The verdict, the size, and the feature annotation are all derived
-      from the read evidence.</p>
+      assembled de novo from the reads alone, with no expected size supplied, then checked
+      against its design. To show how a difference is reported, the design was given one
+      changed base on purpose (base 1,667, in the AmpR gene), so the example FAILs: the
+      report names the difference, how many reads carry each version, and what it does
+      (a missense change, Leu70Phe), and its <a href="/demo/validation">validation report</a>
+      goes through it base by base. Without the changed base, the plasmid matches its
+      design exactly.</p>
     <p class="hint" style="margin:0">This report was computed in advance, so it opens
       straight away. To run the pipeline yourself, use <strong>Run sample data</strong> or
       upload your own reads above; no account is needed for either.</p>
