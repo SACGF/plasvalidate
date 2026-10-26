@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Repeat arrays are checked read by read.** A run of 3 or more near-identical units of 30-1000 bp (an ELP, gRNA
+  or TALE array, lacO) is where an assembly gains or loses whole units, and per-base support can't see it: every
+  read agrees with every unit it covers. Each such array in the delivered sequence is now measured in every whole
+  read across it, and QC warns when most reads carry another number of copies, or when fewer than 10 reads span
+  it. On the held-out ELP plasmids, p10 (33 copies delivered, 32 designed) now warns that 60% of the reads carry
+  one copy fewer; the exact ones don't. None of the 96 benchmark designs has an array, and nothing changes there.
 - **A deletion in part of the molecules of a small plasmid is seen more often.** On a plasmid under 4 kb, a read of
   a molecule lacking 0.6-1.3 kb aligns its longer side and leaves the other unaligned and unsplit, so the deletion
   had no signature. A read's unaligned end of 150 bases or more is now mapped again on its own; in the

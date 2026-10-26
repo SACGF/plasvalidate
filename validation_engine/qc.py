@@ -94,6 +94,8 @@ class QCRecord:
     duplicate_unit: int | None = None
     full_span_reads: int = 0               # reads aligned end to end across the whole molecule
     uncertain_homopolymers: list = field(default_factory=list)   # UncertainRun, all of them
+    # tandem repeat arrays whose copy number the reads don't back, or can't check (repeats.py)
+    repeat_problems: list = field(default_factory=list)
     ref_identity: float | None = None      # from the variants stage, if run
     ref_variants: int | None = None
     ref_status: str | None = None          # variants verdict: ok|identical|partial|low_coverage|...
@@ -465,6 +467,25 @@ def uncertain_homopolymers(rows: list[dict]) -> list[UncertainRun]:
     return out
 
 
+def repeat_problems(rows: list[dict]) -> list[str]:
+    """The support step's repeats.tsv rows as QC reasons (repeats.ArrayCheck.problem)."""
+    from collections import Counter
+
+    from .repeats import Array, check
+    out = []
+    for r in rows:
+        try:
+            a = Array(int(r["start"]) - 1, int(r["end"]) - 1, int(r["period"]))
+            lengths = Counter({int(k): int(v) for k, v in
+                               (x.split(":") for x in (r.get("lengths") or "").split(";") if x)})
+        except (KeyError, ValueError):
+            continue
+        problem = check(a, lengths).problem()
+        if problem:
+            out.append(problem)
+    return out
+
+
 def _lower_bound(k: int, n: int, alpha: float = 0.05) -> float:
     """Clopper-Pearson lower end of the two-sided (1 - alpha) interval for k of n. The
     binomial tail is summed in logs, so a deep sample (thousands of reads) doesn't overflow."""
@@ -801,6 +822,11 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
                     + "; ".join(r.short() for r in runs[:3]) + more
                     + "; nanopore reads often miscount runs this long")
 
+    # A tandem repeat array whose copy number the whole reads don't back (1.2 #7): an
+    # assembly gains or loses whole units there, and per-base support can't see it.
+    for problem in record.repeat_problems:
+        warn.append(problem)
+
     # A check switched off in the settings can't clear the sample: say it didn't run.
     if not t.het_enabled:
         warn.append("the mixed-clone and second-plasmid checks were switched off in this run's "
@@ -1057,6 +1083,11 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
                 # only runs inside the sequence were judged before
                 rec.uncertain_homopolymers = uncertain_homopolymers(
                     [r for r in _read_rows(hp) if not _at_origin(r, rec.length)])
+                break
+        for rp in (subtrees / bc / "13_support" / f"{bc}.repeats.tsv",
+                   run_dir / "13_support" / f"{bc}.repeats.tsv"):
+            if rp.exists():
+                rec.repeat_problems = repeat_problems(_read_rows(rp))
                 break
         sites = decode_sites(support_sum.get(bc, {}).get("split_sites", ""))
         rec.split_sites = [s.label() for s in sites if not s.most_reads_disagree()]

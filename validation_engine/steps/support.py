@@ -40,6 +40,7 @@ SUMMARY_FILENAME = "support_summary.tsv"
 TRACK_SUFFIX = "base_support.tsv"
 RUNS_SUFFIX = "indel_runs.tsv"     # per-read lengths of the stretches differences sit in
 HOMOPOLYMER_SUFFIX = "homopolymers.tsv"   # per-read lengths of every long homopolymer
+REPEATS_SUFFIX = "repeats.tsv"     # per-read lengths of every tandem repeat array (repeats.py)
 # Runs this long or longer are measured read by read: where nanopore reads (hac above all)
 # miscount a run, and a consensus one base off can otherwise pass unseen.
 HOMOPOLYMER_MEASURE_MIN = 6
@@ -295,7 +296,10 @@ def pileup_barcode(
     ins = np.zeros((2, L, 2), dtype=np.int64)
     spans = list(spans or [])
     homopolymers = _homopolymer_spans(seq)
-    measured = spans + [(lo, hi) for lo, hi, _ in homopolymers]
+    from ..repeats import find_arrays
+    arrays = find_arrays(seq)
+    measured = (spans + [(lo, hi) for lo, hi, _ in homopolymers]
+                + [(a.start, a.end) for a in arrays])
     runs = [Counter() for _ in measured]            # each span's length, read by read
     reads_sampled = reads_used = 0
     nthreads = max(1, threads)
@@ -378,10 +382,18 @@ def pileup_barcode(
                          + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
     with open(out_dir / f"{barcode}.{HOMOPOLYMER_SUFFIX}", "w", encoding="utf-8") as fh:
         fh.write("start\tend\tbase\tlength\treads\tlengths\n")
-        for (lo, hi, base), c in zip(homopolymers, runs[len(spans):]):
+        for (lo, hi, base), c in zip(homopolymers, runs[len(spans):len(spans) + len(homopolymers)]):
             # (end before start: the run crosses base 1)
             fh.write(f"{lo + 1}\t{hi + 1}\t{base}\t{(hi - lo) % L + 1}\t{sum(c.values())}\t"
                      + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
+
+    if arrays:
+        with open(out_dir / f"{barcode}.{REPEATS_SUFFIX}", "w", encoding="utf-8") as fh:
+            fh.write("start\tend\tperiod\tcopies\treads\tlengths\n")
+            for a, c in zip(arrays, runs[len(spans) + len(homopolymers):]):
+                fh.write(f"{a.start + 1}\t{a.end + 1}\t{a.period}\t{a.copies:.1f}\t"
+                         f"{sum(c.values())}\t"
+                         + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
 
     return SupportResult(
         barcode, L, reads_total, reads_used,
