@@ -112,12 +112,23 @@
     // the box grows to fit the labels: on the left they run leftwards from x ~22, and a long
     // name ("AmpR promoter") was cut off at the edge of a fixed 0-400 box
     var bx0=0,bx1=400;
+    // Labels on each side are kept at least GAP apart, top to bottom (features close together
+    // printed their names over each other), each joined to its feature by a bent line.
+    var GAP=12,labs=[];
     F.forEach(function(f){if(f.s==null||f.e==null)return;var a1=ang(f.s),a2=ang(f.e);if(f.e<f.s)a2+=2*Math.PI;var am=(a1+a2)/2;
-      var p0=pt(f.str>0?146:130,am),p1=pt(170,am),tp=pt(178,am),right=Math.cos(am)>=0;
-      var tw=String(f.n||'').length*6.2+6;
-      if(right)bx1=Math.max(bx1,tp[0]+tw);else bx0=Math.min(bx0,tp[0]-tw);
-      s+='<line x1="'+p0[0].toFixed(1)+'" y1="'+p0[1].toFixed(1)+'" x2="'+p1[0].toFixed(1)+'" y2="'+p1[1].toFixed(1)+'" stroke="#B9C8C4" stroke-width="1"/>';
-      s+='<text id="flbl-'+f._i+'" x="'+tp[0].toFixed(1)+'" y="'+tp[1].toFixed(1)+'" text-anchor="'+(right?'start':'end')+'" dominant-baseline="middle" font-size="10.5" font-family="'+FONT+'" fill="#20302E" font-weight="500">'+esc(f.n)+'</text>';});
+      var tp=pt(178,am);
+      labs.push({f:f,p0:pt(f.str>0?146:130,am),p1:pt(170,am),x:tp[0],y:tp[1],right:Math.cos(am)>=0});});
+    [true,false].forEach(function(side){
+      var g=labs.filter(function(l){return l.right===side;}).sort(function(a,b){return a.y-b.y;});
+      for(var i=1;i<g.length;i++)if(g[i].y<g[i-1].y+GAP)g[i].y=g[i-1].y+GAP;
+      var over=g.length?g[g.length-1].y-392:0;                     // ran off the bottom: lift
+      if(over>0){g[g.length-1].y-=over;for(var j=g.length-2;j>=0;j--)if(g[j].y>g[j+1].y-GAP)g[j].y=g[j+1].y-GAP;}
+    });
+    labs.forEach(function(l){var f=l.f,tw=String(f.n||'').length*6.2+6;
+      if(l.right)bx1=Math.max(bx1,l.x+tw);else bx0=Math.min(bx0,l.x-tw);
+      var ex=l.x+(l.right?-3:3);
+      s+='<polyline points="'+l.p0[0].toFixed(1)+','+l.p0[1].toFixed(1)+' '+l.p1[0].toFixed(1)+','+l.p1[1].toFixed(1)+' '+ex.toFixed(1)+','+l.y.toFixed(1)+'" fill="none" stroke="#B9C8C4" stroke-width="1"/>';
+      s+='<text id="flbl-'+f._i+'" x="'+l.x.toFixed(1)+'" y="'+l.y.toFixed(1)+'" text-anchor="'+(l.right?'start':'end')+'" dominant-baseline="middle" font-size="10.5" font-family="'+FONT.replace(/"/g,"'")+'" fill="#20302E" font-weight="500">'+esc(f.n)+'</text>';});
     // each difference from the reference, as a mark inside the ring (click: its reads)
     var vfd=(D&&D.verification&&D.verification.has_reference&&D.verification.differences)||[];
     vfd.forEach(function(d){if(!d.plasmid_pos)return;var a=ang(d.plasmid_pos-0.5),p0=pt(103,a),p1=pt(117,a);
@@ -301,7 +312,7 @@
         var dl=svSmooth(pts,0.5);
         o+='<path d="'+dl+' L'+pts[pts.length-1][0].toFixed(1)+' '+ln1+' L'+pts[0][0].toFixed(1)+' '+ln1+' Z" fill="'+svCol(b)+'" opacity="0.13"/>';
         o+='<path d="'+dl+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1.2" opacity="0.9"/>';});
-      for(var q2=s;q2<e;q2++)o+='<text x="'+xx(q2+0.5).toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="600" fill="'+svCol(SEQ[q2])+'">'+esc(SEQ[q2])+'</text>';
+      for(var q2=s;q2<e;q2++)o+='<text x="'+xx(q2+0.5).toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT.replace(/"/g,"'")+'" font-weight="600" fill="'+svCol(SEQ[q2])+'">'+esc(SEQ[q2])+'</text>';
       // Flag Medaka-corrected bases (a small triangle under the letter) without needing a click.
       if(st.md)for(var qm=s;qm<e;qm++)if(st.md[qm]){var xm=xx(qm+0.5);
         o+='<path class="sv-mdmark" d="M'+(xm-3).toFixed(1)+' 25 L'+(xm+3).toFixed(1)+' 25 L'+xm.toFixed(1)+' 21 Z"/>';}
@@ -317,7 +328,7 @@
             var bw=Math.max(4,pw/span*0.9);
             o+='<rect class="sv-refdiff" x="'+(xx(qr+0.5)-bw/2).toFixed(1)+'" y="'+(refY-9)+'" width="'+bw.toFixed(1)+'" height="11" rx="2"/>';}
           else{rb=SEQ[qr];rc='#9AA8A5';strong=false;}
-          o+='<text x="'+xx(qr+0.5).toFixed(1)+'" y="'+refY+'" text-anchor="middle" font-size="'+rfs.toFixed(1)+'" font-family="'+FONT+'" font-weight="'+(strong?'700':'500')+'" fill="'+rc+'">'+esc(rb)+'</text>';
+          o+='<text x="'+xx(qr+0.5).toFixed(1)+'" y="'+refY+'" text-anchor="middle" font-size="'+rfs.toFixed(1)+'" font-family="'+FONT.replace(/"/g,"'")+'" font-weight="'+(strong?'700':'500')+'" fill="'+rc+'">'+esc(rb)+'</text>';
           if(RT.del[qr]!=null){var xd=xx(qr+1);
             o+='<g class="sv-delmark"><title>'+esc((RT.del[qr]||'bases')+' in the reference, missing here')+'</title><path d="M'+(xd-3.5).toFixed(1)+' '+(refY-11)+' L'+(xd+3.5).toFixed(1)+' '+(refY-11)+' L'+xd.toFixed(1)+' '+(refY-5)+' Z" fill="#B7791F"/><line x1="'+xd.toFixed(1)+'" y1="'+(refY-5)+'" x2="'+xd.toFixed(1)+'" y2="'+(refY+2)+'" stroke="#B7791F" stroke-width="1.4"/></g>';}}}
     } else {
@@ -355,7 +366,7 @@
     function svFeat(lo,hi,col,nm){var a1=Math.max(s,lo*sc),a2=Math.min(e,hi*sc);if(a2<=a1)return;
       var x1=xx(a1),x2=xx(a2);
       o+='<rect x="'+x1.toFixed(1)+'" y="'+ft0+'" width="'+Math.max(1,x2-x1).toFixed(1)+'" height="'+(ft1-ft0)+'" rx="3" fill="'+col+'" opacity="0.85"/>';
-      if(x2-x1>44)o+='<text x="'+((x1+x2)/2).toFixed(1)+'" y="'+((ft0+ft1)/2+3).toFixed(1)+'" text-anchor="middle" font-size="9.5" font-family="'+FONT+'" fill="#fff">'+esc(nm)+'</text>';}
+      if(x2-x1>44)o+='<text x="'+((x1+x2)/2).toFixed(1)+'" y="'+((ft0+ft1)/2+3).toFixed(1)+'" text-anchor="middle" font-size="9.5" font-family="'+FONT.replace(/"/g,"'")+'" fill="#fff">'+esc(nm)+'</text>';}
     (st.feats||[]).forEach(function(f){if(f.s==null||f.e==null)return;var col=C[tkey(f.t)];
       if(f.e>=f.s){svFeat(f.s,f.e,col,f.n);}else{svFeat(f.s,mapL,col,f.n);svFeat(0,f.e,col,f.n);}});
     // the bases a search, a difference or the map moved the viewer to
@@ -940,11 +951,21 @@
     var ck=D.checks||{};
     secs.push(['QC checklist', vf.has_reference?'automated - assembly quality + sequence identity':'automated - assembly quality (sequence checks need a reference)',
       ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+ckIcon(i[2])+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):waiting('pending assembly','QC checklist')]);
-    // deliverables - omitted when the report is opened as a downloaded/local file
-    // (file://): the download links only resolve inside the portal, so they'd break.
-    // Shown with working links when the report is served live by the portal.
+    // deliverables - served by the portal, links to its downloads; opened as a saved file
+    // (file://), links to the files beside it in an export (window.PV_BUNDLE), or else the
+    // sequence and its reverse complement as FASTA made here, from the report's own data.
     var dl=D.deliverables||{};
-    if(location.protocol!=='file:'){
+    if(location.protocol==='file:'){
+      if(window.PV_BUNDLE&&dl.ready){
+        secs.push(['Deliverables','the files beside this report in the export',
+          '<div class="dls">'+dl.files.map(function(f){return '<a class="dl" href="'+esc(encodeURIComponent(f.name))+'"><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>']);
+      } else if(D.support&&D.support.ready&&D.support.seq){
+        secs.push(['Deliverables','made from this report, as it is opened from a file',
+          '<div class="dls"><a class="dl" href="#" data-fasta="fwd"><span class="ext">FASTA</span><span><span class="nm">'+esc(s.alias||s.barcode||'plasmid')+'.fasta</span><br><span class="ds">the sequence</span></span></a>'+
+          '<a class="dl" href="#" data-fasta="rc"><span class="ext">FASTA</span><span><span class="nm">'+esc(s.alias||s.barcode||'plasmid')+'.revcomp.fasta</span><br><span class="ds">read from the other strand</span></span></a></div>'+
+          '<div class="dl-rc"><span>The GenBank, map and feature table are in the run\'s export, or on its page.</span></div>']);
+      }
+    } else {
       secs.push(['Deliverables','alias-named, ready for SnapGene / Benchling',
         dl.ready?('<div class="dls">'+dl.files.map(function(f){var a=f.url?(' href="'+esc(f.url)+'" target="_blank"'):'';return '<a class="dl"'+a+'><span class="ext">'+esc(f.ext)+'</span><span><span class="nm">'+esc(f.name)+'</span><br><span class="ds">'+esc(f.desc)+'</span></span></a>';}).join('')+'</div>'+
           // the same files turned round, for a design written the other way round
@@ -970,6 +991,16 @@
 
     // Wire up the base-support viewer (zoom/pan + the map's window arc) once the DOM is in.
     if(window.svInit)window.svInit(D);
+    // a saved report's FASTA downloads, made in the browser from the sequence it holds
+    document.querySelectorAll('[data-fasta]').forEach(function(a){
+      a.onclick=function(ev){ev.preventDefault();
+        var q=D.support.seq,rc=a.getAttribute('data-fasta')==='rc';if(rc)q=revcomp(q);
+        var name=(s.alias||s.barcode||'plasmid').replace(/[^A-Za-z0-9_.-]/g,'_');
+        var txt='>'+name+(rc?' reverse complement':'')+'\n'+q.match(/.{1,60}/g).join('\n')+'\n';
+        var t=document.createElement('a');t.href='data:text/plain;charset=utf-8,'+encodeURIComponent(txt);
+        t.download=name+(rc?'.revcomp':'')+'.fasta';
+        document.body.appendChild(t);t.click();t.remove();};
+    });
     // the reference summary's one-click validation report posts to the portal path it was given
     var rf=document.querySelector('.rs-form'),RV=window.PV_VALIDATION;
     if(rf&&RV&&RV.make_url&&RV.make_url.charAt(0)==='/')rf.action=RV.make_url;

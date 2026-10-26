@@ -4939,15 +4939,10 @@ def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str) -> Non
     Members are registered lazily (files are read during streaming, not now), mirroring the
     old writestr(report.html)+write(deliverables) pairing exactly."""
     ddir = _deliverables_dir(sample)
-    baked = (ddir / "report.html") if ddir else None
-    if baked is not None and baked.is_file() and sample.crosscheck:
-        zs.add(_static_report_html(sample).encode("utf-8"), f"{folder}/report.html")
-    elif baked is not None and baked.is_file():
-        # Stream it like every other member: add(bytes) holds the whole file in memory until
-        # the response is written, and a 96-barcode run export is ~27 MB of report HTML.
-        zs.add_path(baked, f"{folder}/report.html")
-    else:
-        zs.add(_static_report_html(sample).encode("utf-8"), f"{folder}/report.html")
+    # marked as a bundle: opened from the unpacked folder, it links to the files beside it.
+    # (Read into memory per sample; a run export streams one sample's report at a time.)
+    zs.add(reporting.as_bundle(_static_report_html(sample)).encode("utf-8"),
+           f"{folder}/report.html")
     if ddir:
         for f in sorted(ddir.iterdir()):
             if f.is_file() and f.name != "report.html":

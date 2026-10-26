@@ -240,10 +240,15 @@ class NothingNeedsAnotherOriginTest(unittest.TestCase):
                     self.assertTrue(target.startswith(("/", "{{")), target)
 
     def test_data_images_are_the_only_other_source(self):
-        # img-src allows data: for the select chevron; no other data: URL is loaded
+        # img-src allows data: for the select chevron; no other data: URL is loaded. The one
+        # exception is not loaded: a report opened as a saved file (no portal, no CSP) offers
+        # its sequence as a FASTA download link, data:text/plain, made only on file://.
         for f, text in self._sources():
             for m in re.finditer(r"data:([a-z]+/[a-z0-9.+-]+)", text, re.I):
                 with self.subTest(file=f.name, type=m.group(1)):
+                    if f.name == "report.js" and m.group(1) == "text/plain":
+                        self.assertIn("t.download=name", text[m.end():m.end() + 200])
+                        continue
                     self.assertTrue(m.group(1).startswith("image/"))
 
 
