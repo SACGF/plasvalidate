@@ -25,8 +25,9 @@ class TestMapLabels(unittest.TestCase):
         self.assertNotIn('class="pmap" viewBox="0 0 400 400"', self.tpl)
 
     def test_it_grows_to_the_labels_on_both_sides(self):
-        self.assertRegex(self.tpl, r"bx1=Math\.max\(bx1,tp\[0\]\+tw\)")
-        self.assertRegex(self.tpl, r"bx0=Math\.min\(bx0,tp\[0\]-tw\)")
+        # (1.2: each label's x is worked out before the labels are spaced, as l.x)
+        self.assertRegex(self.tpl, r"bx1=Math\.max\(bx1,l\.x\+tw\)")
+        self.assertRegex(self.tpl, r"bx0=Math\.min\(bx0,l\.x-tw\)")
         self.assertTrue(re.search(r"viewBox=\"'\+\(-pad\)", self.tpl))
 
 

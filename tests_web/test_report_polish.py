@@ -55,6 +55,26 @@ class ReportTextTest(PortalTest):
         self.assertEqual(generate_report._finished_date(d, "bc"), "26 Oct 2026")
 
 
+
+class OfflineAndMapTest(PortalTest):
+    def test_a_saved_report_still_offers_downloads(self):
+        js = (SRC / "report.js").read_text(encoding="utf-8")
+        self.assertIn("if(window.PV_BUNDLE&&dl.ready)", js)            # beside its files
+        self.assertIn("data-fasta=\"rc\"", js)                         # or made in the browser
+        self.assertIn("t.href='data:text/plain;charset=utf-8,'+encodeURIComponent(txt);", js)
+        from plasvalidate import reporting
+        self.assertIn("window.PV_BUNDLE=true", reporting.as_bundle("<html><head></head></html>"))
+
+    def test_the_export_marks_its_reports(self):
+        src = Path(generate_report.__file__).parents[1].joinpath("app.py").read_text()
+        self.assertIn("zs.add(reporting.as_bundle(_static_report_html(sample))", src)
+
+    def test_map_labels_are_spaced(self):
+        js = (SRC / "report.js").read_text(encoding="utf-8")
+        self.assertIn("if(g[i].y<g[i-1].y+GAP)g[i].y=g[i-1].y+GAP;", js)
+        self.assertIn("font-family=\"'+FONT.replace(/\"/g,\"'\")+'\"", js)
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

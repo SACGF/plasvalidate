@@ -56,6 +56,15 @@ def with_crosscheck(html: str, crosscheck: str | None) -> str:
     return script + html
 
 
+def as_bundle(html: str) -> str:
+    """Mark a report going into an export beside its deliverables: opened from the unpacked
+    folder, it links to them (window.PV_BUNDLE)."""
+    script = "<script>window.PV_BUNDLE=true;</script>"
+    if "</head>" in html:
+        return html.replace("</head>", script + "</head>", 1)
+    return script + html
+
+
 def with_validation(html: str, info: dict | None) -> str:
     """Tell a served report about the sample's reference validation report (report.js draws
     a quiet link beside the reference summary): ``{"state": "done" | "running", "url": ...}``,

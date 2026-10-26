@@ -25,6 +25,9 @@
   reference": the identity is part of that row ("1 difference · identity 99.98%"). The reference summary says
   "Differences", with how many are likely read errors. The header gives the client, the date the run finished and the
   PlasValidate version, and a **Print / PDF** button prints the report without its buttons, tables kept whole.
+  Opened as a saved file, a report in a run's export links to the files beside it, and a report on its own offers
+  the sequence and its reverse complement as FASTA. Plasmid map labels no longer print over each other, and the
+  assembly report and the validation report read codons with one translator.
 - **A report checked against no reference says so.** It showed a green PASS with nothing about what it meant; it now
   says "Not checked against a reference: a PASS means the reads support this sequence, not that it is your design",
   with **Compare to a design**. A comparison made afterwards used to leave the report saying no reference was
