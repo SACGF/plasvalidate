@@ -81,10 +81,11 @@ class TestConcatSkipsJunk(_Tmp):
         self.assertEqual(res.n_chunks, 1)
         self.assertEqual(len(_names(out)), 5)
 
-    def test_bam_only_folder_says_what_it_found(self):
-        (self.bc / "reads.bam").write_bytes(b"BAM\x01")
-        (self.bc / "reads2.bam").write_bytes(b"BAM\x01")
-        with self.assertRaisesRegex(concat_step.NoReadsError, r"2 \.bam .*not supported"):
+    def test_sam_only_folder_says_what_it_found(self):
+        # (unaligned BAM is read since 1.2: tests/test_bam_input.py)
+        (self.bc / "reads.sam").write_text("@HD\tVN:1.6\n")
+        (self.bc / "reads2.sam").write_text("@HD\tVN:1.6\n")
+        with self.assertRaisesRegex(concat_step.NoReadsError, r"2 \.sam .*not supported"):
             concat_step.concat_barcode(self.bc, self.tmp / "out.fastq", compress=False)
 
     def test_empty_folder_says_so(self):

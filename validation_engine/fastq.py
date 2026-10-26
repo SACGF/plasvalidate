@@ -63,6 +63,8 @@ def gzip_decompressor():
 
 # Recognised FASTQ file extensions (order matters for the ``.gz`` variants).
 FASTQ_SUFFIXES: tuple[str, ...] = (".fastq.gz", ".fq.gz", ".fastq", ".fq")
+# Unaligned BAM, read through samtools (bam.py).
+BAM_SUFFIX = ".bam"
 
 
 def _max_read_bases(default: int = 1_000_000) -> int:
@@ -152,10 +154,22 @@ def is_fastq(path: Path) -> bool:
     return not path.name.startswith(".") and path.name.lower().endswith(FASTQ_SUFFIXES)
 
 
+def is_bam(path: Path) -> bool:
+    """True if *path* is a BAM file by extension, in any case: unaligned reads as Dorado writes
+    them (bam.py turns them into FASTQ as a barcode's chunks are joined). Not hidden files."""
+    return not path.name.startswith(".") and path.name.lower().endswith(BAM_SUFFIX)
+
+
+def is_reads(path: Path) -> bool:
+    """True if *path* is an input read file: FASTQ (any of FASTQ_SUFFIXES) or BAM."""
+    return is_fastq(path) or is_bam(path)
+
+
 def barcode_name(path: Path) -> str:
-    """Barcode name from a per-barcode FASTQ path (strips the FASTQ suffix, any case)."""
+    """Barcode name from a per-barcode read file's path (strips the FASTQ or BAM suffix, any
+    case)."""
     name = path.name
-    for suffix in FASTQ_SUFFIXES:
+    for suffix in FASTQ_SUFFIXES + (BAM_SUFFIX,):
         if name.lower().endswith(suffix):
             return name[: -len(suffix)]
     return path.stem

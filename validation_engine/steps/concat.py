@@ -1,7 +1,7 @@
 """Step 1 — concatenate FASTQ chunks per barcode.
 
 A MinKNOW run writes each barcode's reads as several hourly ``.fastq.gz``
-chunks. This step merges the chunks *within* each barcode into a single file per
+chunks (or unaligned ``.bam`` ones, which bam.py turns into FASTQ text here). This step merges the chunks *within* each barcode into a single file per
 barcode (barcodes are never merged with one another).
 
 Concatenation is done at the **byte level**: gzip members concatenate into a
@@ -24,8 +24,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
-from ..fastq import (ZLIB_ERRORS, FastqFormatError, gzip_open, is_fastq, is_gz, iter_records,
-                     open_text, write_record)
+from ..bam import BamInputError, write_fastq as bam_to_fastq
+from ..fastq import (ZLIB_ERRORS, FastqFormatError, gzip_open, is_bam, is_gz, is_reads,
+                     iter_records, open_text, write_record)
 
 if TYPE_CHECKING:
     from ..progress import BarcodeProgress
@@ -79,8 +80,8 @@ def _no_reads_message(barcode_dir: Path) -> str:
     kinds = Counter("".join(p.suffixes[-2:]).lower() or p.name for p in others)
     found = ", ".join(f"{n} {k} file(s)" for k, n in kinds.most_common(4))
     hint = ""
-    if any(".bam" in k or ".sam" in k for k in kinds):
-        hint = "; BAM/SAM is not supported, convert it with 'samtools fastq'"
+    if any(".sam" in k or ".cram" in k for k in kinds):
+        hint = "; SAM/CRAM is not supported: give FASTQ or unaligned BAM"
     elif any(k.endswith((".fasta", ".fa", ".fna")) or k.endswith((".fasta.gz", ".fa.gz"))
              for k in kinds):
         hint = "; FASTA reads have no qualities and are not supported"
@@ -92,15 +93,16 @@ def _no_reads_message(barcode_dir: Path) -> str:
 def resolve_input_dir(input_dir: Path) -> Path:
     """Return the directory that actually holds the ``barcode*`` subdirectories.
 
-    Accepts either the ``fastq_pass`` directory directly, or a parent that
-    contains a ``fastq_pass`` (e.g. a MinKNOW run folder) for convenience.
+    Accepts either the ``fastq_pass`` (or ``bam_pass``) directory directly, or a parent that
+    contains one (e.g. a MinKNOW run folder) for convenience.
     """
     if _has_barcode_dirs(input_dir):
         return input_dir
-    candidate = input_dir / "fastq_pass"
-    if candidate.is_dir() and _has_barcode_dirs(candidate):
-        log.info("Using %s", candidate)
-        return candidate
+    for name in ("fastq_pass", "bam_pass"):
+        candidate = input_dir / name
+        if candidate.is_dir() and _has_barcode_dirs(candidate):
+            log.info("Using %s", candidate)
+            return candidate
     return input_dir
 
 
@@ -133,8 +135,19 @@ def _append_chunk(chunk: Path, out: IO[bytes], out_compressed: bool) -> None:
 
     When the chunk's compression matches the output's, raw bytes are copied
     (fast path — this is the ``cat`` case). Otherwise the chunk is decompressed
-    or compressed on the fly, still without per-record parsing.
+    or compressed on the fly, still without per-record parsing. A BAM chunk is
+    written as FASTQ text (bam.py), compressed as its own member for a gzip output.
     """
+    if is_bam(chunk):
+        if not out_compressed:
+            bam_to_fastq(chunk, out)
+            return
+        gz = gzip_open(out, "wb", compresslevel=_GZIP_LEVEL)
+        try:
+            bam_to_fastq(chunk, gz)
+        finally:
+            gz.close()
+        return
     in_compressed = is_gz(chunk)
     if in_compressed == out_compressed:
         # Same container: copy raw bytes. For .gz this yields a valid
@@ -159,13 +172,30 @@ def _salvage_chunk(chunk: Path, out: IO[str]) -> tuple[int, str | None]:
     """Copy *chunk* record by record, stopping at the first unreadable byte. Returns
     ``(complete reads written, error or None)``."""
     kept = 0
+    text = chunk
     try:
-        for rec in iter_records(chunk):
+        if is_bam(chunk):            # as FASTQ first; what samtools can't read is lost
+            text = out_path_for_bam(chunk)
+            with open(text, "wb") as fh:
+                bam_to_fastq(chunk, fh)
+        for rec in iter_records(text):
             write_record(out, rec)
             kept += 1
-    except READ_ERRORS as exc:
+    except (*READ_ERRORS, BamInputError) as exc:
         return kept, f"{type(exc).__name__}: {exc}"
+    finally:
+        if text is not chunk:
+            Path(text).unlink(missing_ok=True)
     return kept, None
+
+
+def out_path_for_bam(chunk: Path) -> Path:
+    """Where a salvage pass writes a BAM chunk's FASTQ for a moment: the temporary folder,
+    never beside the user's reads (the input folder may not be writable)."""
+    import tempfile
+    fd, name = tempfile.mkstemp(prefix=f".{chunk.stem}.", suffix=".fastq")
+    os.close(fd)
+    return Path(name)
 
 
 def _salvage(chunks: list[Path], out_path: Path, barcode_dir: Path) -> list[tuple[str, int, str]]:
@@ -205,7 +235,7 @@ def concat_barcode(
     record by record and keeps all complete reads. A folder with no FASTQ at all raises
     :class:`NoReadsError` saying what it holds instead.
     """
-    chunks = sorted(p for p in barcode_dir.iterdir() if p.is_file() and is_fastq(p))
+    chunks = sorted(p for p in barcode_dir.iterdir() if p.is_file() and is_reads(p))
     total = len(chunks)
     if not chunks:
         raise NoReadsError(_no_reads_message(barcode_dir))
@@ -231,7 +261,8 @@ def concat_barcode(
     # save disk, and a link takes none, while gzipping it cost CPU for nothing (41 s over 16
     # profiled barcodes) and every later reader would have had to decompress it again.
     linked = False
-    if total == 1 and (is_gz(chunks[0]) == bool(compress) or not is_gz(chunks[0])):
+    if total == 1 and not is_bam(chunks[0]) and (is_gz(chunks[0]) == bool(compress)
+                                                  or not is_gz(chunks[0])):
         target = out_path
         if not is_gz(chunks[0]) and is_gz(out_path):
             target = out_path.with_name(out_path.name[:-3])     # barcode.fastq.gz -> .fastq
@@ -249,6 +280,8 @@ def concat_barcode(
             for i, chunk in enumerate(chunks, start=1):
                 try:
                     _append_chunk(chunk, out, compress)
+                except BamInputError:
+                    raise                   # aligned, or no samtools: salvage can't help
                 except READ_ERRORS as exc:
                     raise ChunkReadError(
                         f"{barcode_dir.name}: cannot read {chunk.name} to the end "
@@ -265,11 +298,11 @@ def concat_barcode(
 
 def _concat_or_skip(barcode_dir: Path, out_path: Path, compress: bool,
                     progress) -> BarcodeConcat | None:
-    """One barcode of a multi-barcode run: a folder with no FASTQ is skipped with a warning
-    rather than stopping every other barcode."""
+    """One barcode of a multi-barcode run: a folder with no FASTQ (or only an aligned BAM) is
+    skipped with a warning rather than stopping every other barcode."""
     try:
         return concat_barcode(barcode_dir, out_path, compress=compress, progress=progress)
-    except NoReadsError as exc:
+    except (NoReadsError, BamInputError) as exc:
         log.warning("skipping %s: %s", barcode_dir.name, exc)
         return None
 

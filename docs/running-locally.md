@@ -60,7 +60,9 @@ validation-engine auto plasvalidate/example_data/fastq_pass -o example_out   # t
 ```
 
 The input is a run's `fastq_pass` folder (or the MinKNOW run folder above it), with one
-sub-folder per barcode of plain or gzipped FASTQ. `--sample-sheet` takes an EPI2ME-style CSV
+sub-folder per barcode of plain or gzipped FASTQ. Unaligned BAM (`bam_pass`, or Dorado's
+default output) is read through `samtools fastq`, keeping the read tags that name the
+basecaller model; a BAM aligned to a reference is refused. `--sample-sheet` takes an EPI2ME-style CSV
 (`barcode,alias,approx_size`) to name the samples and give expected sizes; without one, each
 size is predicted from the reads. `--references` takes a design FASTA, or a folder of
 `<barcode>.fasta` files, to compare each plasmid with its design (GenBank designs need the

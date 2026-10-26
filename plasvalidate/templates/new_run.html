@@ -7,6 +7,7 @@
   <p class="hint" style="margin:0 0 18px">Pick the <code>fastq_pass</code> folder from this device - its files upload straight to
     the server (multi-GB is fine; each file streams one at a time). Every <code>barcodeNN</code> in the folder becomes a job;
     a flat folder of FASTQs with no barcode sub-folders is treated as a <b>single barcode</b>.
+    Unaligned BAM from Dorado (or MinKNOW's <code>bam_pass</code> folder) works too.
     Add a sample sheet to name/route them (<a href="/samplesheet/example">example ↓</a>); without one, aliases default to the barcode.</p>
 
   <div id="up-err" class="err" role="alert" style="display:none"></div>
@@ -18,7 +19,7 @@
   <div class="up-drop" id="up-drop">
     <div><b>fastq_pass folder</b> <span class="hint">(drag it here, or choose it)</span></div>
     <input id="fastq-folder" type="file" webkitdirectory directory multiple>
-    <div class="hint" style="margin-top:8px">or choose FASTQ files: files
+    <div class="hint" style="margin-top:8px">or choose FASTQ or BAM files: files
       whose names carry a barcode, as MinKNOW names them, go to that barcode; the rest are one sample.</div>
     <input id="fastq-files" type="file" multiple>
     <div id="up-summary" class="up-stat" style="margin-top:8px" aria-live="polite">No folder selected.</div>
@@ -152,7 +153,7 @@
     var nbc = Object.keys(bcs).length;
     if (!chosen.length) {
       summary.textContent = unclassified ? 'Only unclassified reads were found; they are not processed.'
-        : 'No FASTQ (.fastq/.fq[.gz]) files were found in that selection.';
+        : 'No FASTQ (.fastq/.fq[.gz]) or BAM (.bam) files were found in that selection.';
       listEl.style.display = 'none'; unlistedBox.style.display = 'none'; preEl.style.display = 'none';
       return;
     }
