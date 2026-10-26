@@ -3857,6 +3857,86 @@ async def run_references_add(run_id: int, request: Request, op=Depends(auth.curr
     return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
 
 
+def _account_view(request: Request, op, db: Session, *, error: str | None = None,
+                  notice: str | None = None, status_code: int = 200):
+    runs = db.scalar(select(func.count()).select_from(models.Run)
+                     .where(models.Run.owner_id == op.id)) or 0
+    return templates.TemplateResponse(request, "account.html", {
+        "user": op, "error": error, "notice": notice, "runs": runs,
+        "has_password": bool(op.password_hash) and op.password_hash != "x",
+        "storage": _fmt_bytes(settings.user_usage_bytes(op.id)),
+        "quota": _fmt_bytes(USER_QUOTA_BYTES)}, status_code=status_code)
+
+
+@app.get("/account", response_class=HTMLResponse)
+def account_page(request: Request, op=Depends(auth.current_user),
+                 db: Session = Depends(get_session)):
+    """The account: change the password, sign out everywhere, or delete it with all its data."""
+    return _account_view(request, op, db)
+
+
+@app.post("/account/password", response_class=HTMLResponse)
+def account_password(request: Request, current: str = Form(""), password: str = Form(""),
+                     confirm: str = Form(""), op=Depends(auth.current_user),
+                     db: Session = Depends(get_session)):
+    """Change the password (an account with one). Every other session ends; this one stays."""
+    if not _same_origin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-site request refused")
+    if not (op.password_hash and auth.verify_password(current, op.password_hash)):
+        return _account_view(request, op, db, error="That isn't your current password.",
+                             status_code=400)
+    if len(password) < 8:
+        return _account_view(request, op, db, error="The new password must be at least 8 "
+                             "characters.", status_code=400)
+    if password != confirm:
+        return _account_view(request, op, db, error="The two new passwords don't match.",
+                             status_code=400)
+    op.password_hash = auth.hash_password(password)
+    auth.end_all_sessions(op)
+    db.commit()
+    auth.login_session(request, op)          # this session carries on
+    return _account_view(request, op, db, notice="Your password is changed. Any other "
+                         "device signed in to this account is signed out.")
+
+
+@app.post("/account/delete", response_class=HTMLResponse)
+def account_delete(request: Request, email: str = Form(""), password: str = Form(""),
+                   op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Delete this account and all its data, after the email (and the password, for an
+    account with one) is typed again."""
+    if not _same_origin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-site request refused")
+    if email.strip().lower() != op.email.strip().lower():
+        return _account_view(request, op, db, error="Type your email address exactly to "
+                             "confirm.", status_code=400)
+    if op.password_hash and op.password_hash != "x" and not auth.verify_password(
+            password, op.password_hash):
+        return _account_view(request, op, db, error="That isn't your password.", status_code=400)
+    try:
+        services.delete_user(db, op.id)
+    except ValueError as exc:
+        return _account_view(request, op, db, error=str(exc), status_code=400)
+    auth.logout_session(request)
+    return RedirectResponse("/?account=deleted", status_code=303)
+
+
+@app.post("/admin/users/{uid}/delete")
+def admin_delete_user(uid: int, op=Depends(auth.require_superuser),
+                      db: Session = Depends(get_session)):
+    """Delete a user and all their data (a removal request, as the privacy page offers)."""
+    if uid == op.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "delete your own account from Account")
+    u = db.get(models.User, uid)
+    if u is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "user not found")
+    try:
+        counts = services.delete_user(db, uid)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    log.info("admin %s deleted account %s (%d runs)", op.id, uid, counts["runs"])
+    return RedirectResponse("/logs#users", status_code=303)
+
+
 @app.post("/account/signout-everywhere")
 def signout_everywhere(request: Request, op=Depends(auth.current_user),
                        db: Session = Depends(get_session)):

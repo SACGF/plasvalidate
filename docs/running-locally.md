@@ -47,7 +47,7 @@ scripted runs. Two console scripts are installed:
 
 | Command | Purpose | Subcommands |
 |---|---|---|
-| `plasvalidate` | the web portal | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `drain`, `resume`, `uploads` |
+| `plasvalidate` | the web portal | `serve`, `worker`, `dev`, `initdb`, `createuser`, `delete-user`, `unblock-login`, `drain`, `resume`, `uploads` |
 | `validation-engine` | the pipeline | `auto`, `run-barcode`, `qc`, `export`, `validate`, `benchmark`, plus each stage on its own |
 
 `python -m plasvalidate` and `python -m validation_engine` do the same. Pipeline-wide flags

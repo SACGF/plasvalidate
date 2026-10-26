@@ -330,6 +330,38 @@ def cmd_uploads(args) -> int:
     return 0
 
 
+def cmd_delete_user(args) -> int:
+    """Delete an account and all its data (services.delete_user)."""
+    from sqlalchemy import select
+
+    from .db import SessionLocal, init_db
+    from . import models, services
+    init_db()
+    db = SessionLocal()
+    try:
+        email = args.email.strip().lower()
+        user = db.scalar(select(models.User).where(models.User.email == email))
+        if user is None:
+            print(f"delete-user: no account {email}", file=sys.stderr)
+            return 1
+        if not args.yes:
+            reply = input(f"Delete {email} and ALL its runs, reports, uploads, reference sets "
+                          "and configurations? This cannot be undone. Type the email to go on: ")
+            if reply.strip().lower() != email:
+                print("delete-user: not confirmed; nothing was deleted", file=sys.stderr)
+                return 1
+        try:
+            counts = services.delete_user(db, user.id)
+        except ValueError as exc:
+            print(f"delete-user: {exc}", file=sys.stderr)
+            return 1
+        print(f"deleted {email}: {counts['runs']} run(s), {counts['reference_sets']} reference "
+              f"set(s), {counts['configurations']} configuration(s)")
+        return 0
+    finally:
+        db.close()
+
+
 def _add_resource_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cores", type=int, default=None, help="total cores to use (default: all detected)")
     p.add_argument("--web-workers", type=int, default=None, help=f"web server workers (default: {DEFAULT_WEB_WORKERS})")
@@ -388,6 +420,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="wait: the portal's data directory (default: $PLASVALIDATE_DATA_DIR, "
                          "else /var/lib/plasvalidate)")
     up.set_defaults(func=cmd_uploads)
+
+    du = sub.add_parser("delete-user", help="delete an account and all its data (runs, "
+                                            "reports, uploads, reference sets, configurations)")
+    du.add_argument("email")
+    du.add_argument("--yes", action="store_true", help="don't ask to confirm")
+    du.set_defaults(func=cmd_delete_user)
 
     ub = sub.add_parser("unblock-login",
                         help="clear login lockouts (failed-attempt throttle) - unlock yourself")
