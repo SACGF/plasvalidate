@@ -41,6 +41,9 @@ class SampleEntry:
     barcode: str
     alias: str
     approx_size: int | None
+    # the design this barcode is checked against (its name in --references), "none" for no
+    # check, or empty for the default (named after it, or the closest); the portal's column
+    reference: str = ""
 
 
 def _parse_approx(raw: str) -> int | None:
@@ -135,7 +138,8 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
             continue
         alias = (norm.get("alias") or "").strip()
         approx = _parse_approx(norm.get("approx_size") or "")
-        entries.append(SampleEntry(barcode, alias, approx))
+        ref = (norm.get("reference") or norm.get("design") or norm.get("ref") or "").strip()
+        entries.append(SampleEntry(barcode, alias, approx, ref))
         rows_by_key.setdefault(barcode_key(barcode), []).append(barcode)
     dupes = {k: v for k, v in rows_by_key.items() if len(v) > 1}
     if dupes:
@@ -144,7 +148,7 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
     if barcodes is not None:
         folder_for = {barcode_key(b): b for b in barcodes}
         entries = [SampleEntry(folder_for.get(barcode_key(e.barcode), e.barcode),
-                               e.alias, e.approx_size) for e in entries]
+                               e.alias, e.approx_size, e.reference) for e in entries]
     return entries
 
 

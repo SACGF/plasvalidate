@@ -1133,6 +1133,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.set_defaults(func=cmd_export)
 
+    # --- validate: the validation report for one barcode ------------------
+    val = subparsers.add_parser(
+        "validate", parents=[prog_opt],
+        help="the validation report for one barcode of a finished run: what each "
+             "difference from the design does",
+        description="Check one barcode's delivered plasmid against designs, as the portal's "
+                    "Validate does, and write <barcode>.validation.html (what each difference "
+                    "does, against the runner-up design too, the library positions, the "
+                    "alignment) and <barcode>.differences.csv.",
+    )
+    val.add_argument("--run", required=True, type=Path,
+                     help="the run folder (the -o from 'auto', or a run-barcode folder)")
+    val.add_argument("--barcode", required=True, help="the barcode to validate")
+    val.add_argument("--references", type=Path, default=None,
+                     help="the designs: a FASTA or GenBank file of any number of records, or "
+                          "a folder of them; the closest is used (default: the design the "
+                          "run checked the barcode against)")
+    val.add_argument("--reference", default=None, metavar="NAME",
+                     help="validate against this design of --references, closest or not")
+    val.add_argument("-o", "--output", type=Path, default=None,
+                     help="output directory (default: <run>/validation)")
+    val.set_defaults(func=cmd_validate)
+
     # --- run-barcode: the per-barcode pipeline (one sample, flat output) --
     run_bc = subparsers.add_parser(
         "run-barcode",
@@ -1715,6 +1738,85 @@ def cmd_qc(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_validate(args: argparse.Namespace) -> int:
+    """One barcode's validation report, from a finished run (validation_report)."""
+    import csv as _csv
+    import datetime as _dt
+    from . import __version__
+    from .reference_match import REFERENCE_SUFFIX, all_records, read_match
+    from .steps.reorient import _longest_seq
+    from .validation_report import candidates, differences_csv, run_inputs, validate
+
+    run, bc = Path(args.run), args.barcode
+    inp = run_inputs(run, bc)
+    if not inp["seq"]:
+        print(f"error: no delivered sequence for {bc} in {run}", file=sys.stderr)
+        return 1
+    if args.references is not None:
+        records = all_records(args.references)
+        if args.reference:
+            records = [(n, q) for n, q in records if n.lower() == args.reference.lower()]
+            if not records:
+                print(f"error: {args.references.name} holds no design named {args.reference!r}",
+                      file=sys.stderr)
+                return 1
+        designs = {n: (q, False) for n, q in records}
+        set_name = args.references.stem
+    else:
+        design = next((f / "10a_reference" / f"{bc}.{REFERENCE_SUFFIX}"
+                       for f in (run, run / "barcodes" / bc)
+                       if (f / "10a_reference" / f"{bc}.{REFERENCE_SUFFIX}").is_file()), None)
+        if design is None:
+            print(f"error: {bc} was not checked against a design in {run}; give --references",
+                  file=sys.stderr)
+            return 1
+        match = read_match(design.parent, bc) or {}
+        designs = {match.get("chosen") or bc: (_longest_seq(design) or "",
+                                               bool(match.get("insert")))}
+        set_name = None
+    res = validate(inp["seq"], designs, features=inp["features"], rows=inp["rows"],
+                   runs=inp["runs"])
+    check, best = res["check"], res["best"]
+    qc = {}
+    for f in (run / "qc_summary.tsv",):
+        if f.is_file():
+            with open(f, encoding="utf-8") as fh:
+                qc = next((r for r in _csv.DictReader(fh, delimiter="\t")
+                           if r.get("barcode") == bc), {})
+    out = args.output or (run / "validation")
+    out.mkdir(parents=True, exist_ok=True)
+    csv_name = f"{bc}.differences.csv"
+    (out / csv_name).write_text(differences_csv(check.differences), encoding="utf-8")
+    ctx = {
+        "sample_alias": qc.get("alias") or bc, "sample_barcode": bc, "run_name": run.name,
+        "version": __version__, "set_name": set_name, "reference_name": best,
+        "reference_len": len(designs[best][0]), "insert_reference": designs[best][1],
+        "mode": "closest" if len(designs) > 1 else "only", "verdict": check.verdict,
+        "assembly_len": len(inp["seq"]),
+        "created_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "check": check.to_dict(), "msa": res["full_detail"].get("msa"),
+        "candidates": candidates(res["ranked"]), "runner": res["runner"],
+        "iupac": res["iupac"], "insert": None,
+        "sample_result": {"verdict": qc.get("verdict"), "reasons": qc.get("reasons", ""),
+                          "length_range": None, "crosscheck": None},
+        "downloads": [("Differences (CSV)", csv_name)],
+    }
+    written = [csv_name]
+    try:
+        from plasvalidate import refreport          # the report's HTML (same package)
+        (out / f"{bc}.validation.html").write_text(refreport.build_ref_report(ctx),
+                                                   encoding="utf-8")
+        written.insert(0, f"{bc}.validation.html")
+    except ImportError:
+        print("note: the HTML report needs the plasvalidate package; wrote the table only",
+              file=sys.stderr)
+    ident = f"{check.identity:.2f}%" if check.identity is not None else "no alignment"
+    print(f"{bc}: {check.verdict} against {best} ({ident}; {len(check.differences)} "
+          f"difference{'s' if len(check.differences) != 1 else ''}) -> "
+          + ", ".join(str(out / w) for w in written))
+    return 0
+
+
 def cmd_export(args: argparse.Namespace) -> int:
     run = Path(args.run)
     sheet = _sheet_for_run(args.sample_sheet, _run_barcode_names(run), run)
@@ -1801,6 +1903,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
         host_reference=args.host_reference, references=args.references,
         approx_size=approx.get(args.barcode), start=args.start,
         alias=_sheet_aliases(sheet).get(args.barcode),
+        reference_name=_sheet_references(sheet).get(args.barcode),
     )
     if res.status == "error":
         print(f"error: {res.error}", file=sys.stderr)
@@ -1907,6 +2010,15 @@ def _input_bytes(directory: Path) -> int:
         return 0
 
 
+def _sheet_references(sheet: Path | None) -> dict[str, str]:
+    """{barcode: reference cell} from a (checked) sample sheet: the design each is checked
+    against, or "none"."""
+    if sheet is None:
+        return {}
+    return {e.barcode: e.reference for e in samplesheet_mod.load_sample_sheet(sheet)
+            if e.reference}
+
+
 def _sheet_aliases(sheet: Path | None) -> dict[str, str]:
     """{barcode: alias} from a (checked) sample sheet: how an alias-named reference is found."""
     if sheet is None:
@@ -1973,6 +2085,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     out.mkdir(parents=True, exist_ok=True)
     approx = samplesheet_mod.read_approx_sizes(sheet) if sheet else {}
     aliases = _sheet_aliases(sheet)
+    sheet_refs = _sheet_references(sheet)
     n = len(barcodes)
     workers = max(1, args.processes)
 
@@ -1980,12 +2093,12 @@ def cmd_auto(args: argparse.Namespace) -> int:
           f"{config.threads} tool-thread(s) each, start='{args.start}' ==")
 
     # One task per barcode:
-    # (barcode, raw_dir, subtree, config, host, refs, approx, start, alias)
+    # (barcode, raw_dir, subtree, config, host, refs, approx, start, alias, sheet reference)
     tasks = [
         (
             bc, raw, out / "barcodes" / bc, config,
             args.host_reference, args.references, approx.get(bc), args.start,
-            aliases.get(bc),
+            aliases.get(bc), sheet_refs.get(bc),
         )
         for bc, raw in barcodes
     ]
@@ -2041,6 +2154,11 @@ def cmd_auto(args: argparse.Namespace) -> int:
         counts = {v: sum(1 for r in qc_records if r.verdict == v) for v in ("PASS", "WARN", "FAIL")}
         print(f"QC: PASS={counts['PASS']}  WARN={counts['WARN']}  FAIL={counts['FAIL']}  "
               f"-> {out / 'qc_summary.tsv'}")
+    # the run's check against its designs, one row per barcode (the portal's summary CSV)
+    if args.references is not None:
+        from .reference_validation import write_summary
+        if write_summary(out, out / "reference_summary.tsv", [bc for bc, _ in barcodes], aliases):
+            print(f"reference summary -> {out / 'reference_summary.tsv'}")
 
     print(f"\nDone. Outputs in {out}/  (total runtime {_format_duration(time.perf_counter() - start)})")
     # a sample delivered un-polished, or missing a polish pass, is a failed run too, said at

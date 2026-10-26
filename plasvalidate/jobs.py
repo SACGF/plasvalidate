@@ -1659,38 +1659,10 @@ def run_sample_job(sample_id: int) -> str:
         db.close()
 
 
-_DIFF_CSV_COLUMNS = (
-    "plasmid_pos", "reference_pos", "kind", "change", "plasmid_bases", "reference_bases",
-    "impact", "consequence", "gene", "codon", "reference_codon", "plasmid_codon",
-    "reference_aa", "plasmid_aa", "hgvs", "features", "reads_as_here_pct",
-    "reads_as_reference_pct", "reads", "what_the_reads_suggest", "where_reads_often_go_wrong")
-
-
-def _sheet_cell(value) -> str:
-    text = "" if value is None else str(value)
-    return "'" + text if text.startswith(_FORMULA_START) else text
-
-
 def _differences_csv(diffs: list[dict]) -> str:
-    """A validation's differences as a spreadsheet: where, what, what it does, the reads."""
-    import csv as _csv
-    import io as _io
-    buf = _io.StringIO()
-    w = _csv.writer(buf)
-    w.writerow(_DIFF_CSV_COLUMNS)
-    for d in diffs:
-        c = d.get("coding") or {}
-        pct = lambda x: "" if x is None else f"{x * 100:.1f}"
-        w.writerow([
-            d.get("plasmid_pos") or "", d.get("ref_pos") or "", d.get("kind", ""),
-            _sheet_cell(d.get("change")), d.get("plasmid", ""), d.get("design", ""),
-            d.get("impact", ""), _sheet_cell(d.get("consequence")), _sheet_cell(c.get("gene")),
-            c.get("codon_no", ""), c.get("codon_ref", ""), c.get("codon_alt", ""),
-            c.get("aa_ref", ""), c.get("aa_alt", ""), c.get("hgvs", ""),
-            _sheet_cell("; ".join(f["name"] for f in d.get("features") or [])),
-            pct(d.get("plasmid_share")), pct(d.get("reference_share")), d.get("depth") or "",
-            _sheet_cell(d.get("reading")), "yes" if d.get("likely_artifact") else "no"])
-    return buf.getvalue()
+    """A validation's differences as a spreadsheet (validation_report.differences_csv)."""
+    from validation_engine.validation_report import differences_csv
+    return differences_csv(diffs)
 
 
 def _marked_genbank(asm: Path, our: str, alias: str, diffs: list[dict]) -> str | None:
@@ -1741,15 +1713,15 @@ def _marked_genbank(asm: Path, our: str, alias: str, diffs: list[dict]) -> str |
     return buf.getvalue()
 
 
-def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, check,
-                     insert_check, full_detail, rows, runs, features, _now) -> None:
+def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, res, insert_check,
+                     _now) -> None:
     """The validation report and its downloads (differences CSV, VCF, marked GenBank)."""
     from validation_engine import __version__
-    from validation_engine.consequence import iupac_picks
-    from validation_engine.reference_validation import reference_verdict
+    from validation_engine.validation_report import candidates as _candidates
 
     from . import references as references_mod
     from . import refreport, services
+    check, full_detail, features = res["check"], res["full_detail"], res.get("features")
     sample = v.sample
     run = sample.run
     owner = run.owner_id
@@ -1759,54 +1731,10 @@ def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, chec
     # earlier validation of that id may stand as this one's
     for suffix in refreport.VALIDATION_SUFFIXES:
         (out_dir / f"{v.id}{suffix}").unlink(missing_ok=True)
-
-    # against the runner-up design: at the positions where the two designs differ, whose
-    # version the clone carries (a parent and its mutant, 4 plasmids x 12 clones)
-    runner = None
-    if len(ranked) > 1 and ranked[1].aligned and ranked[1].tier == ranked[0].tier < 2:
-        r_ref = by_key[ranked[1].name]
-        rcheck = reference_verdict(our, seqs[r_ref.id], features=features, support_rows=rows,
-                                   runs=runs, insert=bool(r_ref.is_insert))
-        vs_best = {(d.get("plasmid_pos"), d["kind"]): d for d in check.differences}
-        vs_run = {(d.get("plasmid_pos"), d["kind"]): d for d in rcheck.differences}
-        sites = []
-        for k, d in vs_run.items():
-            if k not in vs_best:
-                sites.append({"pos": k[0], "kind": k[1], "best": d.get("plasmid", ""),
-                              "runner": d.get("design", ""), "clone": "best",
-                              "share": d.get("plasmid_share")})
-        for k, d in vs_best.items():
-            other = vs_run.get(k)
-            if other is None:
-                sites.append({"pos": k[0], "kind": k[1], "best": d.get("design", ""),
-                              "runner": d.get("plasmid", ""), "clone": "runner",
-                              "share": d.get("plasmid_share")})
-            elif other.get("design") != d.get("design"):
-                sites.append({"pos": k[0], "kind": k[1], "best": d.get("design", ""),
-                              "runner": other.get("design", ""), "clone": "neither",
-                              "share": d.get("plasmid_share")})
-        sites.sort(key=lambda x: x["pos"] or 0)
-        runner = {"name": r_ref.name, "sites": sites[:60], "n_sites": len(sites),
-                  "tied": (ranked[1].differences == ranked[0].differences),
-                  "clone_best": sum(1 for x in sites if x["clone"] == "best"),
-                  "clone_runner": sum(1 for x in sites if x["clone"] == "runner"),
-                  "clone_neither": sum(1 for x in sites if x["clone"] == "neither")}
-
-    # what the library (IUPAC) positions became, with the reads behind each base
-    picks = iupac_picks(full_detail.get("msa"), our, features)
-    if rows and len(rows) == len(our):
-        for pk in picks:
-            shares = []
-            for j, b in enumerate(pk["bases"]):
-                row = rows[(pk["plasmid_pos"] - 1 + j) % len(rows)] if not (
-                    full_detail.get("msa") or {}).get("minus") else None
-                try:
-                    depth = int(row.get("depth") or 0) if row else 0
-                    shares.append(int(row.get(b) or 0) / depth if depth else None)
-                except (TypeError, ValueError):
-                    shares.append(None)
-            known = [x for x in shares if x is not None]
-            pk["share"] = min(known) if known else None
+    runner = res["runner"]
+    if runner:
+        runner = dict(runner, name=by_key[runner["name"]].name)
+    picks = res["iupac"]
 
     # the sample's own result, so a clean validation can't hide a WARN about the sample
     job = sample.job
@@ -1827,7 +1755,8 @@ def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, chec
     downloads.append(("Differences (CSV)", f"{base}/download/differences.csv"))
     try:
         from validation_engine.steps.variants import _write_vcf, compare
-        cmp = compare(our, best_full, features=features, insert=bool(best_ref.is_insert))
+        cmp = compare(our, best_full, features=features or None,
+                      insert=bool(best_ref.is_insert))
         _write_vcf(out_dir / f"{v.id}.vcf", best_ref.name, best_full, cmp.variants)
         downloads.append(("VCF against this reference", f"{base}/download/variants.vcf"))
     except Exception as exc:
@@ -1848,17 +1777,7 @@ def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, chec
         "verdict": v.verdict, "assembly_len": len(our),
         "created_at": _now().strftime("%Y-%m-%d %H:%M UTC"),
         "check": check.to_dict(), "msa": full_detail.get("msa"),
-        "candidates": [{
-            "name": by_key[c.name].name, "length": c.length,
-            "kind": ("does not align" if c.tier == 2 else "insert" if c.insert
-                     else "whole design"),
-            "differences": c.differences if c.tier < 2 else None,
-            "identity": round(c.identity * 100, 3) if c.aligned else None,
-            "ref_covered": round(c.ref_covered * 100, 1) if c.aligned else None,
-            "chosen": i == 0,
-            "more": ((c.differences - ranked[0].differences)
-                     if c.tier == ranked[0].tier < 2 else None),
-        } for i, c in enumerate(ranked)],
+        "candidates": _candidates(ranked, name=lambda c: by_key[c.name].name),
         "runner": runner, "iupac": picks,
         "insert": ({"name": f"{best_ref.name} insert",
                     "length": best_ref.insert_length,
@@ -1923,9 +1842,7 @@ def run_reference_validation(validation_id: int) -> str:
         if not refs:
             raise ValueError("the reference set has no sequences")
 
-        from validation_engine.benchmark import compare_detail   # lazy (mappy)
-        from validation_engine.reference_match import _key as _rank_key
-        from validation_engine.reference_match import rank as _rank
+        from validation_engine.validation_report import validate as _validate   # lazy (mappy)
 
         seqs = {ref.id: references.load_seq(_Path(ref.full_path)).upper() for ref in refs}
         by_key = {f"{ref.name}\x00{ref.id}": ref for ref in refs if seqs[ref.id]}
@@ -1934,22 +1851,21 @@ def run_reference_validation(validation_id: int) -> str:
         # Ranked as the pipeline picks the closest (validation_engine.reference_match): fewest
         # differences, whole designs before inserts, then by name, so the run and this name
         # the same design. On a tie the one the run itself was checked against goes first.
-        ranked = _rank(our, [(k, seqs[r.id]) for k, r in by_key.items()],
-                       inserts=[k for k, r in by_key.items() if r.is_insert])
+        # The check, the runner-up comparison and the library positions are the engine's
+        # (validation_engine.validation_report), as the command line's validate makes them.
         run_ref = None
         if v.sample.job is not None and v.sample.job.reference_result:
             try:
                 run_ref = json.loads(v.sample.job.reference_result).get("name")
             except ValueError:
                 run_ref = None
-        if len(ranked) > 1 and run_ref:
-            top = _rank_key(ranked[0])[:4]
-            tied = [c for c in ranked if _rank_key(c)[:4] == top]
-            pick = next((c for c in tied if by_key[c.name].name == run_ref), None)
-            if pick is not None and pick is not ranked[0]:
-                ranked.remove(pick)
-                ranked.insert(0, pick)
-        best_ref = by_key[ranked[0].name]
+        rows, runs, features = _support_for(v.sample, asm)
+        res = _validate(our, {k: (seqs[r.id], r.is_insert) for k, r in by_key.items()},
+                        features=features, rows=rows, runs=runs,
+                        prefer=next((k for k, r in by_key.items() if r.name == run_ref), None))
+        res["features"] = features
+        ranked, check, full_detail = res["ranked"], res["check"], res["full_detail"]
+        best_ref = by_key[res["best"]]
         best_full = seqs[best_ref.id]
 
         for c in list(v.candidates):          # replace any prior candidates on re-run
@@ -1960,16 +1876,8 @@ def run_reference_validation(validation_id: int) -> str:
                 validation_id=v.id, reference_id=ref.id, identity=round(c.identity * 100, 3),
                 n_snp=c.snps, indel_bp=c.indel_bp, unaligned_bp=c.unaligned_bp,
                 redundancy_bp=abs(len(our) - c.length), rank=rank_no, is_best=(rank_no == 1)))
-
-        full_detail = compare_detail(our, best_full, want_msa=True)   # the alignment view
-
-        # The verdict and each difference: the engine's reference check, the same one the
-        # command line's QC applies, with what each difference does.
         from validation_engine.reference_validation import reference_verdict
 
-        rows, runs, features = _support_for(v.sample, asm)
-        check = reference_verdict(our, best_full, features=features, support_rows=rows,
-                                  runs=runs, insert=bool(best_ref.is_insert))
         ident = (check.identity if check.identity is not None
                  else round(full_detail["identity"] * 100, 3))
         v.reference_id = best_ref.id
@@ -1998,8 +1906,8 @@ def run_reference_validation(validation_id: int) -> str:
 
         # Bake the report and its downloads (best-effort; metrics already saved above).
         try:
-            _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, seqs, check,
-                             insert_check, full_detail, rows, runs, features, _now)
+            _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, res,
+                             insert_check, _now)
         except Exception as exc:
             log.warning("ref-validation report bake failed for %s: %s", v.id, exc)
 

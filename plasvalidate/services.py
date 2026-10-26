@@ -322,11 +322,7 @@ def example_samplesheet_csv() -> str:
     return buf.getvalue()
 
 
-REFERENCE_SUMMARY_COLUMNS = [
-    "barcode", "alias", "reference", "chosen", "identity_pct", "differences", "substitutions",
-    "insertions_deletions", "where_reads_often_go_wrong", "reference_bp", "plasmid_bp",
-    "plasmid_bp_range", "size_difference_bp", "reference_check", "qc_verdict",
-]
+from validation_engine.reference_validation import SUMMARY_COLUMNS as REFERENCE_SUMMARY_COLUMNS  # noqa: E402
 
 
 def _sheet_safe(value) -> str:
@@ -408,6 +404,7 @@ def reference_summary_csv(run: models.Run) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(REFERENCE_SUMMARY_COLUMNS)
+    from validation_engine.reference_validation import summary_chosen, summary_row
     for s in sorted(run.samples, key=lambda x: x.barcode):
         rr = {}
         if s.job and s.job.reference_result:
@@ -415,27 +412,12 @@ def reference_summary_csv(run: models.Run) -> str:
                 rr = json.loads(s.job.reference_result)
             except ValueError:
                 rr = {}
-        if rr.get("mode") == "closest" and (rr.get("n_references") or 1) > 1:
-            chosen = f"closest of {rr['n_references']}"
-        elif rr:
-            chosen = "chosen"
-        else:
-            chosen = {models.REF_NONE: "none"}.get(s.reference_mode, "")
-        if rr.get("intended"):
-            chosen += f"; named for {rr['intended']}"
-        delta = (rr["plasmid_len"] - rr["ref_len"]
-                 if rr.get("plasmid_len") and rr.get("ref_len") and not rr.get("insert") else "")
-        w.writerow([
-            s.barcode, _sheet_safe(s.alias or s.barcode), _sheet_safe(rr.get("name", "")), chosen,
-            "" if rr.get("identity") is None else f"{rr['identity']:.3f}",
-            "" if rr.get("n_differences") is None else rr["n_differences"],
-            "" if rr.get("snps") is None else rr["snps"],
-            "" if rr.get("indels") is None else rr["indels"],
-            "" if rr.get("likely_artifacts") is None else rr["likely_artifacts"],
-            rr.get("ref_len") or "", rr.get("plasmid_len") or "",
-            (s.job.length_range if s.job else "") or "", delta,
-            rr.get("verdict", ""), (s.job.verdict if s.job else "") or "",
-        ])
+        chosen = (summary_chosen(rr) if rr
+                  else {models.REF_NONE: "none"}.get(s.reference_mode, ""))
+        w.writerow(summary_row(
+            s.barcode, s.alias or s.barcode, rr, chosen=chosen,
+            length_range=(s.job.length_range if s.job else "") or "",
+            qc_verdict=(s.job.verdict if s.job else "") or "", cell=_sheet_safe))
     return buf.getvalue()
 
 

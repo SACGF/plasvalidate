@@ -48,7 +48,7 @@ scripted runs. Two console scripts are installed:
 | Command | Purpose | Subcommands |
 |---|---|---|
 | `plasvalidate` | the web portal | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `drain`, `resume`, `uploads` |
-| `validation-engine` | the pipeline | `auto`, `run-barcode`, `qc`, `export`, `benchmark`, plus each stage on its own |
+| `validation-engine` | the pipeline | `auto`, `run-barcode`, `qc`, `export`, `validate`, `benchmark`, plus each stage on its own |
 
 `python -m plasvalidate` and `python -m validation_engine` do the same. Pipeline-wide flags
 (`-p` for the number of barcodes run at once, `-v` for more logging) belong to the top-level
@@ -69,7 +69,13 @@ one named after it or its alias; `--reference-match closest` takes the one its p
 from least instead, so a set of designs (4 plasmids for 48 clones, a parent and its mutants)
 needs no naming, and the run says which design each barcode was checked against. When a
 barcode's alias names another design than the closest (a clone called `pA-3` closest to pB),
-its reference check warns "named for pA, but closest to pB".
+its reference check warns "named for pA, but closest to pB". A sample sheet's `reference` column, as
+the portal reads it, names the design each barcode is checked against (or `none` for no check), and
+the run writes `reference_summary.tsv`, one row per barcode. `validation-engine validate --run OUT
+--barcode BC` then writes that barcode's validation report (`BC.validation.html`, what each
+difference does, against the runner-up design too) and `BC.differences.csv`, against the design
+the run used, or `--references SET` (the closest; `--reference NAME` for one). An export with
+differences adds `<alias>.consequences.tsv`: each difference's codon, amino acid and HGVS.
 `--insert-reference NAME` checks the design NAME as an insert, a region of the plasmid. `-s` resumes a run at a
 stage, reusing the stages before it. `run-barcode` runs one barcode into a flat folder.
 
