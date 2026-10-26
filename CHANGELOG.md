@@ -21,6 +21,12 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **A GenBank reference's own features are used.** A reference uploaded as GenBank was reduced to its sequence, so
+  what each difference does came from pLannotate alone, and a change in your own gene that pLannotate doesn't know
+  came out "between features". The reference's features are now lifted onto the clone through the alignment and used
+  first ("myGene: silent, codon 50 GGC→GGA still Gly"); the validation report says where a name comes from your
+  GenBank, offers the reference's own GenBank as a download, and the marked GenBank carries its features. The command
+  line's `validate` does the same with `--references` GenBank files.
 - **The command line does what the portal does with designs.** A sample sheet's `reference` column chooses each
   barcode's design (or `none`) on the command line too. `validation-engine validate --run OUT --barcode BC` writes the
   validation report (what each difference does, against the runner-up design too) from a finished run, with the same

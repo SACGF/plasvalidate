@@ -83,7 +83,17 @@ def run_inputs(run_dir: Path, barcode: str) -> dict:
     return out
 
 
-def _runner_up(our, ranked, designs, check, features, rows, runs) -> dict | None:
+def _with_design(features, design_feats, design: str, our: str) -> list:
+    """*features* (pLannotate's, on the clone) with the design's own lifted onto the clone
+    first (design_features), when the design came as GenBank."""
+    if not design_feats:
+        return list(features or ())
+    from .design_features import lift
+    return lift(design_feats, design, our) + list(features or ())
+
+
+def _runner_up(our, ranked, designs, check, features, rows, runs,
+               design_features=None) -> dict | None:
     """Against the runner-up design: at the positions where the two designs differ, whose
     version the clone carries (a parent and its mutant, 4 plasmids x 12 clones)."""
     from .reference_validation import reference_verdict
@@ -91,8 +101,9 @@ def _runner_up(our, ranked, designs, check, features, rows, runs) -> dict | None
         return None
     name = ranked[1].name
     seq, is_insert = designs[name]
-    rcheck = reference_verdict(our, seq, features=features, support_rows=rows, runs=runs,
-                               insert=is_insert)
+    rcheck = reference_verdict(our, seq, support_rows=rows, runs=runs, insert=is_insert,
+                               features=_with_design(features, (design_features or {}).get(name),
+                                                     seq, our))
     vs_best = {(d.get("plasmid_pos"), d["kind"]): d for d in check.differences}
     vs_run = {(d.get("plasmid_pos"), d["kind"]): d for d in rcheck.differences}
     sites = []
@@ -154,12 +165,15 @@ def candidates(ranked, name=lambda c: c.name) -> list[dict]:
 
 
 def validate(our: str, designs: dict, *, features=(), rows=None, runs=None,
-             prefer: str | None = None) -> dict:
+             prefer: str | None = None, design_features: dict | None = None) -> dict:
     """*our* (the delivered plasmid) checked against *designs* ({name: (sequence,
     is_insert)}): ``ranked`` (every design scored, closest first; on a tie *prefer*, the one
     the run itself chose, goes first), ``best`` (its name), ``check`` (reference_verdict's,
     with what each difference does), ``full_detail`` (the alignment, for the base-for-base
-    view), ``runner`` and ``iupac``. Raises ValueError when no design has a sequence."""
+    view), ``runner`` and ``iupac``, and ``design_features`` (the chosen design's own
+    features on the clone, from *design_features*: {name: features on the design}, for a
+    design given as GenBank; they come first in saying what a difference does). Raises
+    ValueError when no design has a sequence."""
     from .benchmark import compare_detail
     from .reference_match import _key, rank
     from .reference_validation import reference_verdict
@@ -179,12 +193,15 @@ def validate(our: str, designs: dict, *, features=(), rows=None, runs=None,
     best = ranked[0].name
     seq, is_insert = designs[best]
     full_detail = compare_detail(our, seq, want_msa=True)
-    check = reference_verdict(our, seq, features=list(features or ()), support_rows=rows,
+    best_feats = _with_design(features, (design_features or {}).get(best), seq, our)
+    check = reference_verdict(our, seq, features=best_feats, support_rows=rows,
                               runs=runs or {}, insert=is_insert)
+    lifted = [f for f in best_feats if len(f) > 6 and f[6] == "design"]
     return {"ranked": ranked, "best": best, "check": check, "full_detail": full_detail,
             "runner": _runner_up(our, ranked, designs, check, list(features or ()), rows,
-                                 runs or {}),
-            "iupac": _iupac(full_detail, our, features, rows)}
+                                 runs or {}, design_features),
+            "iupac": _iupac(full_detail, our, best_feats, rows),
+            "design_features": lifted}
 
 
 def consequences_tsv(run_dir: Path, barcode: str) -> str | None:

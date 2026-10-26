@@ -267,9 +267,11 @@ def describe_all(seq: str, differences: list[dict], features) -> list[dict]:
             out.append(e)
             continue
         hits = [f for f in features if _covers(f, p)]
-        hits.sort(key=lambda f: (f[1] != "CDS", f[0]))
+        # genes first, and the design's own (its GenBank, design_features) before pLannotate's
+        hits.sort(key=lambda f: (f[1] != "CDS", not (len(f) > 6 and f[6] == "design"), f[0]))
         e["features"] = [{"name": f[0], "type": f[1], "role": _role(f[1], f[0]),
-                          "partial": bool(len(f) > 5 and f[5])} for f in hits]
+                          "partial": bool(len(f) > 5 and f[5]),
+                          "source": f[6] if len(f) > 6 else "pLannotate"} for f in hits]
         cds = next((f for f in hits if f[1] == "CDS"), None)
         if cds is not None and not (len(cds) > 5 and cds[5]):
             e["coding"] = (_substitution(d, cds, seq, design_at) if d["kind"] == "SNP"

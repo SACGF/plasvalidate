@@ -201,7 +201,7 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
         if sum(count_records(t, MAX_REF_RECORDS) for t in texts) > MAX_REF_RECORDS:
             raise ValueError(f"The {label} holds more than {MAX_REF_RECORDS} sequences, the "
                              "most one reference set can. Split it into several sets.")
-    full_records = _distinct_names(read_texts(full_texts, "full-reference file"))
+    full_records, genbanks = _records_with_genbank(full_texts, "full-reference file")
     if not full_records:
         raise ValueError("The full-reference FASTA had no sequences.")
     inserts = dict(read_texts(insert_texts, "insert file"))
@@ -224,7 +224,8 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
     set_dir = settings.user_references_dir(owner_id) / str(rs.id)
     set_dir.mkdir(parents=True, exist_ok=True)
     try:
-        _write_set_files(db, rs, set_dir, full_records, inserts, primers_text)
+        _write_set_files(db, rs, set_dir, full_records, inserts, primers_text,
+                         genbanks=genbanks)
     except Exception:
         # Don't leave a half-written set dir behind if a write (or the commit) fails.
         db.rollback()
@@ -233,7 +234,34 @@ def create_set(db: Session, owner_id: int, name: str, notes: str | None, full_te
     return rs
 
 
-def _write_set_files(db, rs, set_dir, full_records, inserts, primers_text, start: int = 0):
+def _genbank_records(text: str) -> list[str]:
+    """Each record of a GenBank text, as written (up to and with its closing "//")."""
+    out, cur = [], []
+    for line in (text or "").splitlines():
+        cur.append(line)
+        if line.strip() == "//":
+            if any(x.startswith("LOCUS") for x in cur):
+                out.append("\n".join(cur).strip("\n") + "\n")
+            cur = []
+    return out
+
+
+def _records_with_genbank(texts, label: str):
+    """(records with distinct names, each record's own GenBank text or None), in the order
+    read_texts gives them: a GenBank design keeps its record, and with it its features."""
+    raw, gbks = [], []
+    for text in texts or ():
+        if not (text and text.strip()):
+            continue
+        recs = read_sequences(text, label)
+        raw += recs
+        g = _genbank_records(text) if text.lstrip().startswith("LOCUS") else []
+        gbks += g if len(g) == len(recs) else [None] * len(recs)
+    return _distinct_names(raw), gbks
+
+
+def _write_set_files(db, rs, set_dir, full_records, inserts, primers_text, start: int = 0,
+                     genbanks=None):
     primers_path = None
     if primers_text and primers_text.strip():
         primers_path = set_dir / "primers.tsv"
@@ -252,10 +280,17 @@ def _write_set_files(db, rs, set_dir, full_records, inserts, primers_text, start
             ip = set_dir / f"{idx:04d}_{safe}.insert.fasta"
             ip.write_text(f">{rname}\n{inserts[rname]}\n", encoding="utf-8")
             ins_path, ins_len = str(ip), len(inserts[rname])
+        gb_path = None
+        gb = (genbanks or [None] * len(full_records))[idx - start]
+        if gb:
+            gp = set_dir / f"{idx:04d}_{safe}.design.gbk"
+            gp.write_text(gb, encoding="utf-8")
+            gb_path = str(gp)
         db.add(models.Reference(
             set_id=rs.id, name=rname, full_path=str(fp), full_length=len(seq),
             insert_path=ins_path, insert_length=ins_len,
             primers_path=str(primers_path) if primers_path else None,
+            genbank_path=gb_path,
         ))
     db.commit()
 
@@ -268,7 +303,7 @@ def add_records(db: Session, rs: "models.ReferenceSet", texts) -> int:
     texts = _texts(texts)
     if sum(count_records(t, MAX_REF_RECORDS) for t in texts) > MAX_REF_RECORDS:
         raise ValueError(f"those files hold more than {MAX_REF_RECORDS} sequences")
-    new = read_texts(texts, "designs")
+    new, new_gbks = _records_with_genbank(texts, "designs")
     if not new:
         raise ValueError("they hold no sequence")
     have = list(rs.references)
@@ -283,7 +318,7 @@ def add_records(db: Session, rs: "models.ReferenceSet", texts) -> int:
     set_dir.mkdir(parents=True, exist_ok=True)
     start = max([len(have)] + [int(p.name[:4]) + 1 for p in set_dir.glob("[0-9][0-9][0-9][0-9]_*")])
     rs.content_hash = None               # worked out again when next compared
-    _write_set_files(db, rs, set_dir, named, {}, None, start=start)
+    _write_set_files(db, rs, set_dir, named, {}, None, start=start, genbanks=new_gbks)
     db.refresh(rs)
     return len(named)
 

@@ -315,6 +315,9 @@ class Reference(Base):
     insert_path: Mapped[Optional[str]] = mapped_column(Text, default=None)        # optional insert FASTA
     insert_length: Mapped[Optional[int]] = mapped_column(default=None)
     primers_path: Mapped[Optional[str]] = mapped_column(Text, default=None)       # optional primers TSV
+    # The design's own GenBank record, when it came as GenBank: its features are lifted onto
+    # the clone (validation_engine.design_features) and it is offered as a download.
+    genbank_path: Mapped[Optional[str]] = mapped_column(Text, default=None)
     # Check this design as an insert (a region of the plasmid) whatever its length; otherwise
     # one under half the plasmid's length is an insert.
     is_insert: Mapped[bool] = mapped_column(default=False)

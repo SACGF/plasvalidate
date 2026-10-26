@@ -4536,6 +4536,7 @@ _REF_DOWNLOADS = {
     "differences.csv": (".differences.csv", "differences.csv", "text/csv"),
     "variants.vcf": (".vcf", "variants.vcf", "text/plain"),
     "marked.gbk": (".gbk", "differences.gbk", "text/plain"),
+    "design.gbk": (".design.gbk", "design.gbk", "text/plain"),   # a GenBank design's own
 }
 
 
