@@ -46,7 +46,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
 
-from . import __version__, auth, configs as configs_mod, jobs, labs as labs_mod, models, references as references_mod, reporting, services, usage
+from . import __version__, auth, configs as configs_mod, jobs, labs as labs_mod, mail, models, references as references_mod, reporting, services, usage
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, is_internal_email,
                      settings)
@@ -498,6 +498,7 @@ async def _watchdog_tick() -> None:
         await asyncio.to_thread(services.purge_expired_runs)
         await asyncio.to_thread(services.prune_annotate_cache)
         await asyncio.to_thread(jobs.sweep_idle_scratch)
+        await asyncio.to_thread(mail.sweep)      # finished-run mail and expiry reminders
         jobs.record_watchdog_tick()
 
 
@@ -1065,6 +1066,7 @@ def _show_github_link_bar(request: Request, user) -> bool:
 templates.env.globals["show_github_link_bar"] = _show_github_link_bar
 # a lab member who isn't a manager sees a lab run without its Delete button (labs.py)
 templates.env.globals["may_manage_run"] = lambda run, user: auth.owns_run(run, user, manage=True)
+templates.env.globals["mail_enabled"] = mail.enabled      # the "email me" options (mail.py)
 templates.env.globals["may_manage_set"] = lambda rs, user: labs_mod.may(
     object_session(rs), user, rs.owner_id, rs.lab_id, manage=True)
 
@@ -1894,12 +1896,18 @@ async def demo_upload_references(token: str, request: Request,
 
 @app.post("/demo/upload/{token}/finalize")
 def demo_upload_finalize(request: Request, token: str, auto_validate: str = Form("1"),
-                         db: Session = Depends(get_session)):
+                         email: str = Form(""), db: Session = Depends(get_session)):
     """Register the uploaded FASTQs as an anonymous, low-priority run and return the login-free
     report link. One in-flight run per client; a hard barcode ceiling bounds anonymous compute."""
     if not jobs.queue_available():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "the job queue is temporarily unavailable; please try again shortly")
+    notify = (email or "").strip()[:200] or None
+    if notify and not mail.enabled():
+        notify = None
+    elif notify and not _EMAIL_RE.match(notify):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "that email address doesn't look right; leave it blank or fix it")
     su = _sample_user(db)
     base = _upload_session_dir(su.id, token)
     if not (base / "fastq_pass").is_dir() or (base / _FINALISED_FILE).exists():
@@ -1940,6 +1948,7 @@ def demo_upload_finalize(request: Request, token: str, auto_validate: str = Form
                                         sample_sheet=str(sheet) if sheet.exists() else None,
                                         owner=su, ref_set=rs, sheet_labels=False)
         run.auto_validate = bool(auto_validate.strip()) and auto_validate.strip() != "0"
+        run.notify_email = notify            # optional; deleted with the run (mail.py)
         db.commit()
         services.submit_run(db, run.id, low_priority=True)
     except (FileNotFoundError, ValueError) as exc:
@@ -3314,13 +3323,15 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db:
 @app.post("/runs/{run_id}/submit")
 def submit_run_route(run_id: int, request: Request, op=Depends(auth.current_user),
                      return_to: str = Form(""), crosscheck: str = Form(""),
-                     auto_validate: str = Form(""), db: Session = Depends(get_session)):
+                     auto_validate: str = Form(""), notify: str = Form(""),
+                     db: Session = Depends(get_session)):
     """Submit a draft run from the configure screen: mark submitted + queue all samples."""
     run = _owned_run(db, run_id, op)
     if run.submitted:
         return RedirectResponse(f"/runs/{run_id}", status_code=302)
     run.crosscheck = bool(crosscheck)     # the configure screen's checkbox (unticked: not sent)
     run.auto_validate = bool(auto_validate)   # likewise, shown when the run has references
+    run.notify_email = op.email if (notify and mail.enabled()) else None    # "Email me"
     db.commit()
     try:
         n = services.submit_run(db, run_id)
@@ -3328,6 +3339,17 @@ def submit_run_route(run_id: int, request: Request, op=Depends(auth.current_user
         return _run_detail_error(request, op, db, run_id, str(exc))
     log.info("run %s submitted - queued %d sample(s)", run_id, n)
     return RedirectResponse(f"/runs/{run_id}", status_code=302)
+
+
+@app.post("/runs/{run_id}/notify")
+def run_notify_route(run_id: int, on: str = Form(""), op=Depends(auth.current_user),
+                     db: Session = Depends(get_session)):
+    """Email me (this user) when the run finishes and before its results are deleted, or
+    stop (mail.py)."""
+    run = _owned_run(db, run_id, op)
+    run.notify_email = op.email if (on and mail.enabled()) else None
+    db.commit()
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
 @app.post("/runs/{run_id}/discard")

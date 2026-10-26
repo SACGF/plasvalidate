@@ -131,6 +131,19 @@
     only that report. Managing the run - re-run, edit, delete - still needs your sign-in.</span></div>
 </div>
 
+{% if not mail_enabled() and not run.is_archived and not configure %}
+<div class="sharebox"><button class="ghost" type="button" id="notify-btn" style="display:none"></button></div>
+{% endif %}
+{% if mail_enabled() and not run.is_archived %}
+<div class="sharebox" id="run-notify">
+  <form method="post" action="/runs/{{ run.id }}/notify" style="margin:0">
+    <label class="hint" style="margin:0;font-weight:400">
+      <input type="checkbox" name="on" value="1" {{ 'checked' if run.notify_email == user.email else '' }}
+             onchange="this.form.submit()" style="width:auto;margin-right:6px">
+      Email me ({{ user.email }}) when this run finishes, and 3 days before its results are deleted.</label>
+  </form>
+</div>
+{% endif %}
 {% if is_owner and not run.is_archived %}
 <div class="sharebox" id="run-transfer">
   <form method="post" action="/runs/{{ run.id }}/transfer" style="margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"
@@ -149,7 +162,8 @@
 {% endif %}
 {% endblock %}
 
-{% block script %}<script src="/static/console.js"></script>
+{% block script %}<script src="/static/notify.js"></script><script src="/static/console.js"></script>
+<script>pvNotify.offer(document.getElementById('notify-btn'), 'run{{ run.id }}');</script>
 {% if configure %}
 <script>
 (function () {

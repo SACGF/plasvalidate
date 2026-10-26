@@ -193,6 +193,8 @@ def _ensure_columns() -> None:
             ("auto_validate", "BOOLEAN DEFAULT TRUE"),
             ("share_validations", "BOOLEAN DEFAULT FALSE"),   # owner's opt-in for share links
             ("lab_id", "INTEGER"),                   # saved to a lab
+            ("notify_email", "VARCHAR(200)"),        # mail.py
+            ("notified_done_at", ts), ("reminded_at", ts),
         ],
         "reference": [("is_insert", "BOOLEAN DEFAULT FALSE"),
                       ("genbank_path", "TEXT")],          # a GenBank design's own record

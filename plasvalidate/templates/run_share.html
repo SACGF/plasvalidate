@@ -15,6 +15,9 @@
     <p class="hint" style="margin:0">Keep this link: it is the only way back to these results.
       Anyone you send it to can view them (read-only). Results are kept for
       {{ result_retention(run) }} after the run finishes.</p>
+    {% if waiting or rows|selectattr('status', 'in', ['pending', 'queued', 'running'])|list %}
+    <p style="margin:8px 0 0"><button class="ghost" type="button" id="notify-btn" style="display:none"></button></p>
+    {% endif %}
   </div>
 
   {% if anonymous and not user %}
@@ -77,6 +80,7 @@
   </div>
 </div>
 
+<script src="/static/notify.js"></script>
 <script>
 (function(){
   var LABEL = {pending:'Waiting', queued:'Queued', running:'Running', done:'Done', error:'Error'};
@@ -285,10 +289,18 @@
   }
   var initial = {{ rows|tojson }};
   var active = paint(initial) || {{ 'true' if waiting else 'false' }};
+  var NOTIFY_KEY = 'share{{ share_id }}';
+  pvNotify.offer(document.getElementById('notify-btn'), NOTIFY_KEY);
   function poll(){
     fetch('/r/run/{{ share_id }}/status', {cache:'no-store'})
       .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(d){ if (d && (paint(d.samples) || d.waiting)) setTimeout(poll, 5000); })
+      .then(function(d){
+        if (!d) return;
+        if (paint(d.samples) || d.waiting) { setTimeout(poll, 5000); return; }
+        // the last sample just finished: a browser notification, if asked for (notify.js)
+        pvNotify.done(NOTIFY_KEY, 'PlasValidate: your run has finished',
+                      d.samples.length + ' sample(s) are ready to open.');
+      })
       .catch(function(){ setTimeout(poll, 15000); });
   }
   if (active) setTimeout(poll, 5000);

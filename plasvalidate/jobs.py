@@ -559,6 +559,12 @@ def _after_sample(db, run_id: int) -> None:
         db.rollback()
         log.warning("second-plasmid source check for run %s failed (non-fatal)", run_id,
                     exc_info=True)
+    try:
+        from . import mail
+        mail.run_finished(db, run_id)        # "email me when it finishes", if asked for
+    except Exception:
+        db.rollback()
+        log.warning("run-finished mail for run %s failed (non-fatal)", run_id, exc_info=True)
 
 
 def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | None,
