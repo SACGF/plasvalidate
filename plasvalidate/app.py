@@ -1391,7 +1391,17 @@ def demo_report(request: Request, download: int = 0):
     if download:
         return _static_file_response(request, _DEMO_REPORT, "text/html",
                                      filename="plasvalidate_example_report.html")
-    return _static_file_response(request, _DEMO_REPORT, "text/html")
+    # its reference summary links to the example's validation report; a conditional
+    # request still gets a 304 (the file's validator stands for the page)
+    import hashlib
+    raw = _DEMO_REPORT.read_bytes()
+    etag = '"%s"' % hashlib.sha256(raw + b"/demo/validation").hexdigest()[:32]
+    headers = {"ETag": etag, "Cache-Control": "public, max-age=300"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    html = reporting.with_validation(raw.decode("utf-8"),
+                                     {"state": "done", "url": "/demo/validation"})
+    return HTMLResponse(html, headers=headers)
 
 
 # The report's deliverables block links here. Fixed whitelist: the path segment selects a
@@ -1402,7 +1412,25 @@ _DEMO_FILES = {
     "gbk": ("barcode01.annotations.gbk", "chemical/seq-na-genbank"),
     "map": ("barcode01.plasmid_map.html", "text/html"),
     "csv": ("barcode01.annotations.csv", "text/csv"),
+    # the design it was checked against and the difference from it (scripts/build_demo_report)
+    "design": ("barcode01.design.fasta", "text/plain"),
+    "differences": ("barcode01.differences.tsv", "text/tab-separated-values"),
+    "consequences": ("barcode01.consequences.tsv", "text/tab-separated-values"),
+    # the files read from the other strand
+    "fasta_rc": ("barcode01.final.revcomp.fasta", "text/plain"),
+    "gbk_rc": ("barcode01.annotations.revcomp.gbk", "chemical/seq-na-genbank"),
+    "csv_rc": ("barcode01.annotations.revcomp.csv", "text/csv"),
 }
+_DEMO_VALIDATION = _HERE / "example_data" / "demo" / "demo_validation.html"
+
+
+@app.get("/demo/validation", response_class=HTMLResponse)
+def demo_validation(request: Request):
+    """The example's validation report against its design: what the planted difference does.
+    Public, pre-generated (scripts/build_demo_report.py)."""
+    if not _DEMO_VALIDATION.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "example validation not bundled")
+    return _static_file_response(request, _DEMO_VALIDATION, "text/html")
 
 
 @app.get("/demo/download/{kind}")

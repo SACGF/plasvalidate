@@ -39,8 +39,9 @@ class TitleTest(unittest.TestCase):
         out = export.titled_genbank(DEMO, "clone7", "clone7, PlasValidate 1.2 consensus, "
                                     "QC PASS, vs pA 100.00%.", "Assembled from the reads.")
         lines = out.splitlines()
+        date = DEMO.splitlines()[0].split()[-1]               # pLannotate's own date, kept
         self.assertEqual(lines[0], "LOCUS       clone7                  6361 bp    DNA     "
-                                   "circular SYN 21-OCT-2026")
+                                   f"circular SYN {date}")
         self.assertEqual(lines[1], "DEFINITION  clone7, PlasValidate 1.2 consensus, QC PASS, vs "
                                    "pA 100.00%.")
         self.assertIn("COMMENT     Annotated with pLannotate v2.0.0", lines)

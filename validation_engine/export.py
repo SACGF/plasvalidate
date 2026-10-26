@@ -89,12 +89,14 @@ def _qc_verdict(run_dir: Path, barcode: str) -> str | None:
     return None
 
 
-def genbank_title(run_dir: Path, barcode: str, alias: str) -> tuple[str, str]:
+def genbank_title(run_dir: Path, barcode: str, alias: str,
+                  verdict: str | None = None) -> tuple[str, str]:
     """(definition, comment) for the sample's GenBank: its alias, the PlasValidate version,
-    the QC verdict and the reference it was checked against with the identity."""
+    the QC verdict (*verdict*, else the run's qc_summary.tsv) and the reference it was
+    checked against with the identity."""
     from . import __version__
     from .reference_validation import run_summary
-    verdict = _qc_verdict(Path(run_dir), barcode)
+    verdict = verdict or _qc_verdict(Path(run_dir), barcode)
     try:
         ref = run_summary(Path(run_dir), barcode) or {}
     except Exception:                    # the title informs; never lose the export to it
@@ -151,7 +153,7 @@ def titled_genbank(text: str, name: str, definition: str, comment: str) -> str:
 
 
 def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
-                   *, stem: str | None = None) -> ExportResult:
+                   *, stem: str | None = None, verdict: str | None = None) -> ExportResult:
     # The barcode is a directory name from the uploaded run, so sanitise it too: a deliverable
     # filename must never be able to escape its output directory (E8).
     stem = stem or sanitize_alias(alias or barcode)
@@ -178,7 +180,8 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
         src = annotate / f"{barcode}{src_suffix}"
         if src.exists():
             if src_suffix.endswith(".gbk"):
-                definition, comment = genbank_title(run_dir, barcode, alias or barcode)
+                definition, comment = genbank_title(run_dir, barcode, alias or barcode,
+                                                    verdict)
                 (out_dir / dst_name).write_text(
                     titled_genbank(src.read_text(encoding="utf-8"),
                                    locus_name(alias, barcode), definition, comment),

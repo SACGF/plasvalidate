@@ -166,7 +166,10 @@ class ReportScriptTest(unittest.TestCase):
           document.querySelector('.ftbl tbody tr[onclick]').click();out.feat=window.__sv.hl;""")
         self.assertEqual(out["diff"], [1385, 1386])
         self.assertTrue(out["shows"])
-        self.assertEqual(out["feat"], [0, 546], "p15A ori, bases 1 to 546")
+        # the first feature of the table (by position): the read support moves to it
+        first = min((f for f in _demo()["map"]["features"] if f.get("s") is not None),
+                    key=lambda f: f["s"])
+        self.assertEqual(out["feat"], [first["s"], first["e"]], first.get("n"))
 
     def test_the_reference_line_and_the_maps_marks(self):
         out = self._run(_with_reference(_demo()), """

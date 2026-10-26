@@ -559,7 +559,8 @@ def _after_sample(db, run_id: int) -> None:
                     exc_info=True)
 
 
-def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | None) -> Path:
+def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | None,
+                        verdict: str | None = None) -> Path:
     """Copy the durable deliverables out of the tmpfs subtree to persistent disk.
 
     Reuses the engine's exporter (alias-named final FASTA + annotations), adds the
@@ -572,7 +573,7 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     deliv.mkdir(parents=True, exist_ok=True)
 
     # alias-named final.fasta + annotations (.gbk/.csv/.plasmid_map.html)
-    export_mod.export_barcode(subtree, sample.barcode, sample.alias, deliv)
+    export_mod.export_barcode(subtree, sample.barcode, sample.alias, deliv, verdict=verdict)
 
     # variant calls, if a reference was supplied
     vcf = subtree / "12_variants" / f"{sample.barcode}.vcf"
@@ -1584,7 +1585,7 @@ def run_sample_job(sample_id: int) -> str:
             if recs[0].reasons:
                 verdict_reason = "; ".join(recs[0].reasons)
 
-        deliv = _flush_deliverables(eff_subtree, sample, sheet)
+        deliv = _flush_deliverables(eff_subtree, sample, sheet, verdict)
 
         # A Clear/force-kill/requeue may have reset or removed this job WHILE the pipeline
         # ran (it kills the horse, but the stop signal is asynchronous). Re-read the

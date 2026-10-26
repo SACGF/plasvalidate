@@ -51,7 +51,7 @@ class WorkerDecisionTest(PortalTest):
                 (pipeline, "run_barcode", fake_run_barcode),
                 (jobs, "_run_candidate_sizes", fake_candidates),
                 (jobs, "_candidate_sizes", lambda sub, bc: []),
-                (jobs, "_flush_deliverables", lambda sub, s, sheet: Path(tempfile.mkdtemp())),
+                (jobs, "_flush_deliverables", lambda sub, s, sheet, *a, **k: Path(tempfile.mkdtemp())),
                 (jobs, "_gzip_input_reads", lambda d: None),
                 (jobs, "_refine_basechanges", lambda sub, bc: (0, 0, 0)),
                 (qc, "run", lambda sub, sheet=None: [])):
