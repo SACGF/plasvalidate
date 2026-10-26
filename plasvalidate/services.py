@@ -343,6 +343,8 @@ REFERENCE_CLASSES = (
     ("identical_qc", "identical but with a QC warning or failure",
      "identical but with a QC warning or failure"),
     ("insert", "matches over its insert", "match over their insert"),
+    ("run_length", "matches apart from a run length the reads can't settle",
+     "match apart from a run length the reads can't settle"),
     ("read_errors", "differs only where reads often go wrong",
      "differ only where reads often go wrong"),
     ("differs", "differs", "differ"),
@@ -369,6 +371,8 @@ def reference_class(rr: dict | None, job: "models.Job | None") -> str:
         return "differs"                   # named for another design than the one it matches
     n = rr.get("n_differences") or 0
     if n:
+        if (rr.get("unresolved_runs") or 0) >= n:
+            return "run_length"            # only long runs' lengths the reads don't settle
         return ("read_errors" if (rr.get("likely_artifacts") or 0) >= n else "differs")
     if status == "region":
         return "insert"

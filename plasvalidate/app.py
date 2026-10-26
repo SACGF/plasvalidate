@@ -724,7 +724,7 @@ def _ref_tally_text(t: dict) -> str:
             continue
         cls = ("ok" if key == "identical" else
                "bad" if key in ("differs", "no_match") and n else
-               "warn" if key in ("identical_qc", "read_errors") else "")
+               "warn" if key in ("identical_qc", "run_length", "read_errors") else "")
         words = f"{n} {one if n == 1 else many}"
         parts.append(f'<span class="{cls}">{words}</span>' if cls else words)
     return " · ".join(parts)

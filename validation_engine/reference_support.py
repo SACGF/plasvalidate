@@ -210,6 +210,33 @@ def describe(rows: list[dict], seq: str, track: list[dict] | None = None,
     return out
 
 
+# A difference in the length of a run of one base this long or more (here or in the
+# reference), where at least homopolymers.RANGE_SHARE of the reads show the reference's length,
+# is a length the reads don't settle: consistent with the reference, so a warning, not a
+# difference. (Nanopore reads of a 24-A tail spread over 22 to 28.)
+UNRESOLVED_RUN_MIN = 8
+
+
+def unresolved_run(d: dict) -> bool:
+    """*d* (a :func:`describe` dict) is a long run's length that the reads don't settle. A
+    clone whose reads mostly show another length (97% one base shorter) still differs."""
+    from .homopolymers import RANGE_SHARE
+    if d.get("kind") not in ("INS", "DEL") or not d.get("run_base"):
+        return False
+    if max(d.get("run_here") or 0, d.get("run_reference") or 0) < UNRESOLVED_RUN_MIN:
+        return False
+    share = d.get("reference_share")
+    return share is not None and share >= RANGE_SHARE
+
+
+def unresolved_text(d: dict) -> str:
+    """One unresolved run length in a sentence, for a QC warning."""
+    where = f"base {d['plasmid_pos']:,}" if d.get("plasmid_pos") else f"reference base {d['ref_pos']:,}"
+    return (f"{where}: a run of {d['run_base']} whose length the reads don't settle "
+            f"({d['run_here']} here, {d['run_reference']} in the reference; "
+            f"{d['reference_share'] * 100:.0f}% of reads show the reference's length)")
+
+
 def summarise(d: dict) -> str:
     """One difference in a sentence, for a QC reason."""
     where = f"base {d['plasmid_pos']:,}" if d.get("plasmid_pos") else f"reference base {d['ref_pos']:,}"
@@ -226,7 +253,8 @@ def summarise(d: dict) -> str:
 
 def interpret(d: dict) -> str:
     """What the reads suggest about one difference, in plain words for the report. It
-    informs; the verdict is already a FAIL for any difference."""
+    informs; the verdict is already set (a FAIL for any difference, a WARN for a long run's
+    length the reads don't settle, :func:`unresolved_run`)."""
     ps, rs = d.get("plasmid_share"), d.get("reference_share")
     text = ""
     # reads spread over a run's lengths only speak to a change in its length

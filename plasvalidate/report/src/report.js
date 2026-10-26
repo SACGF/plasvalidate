@@ -445,11 +445,17 @@
     var mut,mcls='';
     if(!R.aligned||R.n_differences==null){mut='-';}
     else if(!R.n_differences){mut='None';mcls=' ok';}
+    else if(R.unresolved_runs&&R.unresolved_runs>=R.n_differences){
+      // only long runs' lengths the reads spread over: consistent with the reference
+      mut='Run length unresolved<div class="rs-how">'+n(R.unresolved_runs)+' long run'+(R.unresolved_runs===1?'':'s')+
+        ' whose length the reads don\'t settle; consistent with the reference</div>';mcls=' warn';
+    }
     else{
       var parts=[];if(R.snps)parts.push(n(R.snps)+' substitution'+(R.snps===1?'':'s'));
       if(R.indels)parts.push(n(R.indels)+' insertion/deletion'+(R.indels===1?'':'s'));
       mut='Yes · '+parts.join(', ');mcls=' bad';
       if(R.likely_artifacts)mut+='<div class="rs-how">'+n(R.likely_artifacts)+' where nanopore reads often go wrong</div>';
+      if(R.unresolved_runs)mut+='<div class="rs-how">'+n(R.unresolved_runs)+' of them a run length the reads don\'t settle</div>';
     }
     var size;
     if(R.insert){size='insert of '+n(R.ref_len)+'&nbsp;bp'+(R.plasmid_covered!=null?'<div class="rs-how">covers '+Math.round(R.plasmid_covered*100)+'% of the plasmid</div>':'');}

@@ -26,13 +26,24 @@ _ALIGNED = ("ok", "identical", "low_coverage", "partial", "region")
 def reference_reasons(*, status: str | None, identity: float | None, n_differences: int | None,
                       ref_len: int | None, plasmid_len: int | None,
                       plasmid_covered: float | None, ref_covered: float | None,
-                      difference_texts: list[str] | None = None) -> tuple[list[str], list[str]]:
+                      difference_texts: list[str] | None = None,
+                      differences: list[dict] | None = None) -> tuple[list[str], list[str]]:
     """``(failures, warnings)`` for one comparison with a reference. *identity* is the
     aligned-block identity in percent (None when nothing aligned); the coverages are
-    fractions; *difference_texts* are the differences in a sentence each."""
+    fractions; *difference_texts* are the differences in a sentence each. With
+    *differences* (reference_support.describe dicts, from which the texts are then made), a
+    long run's length the reads don't settle (reference_support.unresolved_run) is a
+    warning, not a difference."""
+    from .reference_support import summarise, unresolved_run, unresolved_text
     fail: list[str] = []
     warn: list[str] = []
     difference_texts = difference_texts or []
+    unresolved = []
+    if differences:
+        unresolved = [d for d in differences if unresolved_run(d)]
+        difference_texts = [summarise(d) for d in differences if not unresolved_run(d)]
+        if n_differences:
+            n_differences = max(0, n_differences - len(unresolved))
     if status == "no_alignment":
         # A reference was supplied but the assembly did not align to it at all -- the
         # deliverable does not match the design; this must not pass silently.
@@ -75,6 +86,11 @@ def reference_reasons(*, status: str | None, identity: float | None, n_differenc
             fail.append(f"differs from the reference at {n} position{'s' if n != 1 else ''} "
                         f"(identity {identity:.2f}%)"
                         + (": " + "; ".join(shown) + more if shown else ""))
+        if unresolved:
+            shown = [unresolved_text(d) for d in unresolved[:3]]
+            more = f"; and {len(unresolved) - 3} more" if len(unresolved) > 3 else ""
+            warn.append("run length unresolved, consistent with the reference: "
+                        + "; ".join(shown) + more)
         # A reference much shorter than the plasmid (an insert on its own) checks that region
         if status == "region":
             cov = plasmid_covered or 0.0
@@ -174,7 +190,7 @@ def reference_verdict(assembly: str, reference: str, *, features=None,
         ref_len=len(reference), plasmid_len=len(assembly),
         plasmid_covered=cmp.plasmid_covered if aligned else None,
         ref_covered=cmp.ref_covered if aligned else None,
-        difference_texts=[summarise(d) for d in differences])
+        differences=differences if aligned else None)
     return ReferenceCheck(
         verdict="FAIL" if fail else ("WARN" if warn else "PASS"), status=status,
         identity=identity, ref_len=len(reference), plasmid_len=len(assembly),
@@ -220,7 +236,7 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
     Shared by the report (its summary by QC), the portal (the run page's batch table) and
     the command line, so they all say the same."""
     from .reference_match import read_match
-    from .reference_support import describe_differences, summarise
+    from .reference_support import describe_differences, unresolved_run
 
     run_dir = Path(run_dir)
     row = _summary_row(run_dir, barcode)
@@ -247,7 +263,7 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
         ref_len=ref_len, plasmid_len=plasmid_len,
         plasmid_covered=pc / 100 if pc is not None else None,
         ref_covered=rc / 100 if rc is not None else None,
-        difference_texts=[summarise(d) for d in diffs])
+        differences=diffs)
     if status in _STATUS_WORDS and status != "no_alignment":
         warn = warn + [_STATUS_WORDS[status]]
     span = (row or {}).get("plasmid_span") or ""
@@ -260,6 +276,8 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
         "snps": sum(1 for d in diffs if d["kind"] == "SNP") if aligned else None,
         "indels": sum(1 for d in diffs if d["kind"] != "SNP") if aligned else None,
         "likely_artifacts": sum(1 for d in diffs if d.get("likely_artifact")) if aligned else None,
+        # long runs' lengths the reads don't settle (a warning, not a difference)
+        "unresolved_runs": sum(1 for d in diffs if unresolved_run(d)) if aligned else None,
         "ref_len": ref_len, "plasmid_len": plasmid_len,
         "insert": ((row or {}).get("insert") == "yes") or status == "region"
                   or bool((match or {}).get("insert")),
