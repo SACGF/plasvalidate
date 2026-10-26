@@ -1970,7 +1970,7 @@ def dashboard(request: Request, page: int = 1, github: str = "", op=Depends(auth
     clients = _clients_for(db, op)
     return templates.TemplateResponse(
         request, "dashboard.html",
-        {"user": op, "runs": runs, "clients": clients,
+        {"user": op, "runs": runs, "clients": clients, "drafts": _unsubmitted(db, op),
          "page": page, "pages": pages, "total_runs": total,
          "configs": _configs_for(db, op),
          "proc": {r.id: _fmt_dur(_run_processing_seconds(r)) for r in runs},
@@ -1979,6 +1979,24 @@ def dashboard(request: Request, page: int = 1, github: str = "", op=Depends(auth
          "resources": settings.resources,
          "github_notice": _GITHUB_LINK_NOTICES.get(github)},
     )
+
+
+def _unsubmitted(db: Session, op: models.User) -> list[dict]:
+    """The user's own uploads registered but not yet submitted (a closed tab, a crash), each
+    with how long until the sweep removes it: the console links back to their configure
+    screens. A superuser's are theirs alone, like anyone's."""
+    drafts = db.scalars(
+        select(models.Run).where(models.Run.owner_id == op.id, models.Run.submitted.is_(False),
+                                 models.Run.is_archived.is_(False))
+        .options(selectinload(models.Run.samples))
+        .order_by(models.Run.created_at.desc()).limit(5)).all()
+    out = []
+    for run in drafts:
+        left = services.DRAFT_KEEP_HOURS * 3600 - (_elapsed(run.created_at, None) or 0)
+        hours = math.ceil(left / 3600) if left > 0 else 0
+        out.append({"run": run, "n": len(run.samples),
+                    "left": (f"in about {hours} hours" if hours > 1 else "within the hour")})
+    return out
 
 
 @app.get("/runs/new", response_class=HTMLResponse)

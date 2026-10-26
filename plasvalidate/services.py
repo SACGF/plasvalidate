@@ -878,6 +878,10 @@ def prune_annotate_cache() -> None:
                                              max_age_days=settings.annotate_cache_days))
 
 
+# An upload registered but never submitted from its configure screen (a draft) is removed
+# this long after it was registered; the console links back to it meanwhile.
+DRAFT_KEEP_HOURS = 12
+
 # An unfinished upload is kept this long after its last file arrived (the upload pages say
 # "resume within 6 hours").
 ORPHAN_UPLOAD_AGE = 6 * 3600
@@ -1129,7 +1133,7 @@ def purge_expired_runs(retention_days: int | None = None) -> int:
     removed = 0
     try:
         now = dt.datetime.now(dt.timezone.utc)
-        draft_cutoff = now - dt.timedelta(hours=12)      # abandoned, unsubmitted uploads
+        draft_cutoff = now - dt.timedelta(hours=DRAFT_KEEP_HOURS)   # abandoned, unsubmitted
         # Only runs that COULD be due are worth loading. A run is a candidate once it is
         # older than the SHORTEST window that could apply to it (the per-run policy is
         # applied below, as before) - or if it is a draft, or has no samples at all. Without

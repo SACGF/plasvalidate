@@ -15,6 +15,10 @@
   minutes on their own). New command: `plasvalidate uploads pause|wait|resume`. The part file a cut-off file
   leaves behind is removed when its upload is registered, and hourly once it is an hour old; it used to stay and
   count against the quota.
+- **The console links back to an unsubmitted upload.** An upload registered but not yet submitted from its configure
+  screen (a closed tab, a crash) had no link to it anywhere until it was removed 12 hours later. The console now
+  shows "You have an unsubmitted upload" with **Continue to configure** and when it will be removed. The configure
+  screen no longer says that leaving discards the upload; only **Discard & leave** does.
 - **Housekeeping keeps going when Redis is down.** The watchdog (stall reaping, the upload sweep and the retention
   purges the privacy page promises) ran only on the web worker holding a Redis lock, so with Redis down none ran
   it; a lock file in the data directory now stands in. A job it stops gives back its scratch space (RAM by
