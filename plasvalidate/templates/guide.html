@@ -312,9 +312,9 @@
         97% of their reads carry a difference from the published design at one position (barcode19's is a
         homopolymer one base shorter), so no tool can reproduce the design from these reads, and neither tool does.
         We did not make or sequence these clones, so we cannot say whether the clone or the published design is wrong. Everything else counts, including the mixed prep below.</li>
-      <li><b>PlasValidate 1.0,</b> given only the reads: 372 of 376 exact (372 of all 384). All four flow cells took 20.8
-        minutes and 3.4 CPU-hours (three timed runs within 5 seconds of each other, with byte-identical output),
-        about 16 times faster than EPI2ME with a fifth of its CPU time. Given each clone's expected size it delivers
+      <li><b>PlasValidate 1.0,</b> given only the reads: 372 of 376 exact (372 of all 384). All four flow cells took 21.6
+        minutes and 3.6 CPU-hours (the mean of three timed runs from a cold cache, within 5 seconds of each other,
+        with byte-identical output), about 15 times faster than EPI2ME with a fifth of its CPU time. Given each clone's expected size it delivers
         the same sequences.</li>
       <li><b>EPI2ME wf-clone-validation</b> v1.8.4, in Oxford Nanopore's published configuration (Canu) and given every
         clone's expected size: 348 of 376 exact when we reran it, 345 in Oxford Nanopore's own published results. It

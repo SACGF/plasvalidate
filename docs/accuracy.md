@@ -28,7 +28,7 @@ sequences, so its lead does not come from working without them.
 
 | 376 samples, SUP | Exact to the design | Wall time, all 384 samples | CPU time |
 |---|---|---|---|
-| PlasValidate, from the reads alone | **372** (98.9%) | **20.8 min** | **3.4 CPU-hours** |
+| PlasValidate, from the reads alone | **372** (98.9%) | **21.6 min** | **3.6 CPU-hours** |
 | EPI2ME v1.8.4, published configuration (Canu, given each size) | 348 (92.6%) | 5.6 hours | 16.7 CPU-hours |
 | EPI2ME, Oxford Nanopore's published outputs | 345 | - | - |
 | EPI2ME v1.8.4, default configuration (Flye, given each size) | 292 (77.7%) | - | - |
@@ -103,11 +103,11 @@ Across the 384 SUP samples, a median of 6% of the reads checked barely aligned t
 ## Speed
 
 Times are wall-clock on one workstation (an 8-core, 16-thread Xeon w3-2435) with nothing else
-running, each tool on the same 12 CPU threads. PlasValidate took 20.8 minutes and 3.4
-CPU-hours for all 384 SUP samples (three timed runs of 1,243-1,247 s, with byte-identical
-output). EPI2ME, v1.8.4 in Oxford Nanopore's published configuration (Canu, M13 primers,
+running, each tool on the same 12 CPU threads. PlasValidate took 21.6 minutes and 3.6
+CPU-hours for all 384 SUP samples (the mean of three timed runs from a cold cache, 1,294 to
+1,299 s, with byte-identical output). EPI2ME, v1.8.4 in Oxford Nanopore's published configuration (Canu, M13 primers,
 expected sizes), rerun once on all four flow cells, took 5.6 hours and 16.7 CPU-hours: about
-16 times longer, with about five times the CPU. It matched 85, 86, 89 and 88 of each flow
+15 times longer, with about five times the CPU. It matched 85, 86, 89 and 88 of each flow
 cell's 96.
 
 PlasValidate's polishing used the workstation's GPU when it was free, and EPI2ME ran without
