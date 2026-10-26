@@ -130,6 +130,10 @@ class QCRecord:
     second_plasmid_source: str | None = None
     second_plasmid_above: str = ""
     same_plasmid_as: str | None = None     # another sample of the run delivered the same plasmid
+    # the exact co-segregation test for a minority clone (1.2 #8): information only, no verdict
+    coseg_p: float | None = None
+    coseg_fraction: float | None = None
+    coseg_sites: int | None = None
     het_undetermined: bool = False         # the mixed-clone check had no reads at all
     het_variable: int = 0                  # positions that vary, which the check phases
     het_phased: int = 0                    # reads it phased across them
@@ -1063,6 +1067,9 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.reads_seen = _to_int(het.get("reads_seen"))
         rec.reads_nonplasmid = _to_int(het.get("reads_nonplasmid"))
         rec.reads_ecoli = _to_int(het.get("reads_ecoli"))
+        rec.coseg_p = _to_float(het.get("coseg_p"))
+        rec.coseg_fraction = _to_float(het.get("coseg_fraction"))
+        rec.coseg_sites = _to_int(het.get("coseg_sites"))
         # most of the foreign share from shorter reads: a smaller molecule
         _small = _to_int(het.get("reads_small_foreign")) or 0
         _explained = _to_int(het.get("reads_explained")) or 0
@@ -1110,7 +1117,7 @@ _COLUMNS = [
     "barcode", "alias", "expected_size", "verdict", "length", "circular",
     "coverage", "features", "ref_identity", "ref_variants", "reasons",
     "plasmid_purity", "non_plasmid_reads", "ecoli_reads", "second_plasmid_source",
-    "same_plasmid_as",
+    "same_plasmid_as", "coseg_p", "coseg_fraction", "coseg_sites",
 ]
 
 
@@ -1132,4 +1139,7 @@ def write_tsv(path: Path, records: list[QCRecord]) -> None:
                 f"{r.ecoli_share:.3f}" if r.ecoli_share is not None else "",
                 r.second_plasmid_source or "",
                 r.same_plasmid_as or "",
+                f"{r.coseg_p:.4g}" if r.coseg_p is not None else "",
+                f"{r.coseg_fraction:.3f}" if r.coseg_fraction is not None else "",
+                r.coseg_sites if r.coseg_sites is not None else "",
             ]) + "\n")
