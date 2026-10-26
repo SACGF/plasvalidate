@@ -67,7 +67,9 @@ size is predicted from the reads. `--references` takes a design FASTA, or a fold
 `genbank` extra: `pip install -e ".[genbank]"`). With several designs, each barcode takes the
 one named after it or its alias; `--reference-match closest` takes the one its plasmid differs
 from least instead, so a set of designs (4 plasmids for 48 clones, a parent and its mutants)
-needs no naming, and the run says which design each barcode was checked against.
+needs no naming, and the run says which design each barcode was checked against. When a
+barcode's alias names another design than the closest (a clone called `pA-3` closest to pB),
+its reference check warns "named for pA, but closest to pB".
 `--insert-reference NAME` checks the design NAME as an insert, a region of the plasmid. `-s` resumes a run at a
 stage, reusing the stages before it. `run-barcode` runs one barcode into a flat folder.
 

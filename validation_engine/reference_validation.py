@@ -269,6 +269,14 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
         "failures": fail, "warnings": warn,
         "runner_up": None,
     }
+    # the alias names another design than the closest (a tube swap, or a mislabelled clone)
+    if (match or {}).get("intended"):
+        out["intended"] = match["intended"]
+        out["intended_differences"] = match.get("intended_differences")
+        out["warnings"] = out["warnings"] + [
+            f"named for {match['intended']}, but closest to {out['name']}"]
+        if out["verdict"] == "PASS":
+            out["verdict"] = "WARN"
     cands = (match or {}).get("candidates") or []
     if (match or {}).get("mode") == "closest" and len(cands) > 1:
         best, nxt = cands[0], cands[1]

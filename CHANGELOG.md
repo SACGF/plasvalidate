@@ -21,6 +21,11 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **"Named for pA; closest is pB".** Checked against the closest of several designs, a mislabelled clone or a
+  swapped tube read "identical to pB" with nothing to say it was meant to be pA. When a sample's alias names another
+  design (as a whole word) than the one it is closest to, the reference check now warns, the run's tally counts it
+  as differing, and the report, the run and share pages and the reference summary say "named for pA". **Validate**
+  also lists each design, to validate a finished sample against one chosen design rather than a whole set.
 - **A results CSV for every run, and validation reports in exports.** **Results (CSV)** on the run page and the share
   page gives every sample's status, verdict and reason, the plasmid's size and size range, other plasmids in its
   reads, a sample with the same plasmid, and its reference check (the reference summary came only with references,

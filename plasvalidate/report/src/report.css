@@ -136,6 +136,7 @@
   .refsum .v.ok{color:var(--pass)}.refsum .v.bad{color:var(--fail)}.refsum .v.warn{color:var(--warn)}
   .refsum .rs-how{font-size:11.5px;font-weight:450;color:var(--muted);margin-top:2px;line-height:1.35}
   .refsum .rs-how.ok{color:var(--pass)}
+  .refsum .rs-how.warn{color:var(--warn)}
   .refsum .rs-act{display:flex;align-items:center}
   .rs-form{margin:0}
   .rs-go{display:inline-flex;flex-direction:column;gap:1px;font:inherit;font-size:12.5px;font-weight:600;

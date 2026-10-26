@@ -438,6 +438,9 @@
     var ru=R.runner_up;
     if(R.mode==='closest'&&ru&&ru.more!=null&&ru.more<=20)
       how+=' · next: '+esc(ru.name)+', '+(ru.more===0?'equally close':(n(ru.more)+' difference'+(ru.more===1?'':'s')+' more'));
+    // its alias names another design: a tube swap, or a mislabelled clone
+    if(R.intended)how+='<div class="rs-how warn">Named for '+esc(R.intended)+'; closest is '+esc(R.name)+
+      (R.intended_differences!=null?' ('+esc(R.intended)+' differs by '+n(R.intended_differences)+')':'')+'</div>';
     var ident=(R.aligned&&R.identity!=null)?R.identity.toFixed(2)+'%':(R.status==='no_alignment'?'does not align':'-');
     var mut,mcls='';
     if(!R.aligned||R.n_differences==null){mut='-';}

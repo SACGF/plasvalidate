@@ -365,6 +365,8 @@ def reference_class(rr: dict | None, job: "models.Job | None") -> str:
         return "no_match"
     if not rr.get("aligned"):
         return "other"
+    if rr.get("intended"):
+        return "differs"                   # named for another design than the one it matches
     n = rr.get("n_differences") or 0
     if n:
         return ("read_errors" if (rr.get("likely_artifacts") or 0) >= n else "differs")
@@ -415,6 +417,8 @@ def reference_summary_csv(run: models.Run) -> str:
             chosen = "chosen"
         else:
             chosen = {models.REF_NONE: "none"}.get(s.reference_mode, "")
+        if rr.get("intended"):
+            chosen += f"; named for {rr['intended']}"
         delta = (rr["plasmid_len"] - rr["ref_len"]
                  if rr.get("plasmid_len") and rr.get("ref_len") and not rr.get("insert") else "")
         w.writerow([

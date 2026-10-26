@@ -134,6 +134,12 @@
     } else {
       sub.textContent = rr.status === 'no_alignment' ? "doesn't align" : String(rr.status || '').replace(/_/g, ' ');
     }
+    if (rr.intended){                       // its alias names another design
+      sub.appendChild(document.createTextNode(' · '));
+      var w2 = document.createElement('span'); w2.className = 'mut yes';
+      w2.textContent = 'named for ' + rr.intended;
+      sub.appendChild(w2);
+    }
     box.appendChild(nm); box.appendChild(sub); cell.appendChild(box);
   }
   // the classes come from the server (services.reference_class), worded as on the run page
