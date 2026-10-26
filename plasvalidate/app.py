@@ -4738,8 +4738,10 @@ def _static_report_html(sample: models.Sample) -> str:
     if job and job.status == models.JOB_DONE and ddir:
         baked = ddir / "report.html"
         if baked.exists():
-            return reporting.with_crosscheck(baked.read_text(encoding="utf-8"),
+            html = reporting.with_crosscheck(baked.read_text(encoding="utf-8"),
                                              _crosscheck_json(sample))
+            # a comparison made since the bake (its links are hidden in a saved file)
+            return reporting.with_validation(html, _validation_info(sample, None))
     sheet = Path(sample.run.sample_sheet_path) if sample.run.sample_sheet_path else None
     subtree = Path(job.subtree_path) if (job and job.subtree_path) else None
     if subtree and subtree.exists():
@@ -4784,11 +4786,13 @@ def _validation_info(sample: models.Sample, public_id: str | None) -> dict | Non
     view and a no-login run's share link only: a signed-in run's share link is read-only
     and its validation reports are the owner's."""
     run = sample.run
-    if run is None or run.ref_set_id is None or sample.reference_mode == models.REF_NONE:
+    if run is None:
         return None
     anonymous = services.is_anonymous_run(run)
     if public_id and not anonymous:
         return None
+    if run.ref_set_id is None or sample.reference_mode == models.REF_NONE:
+        return _no_reference_info(sample, public_id)
     v = _run_reference_validation(sample)
     if v is not None:
         url = (f"/r/{public_id}/reference-validation/{v.id}" if public_id
@@ -4799,6 +4803,40 @@ def _validation_info(sample: models.Sample, public_id: str | None) -> dict | Non
     return {"state": "none",
             "make_url": (f"/demo/validate/{public_id}" if public_id
                          else f"/samples/{sample.id}/validate-run-reference")}
+
+
+def _no_reference_info(sample: models.Sample, public_id: str | None) -> dict | None:
+    """For a finished sample checked against no reference: its newest comparison made since
+    (the report draws it, so it doesn't go on saying nothing was compared), else a link to
+    make one."""
+    if not (sample.job and sample.job.status == models.JOB_DONE):
+        return None
+    db = object_session(sample)
+    v = None
+    if db is not None:
+        def _aware(t):
+            return t if t is None or t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+        started = _aware(sample.job.started_at)
+        # not one made before the sample's latest run (it compared the assembly replaced)
+        for cand in db.scalars(select(models.RefValidation).where(
+                models.RefValidation.sample_id == sample.id,
+                models.RefValidation.status == models.JOB_DONE)
+                .order_by(models.RefValidation.id.desc())):
+            if started is None or cand.created_at is None or _aware(cand.created_at) >= started:
+                v = cand
+                break
+    if v is None:
+        return {"state": "compare", "url": (f"/r/{public_id}/validate" if public_id
+                                            else f"/samples/{sample.id}/validate")}
+    try:
+        n_diff = len((json.loads(v.details or "{}") or {}).get("differences") or [])
+    except ValueError:
+        n_diff = None
+    return {"state": "later", "name": v.ref_name, "identity": v.identity,
+            "n_differences": n_diff, "verdict": v.verdict,
+            "when": v.created_at.strftime("%d %b %Y") if v.created_at else "",
+            "url": (f"/r/{public_id}/reference-validation/{v.id}" if public_id
+                    else f"/samples/{sample.id}/reference-validation/{v.id}/report")}
 
 
 def _start_run_validation(db: Session, sample: models.Sample) -> "models.RefValidation":

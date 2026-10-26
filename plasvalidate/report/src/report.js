@@ -422,13 +422,38 @@
     window.svDraw();
   };
 
+  /* ---------- no reference: say so, and what a PASS means ---------- */
+  // Without a design the verdict comes from the reads alone. The portal adds
+  // window.PV_VALIDATION: a comparison made afterwards ("later"), drawn here so the report
+  // doesn't go on saying nothing was compared, or a link to make one ("compare").
+  function noRefSummary(){
+    var V=window.PV_VALIDATION||{},onl=location.protocol!=='file:';
+    if(V.state==='later'){
+      var vc=V.verdict==='PASS'?'ok':(V.verdict==='WARN'?'warn':'bad');
+      var nd=V.n_differences==null?'-':(V.n_differences?n(V.n_differences):'None');
+      return '<div class="refsum">'+
+        '<div class="rs-cell rs-main"><div class="k">Reference</div><div class="v mono">'+esc(V.name||'-')+'</div>'+
+          '<div class="rs-how">compared afterwards'+(V.when?' ('+esc(V.when)+')':'')+'; the rest of this report was made without it</div></div>'+
+        '<div class="rs-cell"><div class="k">Identity</div><div class="v">'+(V.identity!=null?Number(V.identity).toFixed(2)+'%':'-')+'</div></div>'+
+        '<div class="rs-cell"><div class="k">Differences</div><div class="v'+(V.n_differences?' bad':(V.n_differences===0?' ok':''))+'">'+nd+'</div></div>'+
+        '<div class="rs-cell"><div class="k">Reference check</div><div class="v '+vc+'">'+esc(V.verdict||'-')+'</div></div>'+
+        (onl&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Open the validation report <span>what each difference does, base for base</span></a></div>':'')+
+        '</div>';
+    }
+    return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div>'+
+      '<div class="v">Not checked against a reference</div>'+
+      '<div class="rs-how">A PASS means the reads support this sequence, not that it is your design.</div></div>'+
+      (onl&&V.state==='compare'&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Compare to a design <span>check it base for base against your sequence</span></a></div>':'')+
+      '</div>';
+  }
+
   /* ---------- the check against the reference (by the QC verdict) ---------- */
   // Which design the sample was checked against (the closest of several, or its own), the
   // identity, whether it differs, the design's length against the plasmid's and the
   // reference verdict; then a quiet link to the validation report, which says what each
   // difference does (the portal adds window.PV_VALIDATION when it serves the report).
-  function refSummary(R){
-    if(!R)return '';
+  function refSummary(R,done){
+    if(!R)return done?noRefSummary():'';
     if(R.status==='reference_not_found'||R.status==='reference_unusable'){
       return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div><div class="v">'+
         (R.status==='reference_not_found'?'No reference matched this sample':'The reference could not be used')+
@@ -783,7 +808,7 @@
       '<div class="cell"><div class="k">QC verdict</div><div class="v" style="color:'+vcol+';font-weight:700">'+esc(vtxt)+'</div></div>'+
       '<div class="cell"><div class="k">Expected size</div><div class="v">'+(s.expected_size?n(s.expected_size)+' bp':'-')+'</div></div>'+
       '<div class="cell"><div class="k">Run</div><div class="v">'+esc(s.run||'-')+'</div></div></div>';
-    html+=refSummary(D.reference);
+    html+=refSummary(D.reference,vd.ready);
     // which report sections to render (display follows the config selection; a stage may
     // have run for another section's sake yet still be hidden here)
     var SEC=D.sections||{read_qc:true,assembly:true,annotation:true,base_support:true};

@@ -106,11 +106,12 @@ class ValidationLinkTest(_Run):
     def test_a_signed_in_runs_share_link_offers_none(self):
         self.assertIsNone(webapp._validation_info(self.samples[0], "token"))
 
-    def test_none_for_a_sample_set_to_none_or_still_running(self):
+    def test_none_while_running_and_a_compare_link_for_a_sample_set_to_none(self):
         s1, s4 = self.samples[0], self.samples[3]
         self.assertIsNone(webapp._validation_info(s4, None))
-        s1.reference_mode = models.REF_NONE
-        self.assertIsNone(webapp._validation_info(s1, None))
+        s1.reference_mode = models.REF_NONE          # (1.2: test_no_reference_report)
+        self.assertEqual(webapp._validation_info(s1, None),
+                         {"state": "compare", "url": f"/samples/{s1.id}/validate"})
 
     def test_one_click_makes_it_then_links_to_it(self):
         s1 = self.samples[0]
