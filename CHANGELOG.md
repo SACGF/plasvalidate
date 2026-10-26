@@ -21,6 +21,10 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **Sample sheets and reference sets on the configure screen, and without an account.** **Replace sample sheet** on
+  the configure screen applies a new sheet as if the run had been registered with it (a forgotten or mistaken sheet
+  meant uploading again). The upload without an account takes a sample sheet too (barcode, alias, approx_size and
+  reference columns). **Add to this set** adds designs to the run's reference set instead of replacing it.
 - **The upload pages check a folder before sending it.** Both pages total the files, barcodes and gigabytes chosen
   and say, before anything is sent, when they are over a limit (without an account a 6 GB or 97-barcode folder used
   to be refused only once it had been sent). Reads in `unclassified` are not sent, as they are never processed.

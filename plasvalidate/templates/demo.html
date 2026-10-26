@@ -74,6 +74,9 @@
       <button class="btn" id="anon-run-btn" type="button" onclick="return startAnonUpload()">Upload &amp; validate</button>
     </div>
     <div class="anon-designs">
+      <label style="margin:0">Sample sheet <span class="hint">(optional: a CSV with barcode, alias,
+        approx_size and reference columns; <a href="/samplesheet/example">example</a>)</span>
+        <input id="anon-sheet" type="file" accept=".csv,text/csv" style="max-width:100%"></label>
       <label style="margin:0">References <span class="hint">(optional: your designs as FASTA or
         GenBank, one file or several)</span>
         <input id="anon-designs" type="file" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" style="max-width:100%"></label>
@@ -203,8 +206,17 @@
       : fetch('/demo/upload', {method:'POST'}).then(function(r){ return r.ok ? r.json() : asErr(r); }))
       .then(function(d){
         token = d.token; anonRemember(token);
-        // the designs first, each read as it lands, so a file that isn't one is refused
-        // before any reads are sent (a resend replaces the copy)
+        // the sample sheet and the designs first, each read as it lands, so a file that
+        // isn't one is refused before any reads are sent (a resend replaces the copy)
+        var sheetFile = (document.getElementById('anon-sheet') || {}).files;
+        sheetFile = sheetFile && sheetFile[0];
+        if (!sheetFile) return;
+        status.textContent = 'Uploading the sample sheet…';
+        var fd = new FormData(); fd.append('file', sheetFile, 'sample_sheet.csv');
+        return fetch('/demo/upload/' + token + '/sheet', {method:'POST', body: fd})
+          .then(function(r){ if (!r.ok) return asErr(r); });
+      })
+      .then(function(){
         return designs.reduce(function(p, f){
           return p.then(function(){
             status.textContent = 'Uploading reference ' + f.name + '…';
