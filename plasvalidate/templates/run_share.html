@@ -16,7 +16,7 @@
       Anyone you send it to can view them (read-only). Results are kept for
       {{ result_retention(run) }} after the run finishes.</p>
     {% if waiting or rows|selectattr('status', 'in', ['pending', 'queued', 'running'])|list %}
-    <p style="margin:8px 0 0"><button class="ghost" type="button" id="notify-btn" style="display:none"></button></p>
+    <p style="margin:8px 0 0;display:none" data-notify><button class="ghost" type="button" id="notify-btn"></button></p>
     {% endif %}
   </div>
 

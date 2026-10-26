@@ -63,7 +63,7 @@
   </table>
   {% if mine == 'manager' %}
   <form method="post" action="/labs/{{ lab.id }}/members" style="margin:12px 0 0;display:flex;gap:8px;align-items:end;flex-wrap:wrap">
-    <label style="margin:0">Add a member <span class="hint">(the email of their PlasValidate account)</span>
+    <label style="margin:0;flex:1 1 300px">Add a member <span class="hint">(the email of their PlasValidate account)</span>
       <input type="email" name="email" required placeholder="name@lab.org"></label>
     <select name="role" aria-label="Role"><option value="member">member</option><option value="manager">manager</option></select>
     <button type="submit">Add</button>

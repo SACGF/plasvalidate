@@ -1,6 +1,7 @@
 // "Notify me in this browser when it finishes" (C9), offered when the server sends no mail.
 //
-// pvNotify.offer(el, key) turns the button *el* on where the browser can show notifications;
+// pvNotify.offer(el, key) shows the button *el* (and the [data-notify] box around it, hidden
+// until then) where the browser can show notifications;
 // pressing it asks permission and remembers *key* (a run) in this browser. pvNotify.done(key,
 // title, body) shows the notification once, if *key* was asked for, and forgets it. The pages
 // call done() when their poll sees the run's last sample finish, so the page must stay open
@@ -19,7 +20,8 @@
         el.textContent = asked(key) ? 'This browser will tell you when it finishes' : 'Notify me in this browser when it finishes';
         el.disabled = asked(key);
       };
-      el.style.display = '';
+      var box = el.closest('[data-notify]');
+      if (box) box.style.display = '';
       label();
       el.addEventListener('click', function () {
         Notification.requestPermission().then(function (p) {
