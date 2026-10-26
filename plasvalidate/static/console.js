@@ -131,6 +131,8 @@ function timeCell(r) {
   return '-';
 }
 
+var runWasActive = {};   // run id -> it still had samples to finish at the last poll
+
 // segmented progress donut (done/running/queued/pending/error) for a run's summary cell
 function drawDonut(svg, c) {
   var total = c.total || 0, r = 16, cx = 22, cy = 22, C = 2 * Math.PI * r, sw = 5;
@@ -274,6 +276,12 @@ function applyRows(rows) {
   // keep each run's minimised summary (cells + donut + legend) live from the poll
   Object.keys(stats).forEach(function (rid) {
     var rs = stats[rid];
+    // the run's last sample just finished: a browser notification, if asked for (notify.js)
+    var finished = rs.total > 0 && rs.running + rs.queued + rs.pending === 0;
+    if (finished && runWasActive[rid] && window.pvNotify)
+      pvNotify.done('run' + rid, 'PlasValidate: a run has finished',
+                    rs.total + ' sample(s): ' + rs.pass + ' PASS, ' + rs.warn + ' WARN, ' + rs.fail + ' FAIL');
+    runWasActive[rid] = !finished;
     var set = function (id, v) { var e = document.getElementById(id); if (e) e.textContent = v; };
     set('rsum-total-' + rid, rs.total);
     set('rsum-avg-' + rid, rs.lencount ? Math.round(rs.lensum / rs.lencount).toLocaleString() + ' bp' : '-');

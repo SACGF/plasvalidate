@@ -82,6 +82,11 @@
         <input id="anon-designs" type="file" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" style="max-width:100%"></label>
       <label class="anon-auto"><input type="checkbox" id="anon-autoval" checked> Make a validation
         report for each sample</label>
+      {% if mail_enabled() %}
+      <label style="margin:0">Email me when it finishes <span class="hint">(optional: kept with the
+        run and deleted with it; also a reminder 3 days before the results are deleted)</span>
+        <input id="anon-email" type="email" maxlength="200" placeholder="you@lab.org" style="max-width:100%"></label>
+      {% endif %}
     </div>
     <p class="hint" style="margin:6px 0 0">With references, each sample is checked against the
       closest one, its sequence comes out rotated and turned to match it, and its report lists every
@@ -197,6 +202,8 @@
       var fd = new FormData();
       var auto = document.getElementById('anon-autoval');
       fd.append('auto_validate', (auto && !auto.checked) ? '0' : '1');
+      var email = document.getElementById('anon-email');
+      if (email && email.value.trim()) fd.append('email', email.value.trim());
       return fetch('/demo/upload/' + token + '/finalize', {method:'POST', body: fd})
         .then(function(r){ return r.ok ? r.json() : asErr(r); })
         .then(function(d){ if (d && d.report_url){ anonForget(); anonGuard.stop(); window.location = d.report_url; } else { throw new Error('could not queue run'); } });

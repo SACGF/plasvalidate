@@ -139,6 +139,9 @@
       <label class="xswitch"><input type="checkbox" name="auto_validate" value="1" {{ 'checked' if run.auto_validate else '' }}><span class="xtrack" aria-hidden="true"></span>Validation reports<i class="info tip-left" onclick="event.preventDefault()" data-tip="When each sample finishes, also make its validation report against the reference it was checked against: what each difference does, with the alignment base for base. You can always make one later from the sample's Validate link." aria-label="What validation reports are">i</i></label>
       {% endif %}
       <label class="xswitch"><input type="checkbox" name="crosscheck" value="1" checked><span class="xtrack" aria-hidden="true"></span>Cross-check samples<i class="info tip-left" onclick="event.preventDefault()" data-tip="When every sample has finished, the reads each sample's plasmid doesn't explain are matched against the other plasmids in this run. A match is named in that sample's report and on the run page, for example: 31% of the plasmid-length reads match barcode24's plasmid. It never changes a verdict." aria-label="What cross-check does">i</i></label>
+      {% if mail_enabled() %}
+      <label class="xswitch"><input type="checkbox" name="notify" value="1"><span class="xtrack" aria-hidden="true"></span>Email me<i class="info tip-left" onclick="event.preventDefault()" data-tip="Email {{ user.email if user else 'you' }} when every sample has finished, and again 3 days before the results are deleted. No sequence is sent." aria-label="What email me does">i</i></label>
+      {% endif %}
       <button class="btn" formaction="/runs/{{ run.id }}/submit" data-submit title="Queue every sample and start processing">Submit to queue →</button>
       {% else %}
       <span class="sp"></span>

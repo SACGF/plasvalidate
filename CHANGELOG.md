@@ -179,6 +179,14 @@
   before it stops anything, and a weekly workflow runs the bundled sample through the locked toolchain. Golden
   values are recorded for the bundled sample (CPU and GPU give the same sequence); the public samples' are recorded
   on the lab workstation.
+- **Email when a run finishes, and before its results are deleted (optional).** Nothing told anyone that a
+  multi-hour run had finished, or that its results were about to go. With an SMTP server configured
+  (`PLASVALIDATE_SMTP_URL`, `PLASVALIDATE_MAIL_FROM` and `PLASVALIDATE_BASE_URL`), **Email me** on the configure
+  screen or the run page, or an address on the no-login page, gets one message when the last sample finishes
+  (the verdicts and the link) and one 3 days before the results are deleted (with the Export link). Neither holds
+  any sequence; an address gets at most 10 an hour; the address is kept with the run and deleted with it, and the
+  privacy page says so. A requeue sends them again. Without mail, the run pages offer a browser notification
+  instead, shown when the page sees the last sample finish.
 
 ## 1.1.1
 

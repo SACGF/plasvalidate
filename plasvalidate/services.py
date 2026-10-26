@@ -598,6 +598,12 @@ def _launch(db: Session, run_id: int, samples, *, force: bool, low_priority: boo
         queued.append((s.id, job))
 
     if queued:
+        # it will finish again: tell whoever asked again, and remind again (mail.py). An UPDATE,
+        # as mail.py marks them with one (the session's copy may not have seen the mark).
+        from sqlalchemy import update
+        db.execute(update(models.Run).where(models.Run.id == run_id)
+                   .values(notified_done_at=None, reminded_at=None)
+                   .execution_options(synchronize_session=False))
         run = db.get(models.Run, run_id)
         run.status = "running"
         _forget_crosscheck(run)      # the run's labels come back when every sample has finished

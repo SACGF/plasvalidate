@@ -188,6 +188,12 @@ class Run(Base):
     # The owner lets this run's share links (the run page's, and each report's) open its
     # samples' validation reports, read-only. Off unless they turn it on.
     share_validations: Mapped[bool] = mapped_column(default=False)
+    # Email when it finishes and before its results are deleted (mail.py): the address someone
+    # asked for it at (the owner's, or one given on the no-login page), deleted with the run;
+    # and when each message went, so each goes once (a requeue clears them).
+    notify_email: Mapped[Optional[str]] = mapped_column(String(200), default=None)
+    notified_done_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
+    reminded_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
     # Archive bookkeeping: a requeue snapshots the run into a read-only copy first.
     # ``is_archived`` marks the frozen copy; ``archived_of`` points back at the live run
     # it was snapshotted from; ``archived_at`` stamps when.
