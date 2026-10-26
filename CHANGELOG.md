@@ -21,6 +21,11 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **Hardening.** Signing out everywhere now ends every session of an account (a ban does too); an install can make
+  administrators sign in with GitHub only (`PLASVALIDATE_ADMIN_GITHUB_ONLY`); **Reset links** on the run page makes new
+  links for a run and its reports and the old ones stop working. The deploy guide adds NGINX rate limits under the
+  portal's own. CI pins its actions by commit, Dependabot watches them and the Python packages, and a job installs
+  and audits the versions environment.lock.yml records.
 - **Public numbers from the cold-cache timing.** The speed was quoted from a warm-cache run (20.8 min, "about 16
   times"); the README, the accuracy notes, the guide, the landing page and the graphical abstract now give the
   cold-cache figures (21.6 min and 3.6 CPU-hours for all 384 samples, about 15 times faster than EPI2ME). The

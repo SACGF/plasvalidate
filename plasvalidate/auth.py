@@ -354,6 +354,17 @@ def authenticate(db: Session, email: str, password: str) -> models.User | None:
 
 def login_session(request: Request, user: models.User) -> None:
     request.session["user_id"] = user.id
+    request.session["gen"] = user.session_gen or 0
+
+
+def _session_current(request: Request, user: models.User) -> bool:
+    """The session began after the user's last "sign out everywhere" (or ban)."""
+    return (request.session.get("gen") or 0) == (user.session_gen or 0)
+
+
+def end_all_sessions(user: models.User) -> None:
+    """Every session of *user* ends at its next request (the caller commits)."""
+    user.session_gen = (user.session_gen or 0) + 1
 
 
 def logout_session(request: Request) -> None:
@@ -376,6 +387,9 @@ def current_user(
     if user.banned:
         request.session.clear()
         raise HTTPException(status.HTTP_403_FORBIDDEN, "account suspended")
+    if not _session_current(request, user):
+        request.session.clear()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "signed out")
     return user
 
 
@@ -385,7 +399,7 @@ def optional_user(
     """Like :func:`current_user` but returns None instead of raising (for landing pages)."""
     uid = request.session.get("user_id")
     user = db.get(models.User, uid) if uid else None
-    if user is not None and user.banned:
+    if user is not None and (user.banned or not _session_current(request, user)):
         request.session.clear()
         return None
     return user

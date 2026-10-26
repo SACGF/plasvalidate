@@ -305,6 +305,15 @@ log_format pv '$remote_addr [$time_local] "$request" $status $body_bytes_sent '
               'urt=$upstream_response_time conn=$connection reqs=$connection_requests '
               '$server_protocol';
 
+# A floor under the portal's own limits (sign-in throttles, share-link lookups), which live in
+# Redis and let everything through when Redis is down: per visitor address, sign-in and
+# registration, starting an upload, and share links. Files of an upload already started are
+# not limited (a folder sends hundreds).
+limit_req_zone $binary_remote_addr zone=pv_auth:10m  rate=10r/m;
+limit_req_zone $binary_remote_addr zone=pv_start:10m rate=30r/m;
+limit_req_zone $binary_remote_addr zone=pv_share:10m rate=120r/m;
+limit_req_status 429;
+
 server {
     listen 443 ssl;
     http2 on;
@@ -364,7 +373,37 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # 5. X-ACCEL. Downloads are authorised by the app, then handed to NGINX to stream, so a
+    # 5. RATE LIMITS (the zones above). Each location repeats the proxy headers.
+    location = /login {
+        limit_req zone=pv_auth burst=10 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location = /register {
+        limit_req zone=pv_auth burst=10 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location ~ ^/(runs|demo)/upload$ {
+        limit_req zone=pv_start burst=10 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location ^~ /r/ {
+        limit_req zone=pv_share burst=60 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 6. X-ACCEL. Downloads are authorised by the app, then handed to NGINX to stream, so a
     #    multi-GB export never occupies a Python worker. The app only ever redirects to a file
     #    inside the run owner's deliverables folder (user/<id>/deliverables/...), so this
     #    location covers user/ and nothing else: the database and the session key stay out of

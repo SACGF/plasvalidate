@@ -98,6 +98,9 @@ class User(Base):
     oauth_sub: Mapped[Optional[str]] = mapped_column(String(64), default=None, index=True)
     is_superuser: Mapped[bool] = mapped_column(default=False)
     banned: Mapped[bool] = mapped_column(default=False)    # reversible sign-in block (superuser-set)
+    # Every session carries the number this held when it began; bumping it ("sign out
+    # everywhere", a ban) ends them all without a session store to purge.
+    session_gen: Mapped[int] = mapped_column(default=0)
     last_login: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
     last_ip: Mapped[Optional[str]] = mapped_column(String(64), default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
