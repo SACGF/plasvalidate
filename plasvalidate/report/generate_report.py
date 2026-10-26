@@ -337,6 +337,16 @@ _ASM_NAMES = {"flye": "Flye (nano-hq)", "miniasm": "miniasm + minipolish", "canu
 _ASM_SHORT = {"flye": "Flye", "miniasm": "miniasm", "canu": "Canu"}
 
 
+def _finished_date(run_dir: Path, barcode: str) -> str | None:
+    """When the barcode's run finished ("26 Oct 2026"): the time of the file it writes last."""
+    import datetime as _dt
+    for p in (run_dir / "_timings.json", run_dir / "barcodes" / barcode / "_timings.json",
+              run_dir / "qc_summary.tsv"):
+        if p.exists():
+            return _dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%d %b %Y")
+    return None
+
+
 def _read_provenance(run_dir: Path, barcode: str) -> dict | None:
     """The versions (and, when recorded, the configured assemblers) the engine wrote to
     ``provenance.json`` in the barcode's subtree, or None for runs from before it did."""
@@ -635,6 +645,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "expected_size": approx,
             "client": next((getattr(e, "client", "") for e in entries if e.barcode == barcode), ""),
             "run": run_dir.name,
+            "finished": _finished_date(run_dir, barcode) if finished else None,
         },
         "progress": progress,
         "elapsed": total_elapsed,
@@ -1230,25 +1241,26 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         if data["verification"]["has_reference"]:
             ident = data["verification"]["identity"]
             nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)
-            # the row says what its title asks, from the identity itself: keyed on QC reasons,
-            # the difference FAIL and the region WARN (which quote the identity) turned a
-            # 99.98% row red or amber, and one difference counted as two failed checks
-            items.append(["Identity ≥ 99%", f"{ident:.2f}% to reference" if ident else "-",
-                          "fail" if not ident or ident < 95 else
-                          "warn" if ident < 99 else "pass"])
-            # Any difference FAILs; the verification panel lists each with its reads.
+            # The identity is part of the match row: a separate green "Identity >= 99%" beside
+            # a failed match was the contradiction the validation report already dropped.
+            # Any difference FAILs (a long run's length the reads don't settle WARNs); the
+            # verification panel lists each with its reads.
+            idt = f" · identity {ident:.2f}%" if ident else ""
             vf = data["verification"]
             if vf.get("extra_plasmid"):
                 _match = [f"the reference covers only {(vf.get('plasmid_covered') or 0) * 100:.0f}% "
                           f"of the plasmid", "fail"]
             elif nvar:
-                _match = [f"{nvar} difference{'s' if nvar != 1 else ''}", "fail"]
+                _sv = _sev("differs from the reference", "run length unresolved")
+                _match = [f"{nvar} difference{'s' if nvar != 1 else ''}{idt}",
+                          "warn" if _sv == "warn" else "fail"]
             elif vf.get("region"):
                 _cov = (vf.get("plasmid_covered") or 0) * 100
                 _match = [f"identical over the {vf.get('ref_len') or 0:,} bp it covers "
                           f"({_cov:.0f}% of the plasmid)", "warn"]
             else:
-                _match = ["identical", _sev("differs from the reference") if vf.get("coverage_ok")
+                _match = ["identical" if (ident or 0) >= 99.995 else f"no differences listed{idt}",
+                          _sev("differs from the reference") if vf.get("coverage_ok")
                           else "fail"]
             items.append(["Matches the reference", *_match])
         # a reference was supplied but not used: the comparison didn't run, which QC warns

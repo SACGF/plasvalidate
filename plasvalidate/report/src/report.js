@@ -479,7 +479,7 @@
       var parts=[];if(R.snps)parts.push(n(R.snps)+' substitution'+(R.snps===1?'':'s'));
       if(R.indels)parts.push(n(R.indels)+' insertion/deletion'+(R.indels===1?'':'s'));
       mut='Yes · '+parts.join(', ');mcls=' bad';
-      if(R.likely_artifacts)mut+='<div class="rs-how">'+n(R.likely_artifacts)+' where nanopore reads often go wrong</div>';
+      if(R.likely_artifacts)mut+='<div class="rs-how">'+n(R.likely_artifacts)+' likely read error'+(R.likely_artifacts===1?'':'s')+' (where nanopore reads often go wrong)</div>';
       if(R.unresolved_runs)mut+='<div class="rs-how">'+n(R.unresolved_runs)+' of them a run length the reads don\'t settle</div>';
     }
     var size;
@@ -498,7 +498,7 @@
     return '<div class="refsum">'+
       '<div class="rs-cell rs-main"><div class="k">Reference</div><div class="v mono">'+esc(R.name||'-')+'</div><div class="rs-how">'+how+'</div></div>'+
       '<div class="rs-cell"><div class="k">Identity</div><div class="v">'+ident+'</div></div>'+
-      '<div class="rs-cell"><div class="k">Mutations</div><div class="v'+mcls+'">'+mut+'</div></div>'+
+      '<div class="rs-cell"><div class="k">Differences</div><div class="v'+mcls+'">'+mut+'</div></div>'+
       '<div class="rs-cell"><div class="k">'+(R.insert?'Insert':'Size vs reference')+'</div><div class="v">'+size+'</div></div>'+
       '<div class="rs-cell"><div class="k">Reference check</div><div class="v '+vcls+'">'+esc(R.verdict||'-')+'</div></div>'+
       (go?'<div class="rs-cell rs-act">'+go+'</div>':'')+'</div>';
@@ -648,7 +648,9 @@
     var errBanner=(D.error&&!msRun)?('<div class="errbanner"><b>Pipeline error - the run stopped before finishing.</b> The sections below show how far it got.<pre>'+esc(D.error)+'</pre></div>'):'';
     var nchk=(D.checks&&D.checks.items)?D.checks.items.length:0;
     var passchk=(D.checks&&D.checks.items)?D.checks.items.filter(function(i){return i[2]===true||i[2]==='pass';}).length:0;
-    html+='<header class="head"><div class="head-top"><div class="brand"><span class="dot"></span> PlasValidate <small>· Nanopore clone validation</small></div><span class="tag">'+esc(s.barcode||'')+'</span></div>'+
+    html+='<header class="head"><div class="head-top"><div class="brand"><span class="dot"></span> PlasValidate <small>· Nanopore clone validation</small></div>'+
+      (v.ready?'<button type="button" class="printbtn" onclick="window.print()" title="Print, or save as a PDF">Print / PDF</button>':'')+
+      '<span class="tag">'+esc(s.barcode||'')+'</span></div>'+
       '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report</div><h1>'+esc(s.alias||s.barcode||'-')+'</h1>'+
       '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads - results will populate below as each step completes.')+'</p></div>'+
       '<div class="verdict">'+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress')))+'</span></div></div></header>';
@@ -807,7 +809,11 @@
       '<div class="cell"><div class="k">Barcode</div><div class="v">'+esc(s.barcode||'-')+'</div></div>'+
       '<div class="cell"><div class="k">QC verdict</div><div class="v" style="color:'+vcol+';font-weight:700">'+esc(vtxt)+'</div></div>'+
       '<div class="cell"><div class="k">Expected size</div><div class="v">'+(s.expected_size?n(s.expected_size)+' bp':'-')+'</div></div>'+
-      '<div class="cell"><div class="k">Run</div><div class="v">'+esc(s.run||'-')+'</div></div></div>';
+      '<div class="cell"><div class="k">Run</div><div class="v">'+esc(s.run||'-')+'</div></div>'+
+      (s.client?'<div class="cell"><div class="k">Client</div><div class="v">'+esc(s.client)+'</div></div>':'')+
+      (s.finished?'<div class="cell"><div class="k">Finished</div><div class="v">'+esc(s.finished)+'</div></div>':'')+
+      ((D.provenance||{}).plasvalidate?'<div class="cell"><div class="k">PlasValidate</div><div class="v">'+esc(D.provenance.plasvalidate)+'</div></div>':'')+
+      '</div>';
     html+=refSummary(D.reference,vd.ready);
     // which report sections to render (display follows the config selection; a stage may
     // have run for another section's sake yet still be hidden here)
