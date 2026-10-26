@@ -32,6 +32,42 @@
       FASTQ and a pre-computed, interactive <a href="/demo/report">example report</a> to explore.</p>
   </div>
 
+  <div class="card" id="pooling">
+    <p style="margin:0 0 10px"><b>How many samples per flow cell?</b> A sample needs at least 60x of
+      plasmid-length reads, or it FAILs on depth even when its sequence is right. Barcodes never share a run
+      evenly, so plan for the leanest one.</p>
+    <div class="pool-calc" style="display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end">
+      <label>Expected yield (Gb of passing reads)<br><input type="number" id="pc-yield" value="5" min="0.1" step="0.1" style="width:7em"></label>
+      <label>Largest plasmid (kb)<br><input type="number" id="pc-size" value="10" min="1" step="0.5" style="width:7em"></label>
+      <label>Share of bases in plasmid-length reads (%)<br><input type="number" id="pc-share" value="65" min="1" max="100" step="1" style="width:7em"></label>
+      <label>Depth to aim for (x)<br><input type="number" id="pc-depth" value="200" min="60" step="10" style="width:7em"></label>
+      <label>Leanest barcode, against the average (1 in)<br><input type="number" id="pc-uneven" value="4" min="1" step="0.5" style="width:7em"></label>
+    </div>
+    <p style="margin:10px 0 0" id="pc-out" role="status"></p>
+    <p style="margin:6px 0 0;color:var(--muted);font-size:13px">Samples = yield &times; share &divide; (size &times; depth
+      &times; unevenness), at most 96 barcodes. On the benchmark's four flow cells (5 to 6 Gb each), the median
+      sample had about two thirds of its bases in plasmid-length reads, and the leanest of 96 barcodes about a
+      quarter of the average.</p>
+    <script>
+    (function () {
+      var ids = ["pc-yield", "pc-size", "pc-share", "pc-depth", "pc-uneven"];
+      function val(id) { var v = parseFloat(document.getElementById(id).value); return isFinite(v) && v > 0 ? v : null; }
+      function update() {
+        var y = val("pc-yield"), s = val("pc-size"), sh = val("pc-share"), d = val("pc-depth"), u = val("pc-uneven");
+        var out = document.getElementById("pc-out");
+        if (!y || !s || !sh || !d || !u) { out.textContent = "Fill in every box."; return; }
+        var n = Math.floor(y * 1e9 * Math.min(sh, 100) / 100 / (s * 1e3 * d * u));
+        var capped = Math.min(n, 96);
+        out.innerHTML = n < 1 ? "<b>Fewer than one sample</b> at this depth: aim lower, or use a run with more yield."
+          : "<b>Up to " + capped + " sample" + (capped === 1 ? "" : "s") + "</b> per flow cell" +
+            (n > 96 ? " (96 barcodes is the most one kit gives; there is room for " + n + ")" : "") + ".";
+      }
+      ids.forEach(function (id) { document.getElementById(id).addEventListener("input", update); });
+      update();
+    })();
+    </script>
+  </div>
+
   <h2 class="gh"><span class="gnum">2</span> The workflow</h2>
   <div class="card">
     <p style="margin:0 0 12px"><b>Without an account</b>, <b>Upload &amp; validate</b> on the
