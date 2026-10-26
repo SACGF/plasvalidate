@@ -132,7 +132,7 @@
 </div>
 
 {% if not mail_enabled() and not run.is_archived and not configure %}
-<div class="sharebox"><button class="ghost" type="button" id="notify-btn" style="display:none"></button></div>
+<div class="sharebox" data-notify style="display:none"><button class="ghost" type="button" id="notify-btn"></button></div>
 {% endif %}
 {% if mail_enabled() and not run.is_archived %}
 <div class="sharebox" id="run-notify">
