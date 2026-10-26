@@ -9,7 +9,8 @@ the sequence, or when too few reads span the array to tell.
 
 An array: one period of 30-1000 bp, repeated at least 3 times, each base matching the base one
 period on in at least MATCH_SHARE of a sliding window (units may differ in a few bases, as
-codon-varied ELP units do). Pure Python.
+codon-varied ELP units do). QC warns when fewer than SAME_MIN of the whole reads carry the
+sequence's copy number. Pure Python.
 """
 
 from __future__ import annotations
@@ -24,6 +25,11 @@ MATCH_SHARE = 0.9
 WINDOW = 50
 _K = 15                     # k-mer for proposing periods
 MIN_SPANNING = 10           # fewer whole reads across an array: copy number not checked
+# Warn when fewer than this share of the whole reads carry the sequence's copy number. Not "the
+# commonest number differs": over a long array reads run short (an exact 76-copy ELP, p12, had
+# 34% of its reads one copy short and 24% at its number), while a sequence one copy off (p10)
+# had none of its reads at its number.
+SAME_MIN = 0.2
 
 
 @dataclass
@@ -112,7 +118,7 @@ class ArrayCheck:
         if self.reads < MIN_SPANNING:
             return (f"{where}: only {self.reads} whole reads span it, too few to check its "
                     f"copy number")
-        if self.modal_diff:
+        if self.same_share < SAME_MIN:
             more = "more" if self.modal_diff > 0 else "fewer"
             n = abs(self.modal_diff)
             # no ";" inside a reason: QC joins the reasons with "; "
