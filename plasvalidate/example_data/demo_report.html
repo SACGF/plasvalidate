@@ -383,8 +383,28 @@ var mapL=(D.map&&D.map.length)||sup.length;
 window.pvGoto(Math.floor(a/(2*Math.PI)*mapL*(sup.length/mapL)),1);};}
 window.svDraw();
 };
-function refSummary(R){
-if(!R)return '';
+function noRefSummary(){
+var V=window.PV_VALIDATION||{},onl=location.protocol!=='file:';
+if(V.state==='later'){
+var vc=V.verdict==='PASS'?'ok':(V.verdict==='WARN'?'warn':'bad');
+var nd=V.n_differences==null?'-':(V.n_differences?n(V.n_differences):'None');
+return '<div class="refsum">'+
+'<div class="rs-cell rs-main"><div class="k">Reference</div><div class="v mono">'+esc(V.name||'-')+'</div>'+
+'<div class="rs-how">compared afterwards'+(V.when?' ('+esc(V.when)+')':'')+'; the rest of this report was made without it</div></div>'+
+'<div class="rs-cell"><div class="k">Identity</div><div class="v">'+(V.identity!=null?Number(V.identity).toFixed(2)+'%':'-')+'</div></div>'+
+'<div class="rs-cell"><div class="k">Differences</div><div class="v'+(V.n_differences?' bad':(V.n_differences===0?' ok':''))+'">'+nd+'</div></div>'+
+'<div class="rs-cell"><div class="k">Reference check</div><div class="v '+vc+'">'+esc(V.verdict||'-')+'</div></div>'+
+(onl&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Open the validation report <span>what each difference does, base for base</span></a></div>':'')+
+'</div>';
+}
+return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div>'+
+'<div class="v">Not checked against a reference</div>'+
+'<div class="rs-how">A PASS means the reads support this sequence, not that it is your design.</div></div>'+
+(onl&&V.state==='compare'&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Compare to a design <span>check it base for base against your sequence</span></a></div>':'')+
+'</div>';
+}
+function refSummary(R,done){
+if(!R)return done?noRefSummary():'';
 if(R.status==='reference_not_found'||R.status==='reference_unusable'){
 return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div><div class="v">'+
 (R.status==='reference_not_found'?'No reference matched this sample':'The reference could not be used')+
@@ -672,7 +692,7 @@ html+='<div class="meta">'+
 '<div class="cell"><div class="k">QC verdict</div><div class="v" style="color:'+vcol+';font-weight:700">'+esc(vtxt)+'</div></div>'+
 '<div class="cell"><div class="k">Expected size</div><div class="v">'+(s.expected_size?n(s.expected_size)+' bp':'-')+'</div></div>'+
 '<div class="cell"><div class="k">Run</div><div class="v">'+esc(s.run||'-')+'</div></div></div>';
-html+=refSummary(D.reference);
+html+=refSummary(D.reference,vd.ready);
 var SEC=D.sections||{read_qc:true,assembly:true,annotation:true,base_support:true};
 var g=D.glance||{};
 if(SEC.assembly){ if(g.ready){

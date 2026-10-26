@@ -21,6 +21,11 @@
 - **The same designs reuse one reference set.** Each upload with designs made a new set, so uploading the same designs
   with every run filled the account's 100 sets with copies. Designs identical, by name and sequence, to a set the
   account already keeps now use that set, on New run and on the configure screen.
+- **A report checked against no reference says so.** It showed a green PASS with nothing about what it meant; it now
+  says "Not checked against a reference: a PASS means the reads support this sequence, not that it is your design",
+  with **Compare to a design**. A comparison made afterwards used to leave the report saying no reference was
+  supplied; the report now shows it (the reference, identity, differences and verdict) and links to its validation
+  report, also in a downloaded or exported copy.
 - **Each GenBank is named after its sample.** pLannotate names every record "construct" with an empty definition, so
   96 clones imported into Benchling or Geneious were 96 records called "construct". The delivered GenBank (and its
   reverse complement and the validation's marked copy) now has the sample's LOCUS name and a DEFINITION giving the
