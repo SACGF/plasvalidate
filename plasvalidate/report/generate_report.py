@@ -720,6 +720,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         data["verdict"] = {"ready": True, "status": rec.verdict,
                            "reasons": rec.reasons,
                            "settings_note": _settings_note(run_dir, barcode)}
+        if getattr(rec, "control", False):          # a blank well: what its reads hold
+            data["verdict"].update(control=True, note=rec.control_note)
     else:
         data["verdict"] = {"ready": False}
 

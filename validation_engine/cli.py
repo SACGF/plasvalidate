@@ -1920,6 +1920,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
         approx_size=approx.get(args.barcode), start=args.start,
         alias=_sheet_aliases(sheet).get(args.barcode),
         reference_name=_sheet_references(sheet).get(args.barcode),
+        role=(samplesheet_mod.read_roles(sheet) if sheet else {}).get(args.barcode, ""),
     )
     if res.status == "error":
         print(f"error: {res.error}", file=sys.stderr)
@@ -2083,7 +2084,7 @@ def _crosscheck(out: Path, *, enabled: bool) -> None:
     print("\n== crosscheck ==")
     results = crosscheck_mod.run(out)
     named = sorted(bc for bc, r in results.items()
-                   if any(s.level == "mix" for s in r.sources))
+                   if not r.control and any(s.level == "mix" for s in r.sources))
     print(f"checked {len(results)} barcode(s) against the run's plasmids; "
           + (f"second plasmid from this run in: {_preview(named)}" if named
              else "no sample carries another sample's plasmid (2% or more)"))
@@ -2102,6 +2103,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     approx = samplesheet_mod.read_approx_sizes(sheet) if sheet else {}
     aliases = _sheet_aliases(sheet)
     sheet_refs = _sheet_references(sheet)
+    roles = samplesheet_mod.read_roles(sheet) if sheet else {}
     n = len(barcodes)
     workers = max(1, args.processes)
 
@@ -2109,12 +2111,13 @@ def cmd_auto(args: argparse.Namespace) -> int:
           f"{config.threads} tool-thread(s) each, start='{args.start}' ==")
 
     # One task per barcode:
-    # (barcode, raw_dir, subtree, config, host, refs, approx, start, alias, sheet reference)
+    # (barcode, raw_dir, subtree, config, host, refs, approx, start, alias, sheet reference,
+    #  sheet role)
     tasks = [
         (
             bc, raw, out / "barcodes" / bc, config,
             args.host_reference, args.references, approx.get(bc), args.start,
-            aliases.get(bc), sheet_refs.get(bc),
+            aliases.get(bc), sheet_refs.get(bc), roles.get(bc, ""),
         )
         for bc, raw in barcodes
     ]
@@ -2129,6 +2132,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
         done = len(results) + 1
         if res.status == "error":
             line = f"error ({res.error})"
+        elif res.control:
+            line = "negative control (reads matched at the end)"
         elif res.produced:
             circ = "circular" if res.circular else "non-circular"
             agree = f" [{res.agreement}]" if res.agreement else ""

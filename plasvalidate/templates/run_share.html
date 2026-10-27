@@ -32,7 +32,9 @@
 
   {%- set mixed = rows|selectattr('second_plasmid')|list %}
   {%- set groups = rows|selectattr('same_group')|map(attribute='same_group')|unique|list %}
-  <div class="card xmix" id="xmix"{% if not mixed and not groups %} style="display:none"{% endif %}>
+  {%- set seconds = rows|selectattr('second_text')|list %}
+  {%- set blanks = rows|selectattr('control_text')|list %}
+  <div class="card xmix" id="xmix"{% if not mixed and not groups and not seconds and not blanks %} style="display:none"{% endif %}>
     <div class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></div>
     <div class="xmix-rows" id="xmix-rows">
     {%- for r in mixed %}
@@ -43,6 +45,14 @@
     <div class="xmix-rows" id="xsame-rows">
     {%- if groups %}<div class="xmix-sub">Same plasmid in more than one sample</div>{% endif %}
     {%- for g in groups %}<div class="xmix-row xsame">{{ g }}</div>{%- endfor %}
+    </div>
+    <div class="xmix-rows" id="xsecond-rows">
+    {%- if seconds %}<div class="xmix-sub">Second plasmids, assembled from the reads each sample's own plasmid leaves</div>{% endif %}
+    {%- for r in seconds %}<div class="xmix-row"><a href="{{ r.report_url }}">{{ r.alias }}</a>: {{ r.second_text }}{% if r.second_url %} <a class="xmix-tail" href="{{ r.second_url }}">FASTA ↓</a>{% endif %}</div>{%- endfor %}
+    </div>
+    <div class="xmix-rows" id="xblank-rows">
+    {%- if blanks %}<div class="xmix-sub">Blank wells</div>{% endif %}
+    {%- for r in blanks %}<div class="xmix-row"><a href="{{ r.report_url }}">{{ r.alias }}</a>: {{ r.control_text }}</div>{%- endfor %}
     </div>
   </div>
   {%- set with_ref = run.ref_set_id or rows|selectattr('ref')|list %}
@@ -65,7 +75,7 @@
       <tbody>
       {% for r in rows %}
         <tr data-barcode="{{ r.barcode }}">
-          <td><div class="bc">{{ r.alias }}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
+          <td><div class="bc">{{ r.alias }}{% if r.control %}<span class="ctlflag" title="A blank well: its reads are matched against this run's plasmids, not assembled">BLANK</span>{% endif %}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
           <td class="cf">{{ r.config }}</td>
           <td class="ln ap">{{ '{:,}'.format(r.approx_size) if r.approx_size else 'predict' }}</td>
           <td class="ln rs"></td>
@@ -156,7 +166,28 @@
     var mixed = rows.filter(function(r){ return r.second_plasmid; });
     var groups = [];
     rows.forEach(function(r){ if (r.same_group && groups.indexOf(r.same_group) < 0) groups.push(r.same_group); });
-    card.style.display = (mixed.length || groups.length) ? '' : 'none';
+    var seconds = rows.filter(function(r){ return r.second_text; });
+    var blanks = rows.filter(function(r){ return r.control_text; });
+    card.style.display = (mixed.length || groups.length || seconds.length || blanks.length) ? '' : 'none';
+    function lines(id, head, list, text, url){
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = '';
+      if (list.length){ var h = document.createElement('div'); h.className = 'xmix-sub'; h.textContent = head; el.appendChild(h); }
+      list.forEach(function(r){
+        var d = document.createElement('div'); d.className = 'xmix-row';
+        var a = document.createElement('a'); a.href = r.report_url; a.textContent = r.alias;
+        d.appendChild(a); d.appendChild(document.createTextNode(': ' + text(r)));
+        if (url && url(r)){
+          var f = document.createElement('a'); f.className = 'xmix-tail'; f.href = url(r); f.textContent = ' FASTA ↓';
+          d.appendChild(document.createTextNode(' ')); d.appendChild(f);
+        }
+        el.appendChild(d);
+      });
+    }
+    lines('xsecond-rows', "Second plasmids, assembled from the reads each sample's own plasmid leaves", seconds,
+          function(r){ return r.second_text; }, function(r){ return r.second_url; });
+    lines('xblank-rows', 'Blank wells', blanks, function(r){ return r.control_text; });
     var sb = document.getElementById('xsame-rows');
     if (sb){
       sb.textContent = '';

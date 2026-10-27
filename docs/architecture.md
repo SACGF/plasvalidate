@@ -79,7 +79,10 @@ the same answer in any order. Stages worth knowing about:
   `run_crosscheck.tsv` and `run_same_plasmid.tsv`, the `second_plasmid_source` and
   `same_plasmid_as` QC columns, and the portal's run page; `--no-crosscheck` turns them off.
   A second plasmid assembled in `16_second` is matched to every delivered plasmid here too
-  (`run_second_plasmid.tsv`).
+  (`run_second_plasmid.tsv`). A blank well (the sheet's `type` column; `steps/control.py`) stops
+  after trim: its reads of 1 kb or more are kept in `14_heterogeneity`, matched here like a
+  sample's unexplained reads, left out of the bleed level, and judged by
+  `crosscheck.control_verdict` against the run's median plasmid-length reads.
   The same pass splits the non-plasmid reads into E. coli (the bundled K-12 genome) and
   other DNA, for information only; `--no-ecoli-split` turns that off.
 - **One configuration.** PlasValidate ships a single default, called Default in the portal: up

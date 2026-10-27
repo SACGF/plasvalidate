@@ -17,6 +17,7 @@ re-computation:
 from __future__ import annotations
 
 import json
+import statistics
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from .config import GPU_ERRORS, HET_MIN_SITES, HYBRID_PASS_FAILED
 from .reference_support import describe_differences, summarise
 from .reference_validation import reference_reasons
 from .split_sites import MOST_READS, decode_sites
+from .steps import control as control_step
 from .steps import second_plasmid
 from .steps.assemble import MEMORY_LIMIT_FILE as _MEMORY_LIMIT_FILE
 from .tsv import read_tsv
@@ -149,6 +151,12 @@ class QCRecord:
     # the depth they gave (None: none aligned)
     structural_undetermined: bool = False
     structural_depth: float | None = None
+    # a blank well (sample sheet type negative_control): its reads, of them 1 kb or more, and
+    # what the run-level check found in them (the verdict's words, a PASS's too)
+    control: bool = False
+    control_reads: int | None = None
+    control_reads_long: int | None = None
+    control_note: str = ""
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
     reasons: list = field(default_factory=list)
     failures: list = field(default_factory=list)   # hard-fail reasons only
@@ -943,6 +951,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     same = crosscheck.read_same_table(run_dir / crosscheck.SAME_TABLE)
     second = second_plasmid.read_summary(run_dir / "16_second" / second_plasmid.SUMMARY_FILENAME)
     second_match = crosscheck.read_second_table(run_dir / crosscheck.SECOND_TABLE)
+    controls = control_step.read_summary(run_dir / "14_heterogeneity"
+                                         / control_step.SUMMARY_FILENAME)
     thresholds = QCThresholds.from_file(run_dir / "qc_config.json")
 
     # Every barcode this run touched: reached subsampling or polish, or stopped on an error
@@ -955,7 +965,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
                 errors[marker.parent.name] = json.loads(marker.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 errors[marker.parent.name] = {"error": "unknown error", "stage": ""}
-    processed = set(subsample) | set(polish) | set(errors)
+    processed = set(subsample) | set(polish) | set(errors) | set(controls)
 
     # Sheet barcodes are matched to the run's folder names ignoring case and zero padding,
     # so 'Barcode1' in a sheet finds the barcode01 folder.
@@ -973,7 +983,13 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         barcodes = sorted(processed)
 
     records: list[QCRecord] = []
+    blanks: list[QCRecord] = []
     for bc in barcodes:
+        if bc in controls and bc not in errors:
+            c = controls[bc]
+            blanks.append(QCRecord(barcode=bc, alias=alias_of.get(bc, ""), control=True,
+                                   control_reads=c.reads, control_reads_long=c.reads_long))
+            continue
         # A batch run keeps each barcode's QC settings in that barcode's folder (publish()
         # lifts only the summaries and final files), so judge each barcode by its own; QC run
         # on one barcode's folder finds them at the root.
@@ -1149,7 +1165,33 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
                                     + (f" (~{_frac * 100:.0f}% of the reads that span it)" if _frac else ""))
 
         records.append(evaluate(rec, t))
+
+    # A blank is judged against the run: its stray reads against a typical sample's
+    # plasmid-length reads (the median), and only once the run-level check has matched them.
+    informative = [r.reads_informative for r in records if r.reads_informative]
+    typical = statistics.median(informative) if informative else None
+    names = {b: a for b, a in alias_of.items() if a}
+    for rec in blanks:
+        records.append(evaluate_control(rec, cross.get(rec.barcode), typical, names))
+    records.sort(key=lambda r: barcodes.index(r.barcode))
     return records
+
+
+def evaluate_control(rec: QCRecord, sources: "list | None", typical: float | None,
+                     names: dict[str, str] | None = None) -> QCRecord:
+    """A blank well's verdict (``crosscheck.control_verdict``); *sources* is None when the
+    run-level check did not run (``--no-crosscheck``, or one barcode run alone), which leaves
+    the blank unjudged: a WARN."""
+    n = rec.control_reads_long or 0
+    if sources is None:
+        rec.verdict = "WARN"
+        rec.control_note = (f"negative control: its {n:,} reads of 1 kb or more were not "
+                            f"matched against the run's plasmids (the run-level check did not "
+                            f"run), so the blank is not judged")
+    else:
+        rec.verdict, rec.control_note = crosscheck.control_verdict(n, sources, typical, names)
+    rec.reasons = [rec.control_note] if rec.verdict != "PASS" else []
+    return rec
 
 
 _COLUMNS = [
@@ -1157,6 +1199,7 @@ _COLUMNS = [
     "coverage", "features", "ref_identity", "ref_variants", "reasons",
     "plasmid_purity", "non_plasmid_reads", "ecoli_reads", "second_plasmid_source",
     "same_plasmid_as", "coseg_p", "coseg_fraction", "coseg_sites", "second_plasmid",
+    "control",
 ]
 
 
@@ -1182,4 +1225,5 @@ def write_tsv(path: Path, records: list[QCRecord]) -> None:
                 f"{r.coseg_fraction:.3f}" if r.coseg_fraction is not None else "",
                 r.coseg_sites if r.coseg_sites is not None else "",
                 r.second_assembly,
+                r.control_note,
             ]) + "\n")

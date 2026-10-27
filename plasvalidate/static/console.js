@@ -40,10 +40,13 @@ function delivCell(r) {
   var reportHref = r.public_id ? '/r/' + escAttr(r.public_id) : '/samples/' + r.sample_id + '/report';
   var h = '<span class="dl"><a href="' + reportHref + '" target="_blank">Report</a>';
   if (r.status === 'done') {
-    h += '<a href="/samples/' + r.sample_id + '/download/fasta">FASTA</a>';
-    h += '<a href="/samples/' + r.sample_id + '/download/gbk">GBK</a>';
+    // a blank well has no sequence: nothing to download as one, or to validate
+    if (!r.control) {
+      h += '<a href="/samples/' + r.sample_id + '/download/fasta">FASTA</a>';
+      h += '<a href="/samples/' + r.sample_id + '/download/gbk">GBK</a>';
+    }
     h += '<a href="/samples/' + r.sample_id + '/export">Export</a>';
-    h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate</a>';
+    if (!r.control) h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate</a>';
     // Convenience copy of the report's public hash link (same URL the Report link opens), so
     // you can grab it without opening. Mirrors the server-rendered deliv_cell so a live poll
     // doesn't wipe it.
@@ -246,16 +249,31 @@ function applyRows(rows) {
   });
 
   // the cross-contamination card: every mixed sample of the run, live from the poll
-  var mixes = {}, sames = {};
+  var mixes = {}, sames = {}, seconds = {}, blanks = {};
   rows.forEach(function (r) {
     (mixes[r.run_id] = mixes[r.run_id] || []); if (r.second_plasmid) mixes[r.run_id].push(r);
+    (seconds[r.run_id] = seconds[r.run_id] || []); if (r.second_text) seconds[r.run_id].push(r);
+    (blanks[r.run_id] = blanks[r.run_id] || []); if (r.control_text) blanks[r.run_id].push(r);
     (sames[r.run_id] = sames[r.run_id] || []);
     if (r.same_group && sames[r.run_id].indexOf(r.same_group) < 0) sames[r.run_id].push(r.same_group);
   });
   Object.keys(mixes).forEach(function (rid) {
     var card = document.getElementById('xmix-' + rid), body = document.getElementById('xmix-rows-' + rid);
     if (!card || !body) return;
-    card.style.display = (mixes[rid].length || sames[rid].length) ? '' : 'none';
+    card.style.display = (mixes[rid].length || sames[rid].length || seconds[rid].length ||
+                          blanks[rid].length) ? '' : 'none';
+    var named = function (r) {
+      return '<a href="/samples/' + r.sample_id + '/report" target="_blank">' + escAttr(r.alias || r.barcode) + '</a>: ';
+    };
+    var b2 = document.getElementById('xsecond-rows-' + rid);
+    if (b2) b2.innerHTML = (seconds[rid].length ? '<div class="xmix-sub">Second plasmids, assembled from the reads each sample\'s own plasmid leaves</div>' : '') +
+      seconds[rid].map(function (r) {
+        return '<div class="xmix-row">' + named(r) + escAttr(r.second_text) +
+          (r.second_url ? ' <a class="xmix-tail" href="' + escAttr(r.second_url) + '">FASTA ↓</a>' : '') + '</div>';
+      }).join('');
+    var bb = document.getElementById('xblank-rows-' + rid);
+    if (bb) bb.innerHTML = (blanks[rid].length ? '<div class="xmix-sub">Blank wells</div>' : '') +
+      blanks[rid].map(function (r) { return '<div class="xmix-row">' + named(r) + escAttr(r.control_text) + '</div>'; }).join('');
     var sb = document.getElementById('xsame-rows-' + rid);
     if (sb) sb.innerHTML = (sames[rid].length ? '<div class="xmix-sub">Same plasmid in more than one sample</div>' : '') +
       sames[rid].map(function (g) { return '<div class="xmix-row xsame">' + escAttr(g) + '</div>'; }).join('');
@@ -482,6 +500,13 @@ document.addEventListener('change', function (e) {
     selCount(form);
   } else if (e.target.classList.contains('rowcb')) {
     selCount(e.target.closest('form'));
+  } else if (e.target.classList.contains('rowctl')) {
+    // The configure screen's "blank well" box: saved at once (the sample hasn't run yet).
+    var cb = e.target, cid = cb.getAttribute('data-sample'), cbody = new URLSearchParams();
+    if (cb.checked) cbody.set('blank', '1');
+    fetch('/samples/' + cid + '/set-role', { method: 'POST', body: cbody })
+      .then(function (r) { if (!r.ok) cb.checked = !cb.checked; })
+      .catch(function () { cb.checked = !cb.checked; });
   } else if (e.target.classList.contains('rowref')) {
     // The configure screen's per-sample design: saved at once (the sample hasn't run yet).
     var rsel = e.target, rid = rsel.getAttribute('data-sample');

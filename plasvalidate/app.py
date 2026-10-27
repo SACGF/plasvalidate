@@ -143,6 +143,9 @@ templates.env.globals.update(
     },
     # the run-level second-plasmid source, under a sample's verdict (defined below)
     second_plasmid=lambda sample: _second_plasmid(sample),
+    second_text=lambda sample: _crosscheck_label(sample).get("second_text"),
+    second_url=lambda sample: (_crosscheck_label(sample).get("second") or {}).get("url"),
+    control_text=lambda sample: _crosscheck_label(sample).get("control_text"),
     mix_tip=lambda sample: _mix_tip(sample),
     mix_summary=lambda sample: _mix_summary(sample),
     same_as=lambda sample: _same_as(sample),
@@ -662,6 +665,12 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
                       else None),
         "same_as": _same_as(sample),
         "same_group": _same_group(sample),
+        # a blank well, and what the run-level check found in it; a second plasmid assembled
+        "control": sample.role == models.ROLE_NEGATIVE,
+        "control_text": _crosscheck_label(sample).get("control_text"),
+        "second_text": _crosscheck_label(sample).get("second_text"),
+        "second_url": (f"/samples/{sample.id}/download/second"
+                       if (_crosscheck_label(sample).get("second") or {}).get("url") else None),
     }
 
 
@@ -4214,6 +4223,18 @@ def set_sample_reference(sample_id: int, reference: str = Form(""),
     return JSONResponse({"ok": True})
 
 
+@app.post("/samples/{sample_id}/set-role")
+def set_sample_role(sample_id: int, blank: str = Form(""),
+                    op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """The configure screen's "blank well" box: a blank is matched against the run's
+    plasmids, not assembled (Sample.role)."""
+    sample = _owned_sample(db, sample_id, op)
+    _draft_run(db, sample.run_id, op)
+    sample.role = models.ROLE_NEGATIVE if blank.strip() else ""
+    db.commit()
+    return JSONResponse({"ok": True, "blank": bool(sample.role)})
+
+
 @app.post("/runs/{run_id}/bulk-reference")
 def bulk_reference_route(run_id: int, op=Depends(auth.current_user),
                          sample_ids: list[int] = Form(default=[]), reference: str = Form(""),
@@ -5623,6 +5644,8 @@ _ARTIFACTS = {
     # with a reference: the one it was checked against, and each difference from it
     "design": lambda s: f"{_alias_stem(s)}.design.fasta",
     "differences": lambda s: f"{_alias_stem(s)}.differences.tsv",
+    # the plasmid the reads the delivered one leaves assemble into (a two-plasmid sample)
+    "second": lambda s: f"{_alias_stem(s)}{jobs.SECOND_SUFFIX}",
 }
 
 
@@ -5775,6 +5798,11 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             "mix_summary": _mix_summary(s),
             "same_as": _same_as(s),
             "same_group": _same_group(s),
+            "control": s.role == models.ROLE_NEGATIVE,
+            "control_text": _crosscheck_label(s).get("control_text"),
+            "second_text": _crosscheck_label(s).get("second_text"),
+            "second_url": (f"/r/{s.public_id}/download/second"
+                           if (_crosscheck_label(s).get("second") or {}).get("url") else None),
             # the check against the run's designs, and (a no-login run) its validation report
             "ref": _ref_result(j) if st == models.JOB_DONE else None,
             "ref_mode": s.reference_mode if run.ref_set_id else None,

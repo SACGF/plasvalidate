@@ -74,8 +74,8 @@
       <a href="/demo">Demo</a> page does all of this in one step: choose your folder or files, and every
       sample runs with the Default configuration and a size predicted from its reads. Add your designs under
       <b>References</b> (FASTA or GenBank, one file or several) and each sample is checked against the closest
-      one. A <b>sample sheet</b> (barcode, alias, approx_size and reference columns) names the samples, gives
-      their expected sizes and chooses each one's reference. Your run's link lists each sample and opens its
+      one. A <b>sample sheet</b> (barcode, alias, approx_size, reference and type columns) names the samples, gives
+      their expected sizes, chooses each one's reference and marks any blank well. Your run's link lists each sample and opens its
       report when it is ready. To check a finished sample against another design, choose <b>Compare to a
       design</b> beside it. Your own configurations need an account, and follow the steps below.</p>
     <ol class="gsteps">
@@ -85,7 +85,8 @@
         <code>--emit-fastq</code>, so you can upload <code>bam_pass</code>, or re-basecalled sup reads, as
         they are. The read tags that name the basecaller model are kept, so Medaka picks the matching
         model. A BAM aligned to a reference is refused: its reads may have been clipped to fit it. A sample sheet is optional (columns: barcode, alias, approx_size, client,
-        config, reference) and simply names and routes your samples. <b>References</b> are optional too:
+        config, reference, type) and simply names and routes your samples. EPI2ME's <code>type</code> column marks
+        a blank well: <code>negative_control</code> or <code>no_template_control</code>. <b>References</b> are optional too:
         your designs as FASTA or GenBank, one file or several, with any number of sequences.</li>
       <li><b>Configure.</b> You then land on the configure screen. Give each sample an <b>expected size</b>
         of 500 to 500,000 bp (leave it blank to let the engine predict it) and a <b>configuration</b>, or use <b>Apply to all</b>
@@ -186,7 +187,17 @@
         counts too: its whole reads, at least 1 kb long, are recognised because they overlap each other. The sample
         FAILs only when the share is clearly above 10% (even the low end of
         its 95% range is), and otherwise WARNs that a second plasmid is possible; with fewer than 25
-        plasmid-length reads the report says there are too few reads to check. When the other plasmid is another sample of the same run, the run page says which (see MIX below).</li>
+        plasmid-length reads the report says there are too few reads to check. When the other plasmid is another sample of the same run, the run page says which (see MIX below).
+        The reads the delivered sequence leaves are also assembled on their own, and the report and run page say
+        what they make: for example, "the reads this sequence leaves assemble into a 7,219 bp plasmid, barcode24's
+        plasmid with 3 bases different", with the closest of your references. That sequence can be downloaded
+        (FASTA, beside the sentence); it is a label, not a result, and the sample's verdict does not change.</li>
+      <li><b>Blank wells.</b> A well marked as a blank (the sheet's type column, or <b>blank well</b> beside the
+        barcode on the configure screen) is not assembled: once every sample has finished, its reads of 1 kb or
+        more are matched against the run's plasmids. It FAILs when one of them makes up at least 25 of its reads
+        and 5% of a typical sample's plasmid-length reads (a blank picks up stray reads in proportion to the run's
+        yield), WARNs when stray reads add up to that line without one plasmid doing so or when its reads match
+        none of the run's plasmids, and PASSes otherwise. Marked BLANK on the run page.</li>
       <li><b>MIX (label, not a verdict).</b> Beside a sample's verdict on the run page. Once every sample of the
         run has finished, PlasValidate checks the reads each sample's plasmid doesn't explain against the other
         plasmids in the run. A sample is flagged when another sample's plasmid makes up 2% or more of its plasmid-length reads, from at
@@ -390,7 +401,7 @@
       <li><b>Large tandem-repeat plasmids are slow</b>: a 22 kb one took 93 minutes on 4 CPU threads and 3 h 14 min on one, close to the 4-hour limit per sample.</li>
       <li><b>Below 60x</b> consensus depth every sample FAILs, even one that matches its design, and a second plasmid seen in fewer than 25 plasmid-length reads is not failed.</li>
       <li><b>Without a design</b>, a clone whose reads all agree passes even if it differs from its design. Only comparing it with the design shows the difference.</li>
-      <li><b>Mixtures are failed, not separated</b>: you get the majority plasmid and the reason. The cross-check only knows the plasmids of the same run, and a match names another sample, not where the plasmid came from.</li>
+      <li><b>Mixtures are failed, not separated</b>: you get the majority plasmid and the reason. Over the 10% line the reads it leaves are assembled too and named, but that second sequence is a label, not a delivered result. The cross-check only knows the plasmids of the same run, and a match names another sample, not where the plasmid came from.</li>
     </ul>
   </div>
 

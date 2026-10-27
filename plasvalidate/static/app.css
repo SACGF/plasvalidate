@@ -337,6 +337,10 @@ i.info.tip-left::after{left:auto;right:-6px;transform:none}
 .sameflag{display:inline-flex;align-items:center;margin-left:6px;padding:2px 7px;border-radius:999px;
   font-size:10px;font-weight:700;letter-spacing:.06em;color:#2A7DAE;background:#E8F2F8;
   border:1px solid #2A7DAE33;cursor:help;vertical-align:middle}
+.ctlflag{display:inline-flex;align-items:center;margin-left:6px;padding:2px 7px;border-radius:999px;
+  font-size:10px;font-weight:700;letter-spacing:.06em;color:#5A5A5A;background:#EFEFEF;
+  border:1px solid #5A5A5A33;cursor:help;vertical-align:middle}
+.ctlbox{display:inline-flex;align-items:center;gap:3px;margin-left:6px;font-size:11px;cursor:pointer}
 /* "2 other plasmids": hover (or focus) lists each */
 .xtip{position:relative;font-weight:700;color:#5B3A88;border-bottom:1px dotted #7A4FB0;cursor:help}
 .xtip::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 8px);width:max-content;max-width:420px;

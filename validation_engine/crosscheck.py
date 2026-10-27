@@ -41,12 +41,20 @@ A sample's second plasmid, when it was assembled (``steps/second_plasmid``, as
 it aligns over nearly whole is named with the bases they differ by: barcode17's second plasmid
 is barcode24's.
 
-Labels only: nothing here changes a verdict.
+A blank well (sample sheet ``type`` negative_control; ``steps/control``) has no plasmid of its
+own: its reads of 1 kb or more are matched the same way, it is left out of the bleed level, and
+``control_verdict`` judges it: FAIL when one of the run's plasmids makes up at least
+``CONTROL_MIN_READS`` of its reads and ``CONTROL_MIN_FRACTION`` of a typical sample's
+plasmid-length reads (a blank picks up stray reads in proportion to the run's yield, so a
+fixed count alone would mean different things on a large and a small run).
+
+Labels only, except a blank's own verdict: nothing here changes a sample's verdict.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import statistics
 import tempfile
 from dataclasses import dataclass, field
@@ -66,6 +74,9 @@ MIX_MIN_READS = 3      # ... from at least this many reads
 BLEED_TIMES = 3.0
 MIN_SAMPLES = 5
 MIN_READS = 2          # listed in the table at all: a single read is not a source
+CONTROL_MIN_READS = 25        # a blank is contaminated from this many reads of one plasmid ...
+CONTROL_MIN_FRACTION = 0.05   # ... that are also this share of a typical sample's
+                              # plasmid-length reads (the run's median)
 
 
 @dataclass
@@ -75,6 +86,7 @@ class Sample:
     reads: list[str]              # a bounded sample of its unexplained plasmid-length reads
     unexplained: int = 0          # all of its unexplained plasmid-length reads
     informative: int = 0          # all of its plasmid-length reads
+    control: bool = False         # a blank well: no plasmid, reads of 1 kb or more
 
 
 @dataclass
@@ -92,6 +104,7 @@ class Result:
     reads_checked: int = 0
     other_share: float = 0.0      # all reads matching other plasmids in the run
     bleed_cut: float = 0.0        # the run's bleed level
+    control: bool = False         # a blank well: its matches are its verdict, not a mix
 
 
 def bleed_cut(other_shares: list[float]) -> float:
@@ -177,7 +190,8 @@ def match(samples: list[Sample], *, span: float = 0.8, identity: float = 0.8,
     counts: dict[str, dict[tuple, int]] = {}
     results: dict[str, Result] = {}
     for s in samples:
-        res = results[s.barcode] = Result(s.barcode, reads_checked=len(s.reads))
+        res = results[s.barcode] = Result(s.barcode, reads_checked=len(s.reads),
+                                          control=s.control)
         tally: dict[tuple, int] = {}
         if aligner is not None and s.reads and s.informative:
             buf = mappy.ThreadBuffer()
@@ -190,7 +204,9 @@ def match(samples: list[Sample], *, span: float = 0.8, identity: float = 0.8,
             else 0.0
         res.other_share = round(sum(tally.values()) * scale, 6)
 
-    cut = bleed_cut([results[s.barcode].other_share for s in samples if s.informative])
+    # a blank's reads are all strays: they would raise the bleed level they are judged by
+    cut = bleed_cut([results[s.barcode].other_share for s in samples
+                     if s.informative and not s.control])
     for s in samples:
         res = results[s.barcode]
         res.bleed_cut = cut
@@ -234,6 +250,47 @@ def describe(src: Source, names: dict[str, str]) -> str:
     if src.level == "low":
         text += f", below the {MIX_MIN_SHARE * 100:.0f}% a mix needs"
     return text
+
+
+def control_verdict(reads_long: int, sources: list[Source], typical: float | None,
+                    names: dict[str, str] | None = None) -> tuple[str, str]:
+    """``(verdict, note)`` for a blank well with *reads_long* reads of 1 kb or more, whose
+    checked reads matched *sources* (a share each of its reads of 1 kb or more), in a run
+    whose typical sample has *typical* plasmid-length reads (None: no sample to compare)."""
+    names = names or {}
+    bar = max(CONTROL_MIN_READS, CONTROL_MIN_FRACTION * typical) if typical else \
+        CONTROL_MIN_READS
+    est = sorted(((round(src.share * reads_long), src) for src in sources),
+                 key=lambda x: (-x[0], x[1].barcodes))
+    matched = sum(n for n, _ in est)
+
+    def of_typical(n: int) -> str:
+        return (f", equal to {n / typical * 100:.0f}% of a typical sample's plasmid-length "
+                f"reads," if typical else ",")
+
+    if est and est[0][0] >= bar:
+        n, src = est[0]
+        what = (_name(src.barcodes[0], names) if len(src.barcodes) == 1
+                else f"the plasmid of {group_name(src.barcodes)}")
+        more = ""
+        if len(est) > 1 and est[1][0] >= bar:
+            more = f"; {sum(1 for m, _ in est[1:] if m >= bar)} more of the run's plasmids too"
+        return "FAIL", (f"negative control: {n:,} reads of 1 kb or more are {what}"
+                        f"{of_typical(n)} so the blank is contaminated{more}")
+    if matched >= bar:
+        return "WARN", (f"negative control: {matched:,} reads of 1 kb or more match "
+                        f"{len(est)} of the run's plasmids{of_typical(matched)} none enough "
+                        f"on its own to call contamination: more stray reads than a blank "
+                        f"should have")
+    unmatched = reads_long - matched
+    if unmatched >= bar:
+        share = of_typical(unmatched).rstrip(",")
+        return "WARN", (f"negative control: {unmatched:,} reads of 1 kb or more match none of "
+                        f"the run's plasmids{share}: DNA in the blank that is not one of the "
+                        f"run's plasmids")
+    under = f", under the {math.ceil(bar):,} that would mean contamination" if matched else ""
+    return "PASS", (f"negative control: clean ({reads_long:,} reads of 1 kb or more, "
+                    f"{matched:,} of them from the run's plasmids{under})")
 
 
 def same_plasmids(samples: list[Sample]) -> dict[str, list[tuple[str, int]]]:
@@ -322,7 +379,7 @@ def same_groups(same: dict[str, list[tuple[str, int]]]) -> list[tuple[tuple[str,
 
 # --- files ------------------------------------------------------------------------------
 def write_sample(folder: Path, barcode: str, reads: list[str], *, unexplained: int,
-                 informative: int) -> None:
+                 informative: int, control: bool = False) -> None:
     """Keep a sample's unexplained reads for the run pass: ``<bc>.unexplained.fasta.gz`` and
     ``<bc>.unexplained.json`` (the counts)."""
     folder = Path(folder)
@@ -331,7 +388,8 @@ def write_sample(folder: Path, barcode: str, reads: list[str], *, unexplained: i
         for i, r in enumerate(reads):
             fh.write(f">u{i}\n{r}\n")
     (folder / f"{barcode}.unexplained.json").write_text(
-        json.dumps({"unexplained": unexplained, "informative": informative}),
+        json.dumps({"unexplained": unexplained, "informative": informative,
+                    **({"control": True} if control else {})}),
         encoding="utf-8")
 
 
@@ -345,7 +403,8 @@ def load_sample(folder: Path, barcode: str, plasmid: str) -> Sample | None:
     with gzip_open(fa, "rt") as fh:
         reads = [ln.strip() for ln in fh if ln.strip() and not ln.startswith(">")]
     return Sample(barcode, plasmid, reads, unexplained=int(counts.get("unexplained", 0)),
-                  informative=int(counts.get("informative", 0)))
+                  informative=int(counts.get("informative", 0)),
+                  control=bool(counts.get("control")))
 
 
 def write_table(path: Path, results: dict[str, Result]) -> None:
