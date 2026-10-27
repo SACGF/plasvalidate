@@ -159,6 +159,17 @@ Please do not report a security problem in a public issue. [SECURITY.md](SECURIT
 how to report one privately: through GitHub's private vulnerability reporting, or by email to
 contact@plasvalidate.com with "Security" in the subject.
 
+## Reporting a bug
+
+Open a [bug report](https://github.com/SACGF/plasvalidate/issues/new?template=bug_report.md) on
+GitHub, or email contact@plasvalidate.com with "Bug" in the subject (there, a report's share link
+helps us look at the run). Say where you ran it (plasvalidate.com, or your own copy and its
+version, shown in a report's methods section), what you did and any settings you changed, what
+happened (the verdict and its reason, or the error), what you expected, and the basecaller model
+(sup or hac). Issues are public: leave out sample and run names, share links, and sequences or
+reports from unpublished work. A security problem goes through [SECURITY.md](SECURITY.md), not an
+issue.
+
 ## Support
 
 Questions, bugs and suggestions: open an issue on

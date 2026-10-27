@@ -538,9 +538,10 @@ def run_crosscheck(db, run_id: int) -> bool:
             "same_group": (_same_group_label(*group_of[s.barcode])
                            if s.barcode in group_of else None)}
         if smp.control:
-            label["control"] = {"reads_long": smp.informative, "typical": typical}
+            label["control"] = {"reads_long": smp.informative, "typical": typical,
+                                "ecoli": smp.ecoli}
             verdict, note = crosscheck.control_verdict(smp.informative, r.sources, typical,
-                                                       names)
+                                                       names, smp.ecoli)
             s.job.verdict, s.job.verdict_reason = verdict, (note if verdict != "PASS" else None)
         if s.barcode in second_rows:
             row, fname = second_rows[s.barcode]
@@ -576,7 +577,8 @@ def crosscheck_named(label: dict, names: dict) -> dict:
     if control:
         # a blank has no plasmid of its own: what its reads match is its verdict, not a mix
         verdict, note = crosscheck.control_verdict(control.get("reads_long") or 0, srcs,
-                                                   control.get("typical"), names)
+                                                   control.get("typical"), names,
+                                                   control.get("ecoli") or 0)
         out["lines"] = [{"text": note[:1].upper() + note[1:], "level": "control"}]
         out["control_text"], out["control_verdict"] = note, verdict
         out["second_plasmid"] = None

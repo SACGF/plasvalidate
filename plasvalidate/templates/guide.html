@@ -197,7 +197,8 @@
         more are matched against the run's plasmids. It FAILs when one of them makes up at least 25 of its reads
         and 5% of a typical sample's plasmid-length reads (a blank picks up stray reads in proportion to the run's
         yield), WARNs when stray reads add up to that line without one plasmid doing so or when its reads match
-        none of the run's plasmids, and PASSes otherwise. Marked BLANK on the run page.</li>
+        none of the run's plasmids (saying how many of those are E. coli), and PASSes otherwise. Marked BLANK on
+        the run page.</li>
       <li><b>MIX (label, not a verdict).</b> Beside a sample's verdict on the run page. Once every sample of the
         run has finished, PlasValidate checks the reads each sample's plasmid doesn't explain against the other
         plasmids in the run. A sample is flagged when another sample's plasmid makes up 2% or more of its plasmid-length reads, from at
@@ -403,6 +404,27 @@
       <li><b>Without a design</b>, a clone whose reads all agree passes even if it differs from its design. Only comparing it with the design shows the difference.</li>
       <li><b>Mixtures are failed, not separated</b>: you get the majority plasmid and the reason. Over the 10% line the reads it leaves are assembled too and named, but that second sequence is a label, not a delivered result. The cross-check only knows the plasmids of the same run, and a match names another sample, not where the plasmid came from.</li>
     </ul>
+  </div>
+
+  <h2 class="gh" id="bugs"><span class="gnum">9</span> Report a bug</h2>
+  <div class="card">
+    <p style="margin:0 0 10px">Something that didn't work as this guide says: a run that stopped with an error, a
+      verdict that looks wrong for the reads, a page or report that didn't display properly. Please tell us, in
+      either of two ways.</p>
+    <ul class="gbul">
+      <li><b>On GitHub:</b> <a href="https://github.com/SACGF/plasvalidate/issues/new?template=bug_report.md" rel="noopener" target="_blank">open a bug report</a>.
+        Issues are public, so leave out sample and run names, share links, and any sequence or report from
+        unpublished work.</li>
+      <li><b>By email:</b> <a href="mailto:contact@plasvalidate.com?subject=Bug%20report">contact@plasvalidate.com</a>
+        with "Bug" in the subject. Here you can include a report's share link, which opens that one report, so we
+        can look at the run itself. Please don't send patient-derived data.</li>
+    </ul>
+    <p style="margin:10px 0 0">What helps us most: where you ran it (plasvalidate.com, or your own copy and its
+      version, shown in a report's methods section), what you did and any settings you changed, what happened (the
+      verdict and its reason, or the error message), what you expected, and the basecaller model (sup or hac).</p>
+    <p class="hint" style="margin:10px 0 0">A security problem: please report it privately, as our
+      <a href="https://github.com/SACGF/plasvalidate/blob/main/SECURITY.md" rel="noopener" target="_blank">security policy</a>
+      describes, not as a public issue.</p>
   </div>
 
   <h2 class="gh"><span class="gnum help">?</span> Need help?</h2>

@@ -505,7 +505,9 @@ def run_barcode(
             if control:
                 with timing.span("control"):
                     reads = next(iter(sorted(d("trim").glob(f"{barcode}.fastq*"))), None)
-                    control_step.run(barcode, reads, d("heterogeneity"))
+                    control_step.run(barcode, reads, d("heterogeneity"),
+                                     ecoli_fasta=(str(heterogeneity_step.ECOLI_FASTA)
+                                                  if config.ecoli_split else None))
                 # every later stage is about the sequence a blank doesn't have
                 config = dataclasses.replace(config, report_assembly=False,
                                              report_annotation=False, report_base_support=False)
