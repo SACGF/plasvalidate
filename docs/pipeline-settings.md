@@ -87,6 +87,7 @@ doesn't take, or assembly details the A/B of every setting found nothing in:
 | `--references` | none | the design, as FASTA or GenBank, or a folder of `<barcode>.fasta` designs, to rotate to and compare with |
 | `--reference-match` | `name` | with several designs: `name` takes the one named after the barcode or alias; `closest` the one the plasmid differs from least, so the designs need no naming |
 | `--insert-reference NAME` | none | check the design NAME as an insert (a region of the plasmid) whatever its length; repeat for several |
+| `--no-second-plasmid` | on | turn off assembling the reads a sample over the 10% second-plasmid line leaves (`16_second/`) |
 | `--reorient-min-coverage` | 0.5 | skip rotation to a reference covering less than this share |
 | `--min-length` / `--max-length` | 0 (off) | read length filters, as EPI2ME has |
 | `--min-size` | 500 | read lengths below this are ignored when predicting the size |

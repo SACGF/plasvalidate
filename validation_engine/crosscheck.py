@@ -36,6 +36,11 @@ plasmid when one aligns over its whole length to the other with at most ``SAME_M
 plasmid, 4 bases apart; its reads then counted as its own, so the source check alone could not
 say so. Replicates of one plasmid in several wells are labelled the same way.
 
+A sample's second plasmid, when it was assembled (``steps/second_plasmid``, as
+``<bc>_2``), is compared with every delivered plasmid in the same way, and the nearest one that
+it aligns over nearly whole is named with the bases they differ by: barcode17's second plasmid
+is barcode24's.
+
 Labels only: nothing here changes a verdict.
 """
 
@@ -51,6 +56,9 @@ from .fastq import gzip_open
 
 TABLE = "run_crosscheck.tsv"
 SAME_TABLE = "run_same_plasmid.tsv"
+SECOND_TABLE = "run_second_plasmid.tsv"
+SECOND_MIN_SPAN = 0.9        # a second plasmid matches a delivered one aligned over this much
+                             # of both
 SAME_MAX_DIFF_FRAC = 0.001   # the same plasmid: at most 0.1% of its length different ...
 SAME_MIN_DIFFS = 2           # ... and never fewer than this many bases allowed
 MIX_MIN_SHARE = 0.02   # a mix holds at least 2% of the plasmid-length reads ...
@@ -255,6 +263,38 @@ def same_plasmids(samples: list[Sample]) -> dict[str, list[tuple[str, int]]]:
     return out
 
 
+def second_matches(samples: list[Sample], seconds: dict[str, str]
+                   ) -> dict[str, tuple[str, int]]:
+    """``{barcode: (delivered barcode, differences)}``: the run's delivered plasmid nearest
+    each assembled second plasmid in *seconds* (``{barcode: sequence}``), when one aligns over
+    at least SECOND_MIN_SPAN of both. Differences are the alignment's edits plus any end
+    left unaligned on either sequence."""
+    import mappy  # lazy - worker env only
+
+    aligner, lengths = _index(samples)
+    if aligner is None:
+        return {}
+    buf = mappy.ThreadBuffer()
+    out: dict[str, tuple[str, int]] = {}
+    for bc, seq in sorted(seconds.items()):
+        n = len(seq)
+        best: tuple[int, str] | None = None
+        for h in aligner.map(seq, buf=buf):
+            L = lengths.get(h.ctg)
+            q_span, r_span = h.q_en - h.q_st, h.r_en - h.r_st
+            if L is None or h.ctg == bc or q_span < SECOND_MIN_SPAN * n \
+                    or r_span < SECOND_MIN_SPAN * L:
+                continue
+            # NM holds the indels inside the alignment; only what is left unaligned on
+            # either side is added (the doubled target can give r_span > L: no addition)
+            diffs = h.NM + (n - q_span) + max(0, L - r_span)
+            if best is None or (diffs, h.ctg) < best:
+                best = (diffs, h.ctg)
+        if best is not None:
+            out[bc] = (best[1], best[0])
+    return out
+
+
 def describe_same(pairs: list[tuple[str, int]], names: dict[str, str]) -> str:
     """"same plasmid as barcode21 (4 bases apart)"; "..., identical" when no base differs."""
     def one(bc, n):
@@ -356,6 +396,40 @@ def read_same_table(path: Path) -> dict[str, list[tuple[str, int]]]:
     return out
 
 
+def write_second_table(path: Path, matches: dict[str, tuple[str, int]]) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("barcode\tmatches\tdifferences\n")
+        for bc in sorted(matches):
+            other, n = matches[bc]
+            fh.write(f"{bc}\t{other}\t{n}\n")
+
+
+def read_second_table(path: Path) -> dict[str, tuple[str, int]]:
+    path = Path(path)
+    if not path.is_file():
+        return {}
+    out: dict[str, tuple[str, int]] = {}
+    for ln in path.read_text(encoding="utf-8").splitlines()[1:]:
+        bc, other, n = ln.split("\t")
+        out[bc] = (other, int(n))
+    return out
+
+
+def _second_seqs(root: Path) -> dict[str, str]:
+    """``{barcode: sequence}`` of every assembled second plasmid under the run's subtrees."""
+    from .steps.second_plasmid import SUFFIX
+    from .steps.reorient import _longest_seq
+
+    out = {}
+    for sub in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
+        fa = sub / "16_second" / f"{sub.name}{SUFFIX}.fasta"
+        if fa.is_file():
+            seq = _longest_seq(fa) or ""
+            if seq:
+                out[sub.name] = seq.upper()
+    return out
+
+
 def _final_seq(run_dir: Path, barcode: str) -> str:
     from .reference_support import _final_seq as final
     return final(run_dir, barcode)
@@ -368,6 +442,7 @@ def run(run_dir: Path) -> dict[str, Result]:
     run_dir = Path(run_dir)
     (run_dir / TABLE).unlink(missing_ok=True)       # never leave an earlier run's labels
     (run_dir / SAME_TABLE).unlink(missing_ok=True)
+    (run_dir / SECOND_TABLE).unlink(missing_ok=True)
     root = run_dir / "barcodes"
     samples = []
     for sub in sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []:
@@ -379,4 +454,7 @@ def run(run_dir: Path) -> dict[str, Result]:
     results = match(samples)
     write_table(run_dir / TABLE, results)
     write_same_table(run_dir / SAME_TABLE, same_plasmids(samples))
+    seconds = _second_seqs(root)
+    if seconds:
+        write_second_table(run_dir / SECOND_TABLE, second_matches(samples, seconds))
     return results

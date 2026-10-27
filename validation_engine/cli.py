@@ -740,6 +740,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     structural_opt = argparse.ArgumentParser(add_help=False)
     structural_opt.add_argument(
+        "--no-second-plasmid", action="store_true",
+        help="don't assemble a second plasmid (on by default). When more than 10%% of a "
+             "sample's plasmid-length reads, from 25 or more, come from a molecule its "
+             "sequence does not explain, those reads are assembled as <barcode>_2 and "
+             "matched to the designs and the run's other plasmids. Labels only.",
+    )
+    structural_opt.add_argument(
         "--no-structural", action="store_true",
         help="disable the structural-variant verdict (on by default). It flags large "
              "deletions/insertions carried by a subpopulation of reads (a recombinant the "

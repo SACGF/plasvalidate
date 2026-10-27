@@ -91,9 +91,9 @@ An `auto` run writes, in its output folder:
 | Path | What it holds |
 |---|---|
 | `qc_summary.tsv` | one row per barcode: the verdict, its reasons, the length, circularity, depth and read make-up |
-| `barcodes/<barcode>/` | each barcode's own stage folders (`01_concat` to `15_structural`), `provenance.json` (versions of PlasValidate and its tools) and `_timings.json` |
-| `03_trim/` to `15_structural/` | each stage's summary table for all barcodes, and the final files: the sequence in `10_reorient/<barcode>.fasta` (`10b_polish/` with `--repolish`), the annotation in `11_annotate/<barcode>_pLann.gbk` and its map in `_pLann.html`; with `--references`, the design each barcode was checked against in `10a_reference/<barcode>.reference.fasta` (every candidate's score in `.match.json`) and each difference from it in `12_variants/<barcode>.differences.tsv` |
-| `run_crosscheck.tsv`, `run_same_plasmid.tsv` | the run-level matches between samples (MIX and SAME; see [How it works](architecture.md)) |
+| `barcodes/<barcode>/` | each barcode's own stage folders (`01_concat` to `16_second`), `provenance.json` (versions of PlasValidate and its tools) and `_timings.json` |
+| `03_trim/` to `16_second/` | each stage's summary table for all barcodes, and the final files: the sequence in `10_reorient/<barcode>.fasta` (`10b_polish/` with `--repolish`), the annotation in `11_annotate/<barcode>_pLann.gbk` and its map in `_pLann.html`; with `--references`, the design each barcode was checked against in `10a_reference/<barcode>.reference.fasta` (every candidate's score in `.match.json`) and each difference from it in `12_variants/<barcode>.differences.tsv` |
+| `run_crosscheck.tsv`, `run_same_plasmid.tsv`, `run_second_plasmid.tsv` | the run-level matches between samples (MIX and SAME, and the delivered plasmid each assembled second plasmid matches; see [How it works](architecture.md)) |
 
 `auto` exits with a non-zero status when any barcode failed to run; that barcode's folder
 holds `_error.json` with the step and the error, and QC FAILs it with that reason.

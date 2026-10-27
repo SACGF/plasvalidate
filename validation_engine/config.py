@@ -108,6 +108,7 @@ CLI_ONLY_SETTINGS = (
     "auto_length_bias", "max_read_multiple", "sketch_coverage", "deconcat_reads",
     "deconcat_read_copy_tol", "deconcat_tolerance", "anchor_confirm", "hard_retry_coverage",
     "polish_max_overlap",
+    "second_plasmid",           # labels only, on by default; new in 1.2, not yet on the portal
     # the portal sets these from a run's references (New run and the configure screen),
     # not from a configuration
     "reference_match", "reference_inserts",
@@ -371,6 +372,12 @@ class PipelineConfig:
     structural_min_len: int = 50            # only cluster indels at least this long (bp)
     structural_min_fraction: float = 0.15   # a called SV must be carried by this share of reads
 
+    # -- second plasmid (1.2 #42) -------------------------------------------
+    # A sample that is two plasmids (the mixed-clone pass's second-species share over 10%,
+    # from 25 reads) has the reads its delivered sequence leaves assembled as <barcode>_2,
+    # matched to the designs and the run's other plasmids. Labels only: no verdict changes.
+    second_plasmid: bool = True
+
     # -- reorient / variants (reference-based, optional) ------------------
     reorient_min_coverage: float = 0.5
     # Reference-free canonical rotation: when no --references is given, rotate each plasmid
@@ -460,6 +467,7 @@ class PipelineConfig:
         "ecoli_split": lambda a: not getattr(a, "no_ecoli_split", False),
         "polish_hac_hybrid": lambda a: not getattr(a, "no_hac_hybrid", False),
         "structural_enabled": lambda a: not getattr(a, "no_structural", False),
+        "second_plasmid": lambda a: not getattr(a, "no_second_plasmid", False),
         "canonical_rotation": lambda a: not getattr(a, "no_canonical_rotation", False),
         "reference_inserts": lambda a: tuple(getattr(a, "insert_reference", None) or ()),
         "annotate_cache": lambda a: not getattr(a, "no_annotate_cache", False),

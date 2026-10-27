@@ -51,6 +51,7 @@ from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
 from .steps import refine as refine_step
+from .steps import second_plasmid as second_step
 from .steps import reorient as reorient_step
 from .steps import support as support_step
 from .steps import stats as stats_step
@@ -85,11 +86,12 @@ _DIRS = {
     "support": "13_support",
     "heterogeneity": "14_heterogeneity",
     "structural": "15_structural",
+    "second": "16_second",
 }
 
 # Directories a stage writes besides its own: the support stage also produces the
 # mixed-clone and structural verdicts.
-_EXTRA_DIRS = {"support": ("heterogeneity", "structural"),
+_EXTRA_DIRS = {"support": ("heterogeneity", "structural", "second"),
                # which reference the barcode is checked against, picked as reorient starts
                "reorient": ("reference",)}
 # subsample -> reconcile run as one adaptive unit, which redraws and reassembles all four
@@ -677,6 +679,7 @@ def run_barcode(
                                      threads=config.threads,
                                      max_depth=qc_pileup_depth(config.support_max_depth))
 
+            het_results = []                          # the second-plasmid step reads them
             # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------
             # Reuse the read alignment against the FINAL sequence to ask whether the minority
             # disagreement CO-SEGREGATES (a second plasmid species) rather than being scattered
@@ -703,8 +706,9 @@ def run_barcode(
                                 h, min_size=config.min_size)))
                     except Exception:
                         peaks = {}
-                    heterogeneity_step.run(final_dir, d("trim"), d("heterogeneity"),
-                                           params=hp, peaks_by_bc=peaks)
+                    het_results = heterogeneity_step.run(final_dir, d("trim"),
+                                                         d("heterogeneity"), params=hp,
+                                                         peaks_by_bc=peaks)
 
             # -- structural-variant verdict (Feature 10) --------------------------
             # Reuse the read alignment again to cluster LARGE CIGAR indels across reads: a
@@ -722,6 +726,22 @@ def run_barcode(
                     # judged at the assembly's own ends (09_polish, before any rotation)
                     structural_step.run(final_dir, d("trim"), d("structural"), params=sp,
                                         draft_dir=d("polish"))
+
+            # -- second plasmid (1.2 #42) -------------------------------------
+            # A sample that is two plasmids: the reads the delivered sequence leaves are
+            # assembled as <barcode>_2 in 16_second, with QC of their own. Labels only.
+            if (active("support") and config.het_enabled and config.second_plasmid
+                    and config.assembly_needed):
+                het = next((h for h in het_results or [] if h.barcode == barcode), None)
+                reads = next(iter(sorted(d("trim").glob(f"{barcode}.fastq*"))), None)
+                final = final_dir / f"{barcode}.fasta"
+                if het is not None and reads is not None and final.is_file():
+                    with timing.span("second_plasmid"):
+                        second_step.run(
+                            barcode, final, reads, d("second"), config,
+                            share=het.second_species_share,
+                            informative=het.reads_informative, references=references,
+                            ecoli_fasta=(hp.ecoli_fasta if config.ecoli_split else None))
 
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(
@@ -782,6 +802,7 @@ _SUMMARY_FILES = [
     ("13_support", "support_summary.tsv"),
     ("14_heterogeneity", "heterogeneity_summary.tsv"),
     ("15_structural", "structural_summary.tsv"),
+    ("16_second", "second_plasmid_summary.tsv"),
 ]
 
 # Known summary filenames (excluded when copying per-barcode artifacts).
@@ -790,7 +811,7 @@ _KNOWN_SUMMARIES = {name for _, name in _SUMMARY_FILES} | {"readdeconcat_summary
 # Stage dirs whose per-barcode *final* files are republished to the top level
 # (small deliverables only — big intermediates stay in the subtree).
 _ARTIFACT_DIRS = ["08_reconcile", "08b_refine", "09_polish", "10_reorient", "10a_reference",
-                  "10b_polish", "11_annotate", "12_variants"]
+                  "10b_polish", "11_annotate", "12_variants", "16_second"]
 
 
 def _free_stage_reads(stage_dir: Path, barcode: str) -> int:

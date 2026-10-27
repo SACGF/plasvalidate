@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **A sample holding two plasmids says what the second one is** (1.2 #42). Over the 10% line the sample failed
+  as "not a single plasmid", naming at most the run's samples whose plasmid its reads matched. The reads of 1 kb
+  or more that the delivered sequence does not explain (less any that map to E. coli) are now assembled as a
+  sample of their own, `<barcode>_2`, with its own QC, and the reason gains a clause: "the reads this sequence
+  leaves assemble into a 7,219 bp plasmid, barcode24's plasmid with 3 bases different", and with `--references`
+  the closest design. The verdict does not change. On the benchmark, barcode11 and barcode17 are the only samples
+  over the line, on all four flow cells, sup and hac: barcode17's second plasmid is 3 bases from barcode24's on
+  every sup flow cell (the reads left over carry those 3 differences at 95-99%), and barcode11's is barcode21's,
+  1 base apart. On hac FBC27848, where barcode11 delivered barcode21's plasmid, the reads it left assemble into
+  its own design exactly. No sequence or verdict changes; the step takes 25-95 s on a sample over the line and
+  none elsewhere. The assemblies are in `16_second/` and `run_second_plasmid.tsv`, the QC column is
+  `second_plasmid`, and `--no-second-plasmid` turns it off. The portal shows it in the reason only.
 - **Repeat arrays are checked read by read.** A run of 3 or more near-identical units of 30-1000 bp (an ELP, gRNA
   or TALE array, lacO) is where an assembly gains or loses whole units, and per-base support can't see it: every
   read agrees with every unit it covers. Each such array in the delivered sequence is now measured in every whole
