@@ -210,6 +210,9 @@ class Run(Base):
     ref_set: Mapped[Optional["ReferenceSet"]] = relationship()
 
 
+# Sample.role: a blank well (validation_engine.samplesheet.ROLE_NEGATIVE), or "" for a sample.
+ROLE_NEGATIVE = "negative_control"
+
 # Sample.reference_mode: which design of the run's reference set a sample is checked against.
 REF_CLOSEST = "closest"     # the design its plasmid differs from least
 REF_CHOSEN = "chosen"       # Sample.reference_id
@@ -273,6 +276,10 @@ class Sample(Base):
     reference_mode: Mapped[str] = mapped_column(String(10), default=REF_CLOSEST)
     reference_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("reference.id"), default=None)
+    # ROLE_NEGATIVE for a blank well (the sample sheet's type column, or the configure
+    # screen): its reads are matched against the run's plasmids, not assembled, and it is
+    # judged once the whole run has finished (jobs.run_crosscheck). "" for a sample.
+    role: Mapped[str] = mapped_column(String(20), default="")
 
     run: Mapped["Run"] = relationship(back_populates="samples")
     client: Mapped[Optional["Client"]] = relationship(back_populates="samples")

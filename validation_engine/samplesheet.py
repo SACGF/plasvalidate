@@ -6,7 +6,10 @@ expected plasmid size (``approx_size``). For now only ``approx_size`` is consume
 per-sample deliverables is a later step.
 
 Format (EPI2ME wf-clone-validation): CSV with columns ``barcode,alias,approx_size``
-(extra columns tolerated, header order-independent). Spreadsheet exports are accepted as
+(extra columns tolerated, header order-independent). EPI2ME's ``type`` column marks a blank
+well: ``negative_control`` or ``no_template_control`` (``ROLE_NEGATIVE``), whose reads are
+matched against the run's plasmids instead of assembled; ``test_sample`` and
+``positive_control`` are samples. Spreadsheet exports are accepted as
 they come: comma, semicolon or tab delimited, UTF-8 (with or without a BOM) or cp1252.
 """
 
@@ -44,6 +47,25 @@ class SampleEntry:
     # the design this barcode is checked against (its name in --references), "none" for no
     # check, or empty for the default (named after it, or the closest); the portal's column
     reference: str = ""
+    role: str = ""                # ROLE_NEGATIVE for a blank well, "" for a sample
+
+
+ROLE_NEGATIVE = "negative_control"
+# EPI2ME's ``type`` values: a blank is one with no template DNA, whichever word is used
+_NEGATIVE_TYPES = {"negative_control", "no_template_control"}
+_SAMPLE_TYPES = {"", "test_sample", "positive_control"}
+
+
+def parse_role(raw: str) -> str:
+    """A sheet ``type`` cell as a role: ROLE_NEGATIVE for a blank, "" for a sample (an unknown
+    word is a sample, with a warning)."""
+    t = (raw or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if t in _NEGATIVE_TYPES:
+        return ROLE_NEGATIVE
+    if t not in _SAMPLE_TYPES:
+        log.warning("sample sheet type %r is not one of %s; treating it as a sample", raw,
+                    ", ".join(sorted(_NEGATIVE_TYPES | _SAMPLE_TYPES - {""})))
+    return ""
 
 
 def _parse_approx(raw: str) -> int | None:
@@ -139,7 +161,8 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
         alias = (norm.get("alias") or "").strip()
         approx = _parse_approx(norm.get("approx_size") or "")
         ref = (norm.get("reference") or norm.get("design") or norm.get("ref") or "").strip()
-        entries.append(SampleEntry(barcode, alias, approx, ref))
+        entries.append(SampleEntry(barcode, alias, approx, ref,
+                                   parse_role(norm.get("type") or norm.get("role") or "")))
         rows_by_key.setdefault(barcode_key(barcode), []).append(barcode)
     dupes = {k: v for k, v in rows_by_key.items() if len(v) > 1}
     if dupes:
@@ -148,17 +171,18 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
     if barcodes is not None:
         folder_for = {barcode_key(b): b for b in barcodes}
         entries = [SampleEntry(folder_for.get(barcode_key(e.barcode), e.barcode),
-                               e.alias, e.approx_size, e.reference) for e in entries]
+                               e.alias, e.approx_size, e.reference, e.role) for e in entries]
     return entries
 
 
 def write_sample_sheet(path: Path, entries: list[SampleEntry]) -> None:
-    """Write *entries* as a plain UTF-8 ``barcode,alias,approx_size`` CSV."""
+    """Write *entries* as a plain UTF-8 ``barcode,alias,approx_size,reference,type`` CSV."""
     with open(path, "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["barcode", "alias", "approx_size"])
+        w.writerow(["barcode", "alias", "approx_size", "reference", "type"])
         for e in entries:
-            w.writerow([e.barcode, e.alias, "" if e.approx_size is None else e.approx_size])
+            w.writerow([e.barcode, e.alias, "" if e.approx_size is None else e.approx_size,
+                        e.reference, e.role or "test_sample"])
 
 
 def read_approx_sizes(path: Path, barcodes: Iterable[str] | None = None) -> dict[str, int]:
@@ -168,3 +192,8 @@ def read_approx_sizes(path: Path, barcodes: Iterable[str] | None = None) -> dict
         for e in load_sample_sheet(path, barcodes)
         if e.approx_size is not None
     }
+
+
+def read_roles(path: Path, barcodes: Iterable[str] | None = None) -> dict[str, str]:
+    """Return {barcode: role} for the blank wells (ROLE_NEGATIVE)."""
+    return {e.barcode: e.role for e in load_sample_sheet(path, barcodes) if e.role}

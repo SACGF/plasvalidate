@@ -150,9 +150,9 @@ class UploadWithARunTest(_Base):
         self.design(token, "set.fasta", b">pA\nACGTACGTAC\n>pB\nTTGACCA\n")
         run = self.finalize(token)
         lines = services.samplesheet_csv(run).splitlines()
-        self.assertEqual(lines[0], "barcode,alias,approx_size,client,config,reference")
-        self.assertTrue(lines[1].endswith(",pB"))
-        self.assertTrue(lines[2].endswith(","))
+        self.assertEqual(lines[0], "barcode,alias,approx_size,client,config,reference,type")
+        self.assertTrue(lines[1].endswith(",pB,test_sample"))
+        self.assertTrue(lines[2].endswith(",,test_sample"))
 
 
 class ConfigureScreenTest(_Base):

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Blank wells** (1.2 #42). A well with no template DNA was judged as a sample: a clean blank failed as "no
+  sequence", like a failed sample, and a contaminated one could assemble another sample's plasmid and pass. The
+  sample sheet's `type` column (EPI2ME's: `negative_control` or `no_template_control`), or the portal's **blank
+  well** box on the configure screen, now marks a blank. It is not assembled: its reads of 1 kb or more are
+  matched against the run's plasmids once every sample has finished, and it FAILs when one of them makes up at
+  least 25 of its reads and 5% of a typical sample's plasmid-length reads ("negative control: 300 reads of 1 kb
+  or more are barcode24's plasmid (...), so the blank is contaminated"). A blank picks up stray reads in
+  proportion to the run's yield, so the line grows with the run. It WARNs when stray reads add up to the line
+  without one plasmid doing so, or when its reads match none of the run's plasmids, and PASSes otherwise; a
+  blank is left out of the bleed level the cross-check judges samples by. There is no real blank in our data, so
+  it was tested on made-up ones beside 8 samples of FBC27848: 300 of barcode24's reads FAILs; 2 stray reads from
+  each sample, or 3 reads in all, PASS; 8 from each WARNs; 300 reads of a plasmid from outside the run WARNs.
+  The 8 samples' verdicts don't change. The command line's copy of
+  a sample sheet whose barcode names it normalises (`sample_sheet.used.csv`) now keeps the reference and type
+  columns; it dropped the reference column before.
 - **A sample holding two plasmids says what the second one is** (1.2 #42). Over the 10% line the sample failed
   as "not a single plasmid", naming at most the run's samples whose plasmid its reads matched. The reads of 1 kb
   or more that the delivered sequence does not explain (less any that map to E. coli) are now assembled as a
@@ -13,7 +28,10 @@
   1 base apart. On hac FBC27848, where barcode11 delivered barcode21's plasmid, the reads it left assemble into
   its own design exactly. No sequence or verdict changes; the step takes 25-95 s on a sample over the line and
   none elsewhere. The assemblies are in `16_second/` and `run_second_plasmid.tsv`, the QC column is
-  `second_plasmid`, and `--no-second-plasmid` turns it off. The portal shows it in the reason only.
+  `second_plasmid`, and `--no-second-plasmid` turns it off. On the portal the sentence names the run's plasmid
+  too (it is found once every sample has finished), the sequence is a download (`<alias>.second_plasmid.fasta`,
+  linked from the sentence in the report and on the run page, and in the export), and the run page lists every
+  sample's second plasmid under the cross-contamination card.
 - **Repeat arrays are checked read by read.** A run of 3 or more near-identical units of 30-1000 bp (an ELP, gRNA
   or TALE array, lacO) is where an assembly gains or loses whole units, and per-base support can't see it: every
   read agrees with every unit it covers. Each such array in the delivered sequence is now measured in every whole

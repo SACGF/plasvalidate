@@ -19,7 +19,7 @@
 
 {% macro deliv_cell(s, expires=None, share=True) %}
 {%- if s.job and s.job.is_viewable -%}
-<span class="dl">{% if s.public_id %}<a href="/r/{{ s.public_id }}" target="_blank">Report</a>{% else %}<a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% endif %}{% if s.job.status == 'done' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a><a href="/samples/{{ s.id }}/export">Export</a>{% if not readonly %}<a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}{% if share and s.public_id %}<a href="#" class="sharebtn" data-share="/r/{{ s.public_id }}" title="Copy this report's public link - anyone with it can view this one report">Copy link</a>{% endif %}{% endif %}{% if expires %}<span class="rk-clock" data-expires="{{ expires }}" title="Working out time left...">🕒</span>{% endif %}</span>
+<span class="dl">{% if s.public_id %}<a href="/r/{{ s.public_id }}" target="_blank">Report</a>{% else %}<a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% endif %}{% if s.job.status == 'done' %}{% if s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a>{% endif %}<a href="/samples/{{ s.id }}/export">Export</a>{% if not readonly and s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}{% if share and s.public_id %}<a href="#" class="sharebtn" data-share="/r/{{ s.public_id }}" title="Copy this report's public link - anyone with it can view this one report">Copy link</a>{% endif %}{% endif %}{% if expires %}<span class="rk-clock" data-expires="{{ expires }}" title="Working out time left...">🕒</span>{% endif %}</span>
 {%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
@@ -155,7 +155,10 @@
     {%- set mixed = [] -%}{%- set groups = [] -%}
     {%- for s in run.samples if s.crosscheck and second_plasmid(s) -%}{%- set _ = mixed.append(s) -%}{%- endfor -%}
     {%- for s in run.samples if s.crosscheck and same_group(s) and same_group(s) not in groups -%}{%- set _ = groups.append(same_group(s)) -%}{%- endfor -%}
-    <div class="xmix" id="xmix-{{ run.id }}"{% if not mixed and not groups %} style="display:none"{% endif %}>
+    {%- set seconds = [] -%}{%- set blanks = [] -%}
+    {%- for s in run.samples if s.crosscheck and second_text(s) -%}{%- set _ = seconds.append(s) -%}{%- endfor -%}
+    {%- for s in run.samples if s.crosscheck and control_text(s) -%}{%- set _ = blanks.append(s) -%}{%- endfor -%}
+    <div class="xmix" id="xmix-{{ run.id }}"{% if not mixed and not groups and not seconds and not blanks %} style="display:none"{% endif %}>
       <div class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></div>
       <div class="xmix-rows" id="xmix-rows-{{ run.id }}">
       {%- for s in mixed %}
@@ -166,6 +169,14 @@
       <div class="xmix-rows" id="xsame-rows-{{ run.id }}">
       {%- if groups %}<div class="xmix-sub">Same plasmid in more than one sample</div>{% endif %}
       {%- for g in groups %}<div class="xmix-row xsame">{{ g }}</div>{%- endfor %}
+      </div>
+      <div class="xmix-rows" id="xsecond-rows-{{ run.id }}">
+      {%- if seconds %}<div class="xmix-sub">Second plasmids, assembled from the reads each sample's own plasmid leaves</div>{% endif %}
+      {%- for s in seconds %}<div class="xmix-row"><a href="/samples/{{ s.id }}/report" target="_blank">{{ s.alias }}</a>: {{ second_text(s) }}{% if second_url(s) %} <a class="xmix-tail" href="{{ second_url(s) }}">FASTA ↓</a>{% endif %}</div>{%- endfor %}
+      </div>
+      <div class="xmix-rows" id="xblank-rows-{{ run.id }}">
+      {%- if blanks %}<div class="xmix-sub">Blank wells</div>{% endif %}
+      {%- for s in blanks %}<div class="xmix-row"><a href="/samples/{{ s.id }}/report" target="_blank">{{ s.alias }}</a>: {{ control_text(s) }}</div>{%- endfor %}
       </div>
     </div>
     {%- if show_ref and not configure -%}
@@ -194,7 +205,7 @@
             <span class="editable" data-field="alias" data-sample="{{ s.id }}">
               <span class="ev">{{ s.alias }}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit alias">✎</button>{% endif %}
             </span>
-            <div class="bc sub">{{ s.barcode }}{% if not readonly %} <span class="rk-clock inp" id="inpclk-{{ s.id }}" data-kind="input"{% if input_expires %} data-expires="{{ input_expires }}"{% endif %} title="Raw reads are kept {{ input_retention(run) }} after the run for re-runs"></span>{% endif %}</div>
+            <div class="bc sub">{{ s.barcode }}{% if configure and not readonly %} <label class="ctlbox" title="A well with no template DNA: its reads are matched against this run's plasmids, not assembled, and it fails if one of them is there"><input type="checkbox" class="rowctl" data-sample="{{ s.id }}"{{ ' checked' if s.role == 'negative_control' else '' }}>blank well</label>{% elif s.role == 'negative_control' %} <span class="ctlflag" title="A blank well: its reads are matched against this run's plasmids, not assembled">BLANK</span>{% endif %}{% if not readonly %} <span class="rk-clock inp" id="inpclk-{{ s.id }}" data-kind="input"{% if input_expires %} data-expires="{{ input_expires }}"{% endif %} title="Raw reads are kept {{ input_retention(run) }} after the run for re-runs"></span>{% endif %}</div>
           </td>
           <td>
             {% if not readonly %}

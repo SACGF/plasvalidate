@@ -33,7 +33,7 @@ from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTIO
 log = logging.getLogger("plasvalidate")
 
 # Canonical sample-sheet columns (order preserved in generated/example sheets).
-SHEET_COLUMNS = ["barcode", "alias", "approx_size", "client", "config", "reference"]
+SHEET_COLUMNS = ["barcode", "alias", "approx_size", "client", "config", "reference", "type"]
 # A sample sheet's reference cell: blank (or one of these) for the closest of the run's
 # designs, one of _NO_REFERENCE for none, otherwise the name of the design.
 _CLOSEST_REFERENCE = {"", "closest", "auto", "best", "closest match"}
@@ -165,7 +165,8 @@ def _sheet_size(barcode: str, raw: str) -> int | None:
 
 
 def _read_sheet(path: Path, barcodes=None) -> dict[str, dict]:
-    """Read barcode -> {alias, approx_size, client, config} from a sample sheet CSV.
+    """Read barcode -> {alias, approx_size, client, config, reference, role} from a sample
+    sheet CSV.
 
     Tolerant of column naming/casing; ``client`` and ``config`` are optional
     (originating-lab grouping label / per-sample pipeline configuration by name).
@@ -193,7 +194,7 @@ def _read_sheet(path: Path, barcodes=None) -> dict[str, dict]:
 
 def _sheet_rows(text: str, barcodes=None) -> dict[str, dict]:
     """_read_sheet's rows from the sheet's text (which see)."""
-    from validation_engine.samplesheet import _delimiter, barcode_key
+    from validation_engine.samplesheet import _delimiter, barcode_key, parse_role
     rows: dict[str, dict] = {}
     folder_for = {barcode_key(b): b for b in (barcodes or ())}
     seen: dict[str, list[str]] = {}
@@ -205,6 +206,7 @@ def _sheet_rows(text: str, barcodes=None) -> dict[str, dict]:
     cl_col = lower.get("client")
     cfg_col = lower.get("config") or lower.get("configuration")
     ref_col = lower.get("reference") or lower.get("design") or lower.get("ref")
+    type_col = lower.get("type") or lower.get("role")
     if not bc_col:
         return rows
     for r in reader:
@@ -224,6 +226,7 @@ def _sheet_rows(text: str, barcodes=None) -> dict[str, dict]:
             "client": (r.get(cl_col) or "").strip() if cl_col else "",
             "config": (r.get(cfg_col) or "").strip() if cfg_col else "",
             "reference": (r.get(ref_col) or "").strip() if ref_col else "",
+            "role": parse_role((r.get(type_col) or "") if type_col else ""),
         }
     dupes = {k: v for k, v in seen.items() if len(v) > 1}
     if dupes:
@@ -295,8 +298,8 @@ def sheet_reference_problems(run: models.Run) -> list[str]:
 
 
 def samplesheet_csv(run: models.Run) -> str:
-    """Serialise a run's current samples (barcode, alias, approx_size, client, config)
-    to CSV text - reflects any inline edits, ready to re-upload."""
+    """Serialise a run's current samples (barcode, alias, approx_size, client, config,
+    reference, type) to CSV text - reflects any inline edits, ready to re-upload."""
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(SHEET_COLUMNS)
@@ -307,6 +310,7 @@ def samplesheet_csv(run: models.Run) -> str:
             s.client.name if s.client else "",
             configs_mod.config_name_for_sample(s),
             reference_cell(s) if run.ref_set_id else "",
+            s.role or "test_sample",
         ])
     return buf.getvalue()
 
@@ -316,9 +320,11 @@ def example_samplesheet_csv() -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(SHEET_COLUMNS)
-    w.writerow(["barcode01", "pUC19-insertA", "2686", "Acme Bio", "", "pUC19-insertA"])
-    w.writerow(["barcode02", "pET28-GFP", "5369", "Acme Bio", "High coverage", ""])
-    w.writerow(["barcode03", "unknown-clone", "", "", "", "none"])
+    w.writerow(["barcode01", "pUC19-insertA", "2686", "Acme Bio", "", "pUC19-insertA",
+                "test_sample"])
+    w.writerow(["barcode02", "pET28-GFP", "5369", "Acme Bio", "High coverage", "", "test_sample"])
+    w.writerow(["barcode03", "unknown-clone", "", "", "", "none", "test_sample"])
+    w.writerow(["barcode04", "water", "", "", "", "none", "negative_control"])
     return buf.getvalue()
 
 
@@ -491,10 +497,12 @@ def register_run(
 
 def _apply_sheet_row(db: Session, sample: models.Sample, meta: dict, owner_id: int,
                      ref_set: "models.ReferenceSet | None", *, labels: bool = True) -> None:
-    """A sample takes its sheet row: alias, expected size, client and configuration (with
-    *labels*), and the design its reference cell names."""
+    """A sample takes its sheet row: alias, expected size, whether it is a blank well (its
+    type cell), client and configuration (with *labels*), and the design its reference cell
+    names."""
     sample.alias = meta.get("alias") or sample.barcode
     sample.approx_size = meta.get("approx_size")
+    sample.role = meta.get("role") or ""
     client = get_or_create_client(db, meta["client"]) if labels and meta.get("client") else None
     cfg = (configs_mod.get_by_name(db, meta["config"], owner_id)
            if labels and meta.get("config") else None)

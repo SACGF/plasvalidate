@@ -168,7 +168,8 @@ def _ensure_columns() -> None:
                    ("crosscheck", "TEXT"),          # the run-level second-plasmid source labels
                    # which of the run's references the sample is checked against
                    ("reference_mode", "VARCHAR(10) DEFAULT 'closest'"),
-                   ("reference_id", "INTEGER")],
+                   ("reference_id", "INTEGER"),
+                   ("role", "VARCHAR(20) DEFAULT ''")],     # a blank well
         "user": [("is_superuser", "BOOLEAN DEFAULT FALSE"), ("banned", "BOOLEAN DEFAULT FALSE"),
                  ("last_login", ts), ("last_ip", "VARCHAR(64)"),
                  # Social-login identity (nullable): provider name + its stable subject id.

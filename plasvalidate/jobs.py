@@ -392,6 +392,28 @@ def _keep_support(subtree: Path, barcode: str, deliv: Path) -> None:
             shutil.copyfile(f, deliv / "support" / f.name)
 
 
+SECOND_SUFFIX = ".second_plasmid.fasta"
+
+
+def _keep_second(subtree: Path, sample: "models.Sample", deliv: Path) -> None:
+    """Keep the second plasmid assembled from the reads the delivered one leaves (1.2 #42)
+    as ``<alias>.second_plasmid.fasta``, a download beside the deliverables, and its summary
+    row in ``support/`` for the run-level check. An earlier run's are removed first."""
+    from validation_engine.steps import second_plasmid
+    for old in deliv.glob(f"*{SECOND_SUFFIX}"):
+        old.unlink()
+    (deliv / "support" / second_plasmid.SUMMARY_FILENAME).unlink(missing_ok=True)
+    folder = subtree / "16_second"
+    fa = folder / f"{sample.barcode}{second_plasmid.SUFFIX}.fasta"
+    summary = folder / second_plasmid.SUMMARY_FILENAME
+    if fa.is_file():
+        stem = sanitize_alias(sample.alias) or sample.barcode
+        shutil.copyfile(fa, deliv / f"{stem}{SECOND_SUFFIX}")
+    if summary.is_file():
+        (deliv / "support").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(summary, deliv / "support" / summary.name)
+
+
 def _support_for(sample: "models.Sample", assembly_path: Path):
     """``(support rows, run-length counts, features)`` kept for *sample*, each empty when
     missing. The rows are used by the engine only if they were made on this sequence."""
@@ -427,6 +449,11 @@ def _support_for(sample: "models.Sample", assembly_path: Path):
 
 
 _FINISHED = (models.JOB_DONE, models.JOB_ERROR)
+# A blank well's verdict before the run-level check judges it (run_crosscheck)
+CONTROL_WAITING = ("negative control: judged once every sample of the run has finished, by "
+                   "matching its reads against the run's plasmids")
+CONTROL_UNCHECKED = ("negative control: not judged, because the cross-check is off for this run "
+                     "and a blank is judged by matching its reads against the run's plasmids")
 _SECOND_PLASMID_REASONS = ("not a single plasmid", "possible second plasmid")
 
 
@@ -448,10 +475,14 @@ def _short_source(src, names: dict, *, full: bool = False) -> str:
 
 def run_crosscheck(db, run_id: int) -> bool:
     """Once every sample of the run has finished, name where each sample's second plasmid
-    comes from among the run's other plasmids (validation_engine.crosscheck) and store the
-    labels on each sample. Returns whether it ran. Idempotent: two samples finishing together
-    may both run it, with the same result."""
+    comes from among the run's other plasmids (validation_engine.crosscheck), which of them
+    an assembled second plasmid is, and judge each blank well against the run; store the
+    labels on each sample (and a blank's verdict on its job). Returns whether it ran.
+    Idempotent: two samples finishing together may both run it, with the same result."""
+    import statistics
+
     from validation_engine import crosscheck
+    from validation_engine.steps import second_plasmid
 
     db.expire_all()
     run = db.get(models.Run, run_id)
@@ -460,31 +491,44 @@ def run_crosscheck(db, run_id: int) -> bool:
     if any(s.job is None or s.job.status not in _FINISHED for s in run.samples):
         return False
     plasmids, loaded = [], []
+    seconds: dict[str, str] = {}
+    second_rows: dict[str, tuple[dict, str]] = {}
     for s in run.samples:
         if s.job.status != models.JOB_DONE or not s.job.deliverables_path:
             continue
         deliv = Path(s.job.deliverables_path)
         fa = next(iter(sorted(deliv.glob("*.final.fasta"))), None)
-        seq = ("".join(ln.strip() for ln in fa.read_text(encoding="utf-8").splitlines()
-                       if not ln.startswith(">")).upper() if fa else "")
+        seq = _fasta_seq(fa)
         smp = crosscheck.load_sample(deliv / "support", s.barcode, seq)
         plasmids.append((s, smp or crosscheck.Sample(s.barcode, seq, [])))
         if smp is not None:
             loaded.append((s, smp))
+        fa2 = next(iter(sorted(deliv.glob(f"*{SECOND_SUFFIX}"))), None)
+        if fa2 is not None and _fasta_seq(fa2):
+            seconds[s.barcode] = _fasta_seq(fa2)
+        row = second_plasmid.read_summary(
+            deliv / "support" / second_plasmid.SUMMARY_FILENAME).get(s.barcode)
+        if row:
+            second_rows[s.barcode] = (row, fa2.name if fa2 is not None else "")
     if not plasmids:
         return False
     results = crosscheck.match([smp for _, smp in loaded]) if loaded else {}
     same = crosscheck.same_plasmids([smp for _, smp in plasmids])
     group_of = {bc: g for g in crosscheck.same_groups(same) for bc in g[0]}
+    delivered = [smp for _, smp in plasmids if smp.plasmid]
+    second_match = crosscheck.second_matches(delivered, seconds) if seconds else {}
+    # a blank's stray reads are weighed against a typical sample's plasmid-length reads
+    informative = [smp.informative for _, smp in loaded if not smp.control and smp.informative]
+    typical = statistics.median(informative) if informative else None
     names = {s.barcode: s.alias for s in run.samples if s.alias}
-    for s, _ in plasmids:
+    for s, smp in plasmids:
         r = results.get(s.barcode) or crosscheck.Result(s.barcode)
         mixes = [x for x in r.sources if x.level == "mix"]     # 2% or more (crosscheck.py)
         flagged = any(k in (s.job.verdict_reason or "") for k in _SECOND_PLASMID_REASONS)
         # The other samples are stored by barcode (sources, same); the words naming them
         # are made from those with the names they have now (crosscheck_named), so stored
         # text is only a fallback and a renamed sample is never shown by its old name.
-        s.crosscheck = json.dumps(crosscheck_named({
+        label = {
             "mix_share": round(sum(x.share for x in mixes), 4),
             "sources": [{"barcodes": list(x.barcodes), "reads": x.reads, "share": x.share,
                          "level": x.level} for x in r.sources],
@@ -492,9 +536,31 @@ def run_crosscheck(db, run_id: int) -> bool:
             "reads_checked": r.reads_checked, "bleed_cut": r.bleed_cut,
             "same": [list(p) for p in same.get(s.barcode) or []],
             "same_group": (_same_group_label(*group_of[s.barcode])
-                           if s.barcode in group_of else None)}, names))
+                           if s.barcode in group_of else None)}
+        if smp.control:
+            label["control"] = {"reads_long": smp.informative, "typical": typical}
+            verdict, note = crosscheck.control_verdict(smp.informative, r.sources, typical,
+                                                       names)
+            s.job.verdict, s.job.verdict_reason = verdict, (note if verdict != "PASS" else None)
+        if s.barcode in second_rows:
+            row, fname = second_rows[s.barcode]
+            m = second_match.get(s.barcode)
+            label["second"] = {
+                "row": {k: row.get(k, "") for k in ("status", "length", "design",
+                                                    "design_differences", "verdict")},
+                "match": list(m) if m else None,
+                "url": f"/samples/{s.id}/download/second" if s.barcode in seconds else None,
+                "file": fname or None}
+        s.crosscheck = json.dumps(crosscheck_named(label, names))
     db.commit()
     return True
+
+
+def _fasta_seq(path: Path | None) -> str:
+    if path is None or not path.is_file():
+        return ""
+    return "".join(ln.strip() for ln in path.read_text(encoding="utf-8").splitlines()
+                   if not ln.startswith(">")).upper()
 
 
 def crosscheck_named(label: dict, names: dict) -> dict:
@@ -502,9 +568,20 @@ def crosscheck_named(label: dict, names: dict) -> dict:
     from their barcodes and *names* (barcode -> display name, as they are now). A label
     stored before the barcodes were (no "same" pairs) keeps its stored same-plasmid words."""
     from validation_engine import crosscheck
+    from validation_engine.steps import second_plasmid
     out = dict(label)
     srcs = [crosscheck.Source(tuple(x["barcodes"]), x.get("reads", 0), x["share"], x["level"])
             for x in label.get("sources") or []]
+    control = label.get("control")
+    if control:
+        # a blank has no plasmid of its own: what its reads match is its verdict, not a mix
+        verdict, note = crosscheck.control_verdict(control.get("reads_long") or 0, srcs,
+                                                   control.get("typical"), names)
+        out["lines"] = [{"text": note[:1].upper() + note[1:], "level": "control"}]
+        out["control_text"], out["control_verdict"] = note, verdict
+        out["second_plasmid"] = None
+        out["mixes"] = []
+        return out
     mixes = [x for x in srcs if x.level == "mix"]
     unmatched = label.get("unmatched")
     if unmatched is None:                       # stored before the flag: read it off the lines
@@ -513,6 +590,14 @@ def crosscheck_named(label: dict, names: dict) -> dict:
     if unmatched:
         out["lines"].append({"text": "The second plasmid doesn't match any other sample in "
                                      "this run", "level": "none"})
+    second = label.get("second")
+    if second:
+        m = second.get("match")
+        text = second_plasmid.describe(second.get("row"), tuple(m) if m else None, names)
+        if text:
+            out["second_text"] = text
+            out["lines"].append({"text": text[:1].upper() + text[1:], "level": "second",
+                                 "url": second.get("url"), "file": second.get("file")})
     out["second_plasmid"] = ", ".join(_short_source(x, names) for x in mixes) or None
     out["mixes"] = [{"name": _short_source(x, names, full=True), "share": x.share}
                     for x in mixes]
@@ -598,6 +683,7 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
         _export_qc_summary(qc, deliv / "qc_summary.tsv")
 
     _keep_support(subtree, sample.barcode, deliv)
+    _keep_second(subtree, sample, deliv)
 
     # baked, self-contained report (works after the scratch subtree is reaped)
     try:
@@ -1552,7 +1638,7 @@ def run_sample_job(sample_id: int) -> str:
 
         result = pl.run_barcode(
             sample.barcode, raw_dir, subtree, config, approx_size=approx_size,
-            references=references,
+            references=references, role=sample.role or "",
         )
         if result.status == "error":
             raise RuntimeError(result.error or "pipeline error")
@@ -1562,7 +1648,7 @@ def run_sample_job(sample_id: int) -> str:
         # agreement > gene count). Each candidate also gets its own baked report.
         eff_subtree = subtree
         did_multisize = False
-        if not approx_size:
+        if not approx_size and not result.control:     # a blank is not assembled at all
             candidates = _candidate_sizes(subtree, sample.barcode)
             if len(candidates) > 1:
                 eff_subtree, result = _run_candidate_sizes(
@@ -1600,6 +1686,11 @@ def run_sample_job(sample_id: int) -> str:
             # (e.g. an un-polished-draft WARN) without opening the report.
             if recs[0].reasons:
                 verdict_reason = "; ".join(recs[0].reasons)
+        if result.control:
+            # a blank is judged against the whole run, once every sample has finished
+            # (run_crosscheck); until then, or for good with the check off, it is not judged
+            verdict, verdict_reason = "WARN", (CONTROL_WAITING if run.crosscheck
+                                               else CONTROL_UNCHECKED)
 
         deliv = _flush_deliverables(eff_subtree, sample, sheet, verdict)
 

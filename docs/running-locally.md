@@ -64,7 +64,11 @@ sub-folder per barcode of plain or gzipped FASTQ. Unaligned BAM (`bam_pass`, or 
 default output) is read through `samtools fastq`, keeping the read tags that name the
 basecaller model; a BAM aligned to a reference is refused. `--sample-sheet` takes an EPI2ME-style CSV
 (`barcode,alias,approx_size`) to name the samples and give expected sizes; without one, each
-size is predicted from the reads. `--references` takes a design FASTA, or a folder of
+size is predicted from the reads. Its `type` column (EPI2ME's) marks a blank well:
+`negative_control` or `no_template_control`. A blank is not assembled; its reads of 1 kb or more
+are matched against the run's plasmids at the end, and it FAILs when one of them makes up at least
+25 of its reads and 5% of a typical sample's plasmid-length reads (the `control` column of
+`qc_summary.tsv` says what was found). `--references` takes a design FASTA, or a folder of
 `<barcode>.fasta` files, to compare each plasmid with its design (GenBank designs need the
 `genbank` extra: `pip install -e ".[genbank]"`). With several designs, each barcode takes the
 one named after it or its alias; `--reference-match closest` takes the one its plasmid differs

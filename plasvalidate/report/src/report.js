@@ -646,6 +646,13 @@
     }
     // header
     var v=D.verdict||{}, chip;
+    // a blank well is judged once the whole run has finished, after this report was baked:
+    // the portal's run-level labels carry its verdict
+    var xcv=window.PV_CROSSCHECK;
+    if(v.control&&xcv&&xcv.control_verdict){
+      v.status=xcv.control_verdict; v.note=xcv.control_text;
+      v.reasons=xcv.control_verdict==='PASS'?[]:[xcv.control_text];
+    }
     // A multi-size fan-out still running takes precedence over the baseline size's outcome:
     // a failed dominant size must not read as "failed" while the other sizes are still going.
     var msRun=!!D.multisize_running && !D._done;
@@ -663,7 +670,7 @@
       (v.ready?'<button type="button" class="printbtn" onclick="window.print()" title="Print, or save as a PDF">Print / PDF</button>':'')+
       '<span class="tag">'+esc(s.barcode||'')+'</span></div>'+
       '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report</div><h1>'+esc(s.alias||s.barcode||'-')+'</h1>'+
-      '<p>'+(D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads - results will populate below as each step completes.')+'</p></div>'+
+      '<p>'+(v.control?'A blank well: its reads are matched against the run\u2019s plasmids, not assembled.':D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads - results will populate below as each step completes.')+'</p></div>'+
       '<div class="verdict">'+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress')))+'</span></div></div></header>';
     html+=errBanner;
     // Why the sample failed or warns, in QC's own words: some reasons (a second plasmid, most
@@ -672,6 +679,7 @@
       html+='<div class="'+(v.status==='FAIL'?'whybanner fail':'whybanner')+'"><b>Why '+esc(v.status)+':</b><ul>'+
         v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul></div>';}
     if(v.ready&&v.settings_note)html+='<div class="infobanner">'+esc(v.settings_note)+'</div>';
+    if(v.ready&&v.control&&v.status==='PASS'&&v.note)html+='<div class="infobanner">'+esc(v.note)+'</div>';
     // every homopolymer whose length the reads don't back, when the QC reason (which names
     // three) doesn't already show them all
     var hps=D.homopolymers||[];
@@ -707,9 +715,14 @@
     // where a second plasmid comes from among the run's other plasmids: the portal adds it
     // (window.PV_CROSSCHECK) once the whole run has finished, after this report was baked
     var xc=D.crosscheck||window.PV_CROSSCHECK;
+    // a line with a sequence behind it (the second plasmid assembled) links to it: the file
+    // beside the report in an export, the download otherwise
     if(xc&&xc.lines&&xc.lines.length){
       html+='<div class="infobanner"><b>Other plasmids in this run.</b> '+
-        xc.lines.map(function(l){return esc(l.text);}).join('. ')+'.</div>';
+        xc.lines.map(function(l){
+          var href=window.PV_BUNDLE?l.file:l.url;
+          return esc(l.text)+(href?' (<a href="'+esc(href)+'">FASTA</a>)':'');
+        }).join('. ')+'.</div>';
     }
     // structural variant - a read subpopulation carries a large deletion/insertion (a
     // recombinant) that the single consensus averaged away.

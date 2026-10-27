@@ -40,12 +40,14 @@ from . import __version__
 from . import adaptive
 from . import annotate_cache
 from . import reference_match
+from .samplesheet import ROLE_NEGATIVE
 from . import timing
 from .config import COMPRESS_CHOICES, HET_MIN_SITES, QC_SETTINGS, PipelineConfig
 from .fastq import barcode_name, is_fastq
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
 from .steps import concat as concat_step
+from .steps import control as control_step
 from .steps import heterogeneity as heterogeneity_step
 from .steps import hostfilter as hostfilter_step
 from .steps import polish as polish_step
@@ -290,6 +292,7 @@ class BarcodeResult:
     status: str = "ok"          # ok | error
     error: str | None = None
     seconds: float = 0.0
+    control: bool = False       # a blank well: counted and matched, not assembled
 
 
 SALVAGE_FILENAME = "salvaged_chunks.tsv"
@@ -365,6 +368,7 @@ def run_barcode(
     start: str = "concat",
     alias: str | None = None,
     reference_name: str | None = None,
+    role: str = "",
 ) -> BarcodeResult:
     """Run every active stage for a single barcode inside its own subtree.
 
@@ -375,6 +379,8 @@ def run_barcode(
     size (from the sample sheet), used as predict's fallback; ``alias`` its sample-sheet
     alias, which is how a reference named after the sample is found. ``reference_name`` is
     its sheet's reference cell: the design to check it against, or "none" for no check.
+    ``role`` is its sheet's type: ROLE_NEGATIVE for a blank well, which is not assembled (its
+    reads are counted and kept for the run-level check, ``steps/control``).
     """
     if reference_name and reference_name.strip().lower() in reference_match.NO_REFERENCE:
         references = None                     # the sheet asks for no check of this barcode
@@ -494,8 +500,18 @@ def run_barcode(
                 for stage in ("concat", "filter"):
                     _free_stage_reads(d(stage), barcode)
 
+            # -- a blank well: count its reads and keep the long ones; no assembly ---
+            control = role == ROLE_NEGATIVE
+            if control:
+                with timing.span("control"):
+                    reads = next(iter(sorted(d("trim").glob(f"{barcode}.fastq*"))), None)
+                    control_step.run(barcode, reads, d("heterogeneity"))
+                # every later stage is about the sequence a blank doesn't have
+                config = dataclasses.replace(config, report_assembly=False,
+                                             report_annotation=False, report_base_support=False)
+
             # -- predict (read-length size estimate) ------------------------------
-            if active("predict"):
+            if active("predict") and not control:
                 with timing.span("predict"):
                     approx = {barcode: approx_size} if approx_size else None
                     forced = {barcode: force_size} if force_size else None
@@ -747,7 +763,7 @@ def run_barcode(
         result = BarcodeResult(
             barcode=barcode, subtree=subtree, produced=produced,
             length=length, circular=circular, agreement=agreement, status="ok",
-            seconds=time.perf_counter() - t0,
+            seconds=time.perf_counter() - t0, control=control,
         )
     except Exception as exc:  # a failed barcode must not sink the whole batch
         result = BarcodeResult(
@@ -771,15 +787,16 @@ def run_barcode(
 def _run_barcode_task(task: tuple) -> BarcodeResult:
     """Picklable process-pool entry point (spawn-safe on Windows). The task is
     ``(barcode, raw_dir, subtree, config, host_reference, references, approx, start)``
-    with an optional ninth element, the barcode's sample-sheet alias, and tenth, its
-    sheet's reference cell."""
+    with an optional ninth element, the barcode's sample-sheet alias, tenth, its sheet's
+    reference cell, and eleventh, its sheet's role."""
     barcode, raw_dir, subtree, config, host_reference, references, approx, start = task[:8]
     alias = task[8] if len(task) > 8 else None
     ref_name = task[9] if len(task) > 9 else None
+    role = task[10] if len(task) > 10 else ""
     return run_barcode(
         barcode, raw_dir, subtree, config,
         host_reference=host_reference, references=references,
-        approx_size=approx, start=start, alias=alias, reference_name=ref_name,
+        approx_size=approx, start=start, alias=alias, reference_name=ref_name, role=role or "",
     )
 
 
@@ -801,6 +818,7 @@ _SUMMARY_FILES = [
     ("12_variants", "variant_summary.tsv"),
     ("13_support", "support_summary.tsv"),
     ("14_heterogeneity", "heterogeneity_summary.tsv"),
+    ("14_heterogeneity", "control_summary.tsv"),
     ("15_structural", "structural_summary.tsv"),
     ("16_second", "second_plasmid_summary.tsv"),
 ]
