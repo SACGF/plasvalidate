@@ -172,8 +172,11 @@ in about 20 seconds, a sample took a median of 29 seconds (11-93 s), and all 96 
   with p10 above.
 - **Below 60x** consensus depth every sample FAILs, most of them correct, and a second plasmid
   seen in fewer than 25 plasmid-length reads is not judged.
-- **Mixtures are failed, not separated**: you get the majority plasmid and the reason. The
-  cross-check only knows the plasmids of the same run.
+- **Mixtures are failed, not separated**: you get the majority plasmid and the reason. Over
+  the 10% line the reads the majority plasmid leaves are assembled too, and the reason says
+  what they make and which of the run's plasmids (or, with `--references`, which design) it
+  matches; that second sequence is a label, not a delivered result. The cross-check only
+  knows the plasmids of the same run.
 - **Large tandem repeats are slow.** p12 took 93 minutes on 4 CPU threads and 3 h 14 min on
   one, close to the server's 4-hour limit per sample. The same reads always give the same
   sequence and verdict.

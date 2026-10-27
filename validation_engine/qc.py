@@ -25,6 +25,7 @@ from .config import GPU_ERRORS, HET_MIN_SITES, HYBRID_PASS_FAILED
 from .reference_support import describe_differences, summarise
 from .reference_validation import reference_reasons
 from .split_sites import MOST_READS, decode_sites
+from .steps import second_plasmid
 from .steps.assemble import MEMORY_LIMIT_FILE as _MEMORY_LIMIT_FILE
 from .tsv import read_tsv
 
@@ -132,6 +133,8 @@ class QCRecord:
     second_plasmid_source: str | None = None
     second_plasmid_above: str = ""
     same_plasmid_as: str | None = None     # another sample of the run delivered the same plasmid
+    # what the reads the delivered sequence leaves assembled into (1.2 #42; labels only)
+    second_assembly: str = ""
     # the exact co-segregation test for a minority clone (1.2 #8): information only, no verdict
     coseg_p: float | None = None
     coseg_fraction: float | None = None
@@ -521,8 +524,9 @@ def _second_species_called(share: float, n: int) -> bool:
 
 
 def _source_note(record: QCRecord) -> str:
-    """The run's other plasmids the second plasmid matches, for its reason (or "")."""
-    return f"; {record.second_plasmid_above}" if record.second_plasmid_above else ""
+    """The run's other plasmids the second plasmid matches, and what its reads assembled into,
+    for its reason (or "")."""
+    return "".join(f"; {x}" for x in (record.second_plasmid_above, record.second_assembly) if x)
 
 
 def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRecord:
@@ -937,6 +941,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     structural = _read_tsv(run_dir / "15_structural" / "structural_summary.tsv")
     cross = crosscheck.read_table(run_dir / crosscheck.TABLE)
     same = crosscheck.read_same_table(run_dir / crosscheck.SAME_TABLE)
+    second = second_plasmid.read_summary(run_dir / "16_second" / second_plasmid.SUMMARY_FILENAME)
+    second_match = crosscheck.read_second_table(run_dir / crosscheck.SECOND_TABLE)
     thresholds = QCThresholds.from_file(run_dir / "qc_config.json")
 
     # Every barcode this run touched: reached subsampling or polish, or stopped on an error
@@ -1110,6 +1116,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         if same.get(bc):
             rec.same_plasmid_as = crosscheck.describe_same(
                 same[bc], {b: a for b, a in alias_of.items() if a})
+        rec.second_assembly = second_plasmid.describe(
+            second.get(bc), second_match.get(bc), {b: a for b, a in alias_of.items() if a})
         srcs = cross.get(bc) or []
         if srcs:
             names = {b: a for b, a in alias_of.items() if a}
@@ -1148,7 +1156,7 @@ _COLUMNS = [
     "barcode", "alias", "expected_size", "verdict", "length", "circular",
     "coverage", "features", "ref_identity", "ref_variants", "reasons",
     "plasmid_purity", "non_plasmid_reads", "ecoli_reads", "second_plasmid_source",
-    "same_plasmid_as", "coseg_p", "coseg_fraction", "coseg_sites",
+    "same_plasmid_as", "coseg_p", "coseg_fraction", "coseg_sites", "second_plasmid",
 ]
 
 
@@ -1173,4 +1181,5 @@ def write_tsv(path: Path, records: list[QCRecord]) -> None:
                 f"{r.coseg_p:.4g}" if r.coseg_p is not None else "",
                 f"{r.coseg_fraction:.3f}" if r.coseg_fraction is not None else "",
                 r.coseg_sites if r.coseg_sites is not None else "",
+                r.second_assembly,
             ]) + "\n")

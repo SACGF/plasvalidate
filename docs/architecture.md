@@ -32,6 +32,7 @@ published into the run's top-level folders:
   → 11_annotate (pLannotate) → 12_variants (comparison with the design, only with --references)
   → 13_support (per-base pileup) → 14_heterogeneity (mixed-clone and second-plasmid checks)
   → 15_structural (deletions and insertions in part of the molecules, circularity)
+  → 16_second (a sample over the 10% second-plasmid line: the reads left over, assembled)
 ```
 
 Reads are sampled by a hash of their identifier, not by file order, so the same reads give
@@ -77,6 +78,8 @@ the same answer in any order. Stages worth knowing about:
   below the 10% FAIL, and a FAIL need not match any sample. They are written to
   `run_crosscheck.tsv` and `run_same_plasmid.tsv`, the `second_plasmid_source` and
   `same_plasmid_as` QC columns, and the portal's run page; `--no-crosscheck` turns them off.
+  A second plasmid assembled in `16_second` is matched to every delivered plasmid here too
+  (`run_second_plasmid.tsv`).
   The same pass splits the non-plasmid reads into E. coli (the bundled K-12 genome) and
   other DNA, for information only; `--no-ecoli-split` turns that off.
 - **One configuration.** PlasValidate ships a single default, called Default in the portal: up

@@ -90,6 +90,7 @@ FLAGS = [
     (["--support-min-identity", "0.8"], "support_min_identity", 0.8),
     (["--support-min-read-frac", "0.5"], "support_min_read_frac", 0.5),
     (["--no-structural"], "structural_enabled", False),
+    (["--no-second-plasmid"], "second_plasmid", False),
     (["--structural-min-len", "80"], "structural_min_len", 80),
     (["--structural-min-fraction", "0.2"], "structural_min_fraction", 0.2),
     (["--reorient-min-coverage", "0.6"], "reorient_min_coverage", 0.6),

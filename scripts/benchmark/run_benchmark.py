@@ -55,7 +55,14 @@ PRESETS = {
 # the results, summaries and timings stay.
 PRUNE_GLOBS = ["barcodes/*/01_concat/*.fastq*", "barcodes/*/03_trim/*.fastq*",
                "barcodes/*/*/calls_to_draft.bam*", "barcodes/*/*/*/calls_to_draft.bam*",
-               "barcodes/*/*/consensus_probs.hdf", "barcodes/*/*/*/consensus_probs.hdf"]
+               "barcodes/*/*/consensus_probs.hdf", "barcodes/*/*/*/consensus_probs.hdf",
+               # a second plasmid's own run (16_second/barcodes/<bc>_2, 1.2 #42)
+               "barcodes/*/16_second/barcodes/*/01_concat/*.fastq*",
+               "barcodes/*/16_second/barcodes/*/03_trim/*.fastq*",
+               "barcodes/*/16_second/barcodes/*/*/calls_to_draft.bam*",
+               "barcodes/*/16_second/barcodes/*/*/*/calls_to_draft.bam*",
+               "barcodes/*/16_second/barcodes/*/*/consensus_probs.hdf",
+               "barcodes/*/16_second/barcodes/*/*/*/consensus_probs.hdf"]
 
 
 def paths(data: Path, model: str, fc: str) -> dict[str, Path]:
