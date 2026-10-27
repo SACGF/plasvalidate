@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
+
+Blank wells, a second plasmid named, minority clones and repeat arrays checked, labs, account and upload
+reliability, and the 1.2 review's fixes. Checked on the benchmark: all 768 runs (384 sup, 384 hac, no
+references) give the same sequences as 1.0.2; the only verdict and reason changes are the ones described below
+(barcode11 and barcode17 on FBC24981 say what their second plasmid is). The 16-sample regression panel matches
+its golden values on the released code.
 
 - **Report a bug.** The guide has a Report a bug section (linked from every page's footer and from the contact
   page), and the README one too: a GitHub bug report (public, so without sample names, share links or
@@ -51,12 +57,16 @@
   had no signature. A read's unaligned end of 150 bases or more is now mapped again on its own; in the
   limits-of-detection runs an 800 bp deletion in 30% of the molecules was found in 23 of 24 runs (17 before), and
   at 20% in 11 of 24 (6 before). Nothing changes on the benchmark.
-- **The exact co-segregation test for a minority clone is reported** (issue #1), as information beside the
-  verdict: `coseg_p`, `coseg_fraction` and `coseg_sites` in qc_summary.tsv and the heterogeneity summary. The
-  mixed-clone check fails a sample only when the second clone reaches about 22%; the exact test, which needs a
-  candidate site on both strands, found a 5% mixed clone in all 36 limits-of-detection runs (500x and 2,000x, sup
-  and hac) and flagged no clean control, nor any of the 646 benchmark samples it tested. A warning on it waits
-  for a decision on the threshold. Samples with a minority take longer, as the test draws more resamples.
+- **A minority clone is a warning** (issue #1). The mixed-clone check fails a sample only when the second clone
+  reaches about 20%, so a colony holding a few percent of a second version passed. An exact co-segregation test
+  now looks for differences that travel together on the same reads more often than read errors do, and a sample
+  it flags (p of 0.001 or less, 2 or more sites, 3% or more of the molecules) gets a WARN "possible minority
+  clone", with the share and the positions. In the limits-of-detection runs (3 clones, 500x and 2,000x, sup and
+  hac) it flagged a 5%, 10% and 15% mixed clone in all 36 runs each and 2% in 5 of 35, and no clean control
+  (0 of 33); on the benchmark it flagged none of the 768 samples, so no benchmark verdict changes. Its numbers
+  are in qc_summary.tsv (`coseg_p`, `coseg_fraction`, `coseg_sites`) and the heterogeneity summary (with
+  `coseg_flagged` and `coseg_positions`). A sample with a minority takes longer (about 1.5 to 3 minutes instead of
+  30 seconds), as the test draws more resamples; a clean one takes the same time.
 - **A second plasmid near the 10% line is a warning, not a failure, at any depth.** From 50 plasmid-length reads
   the share was read flat against 10%, so a clean clone carrying a small second plasmid (barcode26, 8.5%) crossed
   the line on about one draw in seven. A second plasmid is now called only when even the low end of its share's
@@ -258,6 +268,23 @@
   any sequence; an address gets at most 10 an hour; the address is kept with the run and deleted with it, and the
   privacy page says so. A requeue sends them again. Without mail, the run pages offer a browser notification
   instead, shown when the page sees the last sample finish.
+
+- **Medaka's depth limit stays at 400x (tested, no gain).** The limit counts all bases, so on a sample that is
+  mostly E. coli Medaka polishes on less of the plasmid (about 80x at 80% host DNA). A limit on plasmid depth
+  instead was tested at 400x, 800x and 1200x on 48 samples (32 benchmark barcodes chosen across the range, and
+  8 clones each with 50% and 80% simulated E. coli): no delivered sequence changed at any level, and polishing
+  took twice as long or more (median 3.9 s per sample, against 8.1, 11.0 and 12.1 s). 80x of plasmid already
+  gives the exact sequence on these clones. Not shipped; the setting is unchanged.
+
+### Known issues in 1.2.0
+
+- **A 1 kb insertion against the design can be described wrongly.** A clone with about 1 kb the design doesn't
+  have fails, as it should (24 of 24 in the planted-difference runs), but 8 of the 24 say "assembly does not
+  cover the whole reference" (6) or report a 600-base change at 61% identity (2), instead of an insertion.
+- **Mostly host DNA can look like a second plasmid.** In simulation, with 80% of the reads from E. coli, 4 of
+  8 clean clones failed "not a single plasmid" (10-24%): long host reads overlap each other and count as a
+  foreign molecule. Real samples seen so far carry at most about 20% E. coli, and this hasn't happened on
+  them. To be fixed in 1.2.1, with the benchmark rerun.
 
 ## 1.1.1
 

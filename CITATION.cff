@@ -23,8 +23,8 @@ authors:
     family-names: Scott
   - given-names: Chung Hoow
     family-names: Kok
-version: 1.1.1
-date-released: "2026-10-21"
+version: 1.2.0
+date-released: "2026-10-28"
 repository-code: "https://github.com/SACGF/plasvalidate"
 url: "https://plasvalidate.com"
 license: CC-BY-NC-4.0

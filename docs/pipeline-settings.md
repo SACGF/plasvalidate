@@ -46,7 +46,7 @@ setting that differs from its default beside the verdict.
 | Medaka model | `--medaka-model` | `r1041_e82_400bps_sup_v5.0.0` (used only with methylation-aware polishing off) | the models installed, or auto |
 | Methylation-aware polishing | `--no-bacteria` | on | on / off |
 | hac reads: also polish with the bacterial model | `--no-hac-hybrid` | on | on / off |
-| Medaka depth limit (×) | `--medaka-max-depth` | 400 | 50 to 1,000 on the portal; 0 = every read on the command line |
+| Medaka depth limit (×) | `--medaka-max-depth` | 400 (counted on all bases; a limit on plasmid depth at 400x, 800x and 1200x was tested on 48 samples for 1.2 and changed no sequence, only the time) | 50 to 1,000 on the portal; 0 = every read on the command line |
 | Polishing timeout (s) | `--medaka-timeout` | 600 on the portal; 0 (no cap) on the command line | 60 to 600 on the portal |
 | Rotate-then-repolish | `--repolish` | off | on / off |
 | Mixed-clone detection | `--no-heterogeneity` | on | on / off |

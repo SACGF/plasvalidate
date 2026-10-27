@@ -216,6 +216,11 @@
         the same reads at three or more positions, so the consensus averages two closely related plasmids and is
         a faithful copy of neither. A position counts only if the other version is in at least 10% of the reads
         of each strand.</li>
+      <li><b>Possible minority clone (WARN).</b> A second version of the plasmid in a few percent of the molecules,
+        under the mixed-clone check's floor: differences at two or more positions travel together on the same
+        reads more often than read errors do (an exact test, p of 0.001 or less, in 3% or more of the
+        molecules). The reason gives the share and the positions. The colony may hold two versions; picking
+        another avoids it. In mixtures it caught a 5% minority every time and flagged no clean clone.</li>
       <li><b>Possible second version (WARN).</b> Shown in the single-clone row. At a position where nanopore reads
         don't usually go wrong (not a homopolymer reading a few bases short or long, and not a single-base miscall
         or a one- or two-base slip at a Dam or Dcm methylation site), 20% to 50% of the reads carry a
@@ -395,7 +400,7 @@
     <ul class="gbul">
       <li><b>Tested on</b> Oxford Nanopore R10.4.1 reads of plasmids grown in E. coli. R9.4.1 reads and plasmids grown in other hosts are untested.</li>
       <li><b>One benchmark.</b> The checks and their thresholds were set on Oxford Nanopore's public benchmark, four flow cells of the same 96 clones, so its samples are replicates, not independent clones. The only data from another laboratory are eight repeat-rich plasmids.</li>
-      <li><b>Minorities have a floor.</b> A minority below about 15-30% of the molecules, depending on the problem, can pass. Measured on mixtures of real sup and hac reads of three plasmids of 2.7 to 7.2 kb at 100x to 2,000x (15 runs per setting, 5 for the plasmid sharing the backbone), the floors are: an unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a one-base second version 22-30%, a 10 bp deletion 30% (50% on sup at 100x), a mixed clone 22-25%, a 500 bp deletion 25-40% and a 1.3 kb insertion 20%. A second version near 20% of the reads sits on the line: one benchmark sample carries another's 10 bp deletion in 16-20% of its reads and passes.</li>
+      <li><b>Minorities have a floor.</b> A minority below about 15-30% of the molecules, depending on the problem, can pass. Measured on mixtures of real sup and hac reads of three plasmids of 2.7 to 7.2 kb at 100x to 2,000x (15 runs per setting, 5 for the plasmid sharing the backbone), the floors are: an unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a one-base second version 22-30%, a 10 bp deletion 30% (50% on sup at 100x), a mixed clone 22-25% (from 5% it gets a minority-clone warning), a 500 bp deletion 25-40% and a 1.3 kb insertion 20%. A second version near 20% of the reads sits on the line: one benchmark sample carries another's 10 bp deletion in 16-20% of its reads and passes.</li>
       <li><b>Small plasmids.</b> On plasmids under about 4 kb, a deletion of about 0.6 to 1.3 kb or an insertion of about 0.8 kb carried by a minority of the molecules can be missed.</li>
       <li><b>Homopolymers in <code>hac</code> reads.</b> Their lengths are flagged, not corrected, and a one-base error in a homopolymer is not always flagged. <code>sup</code> basecalls give the most exact sequences.</li>
       <li><b>Repeat copy number</b> can be missed when few reads span the whole repeat. On a repeat-rich 11.9 kb plasmid from another laboratory, only 3 reads ran across the whole plasmid, and PlasValidate delivered one 240 bp repeat unit more than the design without a check pointing to it. The same reads always give the same sequence and verdict.</li>

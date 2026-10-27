@@ -237,7 +237,69 @@ class Wiring(unittest.TestCase):
         cols = dict(zip(head.split("\t"), row.split("\t")))
         self.assertEqual((cols["coseg_p"], cols["coseg_fraction"], cols["coseg_sites"],
                           cols["coseg_flagged"]), ("0.001", "0.05", "3", "yes"))
-        self.assertEqual(cols["verdict"], "homogeneous")   # shadow: the verdict is untouched
+        self.assertEqual(cols["verdict"], "homogeneous")   # the mixed-clone call is untouched
+        self.assertEqual(cols["coseg_positions"], "")
+
+    def test_the_positions_are_written_one_based(self):
+        import tempfile
+        from pathlib import Path
+        r = H.HetResult("barcode01")
+        r.coseg_flagged, r.coseg_positions = True, [1204, 2877]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "h.tsv"
+            H.write_summary(p, [r])
+            head, row = p.read_text().splitlines()
+        self.assertEqual(dict(zip(head.split("\t"), row.split("\t")))["coseg_positions"],
+                         "1204,2877")
+
+
+class MinorityCloneWarning(unittest.TestCase):
+    """1.2 #8 (Ashi, 28 Oct): a flagged sample WARNs; the mixed-clone FAIL is unchanged."""
+
+    def _evaluate(self, **kw):
+        from validation_engine import qc
+        rec = qc.QCRecord("barcode01", assembled=True, length=5000, **kw)
+        qc.evaluate(rec)
+        return rec
+
+    def test_a_flagged_sample_warns_with_its_share_and_positions(self):
+        rec = self._evaluate(coseg_flagged=True, coseg_fraction=0.052, coseg_sites=3,
+                             coseg_positions=[1204, 2877, 4310])
+        self.assertIn("possible minority clone: about 5% of the molecules carry 3 differences "
+                      "together (at bases 1,204, 2,877 and 4,310), so the colony may hold a "
+                      "second version of the plasmid; another colony avoids it", rec.reasons)
+        self.assertNotEqual(rec.verdict, "PASS")
+
+    def test_many_positions_are_cut_to_five(self):
+        rec = self._evaluate(coseg_flagged=True, coseg_fraction=0.1, coseg_sites=7,
+                             coseg_positions=list(range(100, 800, 100)))
+        (reason,) = [r for r in rec.reasons if "minority clone" in r]
+        self.assertIn("(at bases 100, 200, 300, 400, 500 and 2 more)", reason)
+
+    def test_unflagged_or_already_mixed_says_nothing(self):
+        for kw in ({"coseg_flagged": False, "coseg_p": 0.003, "coseg_fraction": 0.04},
+                   {"coseg_flagged": True, "coseg_fraction": 0.3, "heterogeneous": True}):
+            with self.subTest(**kw):
+                rec = self._evaluate(coseg_sites=3, **kw)
+                self.assertFalse([r for r in rec.reasons if "minority clone" in r], rec.reasons)
+
+    def test_qc_reads_it_from_the_heterogeneity_summary(self):
+        from validation_engine import qc
+        try:
+            from test_qc_reasons import _assembled_run
+        except ImportError:
+            from tests.test_qc_reasons import _assembled_run
+        d = _assembled_run()
+        r = H.HetResult("barcode01")
+        r.coseg_p, r.coseg_fraction, r.coseg_sites, r.coseg_flagged = 0.001, 0.06, 2, True
+        r.coseg_positions = [10, 3000]
+        (d / "14_heterogeneity").mkdir(exist_ok=True)
+        H.write_summary(d / "14_heterogeneity" / H.SUMMARY_FILENAME, [r])
+        rec = qc.run(d)[0]
+        self.assertEqual((rec.coseg_flagged, rec.coseg_positions), (True, [10, 3000]))
+        self.assertTrue(any(x.startswith("possible minority clone: about 6% of the molecules "
+                                         "carry 2 differences together (at bases 10 and 3,000)")
+                            for x in rec.reasons), rec.reasons)
 
     def test_it_stays_fast_enough(self):
         cons, reads, strands, _ = simulate(seed=1, n_reads=300, L=6000)
