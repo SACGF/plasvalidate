@@ -156,6 +156,7 @@ class QCRecord:
     control: bool = False
     control_reads: int | None = None
     control_reads_long: int | None = None
+    control_reads_ecoli: int = 0
     control_note: str = ""
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
     reasons: list = field(default_factory=list)
@@ -988,7 +989,8 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         if bc in controls and bc not in errors:
             c = controls[bc]
             blanks.append(QCRecord(barcode=bc, alias=alias_of.get(bc, ""), control=True,
-                                   control_reads=c.reads, control_reads_long=c.reads_long))
+                                   control_reads=c.reads, control_reads_long=c.reads_long,
+                                   control_reads_ecoli=c.reads_ecoli))
             continue
         # A batch run keeps each barcode's QC settings in that barcode's folder (publish()
         # lifts only the summaries and final files), so judge each barcode by its own; QC run
@@ -1189,7 +1191,8 @@ def evaluate_control(rec: QCRecord, sources: "list | None", typical: float | Non
                             f"matched against the run's plasmids (the run-level check did not "
                             f"run), so the blank is not judged")
     else:
-        rec.verdict, rec.control_note = crosscheck.control_verdict(n, sources, typical, names)
+        rec.verdict, rec.control_note = crosscheck.control_verdict(
+            n, sources, typical, names, rec.control_reads_ecoli)
     rec.reasons = [rec.control_note] if rec.verdict != "PASS" else []
     return rec
 

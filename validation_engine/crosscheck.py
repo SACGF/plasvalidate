@@ -87,6 +87,7 @@ class Sample:
     unexplained: int = 0          # all of its unexplained plasmid-length reads
     informative: int = 0          # all of its plasmid-length reads
     control: bool = False         # a blank well: no plasmid, reads of 1 kb or more
+    ecoli: int = 0                # a blank's reads of 1 kb or more that map to E. coli
 
 
 @dataclass
@@ -253,10 +254,12 @@ def describe(src: Source, names: dict[str, str]) -> str:
 
 
 def control_verdict(reads_long: int, sources: list[Source], typical: float | None,
-                    names: dict[str, str] | None = None) -> tuple[str, str]:
+                    names: dict[str, str] | None = None, ecoli: int = 0) -> tuple[str, str]:
     """``(verdict, note)`` for a blank well with *reads_long* reads of 1 kb or more, whose
     checked reads matched *sources* (a share each of its reads of 1 kb or more), in a run
-    whose typical sample has *typical* plasmid-length reads (None: no sample to compare)."""
+    whose typical sample has *typical* plasmid-length reads (None: no sample to compare).
+    *ecoli* of its reads map to E. coli: reads matching none of the run's plasmids are a
+    WARN either way (host DNA, or another plasmid), and the note says how many are which."""
     names = names or {}
     bar = max(CONTROL_MIN_READS, CONTROL_MIN_FRACTION * typical) if typical else \
         CONTROL_MIN_READS
@@ -285,9 +288,11 @@ def control_verdict(reads_long: int, sources: list[Source], typical: float | Non
     unmatched = reads_long - matched
     if unmatched >= bar:
         share = of_typical(unmatched).rstrip(",")
+        host = min(ecoli, unmatched)
+        what = (f" ({host:,} of them E. coli, {unmatched - host:,} not)" if host else "")
         return "WARN", (f"negative control: {unmatched:,} reads of 1 kb or more match none of "
-                        f"the run's plasmids{share}: DNA in the blank that is not one of the "
-                        f"run's plasmids")
+                        f"the run's plasmids{what}{share}: DNA in the blank that is not one of "
+                        f"the run's plasmids")
     under = f", under the {math.ceil(bar):,} that would mean contamination" if matched else ""
     return "PASS", (f"negative control: clean ({reads_long:,} reads of 1 kb or more, "
                     f"{matched:,} of them from the run's plasmids{under})")
@@ -379,7 +384,7 @@ def same_groups(same: dict[str, list[tuple[str, int]]]) -> list[tuple[tuple[str,
 
 # --- files ------------------------------------------------------------------------------
 def write_sample(folder: Path, barcode: str, reads: list[str], *, unexplained: int,
-                 informative: int, control: bool = False) -> None:
+                 informative: int, control: bool = False, ecoli: int = 0) -> None:
     """Keep a sample's unexplained reads for the run pass: ``<bc>.unexplained.fasta.gz`` and
     ``<bc>.unexplained.json`` (the counts)."""
     folder = Path(folder)
@@ -389,7 +394,7 @@ def write_sample(folder: Path, barcode: str, reads: list[str], *, unexplained: i
             fh.write(f">u{i}\n{r}\n")
     (folder / f"{barcode}.unexplained.json").write_text(
         json.dumps({"unexplained": unexplained, "informative": informative,
-                    **({"control": True} if control else {})}),
+                    **({"control": True, "ecoli": ecoli} if control else {})}),
         encoding="utf-8")
 
 
@@ -404,7 +409,7 @@ def load_sample(folder: Path, barcode: str, plasmid: str) -> Sample | None:
         reads = [ln.strip() for ln in fh if ln.strip() and not ln.startswith(">")]
     return Sample(barcode, plasmid, reads, unexplained=int(counts.get("unexplained", 0)),
                   informative=int(counts.get("informative", 0)),
-                  control=bool(counts.get("control")))
+                  control=bool(counts.get("control")), ecoli=int(counts.get("ecoli", 0)))
 
 
 def write_table(path: Path, results: dict[str, Result]) -> None:

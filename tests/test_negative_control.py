@@ -167,6 +167,11 @@ class TestTheVerdict(unittest.TestCase):
         self.assertEqual(v, "WARN")
         self.assertIn("300 reads of 1 kb or more match none of the run's plasmids", note)
 
+    def test_reads_matching_nothing_say_how_many_are_e_coli(self):
+        v, note = crosscheck.control_verdict(300, [], 1000, ecoli=120)
+        self.assertEqual(v, "WARN")                   # host DNA or another plasmid: a WARN
+        self.assertIn("match none of the run's plasmids (120 of them E. coli, 180 not)", note)
+
     def test_qc_unjudged_without_the_run_check(self):
         rec = qc.QCRecord(barcode="bc", control=True, control_reads=50, control_reads_long=30)
         out = qc.evaluate_control(rec, None, 1000)
@@ -179,6 +184,21 @@ class TestTheVerdict(unittest.TestCase):
         self.assertEqual((out.verdict, out.reasons), ("PASS", []))
         self.assertEqual(out.control_note, "negative control: clean (30 reads of 1 kb or more, "
                                            "0 of them from the run's plasmids)")
+
+
+@requires_mappy
+class TestEColi(unittest.TestCase):
+    def test_reads_of_the_genome_are_counted(self):
+        tmp = temp_dir(self)
+        genome = _rand(30000, 77)
+        (tmp / "eco.fasta").write_text(f">eco\n{genome}\n")
+        reads = [(f"e{i}", genome[i * 2000:i * 2000 + 1500]) for i in range(6)]
+        reads += [(f"p{i}", _rand(1500, 300 + i)) for i in range(4)]
+        TestTheStep._reads(None, tmp / "r.fastq.gz", reads)
+        res = control.run("bc", tmp / "r.fastq.gz", tmp / "o", ecoli_fasta=str(tmp / "eco.fasta"))
+        self.assertEqual((res.reads_long, res.reads_ecoli), (10, 6))
+        self.assertEqual(crosscheck.load_sample(tmp / "o", "bc", "").ecoli, 6)
+        self.assertEqual(control.read_summary(tmp / "o" / control.SUMMARY_FILENAME)["bc"], res)
 
 
 @requires_mappy

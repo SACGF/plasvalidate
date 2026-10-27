@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Report a bug.** The guide has a Report a bug section (linked from every page's footer and from the contact
+  page), and the README one too: a GitHub bug report (public, so without sample names, share links or
+  unpublished sequences) or an email with "Bug" in the subject, what to include, and security problems to
+  SECURITY.md.
 - **Blank wells** (1.2 #42). A well with no template DNA was judged as a sample: a clean blank failed as "no
   sequence", like a failed sample, and a contaminated one could assemble another sample's plasmid and pass. The
   sample sheet's `type` column (EPI2ME's: `negative_control` or `no_template_control`), or the portal's **blank
@@ -14,7 +18,10 @@
   blank is left out of the bleed level the cross-check judges samples by. There is no real blank in our data, so
   it was tested on made-up ones beside 8 samples of FBC27848: 300 of barcode24's reads FAILs; 2 stray reads from
   each sample, or 3 reads in all, PASS; 8 from each WARNs; 300 reads of a plasmid from outside the run WARNs.
-  The 8 samples' verdicts don't change. The command line's copy of
+  The 8 samples' verdicts don't change. A blank whose reads match none of the run's plasmids WARNs whatever they
+  are, and says how many map to E. coli (host DNA) and how many don't. How much a clean blank picks up was
+  checked on two real 96-barcode runs: their 41 unused barcodes, which only receive mis-assigned reads, held 0 to
+  7 reads each, where the samples held thousands, well under the 25-read floor. The command line's copy of
   a sample sheet whose barcode names it normalises (`sample_sheet.used.csv`) now keeps the reference and type
   columns; it dropped the reference column before.
 - **A sample holding two plasmids says what the second one is** (1.2 #42). Over the 10% line the sample failed

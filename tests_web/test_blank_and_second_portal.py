@@ -266,3 +266,17 @@ class BlankReportTest(PortalTest):
         tpl = (Path(gr.__file__).parent / "report_template.html").read_text(encoding="utf-8")
         self.assertIn("xcv.control_verdict", tpl)
         self.assertIn("A blank well: its reads are matched", tpl)
+
+
+class ReportABugTest(PortalTest):
+    def test_the_guide_contact_page_and_footer_say_how(self):
+        client = TestClient(appmod.app)
+        self.addCleanup(client.close)
+        guide = client.get("/guide").text
+        self.assertIn('id="bugs"', guide)
+        self.assertIn("issues/new?template=bug_report.md", guide)
+        self.assertIn("SECURITY.md", guide)
+        self.assertIn('href="/guide#bugs"', guide)               # the footer, on every page
+        contact = client.get("/contact").text
+        self.assertIn("Found a bug?", contact)
+        self.assertIn("subject=Bug%20report", contact)
