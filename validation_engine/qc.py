@@ -137,10 +137,12 @@ class QCRecord:
     same_plasmid_as: str | None = None     # another sample of the run delivered the same plasmid
     # what the reads the delivered sequence leaves assembled into (1.2 #42; labels only)
     second_assembly: str = ""
-    # the exact co-segregation test for a minority clone (1.2 #8): information only, no verdict
+    # the exact co-segregation test for a minority clone (1.2 #8): a flagged sample WARNs
     coseg_p: float | None = None
     coseg_fraction: float | None = None
     coseg_sites: int | None = None
+    coseg_flagged: bool = False
+    coseg_positions: list = field(default_factory=list)
     het_undetermined: bool = False         # the mixed-clone check had no reads at all
     het_variable: int = 0                  # positions that vary, which the check phases
     het_phased: int = 0                    # reads it phased across them
@@ -351,6 +353,22 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
     """Every row of a TSV as a dict (unlike _read_tsv, not keyed by the first column)."""
     header, records = read_tsv(path)
     return [dict(zip(header, parts)) for parts in records if parts]
+
+
+def _minority_clone_text(record: "QCRecord") -> str:
+    share = (f"about {record.coseg_fraction * 100:.0f}% of the molecules"
+             if record.coseg_fraction else "a small share of the molecules")
+    pos = [f"{x:,}" for x in record.coseg_positions]
+    n = record.coseg_sites or len(pos)
+    where = ""
+    if pos:
+        shown = pos[:5]
+        more = f" and {len(pos) - 5} more" if len(pos) > 5 else ""
+        listed = (", ".join(shown[:-1]) + " and " + shown[-1]) if len(shown) > 1 and not more \
+            else ", ".join(shown)
+        where = f" (at bases {listed}{more})"
+    return (f"possible minority clone: {share} carry {n} differences together{where}, "
+            f"so the colony may hold a second version of the plasmid; another colony avoids it")
 
 
 def _to_int(v: str | None) -> int | None:
@@ -811,6 +829,14 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
                     f"reads don't go wrong on their own: the sample may hold two versions that "
                     f"differ there, such as a mutagenesis clone and its parent")
 
+    # A minority clone under the mixed-clone check's floor (about 20%): the exact co-segregation
+    # test (1.2 #8) found differences that travel together on the same reads more often than
+    # read errors do (p <= 0.001, 2 or more sites, 3% or more of the molecules). It flagged 5%
+    # mixtures 36/36 and no clean control or real benchmark sample. Not repeated for a sample
+    # already called mixed.
+    if record.coseg_flagged and not record.heterogeneous:
+        warn.append(_minority_clone_text(record))
+
     # A mixture check that had too few reads to decide is not a clean result: say so rather
     # than pass. No positions varying at all is a negative result, and says nothing.
     if record.het_undetermined:
@@ -1125,6 +1151,9 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.coseg_p = _to_float(het.get("coseg_p"))
         rec.coseg_fraction = _to_float(het.get("coseg_fraction"))
         rec.coseg_sites = _to_int(het.get("coseg_sites"))
+        rec.coseg_flagged = het.get("coseg_flagged") == "yes"
+        rec.coseg_positions = [int(x) for x in (het.get("coseg_positions") or "").split(",")
+                               if x.strip().isdigit()]
         # most of the foreign share from shorter reads: a smaller molecule
         _small = _to_int(het.get("reads_small_foreign")) or 0
         _explained = _to_int(het.get("reads_explained")) or 0

@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -73,7 +73,7 @@ class HetParams:
     min_fraction: float = 0.10   # the minority haplotype must be at least this share of reads
     min_minority_reads: int = 2  # >=2 reads must co-segregate: a single noisy read is not a clone
     max_coverage: float = 300.0  # cap the alignment pass (0 = no cap); detection needs few reads
-    # the exact co-segregation test (steps/coseg.py), reported beside the verdict as information
+    # the exact co-segregation test (steps/coseg.py): a flagged sample WARNs (1.2 #8)
     coseg_test: bool = True
     # second-species share (see the module docstring)
     informative_frac: float = 0.3    # a read >= this x the plasmid length is informative
@@ -114,11 +114,12 @@ class HetResult:
     reads_nonplasmid: int = 0            # of those, reads that barely align to this plasmid at all
     reads_ecoli: int | None = None       # of those, E. coli (estimated from a sample; None: no split)
     reads_small_foreign: int = 0         # reads of a smaller second molecule (estimated; in the share)
-    # the exact co-segregation test (1.2 #8), reported, no verdict
+    # the exact co-segregation test (1.2 #8): a flagged sample WARNs as a possible minority clone
     coseg_p: float | None = None
     coseg_fraction: float | None = None
     coseg_sites: int | None = None
     coseg_flagged: bool | None = None
+    coseg_positions: list = field(default_factory=list)   # 1-based, the sites that move together
 
     @property
     def label(self) -> str:
@@ -428,6 +429,7 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
         if cs.status == "ok":
             res.coseg_p, res.coseg_fraction = cs.p_value, cs.fraction
             res.coseg_sites, res.coseg_flagged = len(cs.sites), cs.flagged
+            res.coseg_positions = sorted(pos + 1 for pos in cs.sites)
     coherent = _coherent_count(foreign, p)
     # the overlap test ran on a bounded sample of the foreign reads: scale it to all of them
     coherent_est = coherent / len(foreign) * foreign_seen if foreign else 0.0
@@ -457,7 +459,7 @@ def write_summary(path: Path, results: list[HetResult]) -> None:
                  "n_peaks\tstatus\tsecond_species_share\treads_informative\treads_explained\t"
                  "foreign_coherent\treads_seen\treads_nonplasmid\treads_ecoli\t"
                  "reads_small_foreign\tcoseg_p\tcoseg_fraction\t"
-                 "coseg_sites\tcoseg_flagged\n")
+                 "coseg_sites\tcoseg_flagged\tcoseg_positions\n")
         for r in results:
             fh.write(f"{r.barcode}\t{r.verdict}\t{r.minority_fraction}\t{r.purity}\t"
                      f"{r.n_variable}\t{r.reads_phased}\t{r.n_peaks}\t{r.status}\t"
@@ -466,7 +468,8 @@ def write_summary(path: Path, results: list[HetResult]) -> None:
                      f"{'' if r.reads_ecoli is None else r.reads_ecoli}\t"
                      f"{r.reads_small_foreign}\t"
                      f"{_blank(r.coseg_p)}\t{_blank(r.coseg_fraction)}\t{_blank(r.coseg_sites)}\t"
-                     f"{'' if r.coseg_flagged is None else ('yes' if r.coseg_flagged else 'no')}\n")
+                     f"{'' if r.coseg_flagged is None else ('yes' if r.coseg_flagged else 'no')}\t"
+                     f"{','.join(str(x) for x in r.coseg_positions)}\n")
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *, params: HetParams | None = None,

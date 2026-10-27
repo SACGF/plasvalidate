@@ -160,8 +160,9 @@ in about 20 seconds, a sample took a median of 29 seconds (11-93 s), and all 96 
   three plasmids of 2.7 to 7.2 kb at 100x to 2,000x (15 runs per setting, 5 for the plasmid
   sharing the backbone), a minority under these shares of the molecules can pass: an
   unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a one-base
-  second version 22-30%, a 10 bp deletion 30% (50% on SUP at 100x), a mixed clone 22-25%, a
-  500 bp deletion 25-40% and a 1.3 kb insertion 20%. A second version near 20% of the reads
+  second version 22-30%, a 10 bp deletion 30% (50% on SUP at 100x), a mixed clone 22-25%
+  (from 5% it gets a minority-clone WARN: 36 of 36 runs at 5%, 5 of 35 at 2%, no clean
+  control and no benchmark sample flagged), a 500 bp deletion 25-40% and a 1.3 kb insertion 20%. A second version near 20% of the reads
   sits on the line, as barcode68 shows.
 - **Small plasmids.** On plasmids under about 4 kb, a deletion of about 0.6 to 1.3 kb or an
   insertion of about 0.8 kb carried by a minority of the molecules can be missed: an 800 bp

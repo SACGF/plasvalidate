@@ -300,7 +300,11 @@ class PipelineConfig:
     # of x deep (8,856x on a typical benchmark barcode) and Medaka's per-position call stops
     # moving long before that, so everything past the cap is minimap2 and feature-generation
     # time for nothing. Reads are taken as an even every-k-th sample over the whole run.
-    # 0 = hand Medaka every read.
+    # 0 = hand Medaka every read. Counted on all bases, so a host-heavy sample is polished on less
+    # plasmid (about 80x at 80% E. coli). For 1.2 (#25) a limit on plasmid depth was tested at
+    # 400x, 800x and 1200x on 48 samples (32 benchmark barcodes, 16 clones with 50% and 80%
+    # simulated E. coli): no sequence changed at any level and polishing took 2-3x as long
+    # (median 3.9 s -> 8.1 / 11.0 / 12.1 s), so 400x of all bases stays.
     medaka_max_depth: float = 400.0
 
     # -- refine (read-anchored consensus) ---------------------------------
