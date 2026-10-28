@@ -84,6 +84,16 @@ class WiringTest(unittest.TestCase):
         self.assertIn("--sequence-only", wf)
         self.assertIn("regression_check", (REPO / "scripts" / "redeploy.sh").read_text())
 
+    def test_the_runs_find_the_environments_tools(self):
+        # redeploy.sh calls the env's python by full path from a shell with no env active:
+        # the pipeline's tools (minimap2, Flye, Medaka) must be found beside that python
+        import os
+        import sys
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin"}):
+            path = rr.tool_env()["PATH"].split(os.pathsep)
+        self.assertEqual(path, [os.path.dirname(sys.executable), "/usr/bin"])
+
 
 if __name__ == "__main__":
     unittest.main()

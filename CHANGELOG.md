@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The regression panel finds the pipeline's tools from an operator's shell.** `redeploy.sh` runs the panel
+  with the service's Python, called by its full path, and the shell it runs from usually has no conda
+  environment active: minimap2 and Flye weren't found, the bundled sample failed, and the redeploy would have
+  stopped. The panel's runs now put that Python's own bin folder first on PATH. Found deploying 1.2.0.
+
 ## 1.2.0
 
 Blank wells, a second plasmid named, minority clones and repeat arrays checked, labs, account and upload
