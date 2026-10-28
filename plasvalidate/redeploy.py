@@ -20,6 +20,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 from pathlib import Path
 
 from .config import settings
@@ -31,6 +32,9 @@ STALE_RUNNING = dt.timedelta(hours=3)      # a "running" status this old didn't 
 UNCLAIMED = dt.timedelta(seconds=90)       # a request nobody has taken after this: no units?
 LOG_LINES = 80
 REPO = Path(__file__).resolve().parents[1]
+# A terminal's escape sequences: redeploy.sh colours its headings and warnings, and its log keeps
+# the codes, which the Deploy card showed as text ("[1;36m==> Checking ...[0m").
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 
 
 def request_dir() -> Path:
@@ -88,6 +92,11 @@ def deployed_commit() -> str | None:
     return None
 
 
+def strip_ansi(text: str) -> str:
+    """*text* without terminal colour codes and other escape sequences."""
+    return _ANSI.sub("", text)
+
+
 def status() -> dict:
     """What the Deploy card shows: a waiting request, the redeploy running or the last one's
     result, and the end of its log."""
@@ -112,7 +121,7 @@ def status() -> dict:
                        "after": st.get("after"), "by": last_req.get("by")}
         try:
             lines = (state_dir() / "redeploy.log").read_text(errors="replace").splitlines()
-            out["log"] = redact("\n".join(lines[-LOG_LINES:]))
+            out["log"] = redact(strip_ansi("\n".join(lines[-LOG_LINES:])))
         except OSError:
             pass
     if out["request"] is not None:

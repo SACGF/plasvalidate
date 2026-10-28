@@ -31,6 +31,12 @@
   shown as 100.00% while a base differs (the group's uses its shortest plasmid). The threshold is unchanged. A
   run whose labels were made before keeps its old group line until they are made again (re-run, or clear or
   remove a sample), and its hover gives the bases without the identity (#29).
+- **The Deploy card's log is plain text, and a disabled Redeploy button looks disabled.** `redeploy.sh` colours
+  its headings and warnings for a terminal, and the card showed the codes as text
+  (`[1;36m==> Checking the checkout ...[0m`); the log is now shown without them. While a redeploy was asked for
+  or running, the Redeploy button was disabled but looked exactly like an active one (the server already
+  refused a second request). Every disabled button on the site is now greyed, with a not-allowed pointer and no
+  hover change, and the Redeploy button says on hover that a redeploy is already asked for or running (#30).
 
 ## 1.2.1
 
