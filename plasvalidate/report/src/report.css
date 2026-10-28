@@ -134,6 +134,7 @@
   .refsum .k{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
   .refsum .v{font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
   .refsum .v.ok{color:var(--pass)}.refsum .v.bad{color:var(--fail)}.refsum .v.warn{color:var(--warn)}
+  .refsum .v.nil{color:var(--muted);font-weight:450}
   .refsum .rs-how{font-size:11.5px;font-weight:450;color:var(--muted);margin-top:2px;line-height:1.35}
   .refsum .rs-how.ok{color:var(--pass)}
   .refsum .rs-how.warn{color:var(--warn)}
@@ -288,8 +289,11 @@
   .dmark{cursor:pointer}.dmark:hover line{stroke-width:4}
   .sv-delmark{cursor:help}
   .sv-refnote{color:var(--muted)}.sv-refnote b{font-weight:700}
-  .sv-refdiff{fill:#C0392B;opacity:.18}
-  .sv-legend .sv-refdiff-i{display:inline-block;width:9px;height:9px;border-radius:2px;background:#C0392B;opacity:.35;margin:0 4px 0 2px;vertical-align:-1px}
+  .sv-refdiff{fill:#C0392B;opacity:.9}.sv-refgap{fill:#B7791F;opacity:.9}
+  .sv-refcol{fill:#C0392B;opacity:.12}.sv-refcol.gap{fill:#B7791F;opacity:.12}
+  .sv-legend .sv-refdiff-i,.sv-legend .sv-refgap-i{display:inline-block;width:9px;height:9px;border-radius:2px;background:#C0392B;opacity:.9;margin:0 4px 0 2px;vertical-align:-1px}
+  .sv-legend .sv-refgap-i{background:#B7791F}
+  .sv-legend .sv-delmark-i{color:#B7791F;font-weight:700}
   .hpbox{margin-top:22px}
   .subh{font-size:13px;font-weight:640;margin:0 0 8px}
   .subh span{font-weight:400;color:var(--muted);font-size:11.5px;margin-left:8px}

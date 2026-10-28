@@ -247,7 +247,7 @@
       '<span><i style="background:'+svCol('C')+'"></i>C</span><span><i style="background:'+svCol('G')+'"></i>G</span>'+
       '<span><i style="background:'+svCol('T')+'"></i>T</span>'+
       '<span><i class="sv-md-i"></i>Medaka&#8209;corrected base</span>'+
-      (refTrack(D)?'<span><i style="background:#9AA8A5"></i>reference: <i class="sv-refdiff-i"></i>its base where it differs, - absent from it, ▾ bases only it has</span>':'')+
+      (refTrack(D)?'<span><i style="background:#9AA8A5"></i>reference: <i class="sv-refdiff-i"></i>its base where it differs, <i class="sv-refgap-i"></i>absent from it, <b class="sv-delmark-i">▾</b> bases only it has</span>':'')+
       '<span class="sv-hint">click a base · scroll to zoom · drag to pan</span></div></div>';
   }
   // The reference, base by base against the plasmid, for the read support's grey line: the
@@ -302,6 +302,14 @@
       // with a light fill under each - the tallest at each position is the called base. Letters
       // on top. (Like a real Sanger read: every channel present, not just the consensus.)
       function yt(fr){return ln1-Math.min(1,fr)*(ln1-ln0);}
+      // a light band down the column at each difference from the reference, behind the
+      // traces, so the position stands out in them too: red at a substitution, amber over an
+      // insertion's bases and, narrower, between the two bases a deletion falls between
+      if(RT){var cw0=pw/span,cy0=rulerY+3,ch0=ln1-cy0;
+        for(var qc=s;qc<e;qc++){if(!refCovers(RT,qc))continue;
+          if(RT.sub[qc]||RT.gap[qc])o+='<rect class="sv-refcol'+(RT.gap[qc]?' gap':'')+'" x="'+xx(qc).toFixed(1)+'" y="'+cy0+'" width="'+cw0.toFixed(1)+'" height="'+ch0+'"/>';
+          if(RT.del[qc]!=null){var wd=Math.max(3,cw0*0.4);
+            o+='<rect class="sv-refcol gap" x="'+(xx(qc+1)-wd/2).toFixed(1)+'" y="'+cy0+'" width="'+wd.toFixed(1)+'" height="'+ch0+'"/>';}}}
       [0,0.5,1].forEach(function(v){var y=yt(v);
         o+='<line x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'" stroke="#EDF3F1"/>';
         o+='<text x="'+(padL-5)+'" y="'+(y+3).toFixed(1)+'" class="axis" text-anchor="end">'+(v*100)+'%</text>';});
@@ -316,21 +324,20 @@
       // Flag Medaka-corrected bases (a small triangle under the letter) without needing a click.
       if(st.md)for(var qm=s;qm<e;qm++)if(st.md[qm]){var xm=xx(qm+0.5);
         o+='<path class="sv-mdmark" d="M'+(xm-3).toFixed(1)+' 25 L'+(xm+3).toFixed(1)+' 25 L'+xm.toFixed(1)+' 21 Z"/>';}
-      // the reference under the called bases: grey where it agrees, its own base in red at a
-      // substitution, a dash where the plasmid has bases it lacks, and a mark between two
-      // bases where it has bases the plasmid lacks
+      // the reference under the called bases: grey where it agrees, its own base in white on
+      // a red box at a substitution, a white dash on an amber box where the plasmid has bases
+      // it lacks, and an amber mark between two bases where it has bases the plasmid lacks
       if(RT){o+='<text x="'+(padL-5)+'" y="'+refY+'" class="axis" text-anchor="end">ref</text>';
-        var rfs=Math.max(3,Math.min(10,pw/span*1.45));
+        var rfs=Math.max(3,Math.min(10,pw/span*1.45)),bw=Math.max(4,pw/span*0.9);
         for(var qr=s;qr<e;qr++){if(!refCovers(RT,qr))continue;
-          var rb,rc,strong=true;
-          if(RT.gap[qr]){rb='-';rc='#B7791F';}
-          else if(RT.sub[qr]){rb=RT.sub[qr];rc=svCol(rb);      // its own base, on a red box
-            var bw=Math.max(4,pw/span*0.9);
-            o+='<rect class="sv-refdiff" x="'+(xx(qr+0.5)-bw/2).toFixed(1)+'" y="'+(refY-9)+'" width="'+bw.toFixed(1)+'" height="11" rx="2"/>';}
+          var rb,rc,strong=true,box='';
+          if(RT.gap[qr]){rb='-';rc='#fff';box='sv-refgap';}
+          else if(RT.sub[qr]){rb=RT.sub[qr];rc='#fff';box='sv-refdiff';}
           else{rb=SEQ[qr];rc='#9AA8A5';strong=false;}
+          if(box)o+='<rect class="'+box+'" x="'+(xx(qr+0.5)-bw/2).toFixed(1)+'" y="'+(refY-9)+'" width="'+bw.toFixed(1)+'" height="11" rx="2"/>';
           o+='<text x="'+xx(qr+0.5).toFixed(1)+'" y="'+refY+'" text-anchor="middle" font-size="'+rfs.toFixed(1)+'" font-family="'+FONT.replace(/"/g,"'")+'" font-weight="'+(strong?'700':'500')+'" fill="'+rc+'">'+esc(rb)+'</text>';
           if(RT.del[qr]!=null){var xd=xx(qr+1);
-            o+='<g class="sv-delmark"><title>'+esc((RT.del[qr]||'bases')+' in the reference, missing here')+'</title><path d="M'+(xd-3.5).toFixed(1)+' '+(refY-11)+' L'+(xd+3.5).toFixed(1)+' '+(refY-11)+' L'+xd.toFixed(1)+' '+(refY-5)+' Z" fill="#B7791F"/><line x1="'+xd.toFixed(1)+'" y1="'+(refY-5)+'" x2="'+xd.toFixed(1)+'" y2="'+(refY+2)+'" stroke="#B7791F" stroke-width="1.4"/></g>';}}}
+            o+='<g class="sv-delmark"><title>'+esc((RT.del[qr]||'bases')+' in the reference, missing here')+'</title><path d="M'+(xd-5).toFixed(1)+' '+(refY-12)+' L'+(xd+5).toFixed(1)+' '+(refY-12)+' L'+xd.toFixed(1)+' '+(refY-4)+' Z" fill="#B7791F"/><line x1="'+xd.toFixed(1)+'" y1="'+(refY-5)+'" x2="'+xd.toFixed(1)+'" y2="'+(refY+3)+'" stroke="#B7791F" stroke-width="2.4"/></g>';}}}
     } else {
       // zoomed-out: Geneious-style sequence track. While bases are still wide enough, draw the
       // consensus as solid colour blocks (each base its own colour, no stacking); once they'd
@@ -436,7 +443,9 @@
   /* ---------- no reference: say so, and what a PASS means ---------- */
   // Without a design the verdict comes from the reads alone. The portal adds
   // window.PV_VALIDATION: a comparison made afterwards ("later"), drawn here so the report
-  // doesn't go on saying nothing was compared, or a link to make one ("compare").
+  // doesn't go on saying nothing was compared, or a link to make one ("compare"). The strip
+  // keeps its boxes either way, a muted dash where there is nothing to give.
+  function nilCell(k){return '<div class="rs-cell"><div class="k">'+k+'</div><div class="v nil">-</div></div>';}
   function noRefSummary(){
     var V=window.PV_VALIDATION||{},onl=location.protocol!=='file:';
     if(V.state==='later'){
@@ -447,13 +456,16 @@
           '<div class="rs-how">compared afterwards'+(V.when?' ('+esc(V.when)+')':'')+'; the rest of this report was made without it</div></div>'+
         '<div class="rs-cell"><div class="k">Identity</div><div class="v">'+(V.identity!=null?Number(V.identity).toFixed(2)+'%':'-')+'</div></div>'+
         '<div class="rs-cell"><div class="k">Differences</div><div class="v'+(V.n_differences?' bad':(V.n_differences===0?' ok':''))+'">'+nd+'</div></div>'+
+        nilCell('Size vs reference')+
         '<div class="rs-cell"><div class="k">Reference check</div><div class="v '+vc+'">'+esc(V.verdict||'-')+'</div></div>'+
         (onl&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Open the validation report <span>what each difference does, base for base</span></a></div>':'')+
         '</div>';
     }
     return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div>'+
-      '<div class="v">Not checked against a reference</div>'+
-      '<div class="rs-how">A PASS means the reads support this sequence, not that it is your design.</div></div>'+
+      '<div class="v">No reference given</div>'+
+      '<div class="rs-how">A PASS means the reads support this sequence, not that it is your design.</div>'+
+      '<div class="rs-how">To check it, add designs when you set up a run, or compare it to one afterwards (Compare to a design, or Validate on the run page).</div></div>'+
+      nilCell('Identity')+nilCell('Differences')+nilCell('Size vs reference')+nilCell('Reference check')+
       (onl&&V.state==='compare'&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Compare to a design <span>check it base for base against your sequence</span></a></div>':'')+
       '</div>';
   }
@@ -468,7 +480,8 @@
     if(R.status==='reference_not_found'||R.status==='reference_unusable'){
       return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div><div class="v">'+
         (R.status==='reference_not_found'?'No reference matched this sample':'The reference could not be used')+
-        '</div><div class="rs-how">The sequence was not checked against a reference.</div></div></div>';
+        '</div><div class="rs-how">The sequence was not checked against a reference.</div></div>'+
+        nilCell('Identity')+nilCell('Differences')+nilCell('Size vs reference')+nilCell('Reference check')+'</div>';
     }
     var how=(R.mode==='closest'&&R.n_references>1)?('closest of '+n(R.n_references)+' references'):'the reference given for this sample';
     var ru=R.runner_up;

@@ -100,8 +100,9 @@ class ServedTest(_Run):
     def test_the_report_draws_both(self):
         js = (PKG / "report" / "src" / "report.js").read_text(encoding="utf-8")
         self.assertIn("if(!R)return done?noRefSummary():'';", js)
-        self.assertIn("Not checked against a reference", js)
+        self.assertIn("No reference given", js)
         self.assertIn("A PASS means the reads support this sequence, not that it is your design.", js)
+        self.assertIn("add designs when you set up a run", js)
         self.assertIn("compared afterwards", js)
         self.assertIn("html+=refSummary(D.reference,vd.ready);", js)
 
