@@ -27,6 +27,8 @@ class WatchdogTickTest(unittest.TestCase):
                                   side_effect=lambda: calls.append("sweep_idle_scratch")), \
                 mock.patch.object(webapp.mail, "sweep",
                                   side_effect=lambda: calls.append("mail.sweep")), \
+                mock.patch.object(webapp, "_prune_error_log",
+                                  side_effect=lambda: calls.append("error log")), \
                 mock.patch.multiple(webapp.services, **{
                     n: mock.Mock(side_effect=lambda n=n: calls.append(n)) for n in names}):
             asyncio.run(webapp._watchdog_tick())
@@ -36,7 +38,13 @@ class WatchdogTickTest(unittest.TestCase):
         self.assertEqual(self._tick(True), ["reap_stalled_jobs", "purge_orphan_uploads",
                                             "sweep_stale_parts", "purge_expired_inputs",
                                             "purge_expired_runs", "prune_annotate_cache",
-                                            "sweep_idle_scratch", "mail.sweep"])
+                                            "sweep_idle_scratch", "mail.sweep", "error log"])
+
+    def test_a_broken_error_log_does_not_stop_the_tick(self):
+        with mock.patch.object(webapp.errorlog, "prune", side_effect=RuntimeError("no table")), \
+                self.assertLogs("plasvalidate", "WARNING") as logs:
+            webapp._prune_error_log()                     # must not raise
+        self.assertIn("error log not pruned", logs.output[0])
 
     def test_a_worker_without_the_lock_does_nothing(self):
         self.assertEqual(self._tick(False), [])

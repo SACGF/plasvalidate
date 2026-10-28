@@ -250,6 +250,9 @@ def cmd_worker(args) -> int:
     # before anything else, so it inherits no connection.
     start_medaka_host()
 
+    from . import errorlog
+    errorlog.install("worker")          # ERRORs to the admin error log (/admin/errors)
+
     # Use the SAME resolved URL as the web tier (respects REDIS_URL, defaults to the
     # 127.0.0.1 loopback) - don't keep a second hardcoded "localhost" default here.
     url = settings.redis_url

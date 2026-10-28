@@ -88,7 +88,7 @@ class WiringTest(unittest.TestCase):
         # docs/deploy.md says ./scripts/redeploy.sh; it was stored without its executable
         # bit, so on the server that was "Permission denied"
         import os
-        for script in ("redeploy.sh", "backup.sh"):
+        for script in ("redeploy.sh", "backup.sh", "redeploy_requested.sh"):
             self.assertTrue(os.access(REPO / "scripts" / script, os.X_OK), script)
 
     def test_the_runs_find_the_environments_tools(self):

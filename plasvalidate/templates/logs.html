@@ -4,6 +4,9 @@
 <div class="head">
   <h1>Workers &amp; queue</h1>
   <span class="sp"></span>
+  {% set n_err = error_counts.app + error_counts.samples %}
+  <a class="btn ghost" href="/admin/errors" style="margin-right:10px"
+     title="App errors and failed samples in the last 24 hours">Errors{% if n_err %} <span class="banbadge">{{ n_err }}</span>{% endif %}</a>
   <a class="btn ghost" href="/admin/usage" style="margin-right:10px">Usage</a>
   <form method="post" action="/purge-queue" style="margin:0"
         onsubmit="return confirm('Empty the queue and clear failed/finished history? Running jobs are left alone.')">
@@ -22,6 +25,59 @@
     Configure with <code>--cores</code> / <code>--web-workers</code> / <code>--pipeline-workers</code> /
     <code>--pipeline-threads</code> on <code>plasvalidate serve</code>, or the matching
     <code>PLASVALIDATE_*</code> env vars. Pipeline workers × threads ≤ the non-web cores.
+  </div>
+</div>
+
+{% set d = deploy %}{% set last = d.last %}
+<h2 class="lh" id="deploy">Deploy</h2>
+<div class="card" style="margin-bottom:22px" id="deploy-card" data-state="{{ d.state }}">
+  <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+    <div>Running <b>{{ version }}</b>{% if d.commit %}, commit <span class="mono">{{ d.commit }}</span>{% endif %}.</div>
+    <span class="sp" style="flex:1"></span>
+    {% if d.state == "requested" %}
+    <form method="post" action="/admin/redeploy/cancel" style="margin:0">
+      <button class="ghost" type="submit">Withdraw the request</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/admin/redeploy" style="margin:0"
+          onsubmit="return confirm('Redeploy from GitHub now? It runs scripts/redeploy.sh, as over SSH: the regression check first (any change stops it, with nothing touched), then running barcodes finish and queued ones wait, uploads in progress get up to 10 minutes, and the site is down for about a minute while it restarts.')">
+      <button type="submit"{% if d.state in ("requested", "running") %} disabled{% endif %}>Redeploy</button>
+    </form>
+  </div>
+  <div style="margin-top:10px">
+    {% if d.state == "requested" %}
+      Requested by {{ d.request.by or 'an admin' }}{% if d.request.at %} at {{ d.request.at.strftime('%H:%M:%S') }} UTC{% endif %}, waiting to start.
+      {% if d.unclaimed %}<div class="err" style="margin:8px 0 0">Nothing has picked the request up. Are the
+        <code>plasvalidate-redeploy</code> units set up on the server? See "Redeploy from the admin page" in
+        docs/deploy.md. You can withdraw the request.</div>{% endif %}
+    {% elif d.state == "running" %}
+      Redeploying since {{ last.started.strftime('%H:%M:%S') if last.started else '?' }} UTC{% if last.by %}, asked for by {{ last.by }}{% endif %}.
+      This page reloads when it ends; while the service restarts it can't answer for a minute.
+    {% elif last %}
+      Last redeploy{% if last.by %}, asked for by {{ last.by }}{% endif %}:
+      {% if last.state == "done" %}<span class="pl pass">finished</span>
+        {{ last.finished.strftime('%Y-%m-%d %H:%M') if last.finished else '' }} UTC{% if last.after %}, on <span class="mono">{{ last.after }}</span>{% if last.before and last.before != last.after %} (was <span class="mono">{{ last.before }}</span>){% else %} (no new commits){% endif %}{% endif %}.
+      {% elif last.state == "failed" %}<span class="pl fail">stopped</span>
+        {{ last.finished.strftime('%Y-%m-%d %H:%M') if last.finished else '' }} UTC (exit {{ last.exit }}). Unless the
+        log says otherwise, the service was left running the code it had. The log below says why.
+      {% else %}<span class="pl warn">didn't finish</span> started {{ last.started.strftime('%Y-%m-%d %H:%M') if last.started else '?' }} UTC
+        and never reported an end. Check the server: <code>systemctl status plasvalidate-redeploy</code>.
+      {% endif %}
+    {% else %}
+      <span class="hint">No redeploy has been run from this page yet.</span>
+    {% endif %}
+  </div>
+  {% if d.log %}
+  <details style="margin-top:10px"{% if d.state == "running" or (last and last.state == "failed") %} open{% endif %}>
+    <summary class="hint" style="cursor:pointer">The redeploy's log (last lines)</summary>
+    <pre class="mono" style="white-space:pre-wrap;word-break:break-word;font-size:11.5px;margin:6px 0 0;max-height:360px;overflow:auto">{{ d.log }}</pre>
+  </details>
+  {% endif %}
+  <div class="hint" style="margin-top:10px">
+    Deploys the branch the server's checkout tracks (GitHub main). The server needs the
+    <code>plasvalidate-redeploy</code> path and service units once ("Redeploy from the admin page" in docs/deploy.md);
+    the website itself only leaves a request. A release that changes the environment still needs the steps in
+    "Redeploying" over SSH.
   </div>
 </div>
 

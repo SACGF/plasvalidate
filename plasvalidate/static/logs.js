@@ -88,3 +88,22 @@ function poll() {
     .catch(function () { setTimeout(poll, 3000); });
 }
 poll();
+
+// Deploy card: while a redeploy is asked for or running, reload when its state changes (the
+// service restarts part-way, so a failed fetch just tries again).
+(function watchDeploy() {
+  var card = document.getElementById('deploy-card');
+  if (!card) return;
+  var start = card.getAttribute('data-state');
+  if (start !== 'requested' && start !== 'running') return;
+  function check() {
+    fetch('/api/redeploy', { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (d) {
+        if (d.state !== start) location.reload();
+        else setTimeout(check, 5000);
+      })
+      .catch(function () { setTimeout(check, 5000); });
+  }
+  setTimeout(check, 5000);
+})();

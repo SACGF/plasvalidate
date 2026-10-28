@@ -46,7 +46,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
 
-from . import __version__, auth, configs as configs_mod, jobs, labs as labs_mod, mail, models, references as references_mod, reporting, services, usage
+from . import __version__, auth, configs as configs_mod, errorlog, jobs, labs as labs_mod, mail, models, redeploy, references as references_mod, reporting, services, usage
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, is_internal_email,
                      settings)
@@ -473,6 +473,7 @@ app.add_middleware(_HeadAsGet)
 def _startup() -> None:
     settings.ensure_dirs()
     init_db()
+    errorlog.install("web")             # ERRORs to the admin error log (/admin/errors)
     log.info("PlasValidate - %s", settings.resources.summary())
     for w in settings.resources.warnings:
         log.warning("resources: %s", w)
@@ -502,7 +503,17 @@ async def _watchdog_tick() -> None:
         await asyncio.to_thread(services.prune_annotate_cache)
         await asyncio.to_thread(jobs.sweep_idle_scratch)
         await asyncio.to_thread(mail.sweep)      # finished-run mail and expiry reminders
+        await asyncio.to_thread(_prune_error_log)
         jobs.record_watchdog_tick()
+
+
+def _prune_error_log() -> None:
+    """Age out the admin error log. A failure here must not stop the tick being recorded."""
+    try:
+        with db_mod.SessionLocal() as db:
+            errorlog.prune(db)
+    except Exception as exc:
+        log.warning("error log not pruned: %s", exc)
 
 
 @app.on_event("startup")
@@ -3509,8 +3520,51 @@ def logs_page(request: Request, op=Depends(auth.require_superuser),
         request, "logs.html",
         {"user": op, "resources": settings.resources, "users": _user_stats(db),
          "throttles": auth.list_login_throttles(),
-         "my_ip": _anon_client_key(_client_ip(request))},
+         "my_ip": _anon_client_key(_client_ip(request)),
+         "deploy": redeploy.status(), "version": __version__,
+         "error_counts": errorlog.counts(db)},
     )
+
+
+@app.get("/admin/errors", response_class=HTMLResponse)
+def admin_errors(request: Request, show: str = "all", op=Depends(auth.require_superuser),
+                 db: Session = Depends(get_session)):
+    """The error log: ERRORs the website and the workers logged (errorlog.py), and the
+    samples whose pipeline job failed, newest first, over the last errorlog.KEEP_DAYS."""
+    if show not in ("all", "app", "samples"):
+        show = "all"
+    rows = []
+    if show in ("all", "app"):
+        rows += errorlog.app_errors(db)
+    if show in ("all", "samples"):
+        rows += errorlog.failed_samples(db)
+    epoch = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+    rows.sort(key=lambda r: r["at"] or epoch, reverse=True)
+    return templates.TemplateResponse(
+        request, "admin_errors.html",
+        {"user": op, "rows": rows, "show": show, "keep_days": errorlog.KEEP_DAYS,
+         "day": errorlog.counts(db)})
+
+
+@app.post("/admin/redeploy")
+def admin_redeploy(op=Depends(auth.require_superuser)):
+    """Ask the server to run scripts/redeploy.sh (redeploy.py): the website only leaves a
+    request; a root-owned systemd unit runs the redeploy."""
+    if redeploy.request(op.email):
+        log.warning("admin %s asked for a redeploy from the Workers page", op.email)
+    return RedirectResponse("/logs#deploy", status_code=302)
+
+
+@app.post("/admin/redeploy/cancel")
+def admin_redeploy_cancel(op=Depends(auth.require_superuser)):
+    if redeploy.cancel():
+        log.warning("admin %s withdrew the redeploy request", op.email)
+    return RedirectResponse("/logs#deploy", status_code=302)
+
+
+@app.get("/api/redeploy")
+def api_redeploy(op=Depends(auth.require_superuser)):
+    return JSONResponse(redeploy.api_view(redeploy.status()))
 
 
 def _usage_period(since: str, until: str) -> tuple[str | None, str | None]:

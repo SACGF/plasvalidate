@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.2.1
 
+- **Redeploy from the admin page.** The Workers page has a Redeploy button, with the running version and
+  commit, the redeploy's progress, its result and the end of its log. The website only leaves a request; a
+  root-owned systemd path unit on the server runs `scripts/redeploy.sh` as the checkout's owner, the same as
+  over SSH (regression check, drain, upload wait, pull, restart). The units are set up once ("Redeploy from the
+  admin page" in docs/deploy.md); until then the page says nothing has picked the request up.
+- **An error log for admins.** A new Errors page (linked from the Workers page, with the last 24 hours' count)
+  lists every error the website and the pipeline workers log, with where it happened and its traceback, beside
+  the samples whose pipeline job failed, linked to their run. Kept for 30 days (at most 10,000), with passwords
+  in addresses masked; the privacy page says so.
 - **The regression panel finds the pipeline's tools from an operator's shell.** `redeploy.sh` runs the panel
   with the service's Python, called by its full path, and the shell it runs from usually has no conda
   environment active: minimap2 and Flye weren't found, the bundled sample failed, and the redeploy would have
@@ -296,7 +305,7 @@ its golden values on the released code.
 - **Mostly host DNA can look like a second plasmid.** In simulation, with 80% of the reads from E. coli, 4 of
   8 clean clones failed "not a single plasmid" (10-24%): long host reads overlap each other and count as a
   foreign molecule. Real samples seen so far carry at most about 20% E. coli, and this hasn't happened on
-  them. To be fixed in 1.2.1, with the benchmark rerun.
+  them. To be fixed in 1.2.2, with the benchmark rerun.
 
 ## 1.1.1
 
