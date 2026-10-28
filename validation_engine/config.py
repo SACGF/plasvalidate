@@ -264,7 +264,8 @@ class PipelineConfig:
     fallback_assembler: str = "flye"
     # Opt-in multi-assembler consensus: run the fallback on EVERY barcode and reconcile
     # across assemblers as well as subsamples (Autocycler-style). WIRED but NOT YET
-    # IMPLEMENTED — off by default; the on-failure fallback above still applies.
+    # IMPLEMENTED: off by default and left out of --help; the on-failure fallback above still
+    # applies.
     ensemble: bool = False
 
     # -- read-guided consensus (Feature 13) -------------------------------

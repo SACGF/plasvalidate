@@ -89,6 +89,14 @@ class TestHelpTellsTheTruth(unittest.TestCase):
                      "--fallback-assembler", "--no-read-consensus"):
             self.assertIn(flag, text)
 
+    def test_the_unimplemented_ensemble_flag_is_hidden_but_accepted(self):
+        # --ensemble does nothing yet, so the help doesn't offer it (#20); scripts that pass it
+        # still run
+        for command in ("auto", "run-barcode"):
+            self.assertNotIn("--ensemble", _help(command))
+        args = cli.build_parser().parse_args(["auto", "reads", "-o", "out", "--ensemble"])
+        self.assertTrue(args.ensemble)
+
 
 if __name__ == "__main__":
     unittest.main()
