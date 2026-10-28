@@ -230,6 +230,36 @@ class PipelineTest(unittest.TestCase):
                         .splitlines()[1:])
         self.assertEqual(final, mutant)
 
+    def test_a_sample_that_did_not_assemble_fails_as_it_does_without_references(self):
+        # polishing wrote no plasmid (too few reads): the reference step read the missing
+        # 09_polish FASTA and the sample ended as a FileNotFoundError, not "no assembly"
+        from validation_engine import pipeline
+        from validation_engine.config import PipelineConfig
+
+        tmp = temp_dir(self)
+        refs = tmp / "set.fasta"
+        refs.write_text(f">parent\n{_plain(4000, 18)}\n")
+        results = {}
+        for mode, references in (("none", None), ("closest", refs), ("name", refs)):
+            sub = tmp / mode / "barcode01"
+            (sub / "09_polish").mkdir(parents=True)
+            config = PipelineConfig(reference_match="name" if mode == "none" else mode,
+                                    report_annotation=False)
+            with mock.patch.object(pipeline.variants_step, "run", lambda *a, **k: []), \
+                    mock.patch.object(pipeline.support_step, "run", lambda *a, **k: []), \
+                    mock.patch.object(pipeline.heterogeneity_step, "run", lambda *a, **k: []), \
+                    mock.patch.object(pipeline.structural_step, "run", lambda *a, **k: []):
+                res = pipeline.run_barcode("barcode01", tmp / "raw", sub, config,
+                                           references=references, start="reorient")
+            with self.subTest(mode=mode):
+                self.assertEqual(res.status, "ok", res.error)
+                self.assertFalse(res.produced)
+                self.assertFalse((sub / pipeline.ERROR_FILENAME).exists())
+                self.assertFalse(any(sub.glob("10a_reference/*")))
+            results[mode] = (res.status, res.produced, res.length)
+        self.assertEqual(results["closest"], results["none"])
+        self.assertEqual(results["name"], results["none"])
+
 
 if __name__ == "__main__":
     unittest.main()

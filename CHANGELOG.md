@@ -14,6 +14,12 @@
   worker and its job instead of waiting on them, each test's Redis listens on a socket in its own folder (a
   free TCP port could be taken by a test running beside it), and the worker runs without RQ's scheduler, as
   the portal's does (#22).
+- **With references, a sample that doesn't assemble fails "not assembled" again.** The step that picks a
+  sample's design (new in 1.1.0) read the polished plasmid without checking polishing had written one, so with
+  references a sample with too few reads to assemble (a 5-read blank uploaded without a sample sheet marking it
+  as a negative control, on the portal) ended as an error, `FileNotFoundError: .../09_polish/<barcode>.fasta`,
+  and the Errors page logged it. Nothing passed wrongly. It now skips the pick when there is no plasmid, and
+  the sample gets the same FAIL and reason as without references ("not assembled: too few reads ...") (#27).
 
 ## 1.2.1
 
