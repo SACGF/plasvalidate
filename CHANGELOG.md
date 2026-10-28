@@ -20,6 +20,17 @@
   as a negative control, on the portal) ended as an error, `FileNotFoundError: .../09_polish/<barcode>.fasta`,
   and the Errors page logged it. Nothing passed wrongly. It now skips the pick when there is no plasmid, and
   the sample gets the same FAIL and reason as without references ("not assembled: too few reads ...") (#27).
+- **The SAME label says how close two samples' plasmids are, not that they are the same.** It groups samples
+  whose plasmids differ at no more than 0.1% of their bases, and said "barcode01 and barcode03 carry the same
+  plasmid (6 bases apart)"; but two clones 6 bases apart are different plasmids (in a live test barcode03 was
+  barcode01's plasmid with four planted differences). It now says "barcode01 and barcode03 differ by only 6
+  bases (99.91% identical): possibly the same plasmid, or a mix-up between wells", "differ by up to" for three
+  or more, and "have identical plasmids" only when no base differs. The SAME flag's hover and the QC table's
+  `same_plasmid_as` column ("differs from the plasmid of barcode03 by only 6 bases (99.91% identical): ...")
+  and the guide follow. The identity is the share of the plasmid's length alike, to two decimal places, never
+  shown as 100.00% while a base differs (the group's uses its shortest plasmid). The threshold is unchanged. A
+  run whose labels were made before keeps its old group line until they are made again (re-run, or clear or
+  remove a sample), and its hover gives the bases without the identity (#29).
 
 ## 1.2.1
 

@@ -777,13 +777,13 @@ def _mix_tip(sample: models.Sample) -> str | None:
 
 
 def _same_as(sample: models.Sample) -> str | None:
-    """"same plasmid as barcode21 (4 bases apart)": another sample of the run delivered the
-    same plasmid (jobs.run_crosscheck), or None."""
+    """"differs from the plasmid of barcode21 by only 4 bases (99.92% identical): ...": another
+    sample of the run delivered a plasmid at most 0.1% different (jobs.run_crosscheck), or None."""
     return _crosscheck_label(sample).get("same_text")
 
 
 def _same_group(sample: models.Sample) -> str | None:
-    """The line for the run's card: "barcode11 and barcode21 carry the same plasmid (...)"."""
+    """The line for the run's card: "barcode11 and barcode21 differ by only 5 bases (...)"."""
     return _crosscheck_label(sample).get("same_group")
 
 

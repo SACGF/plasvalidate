@@ -515,6 +515,13 @@ def run_crosscheck(db, run_id: int) -> bool:
     results = crosscheck.match([smp for _, smp in loaded]) if loaded else {}
     same = crosscheck.same_plasmids([smp for _, smp in plasmids])
     group_of = {bc: g for g in crosscheck.same_groups(same) for bc in g[0]}
+    length_of = {smp.barcode: len(smp.plasmid) for _, smp in plasmids if smp.plasmid}
+
+    def group_label(bc):
+        members, diffs = group_of[bc]
+        # the identity from the group's shortest plasmid: the lowest for its most bases
+        return _same_group_label(members, diffs,
+                                 min(length_of.get(b, 0) for b in members) or None)
     delivered = [smp for _, smp in plasmids if smp.plasmid]
     second_match = crosscheck.second_matches(delivered, seconds) if seconds else {}
     # a blank's stray reads are weighed against a typical sample's plasmid-length reads
@@ -535,8 +542,8 @@ def run_crosscheck(db, run_id: int) -> bool:
             "unmatched": flagged and not mixes,
             "reads_checked": r.reads_checked, "bleed_cut": r.bleed_cut,
             "same": [list(p) for p in same.get(s.barcode) or []],
-            "same_group": (_same_group_label(*group_of[s.barcode])
-                           if s.barcode in group_of else None)}
+            "plasmid_length": length_of.get(s.barcode),       # the identity in the SAME words
+            "same_group": group_label(s.barcode) if s.barcode in group_of else None}
         if smp.control:
             label["control"] = {"reads_long": smp.informative, "typical": typical,
                                 "ecoli": smp.ecoli}
@@ -604,21 +611,30 @@ def crosscheck_named(label: dict, names: dict) -> dict:
     out["mixes"] = [{"name": _short_source(x, names, full=True), "share": x.share}
                     for x in mixes]
     if "same" in label:
-        out["same_text"] = (crosscheck.describe_same([tuple(p) for p in label["same"]], names)
+        out["same_text"] = (crosscheck.describe_same([tuple(p) for p in label["same"]], names,
+                                                     label.get("plasmid_length"))
                             if label["same"] else None)
     return out
 
 
-def _same_group_label(members: tuple, diffs: int) -> str:
-    """"barcode11 and barcode21 carry the same plasmid (5 bases apart)"."""
+def _same_group_label(members: tuple, diffs: int, length: int | None = None) -> str:
+    """"barcode11 and barcode21 differ by only 5 bases (99.92% identical): possibly the same
+    plasmid, or a mix-up between wells", with "up to" for a group of three or more (*diffs* is
+    the most any two of them differ by, *length* the shortest plasmid's), and "barcode11 and
+    barcode21 have identical plasmids" only when no base differs."""
+    from validation_engine import crosscheck
     bcs = list(members)
     who = (", ".join(bcs[:-1]) + " and " + bcs[-1]) if len(bcs) <= 5 else \
         (", ".join(bcs[:4]) + f" and {len(bcs) - 4} more")
     if diffs == 0:
-        apart = "identical"
+        return f"{who} have identical plasmids"
+    pct = crosscheck.identity(diffs, length)
+    if len(bcs) > 2:
+        how = f"differ by up to {crosscheck.bases(diffs)}" + (
+            f" (at least {pct} identical)" if pct else "")
     else:
-        apart = f"{'up to ' if len(bcs) > 2 else ''}{diffs} base{'s' if diffs != 1 else ''} apart"
-    return f"{who} carry the same plasmid ({apart})"
+        how = f"differ by only {crosscheck.bases(diffs)}" + (f" ({pct} identical)" if pct else "")
+    return f"{who} {how}: {crosscheck.SAME_MEANING}"
 
 
 def enqueue_crosscheck(run_id: int) -> str:

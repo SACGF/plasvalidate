@@ -47,6 +47,11 @@ def _reads_of(plasmid: str, n: int, seed: int) -> list[str]:
 
 
 PLASMIDS = [_plain(5000, 1), _plain(5200, 2), _plain(4800, 3)]
+# the SAME words for sample 3, made sample 1's plasmid 3 bases apart (SamePlasmidTest)
+SAID = ("differs from the plasmid of {} by only 3 bases (99.94% identical): possibly the same "
+        "plasmid, or a mix-up between wells")
+GROUP = ("barcode01 and barcode03 differ by only 3 bases (99.94% identical): possibly the same "
+         "plasmid, or a mix-up between wells")
 
 
 class CrosscheckPortalTest(PortalTest):
@@ -154,11 +159,10 @@ class SamePlasmidTest(CrosscheckPortalTest):
     def test_both_samples_are_labelled_and_grouped(self):
         jobs.run_crosscheck(self.db, self.run.id)
         a, c = self._label(self.samples[0]), self._label(self.samples[2])
-        self.assertEqual(a["same_text"], "same plasmid as barcode03 (s3) (3 bases apart)")
-        self.assertEqual(c["same_text"], "same plasmid as barcode01 (s1) (3 bases apart)")
+        self.assertEqual(a["same_text"], SAID.format("barcode03 (s3)"))
+        self.assertEqual(c["same_text"], SAID.format("barcode01 (s1)"))
         self.assertEqual(a["same_group"], c["same_group"])
-        self.assertEqual(a["same_group"], "barcode01 and barcode03 carry the same plasmid "
-                                          "(3 bases apart)")
+        self.assertEqual(a["same_group"], GROUP)
         self.assertIsNone(self._label(self.samples[1]).get("same_group"))
 
     def test_a_renamed_twin_shows_its_new_name(self):
@@ -167,16 +171,15 @@ class SamePlasmidTest(CrosscheckPortalTest):
         services.set_sample_alias(self.db, self.samples[2].id, "s3-new")
         self.db.expire_all()
         row = appmod._job_row(self.db.get(models.Sample, self.samples[0].id))
-        self.assertEqual(row["same_as"], "same plasmid as barcode03 (s3-new) (3 bases apart)")
+        self.assertEqual(row["same_as"], SAID.format("barcode03 (s3-new)"))
 
     def test_the_run_pages_show_a_same_flag_and_the_group(self):
         jobs.run_crosscheck(self.db, self.run.id)
         self.db.expire_all()
         s0 = self.db.get(models.Sample, self.samples[0].id)
         row = appmod._job_row(s0)
-        self.assertEqual(row["same_as"], "same plasmid as barcode03 (s3) (3 bases apart)")
-        self.assertEqual(row["same_group"], "barcode01 and barcode03 carry the same plasmid "
-                                            "(3 bases apart)")
+        self.assertEqual(row["same_as"], SAID.format("barcode03 (s3)"))
+        self.assertEqual(row["same_group"], GROUP)
         orig = auth.SHARE_MAX_LOOKUPS
         auth.SHARE_MAX_LOOKUPS = 0
         self.addCleanup(lambda: setattr(auth, "SHARE_MAX_LOOKUPS", orig))
@@ -184,7 +187,7 @@ class SamePlasmidTest(CrosscheckPortalTest):
         self.addCleanup(client.close)
         html = client.get(f"/r/run/{s0.run.share_id}").text
         self.assertIn('class="sameflag"', html)
-        self.assertIn("barcode01 and barcode03 carry the same plasmid (3 bases apart)", html)
+        self.assertIn(GROUP, html)
         js = (Path(appmod.__file__).parent / "static" / "console.js").read_text()
         self.assertIn("sameflag", js)
         self.assertIn("same_group", js)
@@ -192,15 +195,24 @@ class SamePlasmidTest(CrosscheckPortalTest):
 
 class GroupWordsTest(CrosscheckPortalTest):
     def test_the_group_line(self):
+        # how close they are, not "carry the same plasmid": two clones 6 bases apart are
+        # different plasmids (#29)
         f = jobs._same_group_label
-        self.assertEqual(f(("barcode01", "barcode02"), 1),
-                         "barcode01 and barcode02 carry the same plasmid (1 base apart)")
-        self.assertEqual(f(("barcode01", "barcode02", "barcode03"), 2),
-                         "barcode01, barcode02 and barcode03 carry the same plasmid "
-                         "(up to 2 bases apart)")
-        self.assertEqual(f(("b1", "b2"), 0), "b1 and b2 carry the same plasmid (identical)")
+        self.assertEqual(f(("barcode01", "barcode03"), 6, 6361),
+                         "barcode01 and barcode03 differ by only 6 bases (99.91% identical): "
+                         "possibly the same plasmid, or a mix-up between wells")
+        self.assertEqual(f(("barcode01", "barcode02"), 1, 5000),
+                         "barcode01 and barcode02 differ by only 1 base (99.98% identical): "
+                         "possibly the same plasmid, or a mix-up between wells")
+        self.assertEqual(f(("barcode01", "barcode02", "barcode03"), 2, 5000),
+                         "barcode01, barcode02 and barcode03 differ by up to 2 bases (at least "
+                         "99.96% identical): possibly the same plasmid, or a mix-up between wells")
+        self.assertEqual(f(("b1", "b2"), 3),
+                         "b1 and b2 differ by only 3 bases: possibly the same plasmid, or a "
+                         "mix-up between wells")
+        self.assertEqual(f(("b1", "b2"), 0, 5000), "b1 and b2 have identical plasmids")
         self.assertEqual(f(tuple(f"b{i}" for i in range(7)), 0),
-                         "b0, b1, b2, b3 and 3 more carry the same plasmid (identical)")
+                         "b0, b1, b2, b3 and 3 more have identical plasmids")
 
 
 class StaleLabelsTest(CrosscheckPortalTest):
