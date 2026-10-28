@@ -591,15 +591,18 @@ def run_barcode(
             bc_reference = references
             if references is not None and config.assembly_needed:
                 picked = d("reference") / f"{barcode}.{reference_match.REFERENCE_SUFFIX}"
+                polished = d("polish") / f"{barcode}.fasta"
                 if active("reorient"):
-                    with timing.span("reference"):
-                        draft = reorient_step._longest_seq(
-                            d("polish") / f"{barcode}.fasta") or ""
-                        bc_reference = reference_match.resolve(
-                            references, barcode, draft, d("reference"),
-                            mode=config.reference_match, alias=alias,
-                            inserts=config.reference_inserts,
-                            named=reference_name) or references
+                    # no polished plasmid (it didn't assemble): no design to pick, and the
+                    # sample fails as it does without references instead of erroring here
+                    if polished.is_file():
+                        with timing.span("reference"):
+                            draft = reorient_step._longest_seq(polished) or ""
+                            bc_reference = reference_match.resolve(
+                                references, barcode, draft, d("reference"),
+                                mode=config.reference_match, alias=alias,
+                                inserts=config.reference_inserts,
+                                named=reference_name) or references
                 elif picked.exists():
                     bc_reference = picked
             if active("reorient") and config.assembly_needed:
