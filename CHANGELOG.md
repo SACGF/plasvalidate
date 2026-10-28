@@ -8,6 +8,9 @@
   stopped. The panel's runs now put that Python's own bin folder first on PATH. Found deploying 1.2.0.
 - **`scripts/redeploy.sh` can be run as the deploy guide says.** It was stored without its executable bit, so
   `./scripts/redeploy.sh` gave "Permission denied" (`bash scripts/redeploy.sh` worked). Found deploying 1.2.0.
+- **The configure screen's file pickers line up.** The references and sample sheet boxes took the text fields'
+  height and padding and their buttons wrapped onto two lines; each picker now sits on one line with its button,
+  every "Choose file" button is in the site's style, and the saved-set list matches the other lists.
 
 ## 1.2.0
 
