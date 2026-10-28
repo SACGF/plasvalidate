@@ -1,10 +1,17 @@
-// Drag and drop for the upload boxes (Register a run, and the no-login upload on /demo).
+// Drag and drop for the upload boxes (Register a run, and the no-login upload on /demo), and
+// for the sample sheet and reference boxes (pvDropInput).
 //
 // pvDropZone(el, onFiles): dropping a folder or files on *el* calls onFiles(files) with every
 // file inside, each carrying pvPath, its path within what was dropped ("fastq_pass/barcode01/
 // x.fastq.gz"), which the folder picker gives as webkitRelativePath. Barcodes are found from
 // that path the same way either way. A drop that misses the box is swallowed, so the browser
 // doesn't open the file and leave the page.
+//
+// pvDropInput(input, box): dropping files on *box* (by default the input's label, or its form)
+// fills the file *input* as choosing them does: its files are set and input and change fired,
+// so the page's own handlers run (the sample sheet's barcode check on Register a run). Only the
+// types its accept attribute names are taken, and one file unless it is multiple; a drop that
+// can't go there is refused with a short message under it.
 //
 // pvSendFile(url, makeForm, name, onRetry, signal): POST one file, retrying a dropped
 // connection. The portal's own refusals (a bad FASTQ, over the storage limit) carry a JSON
@@ -123,6 +130,10 @@
         e.preventDefault(); e.stopPropagation();
         e.dataTransfer.dropEffect = 'copy';
         el.classList.add('dragover');
+        // a box inside another (the sample sheet's, inside the no-login upload's) takes the
+        // drop, so only it is lit
+        var outer = el.parentNode && el.parentNode.closest && el.parentNode.closest('.dragover');
+        if (outer) outer.classList.remove('dragover');
       });
     });
     el.addEventListener('dragleave', function (e) {
@@ -132,6 +143,53 @@
       e.preventDefault(); e.stopPropagation();
       el.classList.remove('dragover');
       filesFrom(e.dataTransfer).then(onFiles, function () { onFiles([]); });
+    });
+  };
+
+  function accepted(input) {
+    return (input.getAttribute('accept') || '').split(',').map(function (a) {
+      return a.trim().toLowerCase();
+    }).filter(Boolean);
+  }
+  // as a file chooser reads accept: an extension, a type, or a family of types (text/*)
+  function takes(acc, f) {
+    if (!acc.length) return true;
+    var name = f.name.toLowerCase(), type = (f.type || '').toLowerCase();
+    return acc.some(function (a) {
+      if (a.charAt(0) === '.') return name.slice(-a.length) === a;
+      if (a.slice(-2) === '/*') return type.indexOf(a.slice(0, -1)) === 0;
+      return type === a;
+    });
+  }
+  function listed(xs, word) {
+    return xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' ' + word + ' ' + xs[xs.length - 1];
+  }
+
+  window.pvDropInput = function (input, box) {
+    if (!input) return;
+    box = box || input.closest('label') || input.closest('form') || input.parentNode;
+    box.classList.add('drop-in');
+    var msg = document.createElement('span');
+    msg.className = 'drop-msg'; msg.setAttribute('role', 'alert'); msg.style.display = 'none';
+    input.parentNode.appendChild(msg);
+    function say(text) { msg.textContent = text; msg.style.display = text ? '' : 'none'; }
+    input.addEventListener('change', function () { say(''); });
+    pvDropZone(box, function (files) {
+      var acc = accepted(input), kinds = acc.filter(function (a) { return a.charAt(0) === '.'; });
+      var what = 'this box takes ' + (kinds.length ? listed(kinds, 'or') + ' files' : 'other files');
+      var good = files.filter(function (f) { return takes(acc, f); });
+      var bad = files.filter(function (f) { return !takes(acc, f); }).map(function (f) { return f.name; });
+      var some = bad.length > 3 ? bad.slice(0, 3).join(', ') + ' and ' + (bad.length - 3) + ' more'
+        : listed(bad, 'and');
+      if (!files.length) return say('Nothing in that drop could be read.');
+      if (!good.length) return say(some + ' can\'t go here: ' + what + '.');
+      if (!input.multiple && good.length > 1) return say('Drop one file here, not ' + good.length + '.');
+      var dt = new DataTransfer();
+      good.forEach(function (f) { dt.items.add(f); });
+      input.files = dt.files;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      if (bad.length) say('Left out ' + some + ': ' + what + '.');
     });
   };
 

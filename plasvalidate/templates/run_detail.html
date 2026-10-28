@@ -165,6 +165,14 @@
 {% block script %}<script src="/static/notify.js"></script><script src="/static/console.js"></script>
 <script>pvNotify.offer(document.getElementById('notify-btn'), 'run{{ run.id }}');</script>
 {% if configure %}
+<script src="/static/dropfiles.js"></script>
+<script>
+// the references and sample sheet cards take a dropped file, as if it were chosen
+['designs', 'sheet'].forEach(function (name) {
+  var input = document.querySelector('.refadd input[name=' + name + ']');
+  if (input) pvDropInput(input, input.closest('.card'));
+});
+</script>
 <script>
 (function () {
   var runId = {{ run.id }};

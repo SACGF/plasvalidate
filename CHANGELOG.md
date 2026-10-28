@@ -51,6 +51,13 @@
   a solid amber box with an amber band, and the mark for bases only the reference has is larger, with a narrow
   amber band between the two bases, so every difference reads at the same strength. The legend matches; the
   zoomed-out view is unchanged.
+- **A sample sheet or reference file can be dragged onto its box.** The reads box took a dropped folder or
+  files, but the sample sheet and reference boxes only opened a file chooser. On Register a run, the no-login
+  upload on /demo, the configure screen's References and Sample sheet cards and the References page, a file
+  dropped on one of them now fills it as choosing it does, so the sample sheet's barcode check runs as before.
+  Each takes the types its chooser offers (CSV for a sheet, FASTA or GenBank for references) and several files
+  where it takes several; a file of another type is refused with a message under the box ("notes.docx can't go
+  here: this box takes .csv files"). The box is lit while a file is over it, as the reads box is (#26).
 
 ## 1.2.1
 

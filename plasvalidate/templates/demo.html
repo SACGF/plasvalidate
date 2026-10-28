@@ -113,6 +113,8 @@
     anonDropped = files; anonChosen = null;
     anonPreflight();
   });
+  // the sample sheet and reference boxes inside it take their own file, as if it were chosen
+  ['anon-sheet', 'anon-designs'].forEach(function(id){ pvDropInput(document.getElementById(id)); });
   // What will be sent, against the no-login limits, before a byte moves: a folder over one
   // used to be refused only once it had been sent.
   function anonPreflight(){
