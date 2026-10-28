@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`--ensemble` is no longer offered in the help.** `python -m validation_engine --help` listed it as
+  experimental, but it isn't implemented: it logged a warning and ran the standard path. It is now left out of
+  the help, and still accepted, so scripts that pass it keep running (#20).
+
 ## 1.2.1
 
 - **Redeploy from the admin page.** The Workers page has a Redeploy button, with the running version and

@@ -103,7 +103,7 @@ doesn't take, or assembly details the A/B of every setting found nothing in:
 | `--anchor-confirm` | 3 | stop assembling once this many subsamples land on the size (0 = off) |
 | `--hard-retry-coverage` | 3 | the hard retry's draw, as a multiple of the target coverage |
 | `--polish-max-overlap` | 1000 | trim a polished sequence's end repeating its start, up to this many bp |
-| `--ensemble` | off | not yet implemented |
+| `--ensemble` | off | not yet implemented: left out of the help, accepted so older scripts still run |
 | `--no-repolish` | - | kept for older scripts; repolishing is off unless `--repolish` |
 
 Run options of `auto`: the run folder, `-o/--output`, `-r/--host-reference` (turns host

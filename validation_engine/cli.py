@@ -408,12 +408,9 @@ def build_parser() -> argparse.ArgumentParser:
              "'none' to disable (default: %(default)s). Fires only on failure, so the common "
              "path is unchanged. A missing tool is a non-fatal no-op.",
     )
-    reconcile_opt.add_argument(
-        "--ensemble", action="store_true",
-        help="EXPERIMENTAL, NOT YET IMPLEMENTED: run the fallback assembler on every "
-             "barcode and reconcile across assemblers as well as subsamples "
-             "(Autocycler-style). Off by default; the on-failure fallback still applies.",
-    )
+    # Not yet implemented (it logs a warning and runs the standard path), so it is left out of
+    # the help; still accepted so existing scripts that pass it keep working.
+    reconcile_opt.add_argument("--ensemble", action="store_true", help=argparse.SUPPRESS)
     reconcile_opt.add_argument(
         "--no-read-consensus", dest="no_read_consensus", action="store_true",
         help="disable the last-resort read-guided consensus (Feature 13): on a persistent "
