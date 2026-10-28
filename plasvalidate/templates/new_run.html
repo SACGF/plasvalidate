@@ -201,6 +201,10 @@
   var filesInput = document.getElementById('fastq-files');
   filesInput.addEventListener('change', function () { onPicked(filesInput); });
   pvDropZone(document.getElementById('up-drop'), onFiles);
+  // the sample sheet and reference boxes take a dropped file too, as if it were chosen
+  ['sheet-file', 'design-files', 'keep-sheet'].forEach(function (id) {
+    pvDropInput(document.getElementById(id));
+  });
 
   function uploadOne(token, file, signal) {
     return pvSendFile('/runs/upload/' + token + '/file', function () {

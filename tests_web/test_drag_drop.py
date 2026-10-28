@@ -1,10 +1,16 @@
-"""A fastq_pass folder can be dragged onto either upload box.
+"""A fastq_pass folder can be dragged onto either upload box, and a sample sheet or reference
+file onto its own box.
 
 The Register a run box looked like a drop zone but had no drop handling, so a dragged folder
 did nothing (or the browser opened the file). static/dropfiles.js walks a dropped folder and
 records each file's path within it, as the folder picker's webkitRelativePath does, so
 barcodes are found the same way; both upload pages use it. (No JavaScript runtime here: these
 check the wiring; the walk itself was checked by dragging a folder in a browser, 29 Sep 2026.)
+
+The sample sheet and reference boxes only opened a chooser (#26). pvDropInput fills one from a
+drop as choosing does, takes only what its accept attribute names and refuses the rest with a
+message; on Register a run, /demo, the configure screen and the References page. A drop on the
+real /demo page is checked in headless Chrome when one is installed.
 
 Run:  python -m unittest tests_web.test_drag_drop -v
 """
@@ -13,13 +19,25 @@ from __future__ import annotations
 
 import tests_web  # noqa: F401  (first: the throwaway test environment before plasvalidate loads)
 
+import functools
+import html as _html
+import http.server
+import json
 import re
+import shutil
+import subprocess
+import threading
+import unittest
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 from tests_web.harness import PortalTest
 
 from plasvalidate import app as appmod
+
+from tests._support import temp_dir
+from tests.test_report_js import _chrome
 
 PKG = Path(appmod.__file__).parent
 JS = (PKG / "static" / "dropfiles.js").read_text(encoding="utf-8")
@@ -57,6 +75,119 @@ class PagesUseItTest(PortalTest):
         self.assertIn('/static/dropfiles.js', html)
         self.assertTrue(re.search(r"pvDropZone\(anonPicker\.closest\('\.card'\)", html))
         self.assertIn("fd.append('relpath', anonPath(f))", html)
+
+
+class FileBoxesTakeADropTest(PortalTest):
+    def test_the_helper_fills_the_input_as_choosing_does(self):
+        self.assertIn("window.pvDropInput = function (input, box)", JS)
+        self.assertIn("input.files = dt.files;", JS)
+        self.assertIn("input.dispatchEvent(new Event('change', { bubbles: true }));", JS)
+        self.assertIn("pvDropZone(box, function (files)", JS)           # one drop handler
+        self.assertIn("' can\\'t go here: ' + what", JS)
+        self.assertIn("'Drop one file here, not '", JS)
+
+    def test_each_sheet_and_reference_box_is_a_drop_zone(self):
+        for page, wiring in (
+                ("new_run.html", "['sheet-file', 'design-files', 'keep-sheet'].forEach(function (id) {\n"
+                                 "    pvDropInput(document.getElementById(id));"),
+                ("demo.html", "['anon-sheet', 'anon-designs'].forEach(function(id){ "
+                              "pvDropInput(document.getElementById(id)); });"),
+                ("run_detail.html", "['designs', 'sheet'].forEach(function (name) {\n"
+                                    "  var input = document.querySelector('.refadd input[name=' + name + ']');\n"
+                                    "  if (input) pvDropInput(input, input.closest('.card'));"),
+                ("references.html", "['full_fasta', 'insert_fasta'].forEach(function (name) {\n"
+                                    "  pvDropInput(document.querySelector('input[name=' + name + ']'));")):
+            html = (PKG / "templates" / page).read_text(encoding="utf-8")
+            self.assertIn('<script src="/static/dropfiles.js"></script>', html, page)
+            self.assertIn(wiring, html, page)
+        # each named input is there, with the types it takes
+        for page, inputs in (("new_run.html", ('id="sheet-file"', 'id="design-files"', 'id="keep-sheet"')),
+                             ("demo.html", ('id="anon-sheet"', 'id="anon-designs"')),
+                             ("run_detail.html", ('name="designs"', 'name="sheet"')),
+                             ("references.html", ('name="full_fasta"', 'name="insert_fasta"'))):
+            html = (PKG / "templates" / page).read_text(encoding="utf-8")
+            for attr in inputs:
+                self.assertRegex(html, r'<input [^>]*' + re.escape(attr) + r'[^>]*accept="', (page, attr))
+
+    def test_the_configure_screen_serves_it(self):
+        run, _ = self.make_run(1)
+        owner = self.db.get(appmod.models.User, run.owner_id)
+        appmod.app.dependency_overrides[appmod.auth.current_user] = lambda: owner
+        self.addCleanup(appmod.app.dependency_overrides.clear)
+        c = TestClient(appmod.app)
+        self.addCleanup(c.close)
+        page = c.get(f"/runs/{run.id}").text                # not submitted: configure
+        self.assertIn('id="references"', page)
+        self.assertIn('<script src="/static/dropfiles.js"></script>', page)
+        self.assertIn('name="designs"', page)
+        self.assertIn('name="sheet"', page)
+
+
+class _Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+# drops files on the /demo page's boxes as a browser does, then reports what each box holds
+_DROPS = """<script>window.addEventListener('load',function(){
+function file(n){return new File(['>a\\nACGT\\n'],n);}
+function drag(el,files,kinds){var dt=new DataTransfer();files.forEach(function(f){dt.items.add(f);});
+  kinds.forEach(function(k){el.dispatchEvent(new DragEvent(k,{bubbles:true,cancelable:true,dataTransfer:dt}));});}
+var out={},sheet=document.getElementById('anon-sheet'),des=document.getElementById('anon-designs');
+var sbox=sheet.closest('label'),card=sheet.closest('.card'),changes=0;
+sheet.addEventListener('change',function(){changes++;});
+function msg(el){var m=el.parentNode.querySelector('.drop-msg');return m&&m.style.display!=='none'?m.textContent:'';}
+function names(el){return [].map.call(el.files,function(f){return f.name;});}
+var steps=[
+ function(){drag(card,[file('x.fastq')],['dragenter']);drag(sbox,[file('s.csv')],['dragenter']);
+   out.lit=[sbox.classList.contains('dragover'),card.classList.contains('dragover')];
+   drag(sbox,[file('s.csv')],['drop']);},
+ function(){out.sheet=names(sheet);out.changes=changes;out.ok=msg(sheet);
+   drag(sbox,[file('notes.docx')],['dragenter','drop']);},
+ function(){out.bad=msg(sheet);out.kept=names(sheet);
+   drag(sbox,[file('a.csv'),file('b.csv')],['dragenter','drop']);},
+ function(){out.two=msg(sheet);
+   drag(des.closest('label'),[file('a.fasta'),file('b.GBK'),file('c.pdf')],['dragenter','drop']);},
+ function(){out.designs=names(des);out.left=msg(des);out.reads=window.anonDropped;
+   document.body.setAttribute('data-probe',JSON.stringify(out));}];
+(function next(){var f=steps.shift();if(!f)return;try{f();}catch(e){out.error=String(e);steps=[steps.pop()];}
+  setTimeout(next,150);})();});</script>"""
+
+
+@unittest.skipUnless(_chrome(), "no Chrome or Chromium to drop files in")
+class DropInABrowserTest(PortalTest):
+    def test_the_demo_pages_sheet_and_reference_boxes(self):
+        c = TestClient(appmod.app)
+        self.addCleanup(c.close)
+        with mock.patch.object(appmod, "_anon_uploads_paused", return_value=False):
+            page = c.get("/demo").text                  # not paused by this disk's use
+        self.assertIn('id="anon-sheet"', page)
+        tmp = temp_dir(self)
+        shutil.copytree(PKG / "static", tmp / "static")
+        (tmp / "demo.html").write_text(page.replace("</body>", _DROPS + "</body>"), encoding="utf-8")
+        server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), functools.partial(_Quiet, directory=str(tmp)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            dom = subprocess.run(
+                [_chrome(), "--headless", "--no-sandbox", "--disable-gpu",
+                 "--virtual-time-budget=5000", "--dump-dom",
+                 f"http://127.0.0.1:{server.server_address[1]}/demo.html"],
+                capture_output=True, text=True, timeout=120).stdout
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertIn('data-probe="', dom, "the drops never ran")
+        out = json.loads(_html.unescape(dom.split('data-probe="', 1)[1].split('"', 1)[0]))
+        self.assertNotIn("error", out, out.get("error"))
+        self.assertEqual(out["lit"], [True, False], "only the box under the file is lit")
+        self.assertEqual((out["sheet"], out["changes"], out["ok"]), (["s.csv"], 1, ""))
+        self.assertEqual(out["bad"], "notes.docx can't go here: this box takes .csv files.")
+        self.assertEqual(out["kept"], ["s.csv"])
+        self.assertEqual(out["two"], "Drop one file here, not 2.")
+        self.assertEqual(out["designs"], ["a.fasta", "b.GBK"])
+        self.assertTrue(out["left"].startswith("Left out c.pdf: this box takes .fasta, .fa,"), out["left"])
+        self.assertIsNone(out["reads"], "the reads box didn't take the drop")
 
 
 class RetryTest(PortalTest):
