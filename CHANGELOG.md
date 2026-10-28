@@ -37,6 +37,20 @@
   or running, the Redeploy button was disabled but looked exactly like an active one (the server already
   refused a second request). Every disabled button on the site is now greyed, with a not-allowed pointer and no
   hover change, and the Redeploy button says on hover that a redeploy is already asked for or running (#30).
+- **A report without a reference keeps its reference strip, with dashes.** With a reference, the top of a
+  sample's report shows five boxes (Reference, Identity, Differences, Size vs reference and Reference check);
+  without one it showed only "Not checked against a reference", and the rest of the strip was empty. The five
+  boxes now always show: without a reference each value is a muted "-", and the Reference box says "No
+  reference given", what a PASS means, and how to check it (add designs when you set up a run, or compare it to
+  one afterwards). A comparison made afterwards fills them, its size left as a dash, and a reference that
+  didn't match or couldn't be used gets the dashes too. The saved report and the shared (`/r/`) view draw the
+  same strip; the portal's views keep the Compare to a design link beside it (#28).
+- **A difference from the reference stands out in the zoomed-in read support.** At a substitution the
+  reference's base sat on a faint red box, easy to miss among the traces. It is now in white on a solid red box,
+  and a light red band runs down that column through the traces. A base the reference lacks is a white dash on
+  a solid amber box with an amber band, and the mark for bases only the reference has is larger, with a narrow
+  amber band between the two bases, so every difference reads at the same strength. The legend matches; the
+  zoomed-out view is unchanged.
 
 ## 1.2.1
 

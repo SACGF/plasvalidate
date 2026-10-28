@@ -144,13 +144,15 @@
       <li><b>Reference.</b> With a reference, beside the QC verdict: the reference the sample was checked
         against (the closest of several, with the runner-up when it was close, or the one chosen for it), the
         identity, whether there are mutations, the length against the reference's and the reference check's
-        own verdict, with a link to the sample's validation report, which says what each difference does.</li>
+        own verdict, with a link to the sample's validation report, which says what each difference does.
+        Without one, the same boxes show a dash, and say how to add a reference or compare to a design.</li>
       <li><b>Plasmid map, read support and features.</b> The circular map, the per-base read support (a
         Sanger-style view of how the reads support each base) and pLannotate's feature table, together. Click the
         map, a feature or a difference to move the read support there; the map shows where it is. Search a
         position, or a sequence of four or more bases (found on either strand), and step through the matches.
-        With a reference, it shows as a grey line under the called bases, with its own base where it differs,
-        and each difference is marked on the map.</li>
+        With a reference, it shows as a grey line under the called bases, with its own base on a red box where it
+        differs and an amber mark where bases are extra or missing, a light band down the traces at each
+        difference, and each difference is marked on the map.</li>
       <li><b>Long homopolymers.</b> Every run of 8 or more of one base: its length here, the length most reads
         show and the range a real share of them show, the reference's length, and whether the reads back it.
         Nanopore reads often miscount runs this long (a poly-A tail of 24 can read 22 to 28), so clones of one

@@ -131,6 +131,35 @@ class ReportScriptTest(unittest.TestCase):
         self.assertIn("FAIL", cells[4])
         self.assertEqual(len(cells), 5, "no validation link outside the portal")
 
+    def test_without_a_reference_the_strip_keeps_its_boxes(self):
+        data = _demo()
+        data["reference"] = None
+        data["verification"] = {"ready": True, "has_reference": False}
+        probe = """
+          out.cells=[].map.call(document.querySelectorAll('.refsum .rs-cell'),function(c){return c.textContent;});
+          out.nil=[].map.call(document.querySelectorAll('.refsum .v.nil'),function(v){return v.textContent;});"""
+        saved = self._run(data, probe, validation={"state": "compare", "url": "/r/abc/validate"})
+        cells = saved["cells"]
+        self.assertEqual(len(cells), 5, "the five boxes, no link in a saved copy")
+        self.assertIn("No reference given", cells[0])
+        self.assertIn("A PASS means the reads support this sequence, not that it is your design.",
+                      cells[0])
+        self.assertIn("add designs when you set up a run", cells[0])
+        self.assertEqual(cells[1:], ["Identity-", "Differences-", "Size vs reference-",
+                                     "Reference check-"])
+        self.assertEqual(saved["nil"], ["-"] * 4)
+        # the shared view draws the same strip, with the link to compare beside it
+        shared = self._run(data, probe, validation={"state": "compare", "url": "/r/abc/validate"},
+                           served=True)
+        self.assertEqual(shared["cells"][:5], cells)
+        self.assertIn("Compare to a design", shared["cells"][5])
+        # a comparison made afterwards fills them, the size left as a dash
+        later = self._run(data, probe, validation={
+            "state": "later", "name": "pA", "identity": 99.95, "n_differences": 2,
+            "verdict": "FAIL", "when": "28 Oct 2026", "url": "/r/abc/reference-validation/3"})
+        self.assertEqual(later["cells"][1:], ["Identity99.95%", "Differences2",
+                                              "Size vs reference-", "Reference checkFAIL"])
+
     def test_the_layout(self):
         out = self._run(_with_reference(_demo()), """
           out.titles=[].map.call(document.querySelectorAll('.sec-h h2'),function(h){return h.textContent;});
@@ -177,13 +206,23 @@ class ReportScriptTest(unittest.TestCase):
           var t=[].map.call(document.querySelectorAll('#sv-svg text'),function(x){return [x.textContent,x.getAttribute('fill')];});
           out.boxes=document.querySelectorAll('#sv-svg .sv-refdiff').length;
           var box=document.querySelector('#sv-svg .sv-refdiff');
-          out.red=box?box.nextSibling.textContent:null;
-          out.gaps=t.filter(function(x){return x[0]==='-'&&x[1]==='#B7791F';}).length;
+          out.red=box?[box.nextSibling.textContent,box.nextSibling.getAttribute('fill')]:null;
+          var gap=document.querySelector('#sv-svg .sv-refgap');
+          out.gap=gap?[gap.nextSibling.textContent,gap.nextSibling.getAttribute('fill')]:null;
+          out.gaps=document.querySelectorAll('#sv-svg .sv-refgap').length;
           out.dels=document.querySelectorAll('#sv-svg .sv-delmark').length;
+          out.cols=[].map.call(document.querySelectorAll('#sv-svg .sv-refcol'),function(r){return r.getAttribute('class');});
+          // the columns' bands are behind the traces
+          var tr=document.querySelector('#sv-svg path');
+          out.behind=!!tr&&!!(document.querySelector('#sv-svg .sv-refcol').compareDocumentPosition(tr)&4);
           out.marks=document.querySelectorAll('.pmap .dmark').length;""")
         seq = _demo()["support"]["seq"]
-        self.assertEqual(out["red"], next(b for b in "ACGT" if b != seq[1385]))
+        # the reference's base in white on the red box, a white dash on the amber one
+        self.assertEqual(out["red"], [next(b for b in "ACGT" if b != seq[1385]), "#fff"])
+        self.assertEqual(out["gap"], ["-", "#fff"])
         self.assertEqual((out["boxes"], out["gaps"], out["dels"], out["marks"]), (1, 1, 1, 3))
+        self.assertEqual(out["cols"], ["sv-refcol", "sv-refcol gap", "sv-refcol gap"])
+        self.assertTrue(out["behind"])
 
     def test_the_validation_link_in_the_portal(self):
         out = self._run(_with_reference(_demo()), """
