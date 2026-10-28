@@ -105,8 +105,11 @@ def drain(conn, *, timeout: float, poll: float = 15.0, out=sys.stdout,
     the workers too: only a drained queue is left suspended.
     """
     result = None
-    _suspend(conn)
     try:
+        # inside the try: a hang-up that lands once Redis has the suspension but before this
+        # call returns must resume the workers too, or they stay suspended with nothing to
+        # undo it
+        _suspend(conn)
         if worker_count(conn) == 0:
             print("no pipeline workers are registered in this Redis, so this is probably not "
                   "the service's queue; nothing was drained. Set REDIS_URL to the one the "
