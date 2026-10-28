@@ -140,6 +140,16 @@ def write_golden(rows: list[dict], path: Path = GOLDEN) -> None:
             w.writerow({k: keep[key][k] for k in FIELDS})
 
 
+def tool_env() -> dict:
+    """The environment with this Python's own bin folder first on PATH. The pipeline runs
+    minimap2, Flye, Medaka and the rest by name, and an operator's shell (redeploy.sh on the
+    server) has no conda environment active: called by full path, the env's python alone
+    found none of them."""
+    bindir = os.path.dirname(sys.executable)
+    path = os.environ.get("PATH", "")
+    return dict(os.environ, PATH=bindir + os.pathsep + path if path else bindir)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", type=Path, required=True, help="work folder (runs go here)")
@@ -174,7 +184,8 @@ def main(argv=None) -> int:
         print(f"[{group}] {' '.join(cmd)}", flush=True)
         log = args.out / f"{group}.log"
         with open(log, "w") as fh:
-            rc = subprocess.run(cmd, cwd=REPO, stdout=fh, stderr=subprocess.STDOUT).returncode
+            rc = subprocess.run(cmd, cwd=REPO, stdout=fh, stderr=subprocess.STDOUT,
+                                env=tool_env()).returncode
         if rc != 0:
             print(f"[{group}] the run failed (exit {rc}); see {log}")
             return 2
