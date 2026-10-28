@@ -15,10 +15,11 @@ Run (web env, repo root):  python -m unittest tests_web.test_queue_drain -v
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import shutil
-import socket
+import signal
 import subprocess
 import sys
 import time
@@ -29,6 +30,9 @@ from plasvalidate import queue_drain
 
 REPO = Path(__file__).resolve().parent.parent
 PARK = 1        # seconds between an idle test worker's looks at the suspension
+# A real-queue test takes about 10 s. One that takes this long has hung (a worker stuck in a
+# fork, a clean-up waiting on it), so it fails instead of stopping the whole run.
+LIMIT = 180
 
 
 class _Fake:
@@ -133,6 +137,22 @@ class DrainTest(unittest.TestCase):
                               clock=lambda: 0.0, sleep=sleep)
         self.assertEqual(fake.calls[-1], "resume")
 
+    def test_a_hang_up_as_the_suspension_lands_resumes_the_workers(self):
+        # Redis has the suspension but the call hasn't returned yet: the hang-up was raised
+        # before the drain's try, so nothing resumed the workers. The real-queue test sent its
+        # SIGHUP as soon as it saw the key, and under load it sometimes landed there.
+        fake = _Fake([[("w1", "run_sample_job(3)")]])
+        fake.install(self)
+
+        def suspend(_conn):
+            fake.calls.append("suspend")
+            raise KeyboardInterrupt
+        queue_drain._suspend = suspend
+        with self.assertRaises(KeyboardInterrupt):
+            queue_drain.drain(object(), timeout=600, poll=30, out=io.StringIO(),
+                              clock=lambda: 0.0, sleep=lambda _s: None)
+        self.assertEqual(fake.calls, ["suspend", "resume"])
+
 
 class BusyWorkersTest(unittest.TestCase):
     def test_a_job_deleted_while_it_runs_does_not_end_the_drain(self):
@@ -183,10 +203,18 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(out, "False")
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def _stop(proc) -> None:
+    """Stop a test's process without waiting for ever. An RQ worker's first SIGTERM waits for
+    the job it is on, a second one (a second or more later) kills the job, then SIGKILL."""
+    for send in (proc.terminate, proc.terminate, proc.kill):
+        if proc.poll() is not None:
+            return
+        send()
+        try:
+            proc.wait(timeout=10)
+            return
+        except subprocess.TimeoutExpired:
+            pass
 
 
 @unittest.skipUnless(shutil.which("redis-server") and shutil.which("rq"),
@@ -197,32 +225,51 @@ class RealQueueTest(unittest.TestCase):
 
     def setUp(self):
         from redis import Redis
+
+        def too_long(_signum, _frame):
+            raise TimeoutError(f"a real-queue test took over {LIMIT} s")
+        old = signal.signal(signal.SIGALRM, too_long) or signal.SIG_DFL
+        self.addCleanup(signal.signal, signal.SIGALRM, old)
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(LIMIT)
+
         self.tmp = Path(__import__("tempfile").mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        port = _free_port()
-        self.url = f"redis://127.0.0.1:{port}/0"
+        # A socket in the test's own folder, not a TCP port: a free port picked here could be
+        # taken by a test running beside this one before redis-server binds it, and the two
+        # tests would then share one Redis and see each other's workers and suspension.
+        sock = self.tmp / "redis.sock"
+        self.url = f"unix://{sock}?db=0"
         self.redis_proc = subprocess.Popen(
-            ["redis-server", "--port", str(port), "--save", "", "--appendonly", "no",
-             "--dir", str(self.tmp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(self.redis_proc.wait)
-        self.addCleanup(self.redis_proc.terminate)
+            ["redis-server", "--port", "0", "--unixsocket", str(sock), "--unixsocketperm", "700",
+             "--save", "", "--appendonly", "no", "--dir", str(self.tmp)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(_stop, self.redis_proc)
         self.conn = Redis.from_url(self.url)
-        for _ in range(100):
-            try:
-                self.conn.ping()
-                break
-            except Exception:
-                time.sleep(0.05)
-        # the portal's own worker class, as `plasvalidate worker` runs it
+        self.addCleanup(self.conn.close)
+        self.assertTrue(self._wait(self._redis_answers), "the test Redis didn't start")
+        # the portal's own worker class, as `plasvalidate worker` runs it (without RQ's
+        # scheduler, which forks a process of its own from the threaded worker)
         self.worker = subprocess.Popen(
-            ["rq", "worker", "-u", self.url, "--with-scheduler",
+            ["rq", "worker", "-u", self.url,
              "-w", "plasvalidate.queue_drain.ParkingWorker", "drain-test"],
             env=dict(os.environ, PYTHONPATH=str(REPO), PLASVALIDATE_PARK_SECONDS=str(PARK)),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(self.worker.wait)
-        self.addCleanup(self.worker.terminate)
+        self.addCleanup(_stop, self.worker)
 
-    def _wait(self, predicate, limit=20.0):
+    def _redis_answers(self) -> bool:
+        try:
+            return bool(self.conn.ping())
+        except Exception:
+            return False
+
+    def _stop_job(self, job_id) -> None:
+        from rq.command import send_stop_job_command
+        with contextlib.suppress(Exception):         # already over
+            send_stop_job_command(self.conn, job_id)
+
+    def _wait(self, predicate, limit=60.0):
+        # generous: under a full parallel run the worker can take many seconds to start
         end = time.monotonic() + limit
         while time.monotonic() < end:
             if predicate():
@@ -260,22 +307,24 @@ class RealQueueTest(unittest.TestCase):
         self.assertTrue(self._wait(lambda: job.get_status(refresh=True) == "finished"))
 
     def test_a_hang_up_mid_drain_resumes_the_workers(self):
-        import signal
         from rq import Queue
         q = Queue("drain-test", connection=self.conn)
         running = q.enqueue(time.sleep, 30)
+        # stop the 30 s job at the end, passed or not, or the worker's clean-up waits for it
+        self.addCleanup(self._stop_job, running.id)
         self.assertTrue(self._wait(lambda: running.get_status(refresh=True) == "started"))
         env = dict(os.environ, PYTHONPATH=str(REPO), REDIS_URL=self.url)
         proc = subprocess.Popen([sys.executable, "-m", "plasvalidate", "drain", "--timeout",
                                  "120", "--poll", "0.5"], env=env, cwd=REPO,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(_stop, proc)
+        # the drain sets its hang-up handler before it suspends, so once the key is there the
+        # signal is caught (and the drain resumes even if the suspension call is still
+        # returning: DrainTest.test_a_hang_up_as_the_suspension_lands_resumes_the_workers)
         self.assertTrue(self._wait(lambda: bool(self.conn.exists("rq:suspended"))))
         proc.send_signal(signal.SIGHUP)
-        proc.wait(timeout=20)
+        self.assertEqual(proc.wait(timeout=60), 130)
         self.assertFalse(self.conn.exists("rq:suspended"))
-        # done: stop the 30 s job, or the worker's clean-up waits for it to finish
-        from rq.command import send_stop_job_command
-        send_stop_job_command(self.conn, running.id)
 
 
 if __name__ == "__main__":

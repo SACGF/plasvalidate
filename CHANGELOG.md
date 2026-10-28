@@ -5,6 +5,15 @@
 - **`--ensemble` is no longer offered in the help.** `python -m validation_engine --help` listed it as
   experimental, but it isn't implemented: it logged a warning and ran the standard path. It is now left out of
   the help, and still accepted, so scripts that pass it keep running (#20).
+- **A hang-up the moment a drain suspends the workers resumes them.** `plasvalidate drain` resumes the workers
+  on any way out but a drained queue, but a hang-up (or Ctrl-C) that arrived once Redis had the suspension and
+  before the call returned was raised outside that guard, and left every worker suspended until someone typed
+  `plasvalidate resume`. The window is short, but the queue-drain test hit it under load: its hang-up test
+  failed once in a full parallel run. The suspension is now inside the guard. The real-queue tests also no
+  longer hang when something goes wrong: each has an overall limit of 3 minutes, their clean-up stops the RQ
+  worker and its job instead of waiting on them, each test's Redis listens on a socket in its own folder (a
+  free TCP port could be taken by a test running beside it), and the worker runs without RQ's scheduler, as
+  the portal's does (#22).
 
 ## 1.2.1
 
