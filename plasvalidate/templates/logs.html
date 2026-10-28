@@ -41,7 +41,13 @@
     {% endif %}
     <form method="post" action="/admin/redeploy" style="margin:0"
           onsubmit="return confirm('Redeploy from GitHub now? It runs scripts/redeploy.sh, as over SSH: the regression check first (any change stops it, with nothing touched), then running barcodes finish and queued ones wait, uploads in progress get up to 10 minutes, and the site is down for about a minute while it restarts.')">
-      <button type="submit"{% if d.state in ("requested", "running") %} disabled{% endif %}>Redeploy</button>
+      {%- if d.state == "requested" %}
+      <button type="submit" title="A redeploy has already been asked for and is waiting to start" disabled>Redeploy</button>
+      {%- elif d.state == "running" %}
+      <button type="submit" title="A redeploy is already running" disabled>Redeploy</button>
+      {%- else %}
+      <button type="submit">Redeploy</button>
+      {%- endif %}
     </form>
   </div>
   <div style="margin-top:10px">

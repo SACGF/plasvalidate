@@ -223,6 +223,34 @@ class AdminPagesTest(PortalTest):
         self.assertIn("didn't finish", self.c.get("/logs").text)
         self.assertTrue(redeploy.request("root@t.test"))                 # stale: may ask again
 
+    def test_the_log_shows_plain_text_and_the_disabled_button_says_why(self):
+        # redeploy.sh colours its headings for a terminal; the card showed the codes as text
+        # ("[1;36m==> ...[0m") and a disabled button that looked like an active one (#30)
+        self.sign_in()
+        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        (self.state / "status.json").write_text(json.dumps(
+            {"state": "running", "started": now, "finished": "", "exit": None,
+             "before": "abc1234", "after": ""}))
+        (self.state / "redeploy.log").write_text(
+            "\n\x1b[1;36m==> Checking the checkout can be updated\x1b[0m\n"
+            "\x1b[1;33m    1 barcode still running\x1b[0m\n\x1b]0;title\x07done\n")
+        self.assertEqual(redeploy.status()["log"],
+                         "\n==> Checking the checkout can be updated\n"
+                         "    1 barcode still running\ndone")
+        page = self.c.get("/logs").text
+        self.assertIn("==&gt; Checking the checkout can be updated", page)
+        self.assertNotIn("[1;36m", page)
+        self.assertNotIn("\x1b", page)
+        self.assertIn('title="A redeploy is already running" disabled>Redeploy', page)
+        (self.state / "status.json").write_text(json.dumps(
+            {"state": "done", "started": now, "finished": now, "exit": 0,
+             "before": "abc1234", "after": "def5678"}))
+        self.assertTrue(redeploy.request("root@t.test"))
+        self.assertIn('title="A redeploy has already been asked for and is waiting to start" '
+                      'disabled>Redeploy', self.c.get("/logs").text)
+        css = (Path(webapp.__file__).parent / "static" / "app.css").read_text()
+        self.assertIn("button:disabled,button:disabled:hover{", css)
+
     def test_another_site_cannot_press_the_button(self):
         self.sign_in()
         r = self.c.post("/admin/redeploy", headers={"Origin": "https://evil.example"})
