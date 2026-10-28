@@ -46,6 +46,8 @@ by default). On a small host, tune it with the `PLASVALIDATE_WEB_WORKERS` /
 | `reporting.py` | Wraps `plasvalidate/report/generate_report.py` to build the sample report |
 | `report/` | The self-contained HTML report: its sources and build (see [report/README.md](report/README.md)) |
 | `queue_drain.py` | `drain` and `resume`: let running barcodes finish before a redeploy |
+| `redeploy.py` | The Workers page's Redeploy button: leaves a request for the server's systemd unit, reads its status |
+| `errorlog.py` | The admin error log: copies every ERROR record into the database for the Errors page |
 | `cli.py` | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `drain`, `resume`, `--version` |
 | `templates/`, `static/` | Jinja page templates, styles and scripts |
 | `example_data/` | Bundled ONT sample behind **Generate example run** and **Run sample data**, plus the report and deliverables served by the public `/demo` |

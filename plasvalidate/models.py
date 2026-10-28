@@ -492,3 +492,21 @@ class UsageEvent(Base):
     run_s: Mapped[Optional[int]] = mapped_column(default=None)
     size_kb: Mapped[Optional[int]] = mapped_column(default=None)       # plasmid, whole kb
     version: Mapped[Optional[str]] = mapped_column(String(20), default=None)
+
+
+class ErrorEvent(Base):
+    """One ERROR the website or a pipeline worker logged (errorlog.py), for the superuser
+    /admin/errors page. Unlike a UsageEvent it is a technical record and may name an account,
+    a file or an address, so it is deleted after errorlog.KEEP_DAYS."""
+
+    __tablename__ = "error_event"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    level: Mapped[str] = mapped_column(String(10))
+    process: Mapped[str] = mapped_column(String(40))                   # "web 1234", "worker 5678"
+    logger: Mapped[str] = mapped_column(String(100))
+    origin: Mapped[str] = mapped_column(String(200))                   # module:function:line
+    message: Mapped[str] = mapped_column(Text)
+    traceback: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    version: Mapped[Optional[str]] = mapped_column(String(20), default=None)

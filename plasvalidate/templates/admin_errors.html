@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Errors · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Errors</h1>
+  <span class="sp"></span>
+  <a class="btn ghost" href="/logs">Workers</a>
+</div>
+
+<div class="card" style="margin-bottom:22px">
+  <div class="rescfg">
+    <div><span class="k">App errors, last 24 h</span><span class="v">{{ day.app }}</span></div>
+    <div><span class="k">Samples failed, last 24 h</span><span class="v">{{ day.samples }}</span></div>
+  </div>
+  <div class="hint" style="margin-top:12px">
+    App errors are what the website and the pipeline workers logged as an error, with the traceback; a
+    failed sample is a barcode whose pipeline job stopped with an error or ran out of time. Both are kept for
+    {{ keep_days }} days (failed samples also go when their run is deleted). Passwords in addresses are masked.
+    The service's journal has the same lines: <code>journalctl -u plasvalidate</code>.
+  </div>
+</div>
+
+<div class="filterbar">
+  Show
+  {% for key, label in [("all", "Everything"), ("app", "App errors"), ("samples", "Failed samples")] %}
+  <a class="btn{% if show != key %} ghost{% endif %}" href="/admin/errors?show={{ key }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+{% if rows %}
+<table class="tbl">
+  <thead><tr><th>When (UTC)</th><th>What</th><th>Where</th><th>Message</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td class="time mono">{{ r.at.strftime('%Y-%m-%d %H:%M:%S') if r.at else '—' }}</td>
+      {% if r.kind == "app" %}
+      <td style="white-space:nowrap"><span class="pl fail">App error</span></td>
+      <td class="mono" style="font-size:11.5px">{{ r.origin }}<br><span class="hint">{{ r.process }} · {{ r.logger }}{% if r.version %} · {{ r.version }}{% endif %}</span></td>
+      <td>
+        <div style="white-space:pre-wrap;word-break:break-word">{{ r.message }}</div>
+        {% if r.traceback %}
+        <details><summary class="hint" style="cursor:pointer">Traceback</summary>
+          <pre class="mono" style="white-space:pre-wrap;word-break:break-word;font-size:11.5px;margin:6px 0 0">{{ r.traceback }}</pre>
+        </details>
+        {% endif %}
+      </td>
+      {% else %}
+      <td style="white-space:nowrap"><span class="pl warn">Sample failed</span></td>
+      <td><a href="/runs/{{ r.run_id }}">{{ r.run_name or 'run' }}</a> · {{ r.alias or r.barcode }}
+        <span class="hint">({{ r.barcode }})</span><br>
+        <span class="hint">{{ r.owner or 'no account' }}{% if r.stage %} · at {{ r.stage }}{% endif %}</span></td>
+      <td><div style="white-space:pre-wrap;word-break:break-word">{{ r.message }}</div></td>
+      {% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="hint">Nothing in the last {{ keep_days }} days.</p>
+{% endif %}
+{% endblock %}

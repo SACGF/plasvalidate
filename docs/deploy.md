@@ -87,7 +87,7 @@ still point at another copy of the code:
 
 ```bash
 /opt/conda/envs/plasvalidate/bin/plasvalidate --version
-#   plasvalidate 1.2.0  (the release you installed)
+#   plasvalidate 1.2.1  (the release you installed)
 /opt/conda/envs/plasvalidate/bin/python -c "import plasvalidate; print(plasvalidate.__file__)"
 #   /opt/plasvalidate/plasvalidate/__init__.py
 ```
@@ -504,7 +504,7 @@ workers the `plasvalidate` group from step 1.
 ```bash
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://plasvalidate.com/    # 301 https://plasvalidate.com/
 curl -s -o /dev/null -w '%{http_code}\n' https://plasvalidate.com/                  # 200 (the landing page)
-curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.2.0"}
+curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.2.1"}
 curl -s http://127.0.0.1:8000/health/ready                                          # on the host: "status":"ok", and "warnings":[] in its details
 curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://plasvalidate.com/demo | grep -i '^content-encoding'   # gzip
 curl -s https://plasvalidate.com/demo | grep -c 'id="anon-paused"'                   # 0: no-login uploads are open
@@ -609,6 +609,58 @@ For a tool change, rebuild the environment in place of the `pip` line:
 `conda env remove -p /opt/conda/envs/plasvalidate`, then the `conda env create` and `pip install`
 lines of step 2, and step 3.
 
+### Redeploy from the admin page
+
+The Workers page (`/logs`) has a **Redeploy** button that runs the same `redeploy.sh` without
+an SSH session, and shows its progress, its result and the end of its log. The website can't
+run it itself (the script stops the service the website runs in, and needs root), so the
+button only leaves a request file, `/var/lib/plasvalidate/deploy/redeploy.request`. A path unit
+sees it and starts a root service, which deletes the request and runs
+`scripts/redeploy_requested.sh`: `redeploy.sh` as the checkout's owner, with that user's sudo,
+as if they had typed it. The script never reads the request (the website can write that
+folder), and writes its status and log to `/var/lib/plasvalidate-redeploy`, owned by root and
+readable by the `plasvalidate` group. So the most a forged request can do is deploy the branch
+the checkout already tracks.
+
+Set it up once:
+
+```ini
+# /etc/systemd/system/plasvalidate-redeploy.path
+[Unit]
+Description=Redeploy PlasValidate when an admin asks on the Workers page
+[Path]
+PathExists=/var/lib/plasvalidate/deploy/redeploy.request
+Unit=plasvalidate-redeploy.service
+[Install]
+WantedBy=multi-user.target
+
+# /etc/systemd/system/plasvalidate-redeploy.service
+[Unit]
+Description=Redeploy PlasValidate (asked for on the Workers page)
+[Service]
+Type=oneshot
+Group=plasvalidate
+UMask=0027
+StateDirectory=plasvalidate-redeploy
+StateDirectoryMode=0750
+TimeoutStartSec=2h
+# the same settings as for redeploy.sh over SSH, for example:
+# Environment=PLASVALIDATE_REGRESSION_DATA=/data/plasmid_2025.04
+ExecStart=/opt/plasvalidate/scripts/redeploy_requested.sh /var/lib/plasvalidate/deploy/redeploy.request /var/lib/plasvalidate-redeploy
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now plasvalidate-redeploy.path
+```
+
+The checkout's owner (`stat -c %U /opt/plasvalidate`) needs sudo without a password, as the
+`ubuntu` user on a cloud image has. With another data directory, change the path in both
+units; with another state directory, also set `PLASVALIDATE_REDEPLOY_STATE` on the portal's
+unit. `systemctl status plasvalidate-redeploy` and `journalctl -u plasvalidate-redeploy` show
+a run from the server side. A release that changes the environment still needs the steps above
+by hand; the page says so beside the button.
+
 ## Backups
 
 Back up daily:
@@ -666,6 +718,10 @@ and start it.
 - The portal and its pipeline workers log to standard output, which systemd keeps in the
   journal: `journalctl -u plasvalidate`. The journal rotates itself; its size cap is
   `SystemMaxUse=` and its age cap `MaxRetentionSec=`, both in `/etc/systemd/journald.conf`.
+- Every error the portal and its workers log is also kept in the database for 30 days and
+  shown on the admin **Errors** page (`/admin/errors`, linked from the Workers page), with its
+  traceback, beside the samples whose pipeline job failed. Passwords in addresses are masked;
+  at most 60 errors a minute per process are kept, and at most 10,000 in all.
 - NGINX's access and error logs are rotated by `/etc/logrotate.d/nginx`.
 - Redis logs to `/var/log/redis/`, rotated by its package.
 
