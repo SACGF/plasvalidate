@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -25,6 +26,17 @@ class FakePipelineTest(PortalTest):
 
     def setUp(self):
         super().setUp()
+        # run_sample_job points TMPDIR/TEMP/TMP at the job's scratch, which is deleted after:
+        # put them back, or every later test's child processes fall back to /tmp.
+        saved = {k: os.environ.get(k) for k in ("TMPDIR", "TEMP", "TMP")}
+
+        def restore():
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.addCleanup(restore)
         shutil.rmtree(settings.data_dir / "user", ignore_errors=True)
         self.run, [self.sample] = self.make_run(1, job_status=models.JOB_QUEUED)
         raw = Path(tempfile.mkdtemp()) / "fastq_pass"

@@ -28,7 +28,6 @@ from tests_web.harness import PortalTest
 from tests_web import test_wsd_worker
 from tests_web.test_login_throttle import _FakeRedis
 
-TODAY = dt.datetime.now(dt.timezone.utc).date().isoformat()
 
 
 def _events(db, kind=None):
@@ -50,13 +49,16 @@ class WhatIsKeptTest(PortalTest):
         run, (s,) = self.make_run(1, job_status=models.JOB_DONE)
         s.job.verdict, s.job.length = "PASS", 4690
         self.db.commit()
+        before = usage._today()
         usage.record_sample(self.db, s, s.job)
+        days = {before, usage._today()}           # the day, even when UTC midnight falls between
         owner = run.owner_id
         services.delete_run(self.db, run.id)
         services.delete_user(self.db, owner)
         (ev,) = _events(self.db)
-        self.assertEqual((ev.event, ev.day, ev.verdict, ev.size_kb, ev.signed_in),
-                         (usage.SAMPLE_DONE, TODAY, "PASS", 5, True))
+        self.assertIn(ev.day, days)
+        self.assertEqual((ev.event, ev.verdict, ev.size_kb, ev.signed_in),
+                         (usage.SAMPLE_DONE, "PASS", 5, True))
 
     def test_a_failure_to_record_is_dropped_not_raised(self):
         with mock.patch.object(models, "UsageEvent", side_effect=RuntimeError("disk")):
