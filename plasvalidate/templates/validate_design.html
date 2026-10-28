@@ -48,3 +48,14 @@
 </div>
 {% endif %}
 {% endblock %}
+
+{% block script %}
+<script src="/static/dropfiles.js"></script>
+<script>
+// the design box takes a dropped file, as if it were chosen (the whole card is the drop area)
+(function () {
+  var input = document.querySelector('input[name=full_fasta]');
+  if (input) pvDropInput(input, input.closest('.card'));
+})();
+</script>
+{% endblock %}

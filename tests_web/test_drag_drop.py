@@ -96,7 +96,9 @@ class FileBoxesTakeADropTest(PortalTest):
                                     "  var input = document.querySelector('.refadd input[name=' + name + ']');\n"
                                     "  if (input) pvDropInput(input, input.closest('.card'));"),
                 ("references.html", "['full_fasta', 'insert_fasta'].forEach(function (name) {\n"
-                                    "  pvDropInput(document.querySelector('input[name=' + name + ']'));")):
+                                    "  pvDropInput(document.querySelector('input[name=' + name + ']'));"),
+                ("validate_design.html", "var input = document.querySelector('input[name=full_fasta]');\n"
+                                         "  if (input) pvDropInput(input, input.closest('.card'));")):
             html = (PKG / "templates" / page).read_text(encoding="utf-8")
             self.assertIn('<script src="/static/dropfiles.js"></script>', html, page)
             self.assertIn(wiring, html, page)
@@ -104,7 +106,8 @@ class FileBoxesTakeADropTest(PortalTest):
         for page, inputs in (("new_run.html", ('id="sheet-file"', 'id="design-files"', 'id="keep-sheet"')),
                              ("demo.html", ('id="anon-sheet"', 'id="anon-designs"')),
                              ("run_detail.html", ('name="designs"', 'name="sheet"')),
-                             ("references.html", ('name="full_fasta"', 'name="insert_fasta"'))):
+                             ("references.html", ('name="full_fasta"', 'name="insert_fasta"')),
+                             ("validate_design.html", ('name="full_fasta"',))):
             html = (PKG / "templates" / page).read_text(encoding="utf-8")
             for attr in inputs:
                 self.assertRegex(html, r'<input [^>]*' + re.escape(attr) + r'[^>]*accept="', (page, attr))

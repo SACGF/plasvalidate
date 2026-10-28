@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.2
 
 - **`--ensemble` is no longer offered in the help.** `python -m validation_engine --help` listed it as
   experimental, but it isn't implemented: it logged a warning and ran the standard path. It is now left out of
@@ -53,7 +53,8 @@
   zoomed-out view is unchanged.
 - **A sample sheet or reference file can be dragged onto its box.** The reads box took a dropped folder or
   files, but the sample sheet and reference boxes only opened a file chooser. On Register a run, the no-login
-  upload on /demo, the configure screen's References and Sample sheet cards and the References page, a file
+  upload on /demo, the configure screen's References and Sample sheet cards, the References page and Compare to
+  a design, a file
   dropped on one of them now fills it as choosing it does, so the sample sheet's barcode check runs as before.
   Each takes the types its chooser offers (CSV for a sheet, FASTA or GenBank for references) and several files
   where it takes several; a file of another type is refused with a message under the box ("notes.docx can't go
@@ -372,7 +373,7 @@ its golden values on the released code.
 - **Mostly host DNA can look like a second plasmid.** In simulation, with 80% of the reads from E. coli, 4 of
   8 clean clones failed "not a single plasmid" (10-24%): long host reads overlap each other and count as a
   foreign molecule. Real samples seen so far carry at most about 20% E. coli, and this hasn't happened on
-  them. To be fixed in 1.2.2, with the benchmark rerun.
+  them. To be fixed in 1.2.3, with the benchmark rerun.
 
 ## 1.1.1
 
