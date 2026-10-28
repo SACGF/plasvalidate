@@ -84,6 +84,13 @@ class WiringTest(unittest.TestCase):
         self.assertIn("--sequence-only", wf)
         self.assertIn("regression_check", (REPO / "scripts" / "redeploy.sh").read_text())
 
+    def test_the_redeploy_script_can_be_run_as_documented(self):
+        # docs/deploy.md says ./scripts/redeploy.sh; it was stored without its executable
+        # bit, so on the server that was "Permission denied"
+        import os
+        for script in ("redeploy.sh", "backup.sh"):
+            self.assertTrue(os.access(REPO / "scripts" / script, os.X_OK), script)
+
     def test_the_runs_find_the_environments_tools(self):
         # redeploy.sh calls the env's python by full path from a shell with no env active:
         # the pipeline's tools (minimap2, Flye, Medaka) must be found beside that python
