@@ -11,6 +11,14 @@
   lists every error the website and the pipeline workers log, with where it happened and its traceback, beside
   the samples whose pipeline job failed, linked to their run. Kept for 30 days (at most 10,000), with passwords
   in addresses masked; the privacy page says so.
+- **Authlib raised to 1.9.1, and the web tier's pinned versions with it.** An audit of the pinned Python
+  packages found 7 known vulnerabilities in Authlib 1.7.2, the GitHub sign-in library (fixed in 1.8.0 to 1.9.1).
+  They are in parts PlasValidate doesn't use (signed-token checks, OpenID ID tokens, server-side grants) or in a
+  URL check on its fixed redirect address, so the risk was low, but the lowest version allowed is now 1.9.1.
+  The lock file's other web packages move to the newest versions the full test suites pass on (FastAPI 0.162,
+  Starlette 1.7, Uvicorn 0.54, Gunicorn 26.2, SQLAlchemy 2.0.55, RQ 2.12, redis-py 8.1 and three smaller ones);
+  with every dependency installed, the audit finds nothing else. The engine's pins (mappy, pyabpoa) and the
+  pipeline's tools stay at the versions the benchmark ran with.
 - **The regression panel finds the pipeline's tools from an operator's shell.** `redeploy.sh` runs the panel
   with the service's Python, called by its full path, and the shell it runs from usually has no conda
   environment active: minimap2 and Flye weren't found, the bundled sample failed, and the redeploy would have

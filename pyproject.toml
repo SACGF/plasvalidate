@@ -64,7 +64,7 @@ web = [
     "rq>=1.16",
     "bcrypt>=4.0",
     "zipstream-ng>=1.7",          # streamed download-zip archives (export endpoints)
-    "authlib>=1.6.5",             # GitHub OAuth redirect-flow client (state/CSRF); floor clears known CVEs
+    "authlib>=1.9.1",             # GitHub OAuth redirect-flow client (state/CSRF); floor clears known CVEs
     "httpx>=0.27",                # async HTTP client Authlib uses for token + API calls
 ]
 
