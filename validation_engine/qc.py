@@ -1162,7 +1162,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
         rec.second_species_small = _small > 0 and _small >= 0.5 * _foreign
         if same.get(bc):
             rec.same_plasmid_as = crosscheck.describe_same(
-                same[bc], {b: a for b, a in alias_of.items() if a})
+                same[bc], {b: a for b, a in alias_of.items() if a}, rec.length)
         rec.second_assembly = second_plasmid.describe(
             second.get(bc), second_match.get(bc), {b: a for b, a in alias_of.items() if a})
         srcs = cross.get(bc) or []

@@ -237,12 +237,33 @@ class TestSamePlasmid(unittest.TestCase):
         self.assertEqual(got["barcode01"], [("barcode02", 0)])
 
     def test_the_words(self):
+        # how close, not "the same plasmid": two clones 6 bases apart are different plasmids
+        # (#29); "identical" only when no base differs
+        self.assertEqual(X.describe_same([("barcode03", 6)], {}, 6361),
+                         "differs from the plasmid of barcode03 by only 6 bases (99.91% "
+                         "identical): possibly the same plasmid, or a mix-up between wells")
+        self.assertEqual(X.describe_same([("barcode02", 0)], {"barcode02": "pUC"}, 5000),
+                         "identical to the plasmid of barcode02 (pUC)")
+        self.assertEqual(X.describe_same([("barcode02", 1), ("barcode03", 2)], {}, 5000),
+                         "differs from the plasmids of barcode02 by only 1 base (99.98% "
+                         "identical) and barcode03 by only 2 bases (99.96% identical): "
+                         "possibly the same plasmid, or a mix-up between wells")
+        self.assertEqual(X.describe_same([("barcode02", 0), ("barcode04", 0),
+                                          ("barcode03", 2)], {}, 5000),
+                         "identical to the plasmids of barcode02 and barcode04, and differs "
+                         "from the plasmid of barcode03 by only 2 bases (99.96% identical): "
+                         "possibly the same plasmid, or a mix-up between wells")
+        # without a length (a label stored before the identity was), the bases alone
         self.assertEqual(X.describe_same([("barcode21", 4)], {}),
-                         "same plasmid as barcode21 (4 bases apart)")
-        self.assertEqual(X.describe_same([("barcode02", 0)], {"barcode02": "pUC"}),
-                         "same plasmid as barcode02 (pUC), identical")
-        self.assertEqual(X.describe_same([("barcode02", 1), ("barcode03", 2)], {}),
-                         "same plasmid as barcode02 (1 base apart) and barcode03 (2 bases apart)")
+                         "differs from the plasmid of barcode21 by only 4 bases: possibly the "
+                         "same plasmid, or a mix-up between wells")
+
+    def test_the_identity_is_never_rounded_up_to_identical(self):
+        self.assertEqual(X.identity(6, 6361), "99.91%")
+        self.assertEqual(X.identity(0, 6361), "100.00%")
+        self.assertEqual(X.identity(1, 30000), "99.99%")      # 99.997% would round to 100.00%
+        self.assertEqual(X.identity(2, 1500), "99.87%")       # the 2-base floor on a small one
+        self.assertIsNone(X.identity(3, None))
 
     def test_groups_join_samples_that_share_a_plasmid(self):
         same = {"b1": [("b2", 1), ("b3", 2)], "b2": [("b1", 1)], "b3": [("b1", 2)],
@@ -338,16 +359,16 @@ class TestRunLevel(unittest.TestCase):
             f">barcode03\n{a2}\n")
         X.run(d)
         rec = {r.barcode: r for r in qc.run(d)}
-        self.assertEqual(rec["barcode01"].same_plasmid_as,
-                         "same plasmid as barcode03 (3 bases apart)")
-        self.assertEqual(rec["barcode03"].same_plasmid_as,
-                         "same plasmid as barcode01 (3 bases apart)")
+        said = ("differs from the plasmid of {} by only 3 bases (99.94% identical): possibly the "
+                "same plasmid, or a mix-up between wells")
+        self.assertEqual(rec["barcode01"].same_plasmid_as, said.format("barcode03"))
+        self.assertEqual(rec["barcode03"].same_plasmid_as, said.format("barcode01"))
         self.assertIsNone(rec["barcode02"].same_plasmid_as)
         out = temp_dir(self) / "qc.tsv"
         qc.write_tsv(out, list(rec.values()))
         head, *rows = out.read_text().splitlines()
         col = head.split("\t").index("same_plasmid_as")
-        self.assertEqual(rows[0].split("\t")[col], "same plasmid as barcode03 (3 bases apart)")
+        self.assertEqual(rows[0].split("\t")[col], said.format("barcode03"))
 
     def test_no_table_means_no_label(self):
         rec = {r.barcode: r for r in qc.run(_cli_run(self))}["barcode01"]

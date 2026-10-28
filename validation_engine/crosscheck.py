@@ -30,11 +30,13 @@ unexplained plasmid-length reads (a bounded sample kept by the mixed-clone pass,
   plasmid_2025.04 a clean sample carries ~0.04% of other barcodes' reads; published
   demultiplexing error is 0.39-3.87% (PMID 34431763).
 
-The same pass also compares the delivered plasmids with each other: two samples carry the same
-plasmid when one aligns over its whole length to the other with at most ``SAME_MAX_DIFF_FRAC``
+The same pass also compares the delivered plasmids with each other: two samples are labelled
+SAME when one aligns over its whole length to the other with at most ``SAME_MAX_DIFF_FRAC``
 (0.1%, at least ``SAME_MIN_DIFFS``) differences. barcode11 on FBC27848 came out as barcode21's
 plasmid, 4 bases apart; its reads then counted as its own, so the source check alone could not
-say so. Replicates of one plasmid in several wells are labelled the same way.
+say so. Replicates of one plasmid in several wells are labelled the same way. The words say how
+close they are, not that they are the same: two clones a few bases apart are different
+plasmids, so only no difference at all is called identical.
 
 A sample's second plasmid, when it was assembled (``steps/second_plasmid``, as
 ``<bc>_2``), is compared with every delivered plasmid in the same way, and the nearest one that
@@ -357,15 +359,51 @@ def second_matches(samples: list[Sample], seconds: dict[str, str]
     return out
 
 
-def describe_same(pairs: list[tuple[str, int]], names: dict[str, str]) -> str:
-    """"same plasmid as barcode21 (4 bases apart)"; "..., identical" when no base differs."""
-    def one(bc, n):
+# what two plasmids a few bases apart may mean (the SAME label's words)
+SAME_MEANING = "possibly the same plasmid, or a mix-up between wells"
+
+
+def bases(n: int) -> str:
+    return f"{n} base{'s' if n != 1 else ''}"
+
+
+def identity(diffs: int, length: int | None) -> str | None:
+    """"99.91%": the share of a plasmid of *length* bp that *diffs* differences leave alike
+    (6 of 6,361 bp is 99.91%), to two decimal places, but never 100.00% while a base differs
+    (a near miss shows 99.99%). None when the length isn't known (a label stored before 1.2.2)."""
+    if not length or length <= 0:
+        return None
+    pct = 100.0 if not diffs else min(round(100.0 * (1 - diffs / length), 2), 99.99)
+    return f"{pct:.2f}%"
+
+
+def and_list(items: list[str]) -> str:
+    """"a", "a and b", "a, b and c"."""
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def describe_same(pairs: list[tuple[str, int]], names: dict[str, str],
+                  length: int | None = None) -> str:
+    """How close this sample's plasmid (*length* bp) is to each other sample's in *pairs*:
+    "identical to the plasmid of barcode02 (pUC)" when no base differs, otherwise "differs from
+    the plasmid of barcode21 by only 4 bases (99.92% identical): possibly the same plasmid, or a
+    mix-up between wells"."""
+    def who(bc):
         alias = names.get(bc)
-        who = f"{bc} ({alias})" if alias and alias != bc else bc
-        if n == 0:
-            return f"{who}, identical"
-        return f"{who} ({n} base{'s' if n != 1 else ''} apart)"
-    return "same plasmid as " + " and ".join(one(bc, n) for bc, n in pairs)
+        return f"{bc} ({alias})" if alias and alias != bc else bc
+
+    def by(n):
+        pct = identity(n, length)
+        return f"only {bases(n)}" + (f" ({pct} identical)" if pct else "")
+
+    def plasmids_of(items):
+        return f"the plasmid{'s' if len(items) > 1 else ''} of {and_list(items)}"
+    alike = [who(bc) for bc, n in pairs if n == 0]
+    near = [f"{who(bc)} by {by(n)}" for bc, n in pairs if n]
+    words = [f"identical to {plasmids_of(alike)}"] if alike else []
+    if near:
+        words.append(f"differs from {plasmids_of(near)}")
+    return ", and ".join(words) + (f": {SAME_MEANING}" if near else "")
 
 
 def same_groups(same: dict[str, list[tuple[str, int]]]) -> list[tuple[tuple[str, ...], int]]:

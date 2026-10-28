@@ -209,9 +209,13 @@
         hover to see which. Plasmids too alike for the reads to tell apart are named together. With an account
         you can turn the check off on the run's configure screen.</li>
       <li><b>SAME (label, not a verdict).</b> Beside a sample's verdict on the run page when another sample of the run
-        delivered the same plasmid (differing at no more than 0.1% of its bases), for example replicate wells, or a
-        sample that came out as its neighbour's plasmid. Hover for which sample and how many bases apart. The labels
-        are cleared when you re-run, clear or remove a sample, and come back once every sample has finished.</li>
+        delivered a plasmid differing from its own at no more than 0.1% of its bases, for example replicate wells, or
+        a sample that came out as its neighbour's plasmid. Two clones a few bases apart are different plasmids, so
+        the label says how close they are, and calls them identical only when no base differs: "barcode01 and
+        barcode03 have identical plasmids", or "barcode01 and barcode03 differ by only 6 bases (99.91% identical):
+        possibly the same plasmid, or a mix-up between wells" (the share of the plasmid's length alike, to two
+        decimal places). Hover over SAME for which sample and how close. The labels are cleared when you re-run,
+        clear or remove a sample, and come back once every sample has finished.</li>
       <li><b>Mixed clone (FAIL).</b> The reads split into two populations whose differences travel together on
         the same reads at three or more positions, so the consensus averages two closely related plasmids and is
         a faithful copy of neither. A position counts only if the other version is in at least 10% of the reads
