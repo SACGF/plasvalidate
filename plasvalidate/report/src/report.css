@@ -287,13 +287,12 @@
   .dftbl .dfrow{cursor:pointer}.dftbl .dfrow:hover td,.dftbl .dfrow:focus td{background:var(--accent-soft)}
   @media print{.sv-find,.sv-qinfo{display:none}}
   .dmark{cursor:pointer}.dmark:hover line{stroke-width:4}
-  .sv-delmark{cursor:help}
+  .sv-delshare{cursor:help}.sv-delshare text{fill:#8A5A12}.sv-delshare-bg{fill:#fff;opacity:.85}
   .sv-refnote{color:var(--muted)}.sv-refnote b{font-weight:700}
-  .sv-refdiff{fill:#C0392B;opacity:.9}.sv-refgap{fill:#B7791F;opacity:.9}
+  .sv-refdiff{fill:#C0392B;opacity:.9}.sv-refgap,.sv-refdel{fill:#B7791F;opacity:.9}
   .sv-refcol{fill:#C0392B;opacity:.12}.sv-refcol.gap{fill:#B7791F;opacity:.12}
   .sv-legend .sv-refdiff-i,.sv-legend .sv-refgap-i{display:inline-block;width:9px;height:9px;border-radius:2px;background:#C0392B;opacity:.9;margin:0 4px 0 2px;vertical-align:-1px}
   .sv-legend .sv-refgap-i{background:#B7791F}
-  .sv-legend .sv-delmark-i{color:#B7791F;font-weight:700}
   .hpbox{margin-top:22px}
   .subh{font-size:13px;font-weight:640;margin:0 0 8px}
   .subh span{font-weight:400;color:var(--muted);font-size:11.5px;margin-left:8px}
