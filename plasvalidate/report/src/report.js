@@ -247,22 +247,24 @@
       '<span><i style="background:'+svCol('C')+'"></i>C</span><span><i style="background:'+svCol('G')+'"></i>G</span>'+
       '<span><i style="background:'+svCol('T')+'"></i>T</span>'+
       '<span><i class="sv-md-i"></i>Medaka&#8209;corrected base</span>'+
-      (refTrack(D)?'<span><i style="background:#9AA8A5"></i>reference: <i class="sv-refdiff-i"></i>its base where it differs, <i class="sv-refgap-i"></i>absent from it, <b class="sv-delmark-i">▾</b> bases only it has</span>':'')+
+      (refTrack(D)?'<span><i style="background:#9AA8A5"></i>reference: <i class="sv-refdiff-i"></i>its base where it differs, <i class="sv-refgap-i"></i>a base only one of the two has (- in the other)</span>':'')+
       '<span class="sv-hint">click a base · scroll to zoom · drag to pan</span></div></div>';
   }
   // The reference, base by base against the plasmid, for the read support's grey line: the
   // stretch it was compared over, its base at each substitution, the plasmid bases an
-  // insertion adds (absent from it) and the bases a deletion lacks (between two bases).
+  // insertion adds (absent from it) and the bases a deletion lacks (after the base they
+  // follow), with the difference itself for the reads' share and the details on a click.
   function refTrack(D){
     var vf=D.verification||{},R=D.reference||{};
     if(!vf.has_reference||!R.plasmid_span||R.plasmid_span.length!==2)return null;
-    var t={span:[R.plasmid_span[0]-1,R.plasmid_span[1]-1],sub:{},gap:{},del:{},name:R.name||'reference'};
+    var t={span:[R.plasmid_span[0]-1,R.plasmid_span[1]-1],sub:{},gap:{},del:{},deld:{},name:R.name||'reference'};
     (vf.differences||[]).forEach(function(d){if(!d.plasmid_pos)return;var i=d.plasmid_pos-1;
       if(d.kind==='SNP')t.sub[i]=d.design||'?';
       else if(d.kind==='INS'){var k=(d.plasmid||'').length||1;for(var j=0;j<k;j++)t.gap[i+j]=1;}
-      else if(d.kind==='DEL')t.del[i]=d.design||'';});
+      else if(d.kind==='DEL'){t.del[i]=d.design||'';t.deld[i]=d;}});
     return t;
   }
+  function svShare(v){return (v*100).toFixed(1).replace(/\.0$/,'')+'%';}
   function refCovers(t,q){var a=t.span[0],b=t.span[1];return a<=b?(q>=a&&q<=b):(q>=a||q<=b);}
   function svZoomAt(f,center){
     var st=window.__sv; if(!st)return;
@@ -287,10 +289,23 @@
     var svg=document.getElementById('sv-svg'); if(!svg)return;
     var L=st.L,s=st.win[0],e=st.win[1],span=Math.max(1,e-s);
     var W=900,padL=46,padR=14,pw=W-padL-padR;
-    function xx(p){return padL+((p-s)/span)*pw;}
     var Aa=st.a,Cc=st.c,Gg=st.g,Tt=st.t,DEP=st.dep,SEQ=st.seq;
     var detail=span<=SV_DETAIL;                         // per-base peaks + letters + line graph
     var RT=st.ref;                                      // the reference's grey line, if any
+    // Zoomed in, a deletion against the reference opens a column per base the reference has
+    // there, after the base it follows, as an alignment does. COLS maps each column drawn to
+    // [q], delivered base q, or [q,k], the reference's k-th base after it; CI maps q to its
+    // column. Positions everywhere else (the ruler, a click, search, panning) stay delivered.
+    var COLS=null,CI=null;
+    if(detail&&RT){COLS=[];CI={};
+      for(var qd=s;qd<e;qd++){CI[qd]=COLS.length;COLS.push([qd]);
+        if(RT.del[qd]!=null)for(var kd=0;kd<(RT.del[qd]||'?').length;kd++)COLS.push([qd,kd]);}}
+    st.cols=COLS;
+    var ncol=COLS?COLS.length:span;
+    function xc(c){return padL+(c/ncol)*pw;}           // a column (from the left) -> x
+    function xx(p){if(!COLS)return padL+((p-s)/span)*pw; // a delivered position -> x
+      var b=Math.floor(p);return b<s?xc(0):b>=e?xc(ncol):xc(CI[b]+(p-b));}
+    function xe(p){return (COLS&&p>s&&p<=e)?xc(CI[p-1]+1):xx(p);}  // just after base p-1, before a gap
     var H=detail?(RT?122:110):(RT?78:70);               // detail ~half height · overview short
     svg.setAttribute('viewBox','0 0 900 '+H);
     var rulerY=detail?9:11, letterY=20, refY=detail?33:47,
@@ -304,40 +319,51 @@
       function yt(fr){return ln1-Math.min(1,fr)*(ln1-ln0);}
       // a light band down the column at each difference from the reference, behind the
       // traces, so the position stands out in them too: red at a substitution, amber over an
-      // insertion's bases and, narrower, between the two bases a deletion falls between
-      if(RT){var cw0=pw/span,cy0=rulerY+3,ch0=ln1-cy0;
-        for(var qc=s;qc<e;qc++){if(!refCovers(RT,qc))continue;
-          if(RT.sub[qc]||RT.gap[qc])o+='<rect class="sv-refcol'+(RT.gap[qc]?' gap':'')+'" x="'+xx(qc).toFixed(1)+'" y="'+cy0+'" width="'+cw0.toFixed(1)+'" height="'+ch0+'"/>';
-          if(RT.del[qc]!=null){var wd=Math.max(3,cw0*0.4);
-            o+='<rect class="sv-refcol gap" x="'+(xx(qc+1)-wd/2).toFixed(1)+'" y="'+cy0+'" width="'+wd.toFixed(1)+'" height="'+ch0+'"/>';}}}
+      // insertion's bases and over a deletion's columns
+      if(RT){var cw0=pw/ncol,cy0=rulerY+3,ch0=ln1-cy0;
+        for(var qc=s;qc<e;qc++){
+          if(RT.del[qc]!=null)o+='<rect class="sv-refcol gap" x="'+xe(qc+1).toFixed(1)+'" y="'+cy0+'" width="'+(cw0*(RT.del[qc]||'?').length).toFixed(1)+'" height="'+ch0+'"/>';
+          if(!refCovers(RT,qc))continue;
+          if(RT.sub[qc]||RT.gap[qc])o+='<rect class="sv-refcol'+(RT.gap[qc]?' gap':'')+'" x="'+xx(qc).toFixed(1)+'" y="'+cy0+'" width="'+cw0.toFixed(1)+'" height="'+ch0+'"/>';}}
       [0,0.5,1].forEach(function(v){var y=yt(v);
         o+='<line x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'" stroke="#EDF3F1"/>';
         o+='<text x="'+(padL-5)+'" y="'+(y+3).toFixed(1)+'" class="axis" text-anchor="end">'+(v*100)+'%</text>';});
-      var lfs=Math.max(3,Math.min(11,pw/span*1.6)), chan={A:Aa,C:Cc,G:Gg,T:Tt};
+      // (a deletion's columns have no read base: every trace drops to the floor across them)
+      var lfs=Math.max(3,Math.min(11,pw/ncol*1.6)), chan={A:Aa,C:Cc,G:Gg,T:Tt};
       ['A','C','G','T'].forEach(function(b){var arr=chan[b],pts=[];
-        for(var q=s;q<e;q++){var d=DEP[q]||0; pts.push([xx(q+0.5),yt(d?arr[q]/d:0)]);}
+        for(var c=0;c<ncol;c++){var q=COLS?COLS[c][0]:s+c,d=(COLS&&COLS[c].length>1)?0:(DEP[q]||0);
+          pts.push([xc(c+0.5),yt(d?arr[q]/d:0)]);}
         if(pts.length<2)return;
         var dl=svSmooth(pts,0.5);
         o+='<path d="'+dl+' L'+pts[pts.length-1][0].toFixed(1)+' '+ln1+' L'+pts[0][0].toFixed(1)+' '+ln1+' Z" fill="'+svCol(b)+'" opacity="0.13"/>';
         o+='<path d="'+dl+'" fill="none" stroke="'+svCol(b)+'" stroke-width="1.2" opacity="0.9"/>';});
-      for(var q2=s;q2<e;q2++)o+='<text x="'+xx(q2+0.5).toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT.replace(/"/g,"'")+'" font-weight="600" fill="'+svCol(SEQ[q2])+'">'+esc(SEQ[q2])+'</text>';
+      for(var c2=0;c2<ncol;c2++){var ch2=(COLS&&COLS[c2].length>1)?'-':SEQ[COLS?COLS[c2][0]:s+c2];
+        o+='<text x="'+xc(c2+0.5).toFixed(1)+'" y="'+letterY+'" text-anchor="middle" font-size="'+lfs.toFixed(1)+'" font-family="'+FONT.replace(/"/g,"'")+'" font-weight="600" fill="'+svCol(ch2)+'">'+esc(ch2)+'</text>';}
       // Flag Medaka-corrected bases (a small triangle under the letter) without needing a click.
       if(st.md)for(var qm=s;qm<e;qm++)if(st.md[qm]){var xm=xx(qm+0.5);
         o+='<path class="sv-mdmark" d="M'+(xm-3).toFixed(1)+' 25 L'+(xm+3).toFixed(1)+' 25 L'+xm.toFixed(1)+' 21 Z"/>';}
       // the reference under the called bases: grey where it agrees, its own base in white on
       // a red box at a substitution, a white dash on an amber box where the plasmid has bases
-      // it lacks, and an amber mark between two bases where it has bases the plasmid lacks
+      // it lacks, and its bases in white on amber boxes in a deletion's columns, with the
+      // share of reads as here (the deletion) over them
       if(RT){o+='<text x="'+(padL-5)+'" y="'+refY+'" class="axis" text-anchor="end">ref</text>';
-        var rfs=Math.max(3,Math.min(10,pw/span*1.45)),bw=Math.max(4,pw/span*0.9);
-        for(var qr=s;qr<e;qr++){if(!refCovers(RT,qr))continue;
-          var rb,rc,strong=true,box='';
-          if(RT.gap[qr]){rb='-';rc='#fff';box='sv-refgap';}
-          else if(RT.sub[qr]){rb=RT.sub[qr];rc='#fff';box='sv-refdiff';}
-          else{rb=SEQ[qr];rc='#9AA8A5';strong=false;}
-          if(box)o+='<rect class="'+box+'" x="'+(xx(qr+0.5)-bw/2).toFixed(1)+'" y="'+(refY-9)+'" width="'+bw.toFixed(1)+'" height="11" rx="2"/>';
-          o+='<text x="'+xx(qr+0.5).toFixed(1)+'" y="'+refY+'" text-anchor="middle" font-size="'+rfs.toFixed(1)+'" font-family="'+FONT.replace(/"/g,"'")+'" font-weight="'+(strong?'700':'500')+'" fill="'+rc+'">'+esc(rb)+'</text>';
-          if(RT.del[qr]!=null){var xd=xx(qr+1);
-            o+='<g class="sv-delmark"><title>'+esc((RT.del[qr]||'bases')+' in the reference, missing here')+'</title><path d="M'+(xd-5).toFixed(1)+' '+(refY-12)+' L'+(xd+5).toFixed(1)+' '+(refY-12)+' L'+xd.toFixed(1)+' '+(refY-4)+' Z" fill="#B7791F"/><line x1="'+xd.toFixed(1)+'" y1="'+(refY-5)+'" x2="'+xd.toFixed(1)+'" y2="'+(refY+3)+'" stroke="#B7791F" stroke-width="2.4"/></g>';}}}
+        var rfs=Math.max(3,Math.min(10,pw/ncol*1.45)),bw=Math.max(4,pw/ncol*0.9),ff=FONT.replace(/"/g,"'");
+        function refBase(x,rb,rc,box){
+          if(box)o+='<rect class="'+box+'" x="'+(x-bw/2).toFixed(1)+'" y="'+(refY-9)+'" width="'+bw.toFixed(1)+'" height="11" rx="2"/>';
+          o+='<text x="'+x.toFixed(1)+'" y="'+refY+'" text-anchor="middle" font-size="'+rfs.toFixed(1)+'" font-family="'+ff+'" font-weight="'+(box?'700':'500')+'" fill="'+rc+'">'+esc(rb)+'</text>';}
+        for(var qr=s;qr<e;qr++){
+          if(refCovers(RT,qr)){
+            if(RT.gap[qr])refBase(xx(qr+0.5),'-','#fff','sv-refgap');
+            else if(RT.sub[qr])refBase(xx(qr+0.5),RT.sub[qr],'#fff','sv-refdiff');
+            else refBase(xx(qr+0.5),SEQ[qr],'#9AA8A5','');}
+          if(RT.del[qr]!=null){var db=RT.del[qr]||'?',dd=RT.deld[qr]||{},c0=CI[qr]+1;
+            for(var kr=0;kr<db.length;kr++)refBase(xc(c0+kr+0.5),db.charAt(kr),'#fff','sv-refdel');
+            var tip=(RT.del[qr]||'Bases')+' in the reference, missing here after base '+n(qr+1)+
+              (dd.plasmid_share!=null?': '+(dd.plasmid_share*100).toFixed(1)+'% of reads as here, '+(dd.reference_share!=null?(dd.reference_share*100).toFixed(1)+'%':'-')+' as the reference':'');
+            var gx=(xc(c0)+xc(c0+db.length))/2,lab=dd.plasmid_share!=null?svShare(dd.plasmid_share):'',lw=lab.length*5.6+6;
+            o+='<g class="sv-delshare"><title>'+esc(tip)+'</title><rect x="'+xc(c0).toFixed(1)+'" y="'+(rulerY+3)+'" width="'+(xc(c0+db.length)-xc(c0)).toFixed(1)+'" height="'+(ln1-rulerY-3)+'" fill="transparent"/>'+
+              (lab?'<rect class="sv-delshare-bg" x="'+(gx-lw/2).toFixed(1)+'" y="'+(ln0+2)+'" width="'+lw.toFixed(1)+'" height="12" rx="2"/>'+
+                '<text x="'+gx.toFixed(1)+'" y="'+(ln0+11)+'" text-anchor="middle" font-size="9.5" font-family="'+ff+'" font-weight="700">'+esc(lab)+'</text>':'')+'</g>';}}}
     } else {
       // zoomed-out: Geneious-style sequence track. While bases are still wide enough, draw the
       // consensus as solid colour blocks (each base its own colour, no stacking); once they'd
@@ -363,7 +389,7 @@
             o+='<line x1="'+xk.toFixed(1)+'" y1="'+(refY-5)+'" x2="'+xk.toFixed(1)+'" y2="'+(refY+5)+'" stroke="'+kc[1]+'" stroke-width="2"/>';});});}
     }
     var ts=span<=60?10:span<=200?50:span<=1000?200:span<=4000?1000:span<=12000?2000:5000,t0=Math.ceil(s/ts)*ts;
-    for(var v=t0;v<e;v+=ts){var xv=xx(v);
+    for(var v=t0;v<e;v+=ts){var xv=xe(v);
       o+='<line x1="'+xv.toFixed(1)+'" y1="'+(rulerY+2)+'" x2="'+xv.toFixed(1)+'" y2="'+(rulerY+7)+'" stroke="#C7D6D2"/>';
       o+='<text x="'+xv.toFixed(1)+'" y="'+rulerY+'" class="axis" text-anchor="middle">'+(v>=1000?(v/1000)+'k':v)+'</text>';}
     // Features are in the MAP's coordinate length; scale them so their FRACTION matches the
@@ -377,7 +403,7 @@
     (st.feats||[]).forEach(function(f){if(f.s==null||f.e==null)return;var col=C[tkey(f.t)];
       if(f.e>=f.s){svFeat(f.s,f.e,col,f.n);}else{svFeat(f.s,mapL,col,f.n);svFeat(0,f.e,col,f.n);}});
     // the bases a search, a difference or the map moved the viewer to
-    if(st.hl&&st.hl[1]>s&&st.hl[0]<e){var h0=xx(Math.max(s,st.hl[0])),h1=xx(Math.min(e,st.hl[1]));
+    if(st.hl&&st.hl[1]>s&&st.hl[0]<e){var h0=xx(Math.max(s,st.hl[0])),h1=xe(Math.min(e,st.hl[1]));
       o='<rect class="sv-hl" x="'+h0.toFixed(1)+'" y="'+(rulerY+3)+'" width="'+Math.max(2,h1-h0).toFixed(1)+'" height="'+(ft0-rulerY-4)+'" rx="2"/>'+o;}
     svg.innerHTML=o;
     var hm=document.getElementById('sv-hit-mark');
@@ -393,6 +419,13 @@
     if(!st||!svg||!box)return;
     var r=svg.getBoundingClientRect(),padL=46,padR=14,pw=900-padL-padR,span=st.win[1]-st.win[0];
     var xsvg=((clientX-r.left)/r.width)*900,q=Math.floor(st.win[0]+((xsvg-padL)/pw)*span);
+    if(st.cols){var c=Math.floor(((xsvg-padL)/pw)*st.cols.length),col=st.cols[c];  // zoomed in: by column
+      q=col?col[0]:-1;
+      if(col&&col.length>1){var R0=st.ref,dd=R0.deld[q]||{};                // a deletion's column
+        box.innerHTML='<b>After position '+n(q+1)+'</b> · the reference has <b>'+esc(R0.del[q]||'bases')+'</b> here, missing from this plasmid'+
+          (dd.plasmid_share!=null?' · '+(dd.depth!=null?'<b>'+n(dd.depth)+'</b> reads: ':'')+(dd.plasmid_share*100).toFixed(1)+'% as here, '+
+            (dd.reference_share!=null?(dd.reference_share*100).toFixed(1)+'%':'-')+' as the reference':'');
+        return;}}
     if(q<0||q>=st.L){box.innerHTML='<span class="sv-inspect-hint">Click a base to see its per-read A/C/G/T counts.</span>';return;}
     var dep=st.dep[q]||0,b=st.seq[q];
     function pct(v){return dep?' <span class="sv-pct">('+(100*v/dep).toFixed(1)+'%)</span>':'';}

@@ -1,5 +1,6 @@
 """The report's own script, run in a headless browser: the reference summary, the layout,
-search, moving the read support, the reference line and the map's marks.
+search, moving the read support, the reference line (a deletion as gap columns) and the
+map's marks.
 
 Users asked to see whether a clone matches its design without leaving the report, to search
 the per-base read support instead of scrolling, and to see each difference on the map. These
@@ -210,19 +211,72 @@ class ReportScriptTest(unittest.TestCase):
           var gap=document.querySelector('#sv-svg .sv-refgap');
           out.gap=gap?[gap.nextSibling.textContent,gap.nextSibling.getAttribute('fill')]:null;
           out.gaps=document.querySelectorAll('#sv-svg .sv-refgap').length;
-          out.dels=document.querySelectorAll('#sv-svg .sv-delmark').length;
+          out.dels=document.querySelectorAll('#sv-svg .sv-refdel').length;
           out.cols=[].map.call(document.querySelectorAll('#sv-svg .sv-refcol'),function(r){return r.getAttribute('class');});
           // the columns' bands are behind the traces
           var tr=document.querySelector('#sv-svg path');
           out.behind=!!tr&&!!(document.querySelector('#sv-svg .sv-refcol').compareDocumentPosition(tr)&4);
           out.marks=document.querySelectorAll('.pmap .dmark').length;""")
         seq = _demo()["support"]["seq"]
-        # the reference's base in white on the red box, a white dash on the amber one
+        # the reference's base in white on the red box, a white dash on the amber one, and the
+        # deletion's two bases on amber boxes of their own
         self.assertEqual(out["red"], [next(b for b in "ACGT" if b != seq[1385]), "#fff"])
         self.assertEqual(out["gap"], ["-", "#fff"])
-        self.assertEqual((out["boxes"], out["gaps"], out["dels"], out["marks"]), (1, 1, 1, 3))
+        self.assertEqual((out["boxes"], out["gaps"], out["dels"], out["marks"]), (1, 1, 2, 3))
         self.assertEqual(out["cols"], ["sv-refcol", "sv-refcol gap", "sv-refcol gap"])
         self.assertTrue(out["behind"])
+
+    def test_a_deletion_opens_gap_columns(self):
+        # Ashi asked to see a deletion against the reference as an alignment shows it: a "-"
+        # per missing base in the plasmid's row, the reference's bases under them, the share
+        # of reads as here over them; the ruler, a click and the map keep the plasmid's bases.
+        data = _with_reference(_demo())
+        L = len(data["support"]["seq"])
+        data["verification"]["differences"].append(
+            {"plasmid_pos": L, "kind": "DEL", "change": "3 bases (TTA) missing here",
+             "plasmid": "", "design": "TTA", "plasmid_share": 1.0, "reference_share": 0.0,
+             "feature": "", "frame": "", "reading": ""})
+        out = self._run(data, """
+          var st=window.__sv,svg=document.getElementById('sv-svg');
+          function row(y){return [].filter.call(svg.querySelectorAll('text'),function(t){return t.getAttribute('y')===y;});}
+          function look(){var c=st.cols;return {
+            letters:row('20').map(function(t){return t.textContent;}).join(''),
+            dels:[].map.call(svg.querySelectorAll('.sv-refdel'),function(r){return r.nextSibling.textContent;}).join(''),
+            share:[].map.call(svg.querySelectorAll('.sv-delshare text'),function(t){return t.textContent;}),
+            ticks:svg.querySelectorAll('line[stroke="#B7791F"]').length,ncol:c?c.length:null};}
+          function xOf(i){var r=svg.getBoundingClientRect();return r.left+((46+(i+0.5)/st.cols.length*840)/900)*r.width;}
+          function col(q,k){for(var i=0;i<st.cols.length;i++){var c=st.cols[i];
+            if(c[0]===q&&(k==null?c.length===1:c[1]===k))return i;}return -1;}
+          st.win=[1370,1420];svDraw();out.mid=look();
+          // the ruler's 1.41k sits after base 1,410, two columns on from where it would be
+          var tk=row('9').filter(function(t){return t.textContent==='1.41k';})[0];
+          out.tick=[+tk.getAttribute('x'),46+(col(1409)+1)/st.cols.length*840];
+          out.tip=svg.querySelector('.sv-delshare title').textContent;
+          svInspect(xOf(col(1402)));out.after=document.getElementById('sv-inspect').textContent.replace(/\\u00a0/g," ");
+          svInspect(xOf(col(1401,1)));out.gap=document.getElementById('sv-inspect').textContent.replace(/\\u00a0/g," ");
+          pvFind('1,403');out.hl=st.hl;
+          st.win=[1352,1402];svDraw();out.edge=look();
+          st.win=[%d,%d];svDraw();out.origin=look();
+          st.win=[0,%d];svDraw();out.whole=look();""" % (L - 50, L, L))
+        seq = data["support"]["seq"]
+        # bases 1,371 to 1,420 with the two missing bases after 1,402 as "-"
+        self.assertEqual(out["mid"]["letters"],
+                         "".join(seq[1370:1402]) + "--" + "".join(seq[1402:1420]))
+        self.assertEqual((out["mid"]["dels"], out["mid"]["share"], out["mid"]["ncol"]),
+                         ("GA", ["90%"], 52))
+        self.assertIn("90.0% of reads as here, 5.0% as the reference", out["tip"])
+        self.assertAlmostEqual(out["tick"][0], out["tick"][1], places=1)
+        self.assertIn("Position 1,403", out["after"])
+        self.assertIn("After position 1,402", out["gap"])
+        self.assertIn("the reference has GA here", out["gap"])
+        self.assertEqual(out["hl"], [1402, 1403])
+        # at the window's edge, and after the last base (across the origin)
+        self.assertTrue(out["edge"]["letters"].endswith(seq[1401] + "--"))
+        self.assertEqual(out["origin"]["letters"], "".join(seq[L - 50:]) + "---")
+        self.assertEqual((out["origin"]["dels"], out["origin"]["share"]), ("TTA", ["100%"]))
+        # zoomed out each stays a tick: the insertion's and the two deletions'
+        self.assertEqual((out["whole"]["ncol"], out["whole"]["dels"], out["whole"]["ticks"]),
+                         (None, "", 3))
 
     def test_the_validation_link_in_the_portal(self):
         out = self._run(_with_reference(_demo()), """

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **A deletion against the reference shows as gap columns in the zoomed-in read support.** The bases the
+  design has and the delivered plasmid lacks were an amber mark between two bases, with the bases only in its
+  tooltip. The viewer now opens a column per missing base there, as an alignment does: the plasmid's row shows
+  `-`, the reference's row its bases in white on amber boxes, and the share of reads as here (the differences
+  table's, e.g. 100%) sits over the gap, with both shares on hover. The read traces drop to the floor across
+  the gap and resume after it. The ruler keeps the plasmid's numbering (the gap columns get none); a click on a
+  base, search, panning and the map keep the plasmid's positions, and a click on the gap gives the deletion's
+  details. The legend matches; an insertion keeps its look and the zoomed-out view its tick (#31).
+
 ## 1.2.2
 
 - **`--ensemble` is no longer offered in the help.** `python -m validation_engine --help` listed it as
