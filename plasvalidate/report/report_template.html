@@ -215,8 +215,8 @@ n(Math.round(sup.max_depth||0))+'× depth), not every read. The sequence is buil
 return '<div class="sv"><div class="sv-bar"><span class="sv-title">Read support · per-base</span>'+
 (info?'<span class="sv-info">'+info+'</span>':'')+
 '<span class="sv-pos" id="sv-pos"></span><span class="sv-sp"></span>'+
-'<form class="sv-find" onsubmit="pvFind(this.q.value);return false" role="search"><input name="q" id="sv-q" placeholder="Go to a position or sequence" aria-label="Go to a position or a sequence" autocomplete="off" spellcheck="false">'+
-'<button type="button" title="Previous match" onclick="pvFind(document.getElementById(\'sv-q\').value,-1)">&lsaquo;</button><button type="submit" title="Find / next match">&rsaquo;</button></form>'+
+'<form class="sv-find" onsubmit="pvFind(this.q.value);return false" role="search"><input name="q" id="sv-q" placeholder="Go to a position or sequence" aria-label="Go to a position or a sequence" autocomplete="off" spellcheck="false" oninput="pvFindLive(this.value)" onkeydown="if(event.key===\'Escape\'){this.value=\'\';pvFind(\'\');}">'+
+'<button type="button" id="sv-prev" title="Previous match" disabled onclick="pvFind(document.getElementById(\'sv-q\').value,-1)">&lsaquo;</button><button type="button" id="sv-next" title="Next match" disabled onclick="pvFind(document.getElementById(\'sv-q\').value,1)">&rsaquo;</button></form>'+
 '<span class="sv-qinfo" id="sv-qinfo"></span>'+
 '<button type="button" title="Zoom out" onclick="svZoom(0.5)">&minus;</button>'+
 '<button type="button" title="Zoom in" onclick="svZoom(2)">+</button>'+
@@ -576,29 +576,54 @@ if(r.top<0||r.bottom>(window.innerHeight||800))box.scrollIntoView({behavior:'smo
 window.pvFind=function(q,step){
 var st=window.__sv,info=document.getElementById('sv-qinfo'); if(!st)return;
 q=String(q||'').trim();
-function say(t){if(info)info.textContent=t;}
-if(!q){st.hits=null;st.hl=null;say('');window.svDraw();return;}
+function say(t){if(info)info.textContent=t;
+var many=!!(st.hits&&st.hits.length>1);
+['sv-prev','sv-next'].forEach(function(id){var b=document.getElementById(id);if(b)b.disabled=!many;});}
+if(!q){st.hits=null;st.hitq=null;st.hl=null;say('');window.svDraw();return;}
 var num=q.replace(/[,\s]/g,'');
 if(/^\d+$/.test(num)){var p=parseInt(num,10);
 if(p<1||p>st.L){say('positions run 1 to '+n(st.L));return;}
-st.hits=null;window.pvGoto(p-1,1);say('base '+n(p));return;}
+st.hits=null;st.hitq=null;window.pvGoto(p-1,1);say('base '+n(p));return;}
 var seq=q.toUpperCase().replace(/\s/g,'');
-if(!/^[ACGTN]+$/.test(seq)){say('a position, or bases (A, C, G, T)');return;}
-if(seq.length<4){say('4 or more bases');return;}
+if(!/^[ACGTN]+$/.test(seq)){st.hits=null;st.hitq=null;say('a position, or bases (A, C, G, T)');return;}
 if(!st.hits||st.hitq!==seq){
-var hay=st.seq.join?st.seq.join(''):String(st.seq),dbl=hay+hay.slice(0,seq.length-1),hits=[];
-[[seq,'+'],[revcomp(seq),'-']].forEach(function(pr){
-if(pr[1]==='-'&&pr[0]===seq)return;
-var re=new RegExp(pr[0].replace(/N/g,'.'),'g'),m;
-while((m=re.exec(dbl))!==null){if(m.index<st.L)hits.push([m.index,pr[1]]);re.lastIndex=m.index+1;}});
+var hay=st.seq.join?st.seq.join(''):String(st.seq),hits=[],seen={};
+function scan(text,where){
+var dbl=text+text.slice(0,seq.length-1),re=new RegExp(seq.replace(/N/g,'.'),'g'),m;
+while((m=re.exec(dbl))!==null){
+if(m.index<st.L&&!seen[m.index]){seen[m.index]=1;hits.push([m.index,where]);}
+re.lastIndex=m.index+1;}}
+scan(hay,'');
+var RT=st.ref;
+if(RT&&(Object.keys(RT.sub).length||Object.keys(RT.gap).length)){
+var rl=hay.split('');
+for(var i=0;i<rl.length;i++){if(!refCovers(RT,i))rl[i]='.';else if(RT.gap[i])rl[i]='-';else if(RT.sub[i])rl[i]=RT.sub[i];}
+scan(rl.join(''),' (reference)');
+}
 hits.sort(function(a,b){return a[0]-b[0];});
 st.hits=hits;st.hitq=seq;st.hiti=-1;
 }
-if(!st.hits.length){say('not found on either strand');st.hl=null;window.svDraw();return;}
-st.hiti=((st.hiti+(step||1))%st.hits.length+st.hits.length)%st.hits.length;
+if(!st.hits.length){say('not found');st.hl=null;window.svDraw();return;}
+st.hiti=((st.hiti+(step==null?1:step))%st.hits.length+st.hits.length)%st.hits.length;
 var h=st.hits[st.hiti];window.pvGoto(h[0],seq.length);
-say((st.hiti+1)+' of '+st.hits.length+' · base '+n(h[0]+1)+(h[1]==='-'?' (other strand)':''));
+say((st.hiti+1)+' of '+st.hits.length+' · base '+n(h[0]+1)+h[1]);
 };
+var svFindTimer=null;
+window.pvFindLive=function(q){
+clearTimeout(svFindTimer);
+svFindTimer=setTimeout(function(){
+var st=window.__sv; if(!st)return;
+var k=String(q||'').trim().toUpperCase().replace(/\s/g,'');
+if(k&&st.hits&&st.hitq===k)return;
+window.pvFind(q);},200);
+};
+if(!window.__svFindKeys){window.__svFindKeys=true;var svLastIn=false;
+document.addEventListener('mousedown',function(e){
+svLastIn=!!(e.target&&e.target.closest&&e.target.closest('.mapbox,.svbox'));},true);
+document.addEventListener('keydown',function(e){
+if(!svLastIn||!(e.ctrlKey||e.metaKey)||e.altKey||String(e.key).toLowerCase()!=='f')return;
+var box=document.getElementById('sv-q'); if(!box)return;
+e.preventDefault();box.focus();box.select();});}
 window.render=function(D){
 var s=D.sample||{}, html='';
 var errored=!!D.error, terminal=errored||!!D._done;

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The read support's search finds what is shown, as you type.** It needed four or more bases (three gave
+  only a small "4 or more bases", and the arrows did nothing), searched the other strand too (CCCC found the
+  GGGG shown on screen, as "(other strand)"), and waited for Enter or an arrow. It now searches from one base,
+  a moment after the typing stops, and goes to the first match, so a single match is shown without a press;
+  it finds the plasmid's sequence on the strand drawn and, with a reference, the reference's line as drawn
+  (its own base at a substitution, marked "(reference)"). The arrows are greyed when there is nothing to step
+  through, Esc clears the box, and Ctrl+F (Cmd+F) after a click on the map or the read support goes to the
+  box; elsewhere it is the browser's own find.
 - **A reference that covers nearly all of the plasmid no longer "covers only 100%".** A reference checked as a
   region (marked as an insert, or under half the plasmid's length) said how much of the plasmid it covered as a
   whole percentage, so one a few bases short read "the reference (7,670 bp) covers only 100% of the plasmid;
