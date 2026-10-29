@@ -960,6 +960,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "region": _vstatus == "region",
             "plasmid_covered": _pc / 100 if _pc is not None else None,
             "ref_len": _to_int(variants.get("ref_len")),
+            "plasmid_len": _to_int(variants.get("asm_len")),
             # the whole reference is there but part of the plasmid isn't in it (a partial
             # design, or a clone with extra sequence): QC FAILs it and says which
             "extra_plasmid": (_vstatus in ("partial", "ok")
@@ -1257,9 +1258,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 _match = [f"{nvar} difference{'s' if nvar != 1 else ''}{idt}",
                           "warn" if _sv == "warn" else "fail"]
             elif vf.get("region"):
-                _cov = (vf.get("plasmid_covered") or 0) * 100
+                from validation_engine.reference_validation import coverage_text
+                _covers = coverage_text(vf.get("plasmid_covered"), vf.get("plasmid_len"))[0]
                 _match = [f"identical over the {vf.get('ref_len') or 0:,} bp it covers "
-                          f"({_cov:.0f}% of the plasmid)", "warn"]
+                          f"({_covers})", "warn"]
             else:
                 _match = ["identical" if (ident or 0) >= 99.995 else f"no differences listed{idt}",
                           _sev("differs from the reference") if vf.get("coverage_ok")

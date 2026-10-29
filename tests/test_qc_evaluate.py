@@ -309,7 +309,26 @@ class TestEvaluateRefIdentity(unittest.TestCase):
         self.assertEqual(rec.verdict, "WARN")
         self.assertEqual(rec.warnings, [
             "the reference (316 bp) covers only 7% of the plasmid; within it the identity is "
-            "100.00%, and the rest of the plasmid was not checked"])
+            "100.00%, and the rest of the plasmid (about 4,660 bp) was not checked"])
+
+    def test_a_region_covering_nearly_all_the_plasmid_never_says_100_percent(self):
+        # 7,670 bp marked as an insert on a 7,673 bp plasmid: a whole percentage said
+        # "covers only 100% of the plasmid ... the rest of the plasmid was not checked"
+        def warning(covered, length=7673):
+            rec = evaluate(_rec(ref_identity=99.97, ref_variants=0, ref_status="region",
+                                ref_len=7670, ref_plasmid_covered=covered, length=length))
+            return rec.warnings[0]
+        self.assertEqual(warning(0.9996), "the reference (7,670 bp) covers all but 3 bp of the "
+                         "plasmid; within it the identity is 99.97%, and the rest of the plasmid "
+                         "(3 bp) was not checked")
+        self.assertIn("covers 99.6% of the plasmid", warning(0.9962))
+        self.assertIn("(29 bp) was not checked", warning(0.9962))
+        self.assertEqual(warning(1.0), "the reference (7,670 bp) covers the whole plasmid, "
+                         "checked as an insert; the identity is 99.97%")
+        self.assertIn("covers 96% of the plasmid", warning(0.955))
+        for w in (warning(c) for c in (0.9996, 0.9962, 1.0, 0.955)):
+            self.assertNotIn("only", w)
+            self.assertNotIn("100%", w)
 
     def test_a_difference_inside_a_short_reference_still_fails(self):
         rec = evaluate(_rec(ref_identity=99.68, ref_variants=1, ref_status="region",

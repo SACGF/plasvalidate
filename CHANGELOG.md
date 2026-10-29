@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A reference that covers nearly all of the plasmid no longer "covers only 100%".** A reference checked as a
+  region (marked as an insert, or under half the plasmid's length) said how much of the plasmid it covered as a
+  whole percentage, so one a few bases short read "the reference (7,670 bp) covers only 100% of the plasmid;
+  ... the rest of the plasmid was not checked". Near the whole plasmid it now gives one decimal ("covers 99.6%"),
+  then "covers all but 3 bp of the plasmid", and "covers the whole plasmid, checked as an insert" when nothing is
+  left; the part not checked is given in bp, and "only" is kept for a reference under 95% of the plasmid. The QC
+  reason, the report's reference panel and its match row all say it the same way.
 - **A deletion against the reference shows as gap columns in the zoomed-in read support.** The bases the
   design has and the delivered plasmid lacks were an amber mark between two bases, with the bases only in its
   tooltip. The viewer now opens a column per missing base there, as an alignment does: the plasmid's row shows

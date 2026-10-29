@@ -585,10 +585,17 @@
     var diffs=vf.differences||[];var nvar=(vf.snp||0)+(vf.ins||0)+(vf.del||0);var covOk=vf.coverage_ok!==false;
     var region=!!vf.region;var ok=(nvar===0&&covOk&&!region);
     var share=function(v){return v==null?'-':(v*100).toFixed(1)+'%';};
-    var covTxt=region?(Math.round((vf.plasmid_covered||0)*100)+'% of the plasmid ('+n(vf.ref_len)+' bp)'):'';
+    // how much of the plasmid the reference covers, in words (reference_validation.coverage_text):
+    // a whole percentage would say "100%" for a reference a few bases short
+    var covTxt='';
+    if(region){var cv=Math.max(0,Math.min(1,vf.plasmid_covered||0)),PL=vf.plasmid_len||(D.map&&D.map.length)||0,
+        left=Math.round((1-cv)*PL),rest=left<100?n(left)+' bp':'about '+n(Math.round(left/10)*10)+' bp';
+      covTxt=(!PL||left<=0)?(cv>=0.995?'the whole plasmid':Math.round(cv*100)+'% of the plasmid'):
+        (cv<0.99?Math.round(cv*100)+'% of the plasmid':((cv*100).toFixed(1)!=='100.0'?(cv*100).toFixed(1)+'% of the plasmid':'all but '+rest+' of the plasmid'));
+      covTxt+=' ('+n(vf.ref_len)+' bp)'+((PL&&left>0)?'; the rest of the plasmid was not checked':', checked as an insert');}
     var head=ok?'Identical to the reference':(!covOk?'Does not cover the full reference':(nvar?nvar+' difference'+(nvar===1?'':'s')+' from the reference':'Matches the part the reference covers'));
-    var sub=ok?'Identical to the reference across its full length.':(!covOk?'The aligned region matches, but the plasmid does not span the whole reference.':(nvar?(nvar===1?'It is':'Each is')+' listed below with the reads behind it.':'The reference covers '+covTxt+'; the rest of the plasmid was not checked.'));
-    if(nvar&&region)sub+=' The reference covers '+covTxt+'; the rest of the plasmid was not checked.';
+    var sub=ok?'Identical to the reference across its full length.':(!covOk?'The aligned region matches, but the plasmid does not span the whole reference.':(nvar?(nvar===1?'It is':'Each is')+' listed below with the reads behind it.':'The reference covers '+covTxt+'.'));
+    if(nvar&&region)sub+=' The reference covers '+covTxt+'.';
     if(vf.extra_plasmid){var pc=Math.round((vf.plasmid_covered||0)*100);head='The reference covers only '+pc+'% of the plasmid';
       sub='The rest of the plasmid is not in it. If the reference is part of the design, mark it as an insert (or supply the insert alone) or give the full design; if it is the full design, the plasmid carries extra sequence.'+(nvar?' The differences inside it are listed below.':'');}
     var tone=ok?'var(--pass)':((nvar||!covOk)?'var(--fail)':'var(--warn)');
