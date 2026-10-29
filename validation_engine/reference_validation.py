@@ -19,6 +19,24 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 EXPECTED_IDENTITY = 99.0      # percent identity to the reference (mirrored in qc.py)
+
+
+def coverage_text(covered: float | None, plasmid_len: int | None) -> tuple[str, str]:
+    """``(how much of the plasmid the reference covers, what that leaves unchecked)`` in words:
+    ``("62% of the plasmid", "about 2,000 bp")``. A whole percentage says "100%" for a
+    reference that misses a few bases, so near the whole plasmid it gives one decimal, then
+    "all but about 30 bp", and "the whole plasmid" when nothing is left; the second part is
+    "" when nothing is unchecked. "only" is the caller's, for a share it calls short."""
+    cov = max(0.0, min(1.0, covered or 0.0))
+    left = round((1 - cov) * (plasmid_len or 0))
+    if not plasmid_len or left <= 0:
+        return ("the whole plasmid" if cov >= 0.995 else f"{cov * 100:.0f}% of the plasmid"), ""
+    rest = f"{left:,} bp" if left < 100 else f"about {round(left, -1):,} bp"
+    if cov < 0.99:
+        return f"{cov * 100:.0f}% of the plasmid", rest
+    if f"{cov * 100:.1f}" != "100.0":
+        return f"{cov * 100:.1f}% of the plasmid", rest
+    return f"all but {rest} of the plasmid", rest
 # the variants step's statuses that carry an identity and coverage
 _ALIGNED = ("ok", "identical", "low_coverage", "partial", "region")
 
@@ -95,9 +113,15 @@ def reference_reasons(*, status: str | None, identity: float | None, n_differenc
         if status == "region":
             cov = plasmid_covered or 0.0
             size = f" ({ref_len:,} bp)" if ref_len else ""
-            warn.append(f"the reference{size} covers only {cov * 100:.0f}% of the plasmid; "
-                        f"within it the identity is {identity:.2f}%, and the rest "
-                        f"of the plasmid was not checked")
+            covers, rest = coverage_text(cov, plasmid_len)
+            only = "only " if cov < 0.95 else ""
+            if rest:
+                warn.append(f"the reference{size} covers {only}{covers}; within it the identity "
+                            f"is {identity:.2f}%, and the rest of the plasmid ({rest}) was not "
+                            f"checked")
+            else:
+                warn.append(f"the reference{size} covers the whole plasmid, checked as an "
+                            f"insert; the identity is {identity:.2f}%")
     return fail, warn
 
 
