@@ -42,11 +42,12 @@ class RedeployRequestedTest(unittest.TestCase):
         self.request = self.data / "redeploy.request"
         self.state = self.tmp / "state"
 
-    def redeploy_does(self, body: str) -> subprocess.CompletedProcess:
+    def redeploy_does(self, body: str, umask: int | None = None) -> subprocess.CompletedProcess:
         (self.repo / "scripts" / "redeploy.sh").write_text("#!/bin/bash\n" + body + "\n")
         return subprocess.run(["bash", str(self.repo / "scripts" / SCRIPT.name),
                                str(self.request), str(self.state)],
-                              env=self.env, capture_output=True, text=True, timeout=60)
+                              env=self.env, capture_output=True, text=True, timeout=60,
+                              preexec_fn=None if umask is None else (lambda: os.umask(umask)))
 
     def status(self) -> dict:
         return json.loads((self.state / "status.json").read_text())
@@ -69,8 +70,44 @@ class RedeployRequestedTest(unittest.TestCase):
         self.request.write_text("{}")
         r = self.redeploy_does('echo "regression panel changed" >&2; exit 3')
         self.assertEqual(r.returncode, 3)
-        self.assertEqual((self.status()["state"], self.status()["exit"]), ("failed", 3))
+        st = self.status()
+        self.assertEqual((st["state"], st["exit"]), ("failed", 3))
         self.assertIn("regression panel changed", (self.state / "redeploy.log").read_text())
+        # nothing was stopped or pulled: the card says the old code is still running
+        self.assertEqual((st["stopped"], st["pulled"], st["answered"]), (False, False, None))
+
+    def test_the_status_says_how_far_a_failed_redeploy_got(self):
+        # the first real Redeploy stopped after the pull with the site down, and the card said
+        # the service was left running the code it had (#32)
+        self.request.write_text("{}")
+        self.redeploy_does(
+            'printf "\\n\\033[1;36m==> Stopping systemd service (plasvalidate)\\033[0m\\n"; '
+            'echo "    the checkout is now on abc1234"; '
+            'echo "==> Waiting for http://127.0.0.1:8000/health/ready to answer"; '
+            'echo "    the site is not answering, so the pipeline workers stay suspended"; exit 1')
+        st = self.status()
+        self.assertEqual((st["state"], st["stopped"], st["pulled"], st["answered"]),
+                         ("failed", True, True, False))
+        # stopped, and the pull failed: the old code, not running
+        self.redeploy_does('echo "==> Stopping systemd service (plasvalidate)"; '
+                           'echo "git pull --ff-only failed"; exit 1')
+        st = self.status()
+        self.assertEqual((st["stopped"], st["pulled"], st["answered"]), (True, False, None))
+        # a good one answered
+        self.redeploy_does('echo "==> Stopping systemd service (plasvalidate)"; '
+                           'echo "    the checkout is now on abc1234"; '
+                           'echo "==> Waiting for x to answer"')
+        st = self.status()
+        self.assertEqual((st["state"], st["stopped"], st["pulled"], st["answered"]),
+                         ("done", True, True, True))
+
+    def test_redeploy_runs_under_umask_022_whatever_the_unit_says(self):
+        # under the unit's UMask=0027 the pull wrote code the portal's user couldn't read, and
+        # the site didn't start (#32)
+        self.request.write_text("{}")
+        r = self.redeploy_does('echo new > "$(dirname "$0")/../pulled.py"', umask=0o027)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.repo / "pulled.py").stat().st_mode & 0o777, 0o644)
 
     def test_a_request_that_is_a_symlink_is_removed_not_followed(self):
         target = self.tmp / "precious"

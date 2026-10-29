@@ -44,6 +44,9 @@
 # (the plasmid_2025.04 root) and PLASVALIDATE_REGRESSION_ELP are set. Any change from
 # golden.tsv stops the redeploy with the service untouched. PLASVALIDATE_REGRESSION=0 skips it.
 #
+# After the pull, the service's user must be able to read the checkout: if it can't, read access
+# is given back (chmod -R o+rX, as a clone has), and if it still can't, the service isn't started.
+#
 # Before the new code starts, a SQLite database is snapshotted beside itself as
 # db-pre-<commit>.sqlite (the last 5 are kept): the new release may add columns on its first
 # start, and a release that has to be rolled back then has the database it ran on.
@@ -271,6 +274,54 @@ update_code() {
     exit 1
   fi
   git --no-pager log -1 --oneline
+  # redeploy_requested.sh reads this line: past it, the old code is gone (the Deploy card says so)
+  echo "    the checkout is now on $(git rev-parse --short HEAD 2>/dev/null || echo '?')"
+}
+
+# The user the service runs as: its User=, else the owner of its data directory (as for the
+# uploads wait). Empty when neither is known.
+service_user() {
+  local user data
+  user="$(systemctl show -p User --value "$SERVICE" 2>/dev/null || true)"
+  if [ -z "$user" ]; then
+    data="${PLASVALIDATE_DATA_DIR:-$(service_env PLASVALIDATE_DATA_DIR)}"
+    user="$(stat -c %U "${data:-/var/lib/plasvalidate}" 2>/dev/null || true)"
+  fi
+  printf '%s' "$user"
+}
+
+# The first file or folder of the checkout (outside .git) USER can't read, or the checkout
+# itself when USER can't look in it at all; empty when every one is readable. From / so find
+# doesn't trip over a working directory USER can't enter.
+unreadable_by() {
+  local out rc=0
+  out="$(cd / && sudo -u "$1" find "$REPO_DIR" -path "$REPO_DIR/.git" -prune -o \
+           \( ! -readable -o -type d ! -executable \) -print -quit 2>/dev/null)" || rc=$?
+  if [ -z "$out" ] && [ "$rc" != 0 ]; then out="$REPO_DIR"; fi
+  printf '%s' "$out"
+}
+
+# A pull writes the files it changes with the puller's umask. Under a strict one (the redeploy
+# unit's UMask=0027, in 1.2.2) the service's user couldn't read the new code and the site
+# didn't start (PermissionError importing validation_engine). A clone is readable by everyone,
+# so give the checkout that back; if the user still can't read it, don't start the service.
+check_readable() {
+  local user bad
+  user="$(service_user)"
+  if [ -z "$user" ] || [ "$user" = root ]; then return 0; fi
+  say "Checking $user can read the code"
+  bad="$(unreadable_by "$user")"
+  if [ -z "$bad" ]; then echo "    yes."; return 0; fi
+  warn "$user can't read $bad after the pull; giving the checkout read access for"
+  warn "everyone again (chmod -R o+rX $REPO_DIR), as a clone has"
+  chmod -R o+rX "$REPO_DIR" 2>/dev/null || sudo chmod -R o+rX "$REPO_DIR" || true
+  bad="$(unreadable_by "$user")"
+  if [ -n "$bad" ]; then
+    warn "$user still can't read $bad, so the service would fail to start on this code."
+    warn "NOT starting the service: give $user read access to $REPO_DIR, then re-run."
+    exit 1
+  fi
+  echo "    $user can read it now."
 }
 
 start_service() {
@@ -339,6 +390,7 @@ main() {
   kill_strays
   snapshot_db
   update_code
+  check_readable
   start_service
   resume_queue
   say "Done."

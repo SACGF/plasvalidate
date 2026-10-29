@@ -216,7 +216,30 @@ class AdminPagesTest(PortalTest):
 
         report(state="failed", started=now.isoformat(), finished=now.isoformat(), exit=1,
                before="abc1234", after="abc1234")
-        self.assertIn("stopped", self.c.get("/logs").text)
+        page = self.c.get("/logs").text
+        self.assertIn("stopped", page)
+        self.assertIn("the service was left running the code it had", page)   # an older status
+
+        # how far it got (#32): before the stop the old code runs; after the pull it doesn't
+        report(state="failed", started=now.isoformat(), finished=now.isoformat(), exit=1,
+               before="abc1234", after="abc1234", stopped=False, pulled=False, answered=None)
+        self.assertIn("the service was left running the code it had", self.c.get("/logs").text)
+        report(state="failed", started=now.isoformat(), finished=now.isoformat(), exit=1,
+               before="abc1234", after="8251d75", stopped=True, pulled=True, answered=False)
+        page = " ".join(self.c.get("/logs").text.split())
+        self.assertIn('It stopped after the pull: the checkout is on '
+                      '<span class="mono">8251d75</span> and the site didn\'t start. '
+                      'The log below says why.', page)
+        self.assertNotIn("left running the code it had", page)
+        report(state="failed", started=now.isoformat(), finished=now.isoformat(), exit=1,
+               before="abc1234", after="abc1234", stopped=True, pulled=False, answered=None)
+        page = " ".join(self.c.get("/logs").text.split())
+        self.assertIn('before the pull: the checkout is still on <span class="mono">abc1234</span> '
+                      "and the site isn't running", page)
+        report(state="failed", started=now.isoformat(), finished=now.isoformat(), exit=1,
+               before="abc1234", after="8251d75", stopped=True, pulled=True, answered=True)
+        page = " ".join(self.c.get("/logs").text.split())
+        self.assertIn("the site answered, but the rest didn't finish", page)
 
         long_ago = (now - dt.timedelta(hours=5)).isoformat()
         report(state="running", started=long_ago, finished="", exit=None, before="abc1234", after="")

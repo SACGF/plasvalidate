@@ -3,10 +3,10 @@
 PlasValidate is licensed under CC BY-NC 4.0 (see [LICENSE](LICENSE)). The components below
 are **not** covered by that licence and keep their own terms. Apart from the example data and
 the reference genome listed at the end, none of them is copied into this repository or its
-packages: each is installed separately (by pip, or by conda from
-`environment.yml`) and remains subject to its own licence. Versions are the ones the 1.0
-benchmark was run with (`environment.lock.yml`); licences are as declared by each package's own
-metadata or licence file.
+packages: each is installed separately (by pip, or by conda from `environment.yml`) and remains
+subject to its own licence. Versions are `environment.lock.yml`'s: the ones the 1.0 benchmark
+was run with, and for the portal's web packages the ones 1.2.1 raised them to; licences are as
+declared by each package's own metadata or licence file.
 
 ## Python libraries imported by PlasValidate
 
@@ -21,22 +21,22 @@ for the portal) and imported unmodified.
 | edlib | 1.3.9 (not pinned in `environment.lock.yml`) | MIT | aligning the reference ends minimap2 clips; the `hac` strand hybrid |
 | python-isal (Python binding to Intel's ISA-L) | 1.8.0 (added after the 1.0 benchmark) | PSF-2.0; the ISA-L library under it is BSD-3-Clause | faster gzip reading and writing of read files |
 | Biopython (optional, the `genbank` extra) | 1.86 (not pinned in `environment.lock.yml`) | Biopython License Agreement; some files also under BSD-3-Clause | reading designs and references supplied as GenBank |
-| FastAPI | 0.139.2 | MIT | portal web framework |
-| Starlette | 1.3.1 | BSD-3-Clause | portal web framework (under FastAPI) |
-| AnyIO | 4.14.2 | MIT | portal upload writes, off the event loop |
-| Uvicorn | 0.51.0 | BSD-3-Clause | portal ASGI server |
-| Gunicorn | 26.0.0 | MIT | portal web tier (`plasvalidate serve`) |
+| FastAPI | 0.162.0 | MIT | portal web framework |
+| Starlette | 1.7.0 | BSD-3-Clause | portal web framework (under FastAPI) |
+| AnyIO | 4.15.1 | MIT | portal upload writes, off the event loop |
+| Uvicorn | 0.54.0 | BSD-3-Clause | portal ASGI server |
+| Gunicorn | 26.2.0 | MIT | portal web tier (`plasvalidate serve`) |
 | Jinja2 | 3.1.6 | BSD-3-Clause | portal templates |
 | python-multipart | 0.0.32 | Apache-2.0 | portal upload parsing |
 | itsdangerous | 2.2.0 | BSD-3-Clause | signed session cookies |
-| SQLAlchemy | 2.0.51 | MIT | portal database |
-| psycopg2-binary | 2.9.12 | LGPL-3.0 with exceptions | PostgreSQL driver (optional backend) |
-| redis (client) | 8.0.1 | MIT | job queue client |
-| RQ | 2.10.0 | BSD-2-Clause | job queue |
+| SQLAlchemy | 2.0.55 | MIT | portal database |
+| psycopg2-binary | 2.9.13 | LGPL-3.0 with exceptions | PostgreSQL driver (optional backend) |
+| redis (client) | 8.1.0 | MIT | job queue client |
+| RQ | 2.12.0 | BSD-2-Clause | job queue |
 | bcrypt | 5.0.0 | Apache-2.0 | password hashing |
-| Authlib | 1.7.2 | BSD-3-Clause | GitHub sign-in |
+| Authlib | 1.9.1 | BSD-3-Clause | GitHub sign-in |
 | HTTPX | 0.28.1 | BSD-3-Clause | HTTP client used by Authlib |
-| zipstream-ng | 1.9.2 | LGPL-3.0-only | streamed download archives |
+| zipstream-ng | 1.9.3 | LGPL-3.0-only | streamed download archives |
 
 The two LGPL libraries (psycopg2-binary, zipstream-ng) are used as unmodified, separately
 installed packages through Python's import system.

@@ -13,7 +13,9 @@ is checked without touching a real service:
 - the drain talks to the Redis the service uses, read from its unit;
 - a SQLite database is snapshotted after the service stops and before the code updates;
 - after the drain, new uploads are refused and those in progress waited for; uploads are
-  allowed again once the site answers, or however the script ends.
+  allowed again once the site answers, or however the script ends;
+- after the pull, the service's user must be able to read the checkout: read access is given
+  back if not, and the service isn't started if that isn't enough.
 
 Run (web env, repo root):  python -m unittest tests_web.test_redeploy_script -v
 """
@@ -44,11 +46,22 @@ case "$1" in
     case "$3" in
       Environment) echo "PATH=/opt/conda/envs/plasvalidate/bin:/usr/bin REDIS_URL=${FAKE_SERVICE_REDIS:-redis://127.0.0.1:6379/0}" ;;
       ExecStart) echo "{ path=$FAKE_PV ; argv[]=$FAKE_PV serve ; ignore_errors=no }" ;;
+      User) echo "${FAKE_SERVICE_USER:-}" ;;
       *) echo "" ;;
     esac ;;
 esac
 exit 0''',
-    "sudo": r'''[ "$1" = "-u" ] && shift 2; exec "$@"''',
+    # sudo -u <the service's user> find: as another user would, by the files' bits for others
+    "sudo": r'''
+if [ "$1" = "-u" ] && [ -n "${FAKE_SERVICE_USER:-}" ] && [ "$2" = "$FAKE_SERVICE_USER" ] && [ "$3" = find ]; then
+  echo "sudo $*" >> "$LOG"
+  shift 3; args=()
+  for a in "$@"; do
+    case "$a" in -readable) args+=(-perm -o+r) ;; -executable) args+=(-perm -o+x) ;; *) args+=("$a") ;; esac
+  done
+  exec find "${args[@]}"
+fi
+[ "$1" = "-u" ] && shift 2; exec "$@"''',
     "sqlite3": r'''echo "sqlite3 $*" >> "$LOG"; exit 0''',
     "journalctl": r'''exit 0''',
     "pkill": r'''exit 0''',
@@ -232,6 +245,47 @@ class RedeployScriptTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         drain = calls[self._index(calls, "plasvalidate drain")]
         self.assertIn("REDIS_URL=redis://10.0.0.5:6390/2", drain)
+
+    def test_code_the_services_user_cannot_read_is_made_readable_before_the_start(self):
+        # the first Redeploy from the Workers page pulled under umask 027: the portal's user
+        # couldn't read the new code and the site didn't start (#32)
+        (self.repo / "pkg").mkdir()
+        (self.repo / "pkg" / "__init__.py").write_text("")
+        (self.repo / "pkg" / "__init__.py").chmod(0o640)
+        (self.repo / ".git").mkdir()
+        (self.repo / ".git" / "config").write_text("")
+        (self.repo / ".git" / "config").chmod(0o600)
+        proc, calls = self._run(FAKE_SERVICE_USER="plasvalidate")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        order = [self._index(calls, p) for p in ("git pull", "sudo -u plasvalidate find",
+                                                 "systemctl start")]
+        self.assertNotIn(None, order, calls)
+        self.assertEqual(order, sorted(order), calls)
+        self.assertIn("can't read", proc.stdout)
+        self.assertIn("chmod -R o+rX", proc.stdout)
+        self.assertEqual((self.repo / "pkg" / "__init__.py").stat().st_mode & 0o777, 0o644)
+        self.assertIn("the checkout is now on", proc.stdout)
+
+    def test_code_that_stays_unreadable_is_not_started(self):
+        (self.repo / "secret.py").write_text("")
+        (self.repo / "secret.py").chmod(0o600)
+        chmod = self.bin / "chmod"                      # a chmod that can't change it
+        chmod.write_text('#!/usr/bin/env bash\necho "chmod $*" >> "$LOG"\nexit 1\n')
+        chmod.chmod(0o755)
+        proc, calls = self._run(FAKE_SERVICE_USER="plasvalidate")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("NOT starting the service", proc.stdout)
+        self.assertIsNotNone(self._index(calls, "chmod -R o+rX"), calls)
+        self.assertIsNone(self._index(calls, "systemctl start"), calls)
+
+    def test_readable_code_is_left_as_it_is(self):
+        self.repo.chmod(0o755)
+        (self.repo / "ok.py").write_text("")
+        (self.repo / "ok.py").chmod(0o644)
+        proc, calls = self._run(FAKE_SERVICE_USER="plasvalidate")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("can't read", proc.stdout)
+        self.assertIsNotNone(self._index(calls, "sudo -u plasvalidate find"), calls)
 
 
 if __name__ == "__main__":

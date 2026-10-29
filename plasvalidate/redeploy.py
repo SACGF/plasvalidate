@@ -116,9 +116,13 @@ def status() -> dict:
         state = st.get("state")
         if state == "running" and started is not None and now - started > STALE_RUNNING:
             state = "stale"
+        # how far a redeploy got (None in a status from before these were recorded):
+        # whether it stopped the service, pulled the code and the site answered at the end
         out["last"] = {"state": state, "started": started, "finished": finished,
                        "exit": st.get("exit"), "before": st.get("before"),
-                       "after": st.get("after"), "by": last_req.get("by")}
+                       "after": st.get("after"), "by": last_req.get("by"),
+                       "stopped": st.get("stopped"), "pulled": st.get("pulled"),
+                       "answered": st.get("answered")}
         try:
             lines = (state_dir() / "redeploy.log").read_text(errors="replace").splitlines()
             out["log"] = redact(strip_ansi("\n".join(lines[-LOG_LINES:])))

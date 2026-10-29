@@ -64,8 +64,14 @@
       {% if last.state == "done" %}<span class="pl pass">finished</span>
         {{ last.finished.strftime('%Y-%m-%d %H:%M') if last.finished else '' }} UTC{% if last.after %}, on <span class="mono">{{ last.after }}</span>{% if last.before and last.before != last.after %} (was <span class="mono">{{ last.before }}</span>){% else %} (no new commits){% endif %}{% endif %}.
       {% elif last.state == "failed" %}<span class="pl fail">stopped</span>
-        {{ last.finished.strftime('%Y-%m-%d %H:%M') if last.finished else '' }} UTC (exit {{ last.exit }}). Unless the
-        log says otherwise, the service was left running the code it had. The log below says why.
+        {{ last.finished.strftime('%Y-%m-%d %H:%M') if last.finished else '' }} UTC (exit {{ last.exit }}).
+        {% if last.pulled and last.answered %}It stopped after the restart: the checkout is on
+        <span class="mono">{{ last.after or '?' }}</span> and the site answered, but the rest didn't finish. The log below says why.
+        {% elif last.pulled %}It stopped after the pull: the checkout is on <span class="mono">{{ last.after or '?' }}</span>
+        and the site didn't start. The log below says why.
+        {% elif last.stopped %}It stopped after the service was stopped and before the pull: the checkout is still on
+        <span class="mono">{{ last.before or '?' }}</span> and the site isn't running. The log below says why.
+        {% else %}Unless the log says otherwise, the service was left running the code it had. The log below says why.{% endif %}
       {% else %}<span class="pl warn">didn't finish</span> started {{ last.started.strftime('%Y-%m-%d %H:%M') if last.started else '?' }} UTC
         and never reported an end. Check the server: <code>systemctl status plasvalidate-redeploy</code>.
       {% endif %}

@@ -640,7 +640,8 @@ Description=Redeploy PlasValidate (asked for on the Workers page)
 [Service]
 Type=oneshot
 Group=plasvalidate
-UMask=0027
+# 0022: the pull writes the code the portal's user must read; StateDirectoryMode keeps the log private
+UMask=0022
 StateDirectory=plasvalidate-redeploy
 StateDirectoryMode=0750
 TimeoutStartSec=2h
@@ -660,6 +661,13 @@ units; with another state directory, also set `PLASVALIDATE_REDEPLOY_STATE` on t
 unit. `systemctl status plasvalidate-redeploy` and `journalctl -u plasvalidate-redeploy` show
 a run from the server side. A release that changes the environment still needs the steps above
 by hand; the page says so beside the button.
+
+`redeploy_requested.sh` runs `redeploy.sh` under umask 022 whatever the unit says, and after
+the pull `redeploy.sh` checks the portal's user can read the checkout: if not, it gives it
+read access again (`chmod -R o+rX`, as a clone has), and if that isn't enough it stops
+without starting the service and says why. When a redeploy stops, the Deploy card says how
+far it got: before the service was stopped (the old code still runs), after stopping it, or
+after the pull (the checkout is on the new commit and the site didn't start).
 
 ## Backups
 
