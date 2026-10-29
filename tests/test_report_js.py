@@ -189,6 +189,55 @@ class ReportScriptTest(unittest.TestCase):
         self.assertEqual(out["bad"], "a position, or bases (A, C, G, T)")
         self.assertEqual(out["far"], "positions run 1 to 6,361")
 
+    def test_search_matches_what_is_shown_from_one_base_and_as_you_type(self):
+        data = _with_reference(_demo())
+        seq = data["support"]["seq"]
+        unique = next(seq[i:i + 12] for i in range(0, len(seq) - 12, 97)
+                      if seq.count(seq[i:i + 12]) == 1)
+        # a stretch whose reverse complement is in the plasmid but which isn't itself
+        comp = {"A": "T", "C": "G", "G": "C", "T": "A"}
+        rc_only = next((r for r in ("".join(comp[b] for b in reversed(seq[i:i + 8]))
+                                    for i in range(0, len(seq) - 8, 53)) if r not in seq + seq[:7]),
+                       None)
+        other = data["verification"]["differences"][0]["design"]
+        ref_q = seq[1377:1385] + other + seq[1386:1393]        # the design's base at the SNP
+        out = self._run(data, """
+          var info=function(){return document.getElementById('sv-qinfo').textContent;};
+          var dis=function(){return [document.getElementById('sv-prev').disabled,document.getElementById('sv-next').disabled];};
+          out.idle=dis();
+          pvFind('A');out.one=info();out.oneHl=window.__sv.hl;out.oneDis=dis();
+          pvFind('%(rc)s');out.rc=info();
+          pvFind('%(ref)s');out.ref=info();out.refHl=window.__sv.hl;
+          var box=document.getElementById('sv-q');box.value='%(u)s';
+          box.dispatchEvent(new Event('input'));out.before=window.__sv.hitq==='%(U)s';
+          setTimeout(function(){out.live=info();out.liveHl=window.__sv.hl;out.liveDis=dis();
+            box.blur();
+            document.querySelector('.svbox svg').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));
+            var e=new KeyboardEvent('keydown',{key:'f',ctrlKey:true,bubbles:true,cancelable:true});
+            document.dispatchEvent(e);out.ctrlF=[document.activeElement===box,e.defaultPrevented];
+            document.querySelector('h1').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));
+            box.blur();var e2=new KeyboardEvent('keydown',{key:'f',ctrlKey:true,bubbles:true,cancelable:true});
+            document.dispatchEvent(e2);out.ctrlFOut=[document.activeElement===box,e2.defaultPrevented];
+            box.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));out.esc=[box.value,info()];
+            document.body.setAttribute('data-probe',JSON.stringify(out));},600);""" % {
+            "rc": rc_only or "", "ref": ref_q, "u": unique.lower(), "U": unique})
+        self.assertEqual(out["idle"], [True, True], "nothing to step through yet")
+        self.assertRegex(out["one"], r"^1 of [\d,]+ · base 1$")    # one base is searched
+        self.assertEqual(out["oneHl"], [0, 1])
+        self.assertEqual(out["oneDis"], [False, False])
+        if rc_only:
+            self.assertEqual(out["rc"], "not found", "no match on the other strand")
+        self.assertRegex(out["ref"], r"^1 of 1 · base 1,378 \(reference\)$")
+        self.assertEqual(out["refHl"], [1377, 1393])
+        self.assertFalse(out["before"], "the search waits for the typing to stop")
+        i = seq.index(unique)
+        self.assertEqual(out["live"], f"1 of 1 · base {i + 1:,}", "a single match is shown at once")
+        self.assertEqual(out["liveHl"], [i, i + 12])
+        self.assertEqual(out["liveDis"], [True, True])
+        self.assertEqual(out["ctrlF"], [True, True], "Ctrl+F after a click in the viewer")
+        self.assertEqual(out["ctrlFOut"], [False, False], "elsewhere it stays the browser's")
+        self.assertEqual(out["esc"], ["", ""])
+
     def test_a_feature_or_a_difference_moves_the_read_support(self):
         out = self._run(_with_reference(_demo()), """
           document.querySelector('.dftbl .dfrow').click();out.diff=window.__sv.hl;
