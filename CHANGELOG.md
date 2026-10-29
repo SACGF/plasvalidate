@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.3
 
 - **The read support's search finds what is shown, as you type.** It needed four or more bases (three gave
   only a small "4 or more bases", and the arrows did nothing), searched the other strand too (CCCC found the
@@ -412,7 +412,7 @@ its golden values on the released code.
 - **Mostly host DNA can look like a second plasmid.** In simulation, with 80% of the reads from E. coli, 4 of
   8 clean clones failed "not a single plasmid" (10-24%): long host reads overlap each other and count as a
   foreign molecule. Real samples seen so far carry at most about 20% E. coli, and this hasn't happened on
-  them. To be fixed in 1.2.3, with the benchmark rerun.
+  them. To be fixed in 1.2.4, with the benchmark rerun.
 
 ## 1.1.1
 
