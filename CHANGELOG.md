@@ -10,6 +10,19 @@
   the gap and resume after it. The ruler keeps the plasmid's numbering (the gap columns get none); a click on a
   base, search, panning and the map keep the plasmid's positions, and a click on the gap gives the deletion's
   details. The legend matches; an insertion keeps its look and the zoomed-out view its tick (#31).
+- **A redeploy from the Workers page leaves the code readable, and the card says how far a failed one got.**
+  The first real Redeploy (1.2.1 to 1.2.2) took the site down: the redeploy unit in `docs/deploy.md` set
+  `UMask=0027`, so the `git pull` wrote every changed file without read access for others, and the portal's
+  user couldn't import the new code. `redeploy_requested.sh` now runs `redeploy.sh` under umask 022 whatever
+  the unit says (the state directory's 0750 keeps its status and log private), and the unit in the docs says
+  `UMask=0022`. After the pull, `redeploy.sh` checks the service's user can read the checkout; if not, it
+  gives it read access again (`chmod -R o+rX`, as a clone has) and says so, and if that isn't enough it stops
+  before starting the service, with a message saying why. A failed redeploy's card said "Unless the log says
+  otherwise, the service was left running the code it had", wrong once the service was stopped. The status
+  now records whether the service was stopped, the pull went through and the site answered, and the card
+  says, for example, "It stopped after the pull: the checkout is on 8251d75 and the site didn't start".
+  `THIRD-PARTY-NOTICES.md` lists the web packages at `environment.lock.yml`'s versions (FastAPI 0.162.0 and
+  the rest raised in 1.2.1) (#32).
 
 ## 1.2.2
 
