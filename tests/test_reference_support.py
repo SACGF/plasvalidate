@@ -209,6 +209,14 @@ class TestInWords(unittest.TestCase):
                          ["MYB nonsense Tyr10*", "AmpR frameshift: \u221210 bp at 5,902",
                           "A>C at 353 in p15A ori", "+A at 4,175 in a run of 25 A"])
 
+    def test_a_possible_read_error_says_so(self):
+        doubtful = dict(self.RUN, likely_artifact=True)
+        self.assertEqual(brief(doubtful), "+A at 4,175 in a run of 25 A (may be a read error)")
+        self.assertEqual(briefs([doubtful, self.SNP])[0], "MYB nonsense Tyr10*")
+        # a clone alike but for a miscounted run groups with the others; alone, "~"
+        self.assertEqual(signature([self.SNP, doubtful]), signature([self.SNP]))
+        self.assertEqual(signature([doubtful]), "~")
+
     def test_the_same_changes_give_the_same_key(self):
         rotated = dict(self.SNP, plasmid_pos=93)        # the same change, the plasmid turned
         self.assertEqual(signature([self.SNP, self.RUN]), signature([self.RUN, rotated]))

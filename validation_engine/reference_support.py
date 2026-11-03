@@ -266,8 +266,13 @@ def _seriousness(d: dict) -> tuple:
         rank = 2
     else:
         rank = 4
-    doubtful = bool(d.get("likely_artifact") or unresolved_run(d))
-    return (rank, doubtful, d.get("plasmid_pos") or d.get("ref_pos") or 0)
+    return (rank, _doubtful(d), d.get("plasmid_pos") or d.get("ref_pos") or 0)
+
+
+def _doubtful(d: dict) -> bool:
+    """*d* sits where nanopore reads often go wrong, or is a long run's length the reads
+    don't settle."""
+    return bool(d.get("likely_artifact") or unresolved_run(d))
 
 
 def brief(d: dict) -> str:
@@ -287,10 +292,14 @@ def brief(d: dict) -> str:
             core += f" in a run of {d['run_reference']} {d['run_base']}"
     feature, frame = d.get("feature") or "", d.get("frame") or ""
     if feature and frame and d.get("kind") == "SNP":
-        return f"{feature} {frame}"
-    if feature and frame:
-        return f"{feature} {frame}: {core}"
-    return f"{core} in {feature}" if feature else core
+        text = f"{feature} {frame}"
+    elif feature and frame:
+        text = f"{feature} {frame}: {core}"
+    else:
+        text = f"{core} in {feature}" if feature else core
+    # where nanopore reads often go wrong (a long run, a methylation site): say so, so a
+    # clone whose only other change is one of these can still be picked at a glance
+    return text + " (may be a read error)" if _doubtful(d) else text
 
 
 def briefs(diffs: list[dict]) -> list[str]:
@@ -300,9 +309,14 @@ def briefs(diffs: list[dict]) -> list[str]:
 
 def signature(diffs: list[dict]) -> str:
     """The differences as one key, the same for two clones carrying the same changes against
-    the same reference (by reference position, so a rotated plasmid gives the same key)."""
+    the same reference (by reference position, so a rotated plasmid gives the same key).
+    Those that may be read errors are left out, so clones alike but for a long run's
+    miscount group together; "~" when they are all a sample has."""
+    firm = [d for d in diffs if not _doubtful(d)]
+    if diffs and not firm:
+        return "~"
     return ";".join(sorted(f"{d.get('ref_pos')}:{d.get('kind')}:{d.get('design', '')}>"
-                           f"{d.get('plasmid', '')}" for d in diffs))
+                           f"{d.get('plasmid', '')}" for d in firm))
 
 
 def interpret(d: dict) -> str:

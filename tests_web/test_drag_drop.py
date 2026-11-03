@@ -196,9 +196,8 @@ class DropInABrowserTest(PortalTest):
 class RetryTest(PortalTest):
     """A dropped connection is retried instead of losing the whole upload (16 Oct 2026: three
     files at once came back 400 with an empty body from the web server in front of the portal,
-    and the page cancelled an upload of 413 files). Checked in headless Chrome with a fake server,
-    19 Oct 2026: first try OK; two empty 400s then OK; the portal's own refusal fails at once; a
-    502 is retried; a connection that never recovers stops after 3 tries with the message below."""
+    and the page cancelled an upload of 413 files). RetryInABrowserTest below runs it against a
+    scripted server (#21)."""
 
     def test_the_helper_retries_only_failures_without_a_portal_message(self):
         self.assertIn("window.pvSendFile = function (url, makeForm, name, onRetry, signal)", JS)
@@ -212,3 +211,107 @@ class RetryTest(PortalTest):
             html = (PKG / "templates" / page).read_text(encoding="utf-8")
             self.assertIn("pvSendFile(" + url, html, page)
             self.assertNotRegex(html, r"fetch\('/(runs|demo)/upload/' \+ token \+ '/file'", page)
+
+
+class _Scripted(http.server.BaseHTTPRequestHandler):
+    """POST /<a,b,c>: answers each try at that path with the next step of its script: ok (200
+    with JSON), e400 (400 with no body, as the web server in front of the portal sent), refuse
+    (400 with the portal's JSON message), 502, or drop (the connection closed, no answer). The
+    page and the script are served on GET."""
+    hits: dict = {}
+    files: dict = {}
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        body = self.files.get(self.path)
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Type", "text/html" if self.path.endswith(".html")
+                         else "application/javascript")
+        self.end_headers()
+        self.wfile.write((body or "").encode())
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        steps = self.path.strip("/").split(",")
+        n = self.hits[self.path] = self.hits.get(self.path, 0) + 1
+        step = steps[min(n, len(steps)) - 1]
+        if step == "drop":
+            self.close_connection = True
+            self.connection.shutdown(2)
+            return
+        code, body = {"ok": (200, '{"saved": %d}' % n), "e400": (400, ""),
+                      "refuse": (400, '{"detail": "not a FASTQ file"}'), "502": (502, "")}[step]
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+
+# each case in turn (the wait after a drop is shared by every file, so not at once); what each
+# came to, and the retries it reported, into data-probe for --dump-dom
+_SENDS = """<!doctype html><html><body><script src="/dropfiles.js"></script><script>
+var cases = %s, out = {};
+function form(){ var f = new FormData(); f.append('file', new Blob(['@r1\\nACGT\\n+\\nIIII\\n']), 'a.fastq'); return f; }
+(function next(){
+  var c = cases.shift();
+  if (!c) { document.body.setAttribute('data-probe', JSON.stringify(out)); return; }
+  var tries = [], ctl = c.abort ? new AbortController() : null;
+  window.pvSendFile('/' + c.script, form, 'a.fastq', function(name, n){
+    tries.push(n); if (ctl) ctl.abort(); }, ctl && ctl.signal)
+    .then(function(j){ out[c.name] = {ok: j, tries: tries}; },
+          function(e){ out[c.name] = {error: e.message, paused: !!e.paused, aborted: !!e.aborted, tries: tries}; })
+    .then(next);
+})();
+</script></body></html>"""
+
+
+@unittest.skipUnless(_chrome(), "no Chrome or Chromium to run the upload script")
+class RetryInABrowserTest(unittest.TestCase):
+    """pvSendFile in headless Chrome against a scripted server: virtual time runs the waits
+    between tries (about 2 minutes in all when the connection never comes back) at once."""
+
+    CASES = [
+        {"name": "first_try", "script": "ok"},
+        {"name": "two_empty_400s", "script": "e400,e400,ok"},
+        {"name": "refused", "script": "refuse,ok"},
+        {"name": "gateway", "script": "502,ok"},
+        {"name": "dropped_then_back", "script": "drop,ok"},
+        {"name": "never_back", "script": "drop"},
+        {"name": "stopped", "script": "502", "abort": True},
+    ]
+
+    def test_it_retries_what_the_portal_did_not_refuse(self):
+        _Scripted.hits = {}
+        _Scripted.files = {"/dropfiles.js": JS, "/sends.html": _SENDS % json.dumps(self.CASES)}
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Scripted)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            dom = subprocess.run(
+                [_chrome(), "--headless", "--no-sandbox", "--disable-gpu",
+                 "--virtual-time-budget=600000", "--dump-dom",
+                 f"http://127.0.0.1:{server.server_address[1]}/sends.html"],
+                capture_output=True, text=True, timeout=180).stdout
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertIn('data-probe="', dom, "the sends never finished")
+        out = json.loads(_html.unescape(dom.split('data-probe="', 1)[1].split('"', 1)[0]))
+        hits = {k.strip("/"): v for k, v in _Scripted.hits.items()}
+        self.assertEqual(out["first_try"], {"ok": {"saved": 1}, "tries": []})
+        self.assertEqual(out["two_empty_400s"], {"ok": {"saved": 3}, "tries": [1, 2]})
+        # the portal's own refusal explains itself: no second try
+        self.assertEqual(out["refused"]["error"], "not a FASTQ file")
+        self.assertEqual((out["refused"]["tries"], hits["refuse,ok"]), ([], 1))
+        self.assertEqual(out["gateway"], {"ok": {"saved": 2}, "tries": [1]})
+        self.assertEqual(out["dropped_then_back"], {"ok": {"saved": 2}, "tries": [1]})
+        # a connection that never comes back: six tries, then paused for Resume, not lost
+        never = out["never_back"]
+        self.assertTrue(never["paused"])
+        self.assertEqual((never["tries"], hits["drop"]), ([1, 2, 3, 4, 5], 6))
+        self.assertIn("a.fastq: the connection dropped while uploading it (tried 6 times", never["error"])
+        # stopped by the page (Cancel) while waiting to try again: stopped, not paused
+        self.assertEqual((out["stopped"]["aborted"], out["stopped"]["paused"]), (True, False))
+        self.assertEqual(hits["502"], 1)
