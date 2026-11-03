@@ -216,6 +216,9 @@ class TestInWords(unittest.TestCase):
         # a clone alike but for a miscounted run groups with the others; alone, "~"
         self.assertEqual(signature([self.SNP, doubtful]), signature([self.SNP]))
         self.assertEqual(signature([doubtful]), "~")
+        # a stretch is never put down to the reads, whatever sits at its edge
+        long_del = dict(self.SHIFT, likely_artifact=True)
+        self.assertNotIn("read error", brief(long_del))
 
     def test_the_same_changes_give_the_same_key(self):
         rotated = dict(self.SNP, plasmid_pos=93)        # the same change, the plasmid turned

@@ -162,7 +162,8 @@ def _rows(variants) -> list[dict]:
     return [{"ref_pos": str(v.pos), "plasmid_pos": "" if v.plasmid_pos is None else str(v.plasmid_pos),
              "kind": v.kind, "ref": v.ref, "alt": v.alt, "context": v.context or "",
              "likely_artifact": "yes" if v.likely_artifact else "no", "feature": v.feature or "",
-             "frame": v.frame_consequence or "", "strand": getattr(v, "strand", "+") or "+"}
+             "frame": v.frame_consequence or "", "strand": getattr(v, "strand", "+") or "+",
+             "removes": getattr(v, "removes", "") or ""}
             for v in sorted(variants, key=lambda x: x.pos)]
 
 
@@ -175,19 +176,21 @@ def _track_matches(track: list[dict] | None, seq: str) -> bool:
 
 def reference_verdict(assembly: str, reference: str, *, features=None,
                       support_rows: list[dict] | None = None, runs: dict | None = None,
-                      min_coverage: float = 0.5, insert: bool = False) -> ReferenceCheck:
+                      min_coverage: float = 0.5, insert: bool = False,
+                      design_features=None) -> ReferenceCheck:
     """Compare *assembly* (the delivered plasmid) with *reference* and judge it by the rules
     above. *features* are its annotated features (steps.variants.load_features form);
     *support_rows* its per-base read support track (13_support base_support.tsv rows) and
     *runs* its per-read run-length counts, used only when they were made on this sequence,
     to give each difference the share of reads carrying each version. *insert* checks the
-    reference as an insert (a region of the plasmid) whatever its length."""
+    reference as an insert (a region of the plasmid) whatever its length. *design_features*
+    (the reference's own, in its positions) name what a long deletion removes."""
     from .reference_support import describe, interpret, summarise
     from .steps.variants import compare
 
     assembly = assembly.upper()
     cmp = compare(assembly, reference, min_coverage=min_coverage, features=features,
-                  insert=insert)
+                  insert=insert, design_features=design_features)
     status = cmp.status
     aligned = status in _ALIGNED
     identity = round(cmp.identity * 100, 3) if aligned else None

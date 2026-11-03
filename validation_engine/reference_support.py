@@ -142,6 +142,35 @@ def describe_differences(run_dir: Path, barcode: str) -> list[dict]:
                     _runs(run_dir, barcode))
 
 
+# A change's bases are spelled out in its sentence up to this many (a 861-base deletion
+# listed every one in the QC reason); the differences table and downloads keep them all.
+SPELL_OUT_MAX = 20
+
+
+def _bases(seq: str) -> str:
+    return f" ({seq})" if len(seq) <= SPELL_OUT_MAX else ""
+
+
+def _removes(text: str) -> list[dict]:
+    """The differences file's ``removes`` ("name:type:bases:length;..."), as dicts."""
+    out = []
+    for part in text.split(";"):
+        bits = part.rsplit(":", 3)
+        if len(bits) == 4 and bits[2].isdigit() and bits[3].isdigit():
+            out.append({"name": bits[0], "type": bits[1], "bases": int(bits[2]),
+                        "length": int(bits[3])})
+    return out
+
+
+def removes_text(d: dict) -> str:
+    """What a long deletion takes out of the design, in words: "all of AmpR (861 bp) and 312
+    of 1,200 bp of lacZα"; empty when it was not named."""
+    parts = [f"all of {r['name']} ({r['length']:,} bp)" if r["bases"] >= r["length"]
+             else f"{r['bases']:,} of {r['length']:,} bp of {r['name']}"
+             for r in d.get("removes") or ()]
+    return ", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else "".join(parts)
+
+
 def describe(rows: list[dict], seq: str, track: list[dict] | None = None,
              runs: dict | None = None) -> list[dict]:
     """:func:`describe_differences` on rows already read: *rows* in the differences-file
@@ -156,6 +185,7 @@ def describe(rows: list[dict], seq: str, track: list[dict] | None = None,
         d = {"ref_pos": int(r["ref_pos"]), "plasmid_pos": pos, "kind": kind,
              "context": r.get("context", ""), "likely_artifact": r.get("likely_artifact") == "yes",
              "feature": r.get("feature", ""), "frame": r.get("frame", ""),
+             "removes": _removes(r.get("removes") or ""),
              "plasmid_share": None, "reference_share": None, "depth": None}
         i = pos - 1 if pos else None
         here = seq[i] if (seq and i is not None and 0 <= i < len(seq)) else ""
@@ -171,13 +201,13 @@ def describe(rows: list[dict], seq: str, track: list[dict] | None = None,
             d["plasmid"], d["design"] = here or alt, ref_here
         elif kind == "DEL":
             missing = _on_plasmid(r, ref)[1:]
-            d["change"] = (f"{len(missing)} base{'s' if len(missing) > 1 else ''} ({missing}) "
-                           f"missing here that the reference has")
+            d["change"] = (f"{len(missing):,} base{'s' if len(missing) > 1 else ''}"
+                           f"{_bases(missing)} missing here that the reference has")
             d["plasmid"], d["design"] = "", missing
         else:
             extra = _on_plasmid(r, alt)[1:]
-            d["change"] = (f"{len(extra)} extra base{'s' if len(extra) > 1 else ''} ({extra}) "
-                           f"here that the reference lacks")
+            d["change"] = (f"{len(extra):,} extra base{'s' if len(extra) > 1 else ''}"
+                           f"{_bases(extra)} here that the reference lacks")
             d["plasmid"], d["design"] = extra, ""
         if kind == "SNP" and track and i is not None and 0 <= i < len(track):
             row = track[i]
@@ -244,7 +274,9 @@ def summarise(d: dict) -> str:
     if d.get("plasmid_share") is not None:
         text += (f" ({d['plasmid_share'] * 100:.1f}% of reads as here, "
                  f"{d['reference_share'] * 100:.1f}% as the reference)")
-    if d.get("feature"):
+    if d.get("removes"):
+        text += f", removing {removes_text(d)}"
+    elif d.get("feature"):
         text += f", in {d['feature']}" + (f" ({d['frame']})" if d.get("frame") else "")
     if d.get("context"):
         text += f", {d['context']}"
@@ -256,7 +288,9 @@ def _seriousness(d: dict) -> tuple:
     start), a changed one (missense, in-frame), then a change in any other feature, a silent
     one, and one between features; a possible read error after a real change of the same kind."""
     frame = (d.get("frame") or "").lower()
-    if frame.startswith(("nonsense", "frameshift", "stop lost", "start lost")):
+    if any(r.get("type") == "CDS" for r in d.get("removes") or ()):
+        rank = 0
+    elif frame.startswith(("nonsense", "frameshift", "stop lost", "start lost")):
         rank = 0
     elif frame.startswith(("missense", "in-frame")):
         rank = 1
@@ -269,10 +303,16 @@ def _seriousness(d: dict) -> tuple:
     return (rank, _doubtful(d), d.get("plasmid_pos") or d.get("ref_pos") or 0)
 
 
+# Nanopore reads miscall a base or a few, not a stretch: a longer change is never put down
+# to them, whatever sits at its edge.
+_READ_ERROR_MAX = 3
+
+
 def _doubtful(d: dict) -> bool:
-    """*d* sits where nanopore reads often go wrong, or is a long run's length the reads
-    don't settle."""
-    return bool(d.get("likely_artifact") or unresolved_run(d))
+    """*d* sits where nanopore reads often go wrong (and changes a base or a few), or is a
+    long run's length the reads don't settle."""
+    size = max(len(d.get("plasmid") or ""), len(d.get("design") or ""), 1)
+    return bool((d.get("likely_artifact") and size <= _READ_ERROR_MAX) or unresolved_run(d))
 
 
 def brief(d: dict) -> str:
@@ -291,7 +331,13 @@ def brief(d: dict) -> str:
         if d.get("run_base") and d.get("run_reference"):
             core += f" in a run of {d['run_reference']} {d['run_base']}"
     feature, frame = d.get("feature") or "", d.get("frame") or ""
-    if feature and frame and d.get("kind") == "SNP":
+    if d.get("removes"):
+        # a long deletion: what it takes out of the design says more than where it starts
+        short = [r["name"] if r["bases"] >= r["length"] else f"part of {r['name']}"
+                 for r in d["removes"]]
+        text = f"{core} removing " + (", ".join(short[:-1]) + " and " + short[-1]
+                                      if len(short) > 1 else short[0])
+    elif feature and frame and d.get("kind") == "SNP":
         text = f"{feature} {frame}"
     elif feature and frame:
         text = f"{feature} {frame}: {core}"

@@ -1,4 +1,4 @@
-"""A GenBank design's own features, carried over to the clone.
+"""A design's features, carried over to the clone.
 
 A design uploaded as GenBank carries the user's own annotation: their genes by their own
 names, exactly where they put them. What each difference does was worked out from
@@ -9,19 +9,33 @@ plasmid through the alignment of the two (:func:`lift`), turned with it when the
 the other way round, and cut short where the clone lacks the design's ends. They come first
 when consequence says what a difference does (marked ``source="design"``).
 
+A design uploaded as FASTA brings no annotation, so a change in a gene the clone has lost (a
+deletion that takes out most of AmpR) couldn't be named. :class:`DesignAnnotator` gives such
+a design pLannotate's features, annotated once and kept in the same cache as the samples'
+(annotate_cache), marked ``source="design-pLannotate"``: the report names them plainly and
+says where they came from on hover. A GenBank design keeps its own.
+
 Features are in steps.variants.load_features form with a seventh element, the source:
-(name, type, start, end, strand, partial, "design"); 1-based, inclusive, a feature across
-base 1 has start > end. Reading GenBank needs Biopython (the genbank extra): without it a
-design simply brings no features.
+(name, type, start, end, strand, partial, "design" or "design-pLannotate"); 1-based,
+inclusive, a feature across base 1 has start > end. Reading GenBank needs Biopython (the
+genbank extra): without it a design simply brings no features.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import logging
 from pathlib import Path
 
 log = logging.getLogger(__name__)
+
+GENBANK_SUFFIXES = (".gb", ".gbk", ".genbank", ".gbff")
+# Beside a references file: {design name: features} for the designs that came as GenBank, when
+# the file itself holds only their sequences (the portal writes one FASTA of a run's designs).
+SIDECAR_SUFFIX = ".features.json"
+PLANNOTATE_SOURCE = "design-pLannotate"
 
 # Feature types that aren't features of the plasmid's sequence.
 _SKIP = {"source", "misc_difference", "variation", "primer", "old_sequence"}
@@ -117,5 +131,167 @@ def lift(features: list[tuple], design: str, assembly: str) -> list[tuple]:
         partial = (len(hit), len(span)) if (hit[0] != span[0] or hit[-1] != span[-1]) else None
         if minus:
             first, last, strand = last, first, -strand
-        out.append((name, ftype, first + 1, last + 1, strand, partial, "design"))
+        out.append((name, ftype, first + 1, last + 1, strand, partial,
+                    f[6] if len(f) > 6 else "design"))
+    return out
+
+
+def is_design(f) -> bool:
+    """*f* is a design's feature (its GenBank's, or pLannotate's on the design)."""
+    return len(f) > 6 and str(f[6]).startswith("design")
+
+
+def write_sidecar(references: Path, features: dict[str, list[tuple]]) -> None:
+    """Keep *features* ({design name: features}) beside the *references* file."""
+    path = Path(references).with_name(Path(references).stem + SIDECAR_SUFFIX)
+    path.write_text(json.dumps({k: [list(f) for f in v] for k, v in features.items()}),
+                    encoding="utf-8")
+
+
+def _sidecar(references: Path) -> dict[str, list[tuple]]:
+    path = Path(references).with_name(Path(references).stem + SIDECAR_SUFFIX)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for name, feats in (raw.items() if isinstance(raw, dict) else ()):
+        try:
+            out[name] = [(str(f[0]), str(f[1]), int(f[2]), int(f[3]), int(f[4]),
+                          tuple(f[5]) if f[5] else None, "design") for f in feats]
+        except (IndexError, TypeError, ValueError):
+            continue
+    return out
+
+
+class DesignAnnotator:
+    """The features of the design a sample is checked against, in the design's own positions:
+    ``annotator(name, seq)``. Its GenBank's when it came as GenBank (a GenBank file among
+    *references*, or the sidecar beside a references file), else pLannotate's on the design,
+    annotated once per sequence (*cache*, the samples' annotation cache) with its files kept
+    in *out_dir*. Empty when there are none or pLannotate can't run: a design without
+    features is still compared, as before. Picklable, for a pool of variant workers."""
+
+    def __init__(self, references: Path | None = None, *, cache=None, threads: int = 1,
+                 out_dir: Path | None = None, plannotate: bool = True):
+        self.references = Path(references) if references is not None else None
+        self.cache, self.threads, self.plannotate = cache, max(1, threads), plannotate
+        self.out_dir = Path(out_dir) if out_dir is not None else None
+        self._genbank: dict | None = None
+        self._seen: dict[str, list[tuple]] = {}
+
+    def _genbank_features(self) -> dict[str, list[tuple]]:
+        if self._genbank is None:
+            found: dict[str, list[tuple]] = {}
+            ref = self.references
+            if ref is not None and ref.is_file():
+                if ref.suffix.lower() in GENBANK_SUFFIXES:
+                    found.update(genbank_features(ref))
+                found.update(_sidecar(ref))
+            elif ref is not None and ref.is_dir():
+                for f in sorted(ref.iterdir()):
+                    if f.is_file() and f.suffix.lower() in GENBANK_SUFFIXES:
+                        found.update(genbank_features(f))
+            self._genbank = found
+        return self._genbank
+
+    def __call__(self, name: str, seq: str) -> list[tuple]:
+        own = self._genbank_features().get(name)
+        if own:
+            return own
+        seq = (seq or "").upper()
+        if not seq or self.out_dir is None:
+            return []
+        digest = hashlib.sha256(seq.encode()).hexdigest()[:16]
+        if digest not in self._seen:
+            self._seen[digest] = self._annotate(seq, digest)
+        return self._seen[digest]
+
+    def _annotate(self, seq: str, digest: str) -> list[tuple]:
+        from .steps.annotate import annotate_barcode
+        from .steps.variants import load_features
+        label = f"design_{digest}"
+        folder = self.out_dir / label
+        try:
+            if not load_features(folder, label):
+                if not self.plannotate:
+                    return []
+                folder.mkdir(parents=True, exist_ok=True)
+                fasta = folder / f"{label}.fasta"
+                fasta.write_text(f">{label}\n{seq}\n", encoding="utf-8")
+                result = annotate_barcode(label, fasta, folder, threads=self.threads,
+                                          cache=self.cache)
+                if result.status != "ok":
+                    log.warning("the design wasn't annotated (%s): its differences are named "
+                                "from the clone's features only", result.status)
+                    return []
+            feats = load_features(folder, label)
+        except Exception as exc:          # never fails a sample: the design is still compared
+            log.warning("the design wasn't annotated: %s", exc)
+            return []
+        return [tuple(f[:6]) + (PLANNOTATE_SOURCE,) for f in feats]
+
+
+USED_SUFFIX = "design_features.json"
+
+
+def save_used(folder: Path, barcode: str, features: list[tuple]) -> None:
+    """Keep the design features a barcode's check used beside its differences (12_variants),
+    for what reads the run folder later (the consequences table, comparing two clones)."""
+    path = Path(folder) / f"{barcode}.{USED_SUFFIX}"
+    if features:
+        path.write_text(json.dumps([list(f) for f in features]), encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def load_used(run_dir: Path, barcode: str) -> list[tuple]:
+    """What :func:`save_used` kept for *barcode* in a run folder (or a batch run's), else []."""
+    for folder in (Path(run_dir), Path(run_dir) / "barcodes" / barcode):
+        path = folder / "12_variants" / f"{barcode}.{USED_SUFFIX}"
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out = []
+        for f in raw if isinstance(raw, list) else ():
+            try:
+                out.append((str(f[0]), str(f[1]), int(f[2]), int(f[3]), int(f[4]),
+                            tuple(f[5]) if f[5] else None, str(f[6]) if len(f) > 6 else "design"))
+            except (IndexError, TypeError, ValueError):
+                continue
+        return out
+    return []
+
+
+class LazyFeatures(dict):
+    """{design name: features}, each annotated only when it is asked for: a set can hold 96
+    designs, and the validation report uses the closest and the runner-up."""
+
+    def __init__(self, annotator: DesignAnnotator, designs: dict[str, str]):
+        super().__init__()
+        self._annotator, self._designs = annotator, designs
+
+    def __bool__(self):
+        # true while it holds or can make any: callers write "design_features or {}"
+        return bool(self._designs) or dict.__len__(self) > 0
+
+    def get(self, name, default=None):
+        if name not in self and name in self._designs:
+            self[name] = self._annotator(name, self._designs[name])
+        return super().get(name, default)
+
+
+def removed(deleted: set[int], features: list[tuple], length: int) -> list[dict]:
+    """The design's *features* a deletion takes bases out of: *deleted* are the design's
+    positions it lacks (1-based). Each as {name, type, bases, length}, genes first."""
+    out = []
+    for f in features or ():
+        name, ftype, start, end = f[:4]
+        span = (range(start, end + 1) if start <= end
+                else list(range(start, length + 1)) + list(range(1, end + 1)))
+        gone = sum(1 for p in span if p in deleted)
+        if gone:
+            out.append({"name": name, "type": ftype, "bases": gone, "length": len(span)})
+    out.sort(key=lambda x: (x["type"] != "CDS", -x["bases"], x["name"]))
     return out

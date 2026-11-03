@@ -268,11 +268,24 @@ def describe_all(seq: str, differences: list[dict], features) -> list[dict]:
             continue
         hits = [f for f in features if _covers(f, p)]
         # genes first, and the design's own (its GenBank, design_features) before pLannotate's
-        hits.sort(key=lambda f: (f[1] != "CDS", not (len(f) > 6 and f[6] == "design"), f[0]))
+        hits.sort(key=lambda f: (f[1] != "CDS", not (len(f) > 6 and str(f[6]).startswith("design")),
+                                 f[0]))
         e["features"] = [{"name": f[0], "type": f[1], "role": _role(f[1], f[0]),
                           "partial": bool(len(f) > 5 and f[5]),
                           "source": f[6] if len(f) > 6 else "pLannotate"} for f in hits]
         cds = next((f for f in hits if f[1] == "CDS"), None)
+        gone = d.get("removes") or []
+        if gone and not (cds is not None and not (len(cds) > 5 and cds[5])):
+            # a long deletion, named by what it takes out of the design
+            from .reference_support import removes_text
+            types = [r.get("type", "").lower() for r in gone]
+            e["impact"] = ("protein broken" if "cds" in types
+                           else "regulatory element" if any(k in t for t in types for k in _REGULATORY)
+                           else "other feature")
+            e["consequence"] = f"removes {removes_text(d)} from the design"
+            e["window"] = _window(seq, differences, p)
+            out.append(e)
+            continue
         if cds is not None and not (len(cds) > 5 and cds[5]):
             e["coding"] = (_substitution(d, cds, seq, design_at) if d["kind"] == "SNP"
                            else _indel(d, cds, seq))
@@ -284,6 +297,9 @@ def describe_all(seq: str, differences: list[dict], features) -> list[dict]:
                            else "other feature" if eff == "whole in the clone"
                            else "protein changed")
             e["consequence"] = e["coding"]["words"]
+            if gone:
+                from .reference_support import removes_text
+                e["consequence"] += f"; it removes {removes_text(d)}"
         elif cds is not None:                      # a partial copy: its codons can't be counted
             e["impact"] = "protein changed" if d["kind"] == "SNP" else "protein broken"
             frame = d.get("frame") or ""
@@ -307,6 +323,10 @@ def describe_all(seq: str, differences: list[dict], features) -> list[dict]:
 
 def _label(item: dict) -> str:
     c = item.get("coding")
+    gone = item.get("removes") or []
+    if gone and not c:
+        names = [r["name"] for r in gone]
+        return (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]) + " removed"
     if c:
         return f"{c['gene']} {c['short']}"
     if item.get("features"):

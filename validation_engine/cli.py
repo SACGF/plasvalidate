@@ -1774,6 +1774,15 @@ def cmd_validate(args: argparse.Namespace) -> int:
         for f in files:
             if f.suffix.lower() in (".gb", ".gbk", ".genbank", ".gbff"):
                 design_feats.update(genbank_features(f))
+        # a FASTA design gets pLannotate's, when the report uses it (cached as the samples')
+        import tempfile as _tempfile
+        from .design_features import DesignAnnotator, LazyFeatures
+        ann_dir = _tempfile.TemporaryDirectory(prefix="pv-design-")
+        lazy = LazyFeatures(DesignAnnotator(cache=annotate_cache.make(
+            True, PipelineConfig.annotate_cache_dir, PipelineConfig.annotate_cache_max_gb),
+            out_dir=Path(ann_dir.name)), {n: q for n, (q, _) in designs.items()})
+        lazy.update(design_feats)
+        design_feats = lazy
     else:
         design = next((f / "10a_reference" / f"{bc}.{REFERENCE_SUFFIX}"
                        for f in (run, run / "barcodes" / bc)
@@ -1786,7 +1795,9 @@ def cmd_validate(args: argparse.Namespace) -> int:
         designs = {match.get("chosen") or bc: (_longest_seq(design) or "",
                                                bool(match.get("insert")))}
         set_name = None
-        design_feats = {}
+        # the design's own features, as the run's check used them
+        from .design_features import load_used
+        design_feats = {next(iter(designs)): load_used(run, bc)}
     res = validate(inp["seq"], designs, features=inp["features"], rows=inp["rows"],
                    runs=inp["runs"], design_features=design_feats)
     check, best = res["check"], res["best"]

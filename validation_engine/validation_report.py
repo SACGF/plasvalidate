@@ -103,7 +103,8 @@ def _runner_up(our, ranked, designs, check, features, rows, runs,
     seq, is_insert = designs[name]
     rcheck = reference_verdict(our, seq, support_rows=rows, runs=runs, insert=is_insert,
                                features=_with_design(features, (design_features or {}).get(name),
-                                                     seq, our))
+                                                     seq, our),
+                               design_features=(design_features or {}).get(name))
     vs_best = {(d.get("plasmid_pos"), d["kind"]): d for d in check.differences}
     vs_run = {(d.get("plasmid_pos"), d["kind"]): d for d in rcheck.differences}
     sites = []
@@ -195,8 +196,9 @@ def validate(our: str, designs: dict, *, features=(), rows=None, runs=None,
     full_detail = compare_detail(our, seq, want_msa=True)
     best_feats = _with_design(features, (design_features or {}).get(best), seq, our)
     check = reference_verdict(our, seq, features=best_feats, support_rows=rows,
-                              runs=runs or {}, insert=is_insert)
-    lifted = [f for f in best_feats if len(f) > 6 and f[6] == "design"]
+                              runs=runs or {}, insert=is_insert,
+                              design_features=(design_features or {}).get(best))
+    lifted = [f for f in best_feats if len(f) > 6 and str(f[6]).startswith("design")]
     return {"ranked": ranked, "best": best, "check": check, "full_detail": full_detail,
             "runner": _runner_up(our, ranked, designs, check, list(features or ()), rows,
                                  runs or {}, design_features),
@@ -224,7 +226,11 @@ def consequences_tsv(run_dir: Path, barcode: str) -> str | None:
     seq = (_longest_seq(design) or "").upper()
     if not inp["seq"] or not seq:
         return None
-    check = reference_verdict(inp["seq"], seq, features=inp["features"],
+    # the design's own features, as the run's check used them (design_features.save_used)
+    from .design_features import lift, load_used
+    dfeats = load_used(run_dir, barcode)
+    check = reference_verdict(inp["seq"], seq,
+                              features=lift(dfeats, seq, inp["seq"]) + list(inp["features"]),
                               support_rows=inp["rows"], runs=inp["runs"],
-                              insert=bool(match.get("insert")))
+                              insert=bool(match.get("insert")), design_features=dfeats)
     return differences_csv(check.differences, "\t") if check.differences else None
