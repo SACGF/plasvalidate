@@ -339,6 +339,32 @@ function applyRows(rows) {
   updateClocks();
 }
 
+// Compare (#25): two ticked samples of a run, side by side
+function _cmpUpdate(sec) {
+  var btn = sec && sec.querySelector('.cmpbtn');
+  if (!btn) return;
+  var ticked = sec.querySelectorAll('.rowcb:checked');
+  btn.disabled = ticked.length !== 2;
+  btn.title = ticked.length === 2 ? 'Compare these two samples side by side'
+    : 'Tick two finished samples to compare them side by side' +
+      (ticked.length > 2 ? ' (' + ticked.length + ' are ticked)' : '');
+}
+document.addEventListener('change', function (e) {
+  // after Select all has ticked the rows (its handler comes later)
+  if (e.target.matches && e.target.matches('.rowcb, .selall')) {
+    var sec = e.target.closest('.runsec');
+    setTimeout(function () { _cmpUpdate(sec); }, 0);
+  }
+});
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('.cmpbtn');
+  if (!b || b.disabled) return;
+  var sec = b.closest('.runsec'), ids = [];
+  sec.querySelectorAll('.rowcb:checked').forEach(function (cb) { ids.push(cb.value); });
+  if (ids.length === 2)
+    location.href = '/runs/' + b.getAttribute('data-run') + '/compare?a=' + ids[0] + '&b=' + ids[1];
+});
+
 // the Deliverables "⋯" menu: one open at a time; a click elsewhere or Esc shuts it
 document.addEventListener('click', function (e) {
   var mine = e.target.closest('details.dlmore');

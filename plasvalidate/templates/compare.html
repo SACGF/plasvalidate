@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{#- Two clones of a run side by side (#25, compare.py): B relative to A. -#}
+{% block title %}{{ (result.a.name ~ ' and ' ~ result.b.name) if result else 'Compare' }} · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Compare two clones</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">← {{ run.name }}</a>
+</div>
+
+{% if error %}
+  <div class="card"><p style="margin:0">These two can't be compared: {{ error }}.</p></div>
+{% else %}
+{%- macro chip(v) -%}<span class="pl {{ 'pass' if v=='PASS' else ('warn' if v=='WARN' else 'fail') }}">{{ v or '-' }}</span>{%- endmacro -%}
+<div class="cmpcards">
+  {% for c, tag in ((result.a, 'A'), (result.b, 'B')) %}
+  <div class="card cmpcard">
+    <div class="cmptag">{{ tag }}</div>
+    <div class="cmpwho"><b>{{ c.name }}</b>{% if c.name != c.barcode %} <span class="bc">{{ c.barcode }}</span>{% endif %}</div>
+    <div class="cmpfacts">{{ chip(c.verdict) }} <span class="mono">{{ '{:,}'.format(c.length) }} bp</span>
+      {% if c.design %}<span class="cmpdesign">· checked against {{ c.design }}</span>{% endif %}</div>
+    <a href="{{ c.report }}" target="_blank">Open its report</a>
+  </div>
+  {% endfor %}
+  <a class="cmpswap" href="{{ swap }}" title="Use {{ result.b.name }} as the frame of reference instead">⇄ Swap</a>
+</div>
+
+<div class="card cmpsum">
+  <p class="cmpline">{{ result.summary }}</p>
+  {% for line in result.context %}<p class="hint">{{ line }}</p>{% endfor %}
+  <p class="hint">Positions are on <b>{{ result.a.name }}</b> and on <b>{{ result.b.name }}</b>; each change is read as {{ result.b.name }} relative to {{ result.a.name }}.</p>
+</div>
+
+{% if result.differences %}
+<div class="card">
+  <table class="tbl cmptbl">
+    <thead><tr>
+      <th>#</th><th style="text-align:right">On {{ result.a.name }}</th>
+      <th style="text-align:right">On {{ result.b.name }}</th>
+      <th>Change</th><th>Where</th><th>What it does</th>
+      <th style="text-align:right" title="The share of {{ result.a.name }}'s reads with its own base, then with {{ result.b.name }}'s">Reads, {{ result.a.name }}</th>
+      <th style="text-align:right" title="The share of {{ result.b.name }}'s reads with its own base, then with {{ result.a.name }}'s">Reads, {{ result.b.name }}</th>
+    </tr></thead>
+    <tbody>
+    {%- macro pct(x) -%}{{ '%.1f%%'|format(x * 100) if x is not none else '-' }}{%- endmacro -%}
+    {% for d in result.differences %}
+      <tr data-d="{{ d.n }}">
+        <td class="mono">{{ d.n }}</td>
+        <td class="ln mono">{{ '{:,}'.format(d.pos_a) if d.pos_a else '-' }}</td>
+        <td class="ln mono">{{ '{:,}'.format(d.pos_b) if d.pos_b else '-' }}</td>
+        <td>{{ d.change }}{% if d.read_error %} <span class="bc" title="It sits where nanopore reads often go wrong (a long run, a methylation site): confirm by Sanger">(may be a read error)</span>{% endif %}</td>
+        <td>{{ d.where }}</td>
+        <td class="cmpeff">{{ d.effect }}</td>
+        <td class="ln mono" title="{{ pct(d.a_share_other) }} with {{ result.b.name }}'s">{{ pct(d.a_share) }}</td>
+        <td class="ln mono" title="{{ pct(d.b_share_other) }} with {{ result.a.name }}'s">{{ pct(d.b_share) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if maps %}
+<div class="cmpmaps">
+  <div class="card">{{ maps[0]|safe }}</div>
+  <div class="card">{{ maps[1]|safe }}</div>
+</div>
+{% endif %}
+
+<div class="cmpdl">
+  {% if result.differences %}<a class="btn ghost" href="/runs/{{ run.id }}/compare.tsv?{{ query }}">Differences (TSV) ↓</a>{% endif %}
+  <a class="btn ghost" href="/runs/{{ run.id }}/compare.fasta?{{ query }}">Both sequences (FASTA) ↓</a>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block script %}
+<script>
+// a difference lit in the table and on both maps together
+(function () {
+  function light(n, on) {
+    document.querySelectorAll('[data-d="' + n + '"]').forEach(function (el) { el.classList.toggle('lit', on); });
+  }
+  document.querySelectorAll('[data-d]').forEach(function (el) {
+    var n = el.getAttribute('data-d');
+    el.addEventListener('mouseenter', function () { light(n, true); });
+    el.addEventListener('mouseleave', function () { light(n, false); });
+  });
+})();
+</script>
+{% endblock %}

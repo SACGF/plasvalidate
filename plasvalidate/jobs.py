@@ -387,6 +387,8 @@ def _keep_support(subtree: Path, barcode: str, deliv: Path) -> None:
     # and the unexplained plasmid-length reads, for the run-level source check
     kept += [subtree / "14_heterogeneity" / f"{barcode}.unexplained.{ext}"
              for ext in ("fasta.gz", "json")]
+    # and the design's features its check used, for comparing two clones (compare.py)
+    kept.append(subtree / "12_variants" / f"{barcode}.design_features.json")
     for f in kept:
         if f.is_file():
             (deliv / "support").mkdir(parents=True, exist_ok=True)

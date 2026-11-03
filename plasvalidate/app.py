@@ -46,7 +46,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from zipstream import ZIP_DEFLATED, ZipStream
 
-from . import __version__, auth, configs as configs_mod, errorlog, jobs, labs as labs_mod, mail, models, redeploy, references as references_mod, reporting, services, usage
+from . import __version__, auth, compare as compare_mod, configs as configs_mod, errorlog, jobs, labs as labs_mod, mail, models, redeploy, references as references_mod, reporting, services, usage
 from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, USER_QUOTA_BYTES, is_internal_email,
                      settings)
@@ -3351,6 +3351,67 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db:
     run = _owned_run(db, run_id, op)
     return templates.TemplateResponse(
         request, "run_detail.html", _run_detail_context(op, db, run))
+
+
+def _compare_pair(db: Session, run_id: int, a: int, b: int, op, fixed: int):
+    """The run and its two samples to compare (#25), A first: the better verdict, unless the
+    page's Swap fixed the order. 404 unless both are samples of a run *op* may see."""
+    run = _owned_run(db, run_id, op)
+    if a == b or len(set(_scope_to_run(run, [a, b]))) != 2:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    sa, sb = db.get(models.Sample, a), db.get(models.Sample, b)
+    if not fixed:
+        sa, sb = compare_mod.order(sa, sb)
+    return run, sa, sb
+
+
+@app.get("/runs/{run_id}/compare", response_class=HTMLResponse)
+def compare_page(run_id: int, request: Request, a: int, b: int, fixed: int = 0,
+                 op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Two clones of the run side by side (compare.py)."""
+    run, sa, sb = _compare_pair(db, run_id, a, b, op, fixed)
+    result, error = None, None
+    try:
+        result = compare_mod.compare(sa, sb)
+    except compare_mod.NotComparable as exc:
+        error = str(exc)
+    maps = ([compare_mod.svg(result["map_a"], result["a"]["name"]),
+             compare_mod.svg(result["map_b"], result["b"]["name"])]
+            if result and result["same_plasmid"] else [])
+    return templates.TemplateResponse(request, "compare.html", {
+        "user": op, "run": run, "sa": sa, "sb": sb, "result": result, "error": error,
+        "maps": maps, "query": f"a={sa.id}&b={sb.id}&fixed=1",
+        "swap": f"/runs/{run.id}/compare?a={sb.id}&b={sa.id}&fixed=1"})
+
+
+@app.get("/runs/{run_id}/compare.tsv")
+def compare_tsv(run_id: int, a: int, b: int, fixed: int = 0,
+                op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    run, sa, sb = _compare_pair(db, run_id, a, b, op, fixed)
+    try:
+        result = compare_mod.compare(sa, sb)
+    except compare_mod.NotComparable as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+    name = _safe_filename(f"{result['a']['name']}_vs_{result['b']['name']}")
+    return Response(compare_mod.tsv(result), media_type="text/tab-separated-values",
+                    headers={"Content-Disposition": _attachment(f"{name}.differences.tsv")})
+
+
+@app.get("/runs/{run_id}/compare.fasta")
+def compare_fasta(run_id: int, a: int, b: int, fixed: int = 0,
+                  op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    run, sa, sb = _compare_pair(db, run_id, a, b, op, fixed)
+    out = []
+    for s in (sa, sb):
+        asm = references_mod.assembly_path(s)
+        seq = references_mod.load_seq(asm).upper() if asm else ""
+        if not seq:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no delivered sequence")
+        name = re.sub(r"\s+", "_", s.alias or s.barcode)
+        out.append(f">{name}\n" + "\n".join(seq[i:i + 60] for i in range(0, len(seq), 60)))
+    fname = _safe_filename(f"{sa.alias or sa.barcode}_and_{sb.alias or sb.barcode}")
+    return Response("\n".join(out) + "\n", media_type="text/plain",
+                    headers={"Content-Disposition": _attachment(f"{fname}.fasta")})
 
 
 @app.post("/runs/{run_id}/submit")

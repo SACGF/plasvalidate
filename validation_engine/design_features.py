@@ -245,22 +245,28 @@ def save_used(folder: Path, barcode: str, features: list[tuple]) -> None:
         path.unlink(missing_ok=True)
 
 
+def read_used(path: Path) -> list[tuple] | None:
+    """One file :func:`save_used` wrote, or None when there is none."""
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    out = []
+    for f in raw if isinstance(raw, list) else ():
+        try:
+            out.append((str(f[0]), str(f[1]), int(f[2]), int(f[3]), int(f[4]),
+                        tuple(f[5]) if f[5] else None, str(f[6]) if len(f) > 6 else "design"))
+        except (IndexError, TypeError, ValueError):
+            continue
+    return out
+
+
 def load_used(run_dir: Path, barcode: str) -> list[tuple]:
     """What :func:`save_used` kept for *barcode* in a run folder (or a batch run's), else []."""
     for folder in (Path(run_dir), Path(run_dir) / "barcodes" / barcode):
-        path = folder / "12_variants" / f"{barcode}.{USED_SUFFIX}"
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        out = []
-        for f in raw if isinstance(raw, list) else ():
-            try:
-                out.append((str(f[0]), str(f[1]), int(f[2]), int(f[3]), int(f[4]),
-                            tuple(f[5]) if f[5] else None, str(f[6]) if len(f) > 6 else "design"))
-            except (IndexError, TypeError, ValueError):
-                continue
-        return out
+        got = read_used(folder / "12_variants" / f"{barcode}.{USED_SUFFIX}")
+        if got is not None:
+            return got
     return []
 
 
