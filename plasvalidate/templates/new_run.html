@@ -99,7 +99,7 @@
 {% endblock %}
 
 {% block script %}
-<script src="/static/dropfiles.js"></script>
+<script src="/static/dropfiles.js?v={{ asset_v }}"></script>
 <script>
 (function () {
   // the upload limits and the quota left, for the preflight (the server enforces them too)

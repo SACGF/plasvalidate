@@ -62,7 +62,7 @@
 {% endblock %}
 
 {% block script %}
-<script src="/static/dropfiles.js"></script>
+<script src="/static/dropfiles.js?v={{ asset_v }}"></script>
 <script>
 // the new set's file boxes take dropped files, as if they were chosen
 ['full_fasta', 'insert_fasta'].forEach(function (name) {

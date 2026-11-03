@@ -61,7 +61,7 @@ class DropScriptTest(PortalTest):
 class PagesUseItTest(PortalTest):
     def test_register_a_run_takes_a_drop_and_uploads_its_paths(self):
         html = (PKG / "templates" / "new_run.html").read_text(encoding="utf-8")
-        self.assertIn('<script src="/static/dropfiles.js"></script>', html)
+        self.assertIn('<script src="/static/dropfiles.js?v=', html)
         self.assertIn("pvDropZone(document.getElementById('up-drop'), onFiles)", html)
         self.assertIn("fd.append('relpath', pathOf(file))", html)
         self.assertIn("f.pvPath || f.webkitRelativePath || f.name", html)
@@ -100,7 +100,7 @@ class FileBoxesTakeADropTest(PortalTest):
                 ("validate_design.html", "var input = document.querySelector('input[name=full_fasta]');\n"
                                          "  if (input) pvDropInput(input, input.closest('.card'));")):
             html = (PKG / "templates" / page).read_text(encoding="utf-8")
-            self.assertIn('<script src="/static/dropfiles.js"></script>', html, page)
+            self.assertIn('<script src="/static/dropfiles.js?v=', html, page)
             self.assertIn(wiring, html, page)
         # each named input is there, with the types it takes
         for page, inputs in (("new_run.html", ('id="sheet-file"', 'id="design-files"', 'id="keep-sheet"')),
@@ -121,7 +121,7 @@ class FileBoxesTakeADropTest(PortalTest):
         self.addCleanup(c.close)
         page = c.get(f"/runs/{run.id}").text                # not submitted: configure
         self.assertIn('id="references"', page)
-        self.assertIn('<script src="/static/dropfiles.js"></script>', page)
+        self.assertIn('<script src="/static/dropfiles.js?v=', page)
         self.assertIn('name="designs"', page)
         self.assertIn('name="sheet"', page)
 

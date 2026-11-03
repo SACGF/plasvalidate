@@ -50,7 +50,7 @@
 {% endblock %}
 
 {% block script %}
-<script src="/static/dropfiles.js"></script>
+<script src="/static/dropfiles.js?v={{ asset_v }}"></script>
 <script>
 // the design box takes a dropped file, as if it were chosen (the whole card is the drop area)
 (function () {
