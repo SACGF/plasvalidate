@@ -198,6 +198,17 @@ class FastaDesignTest(unittest.TestCase):
         self.assertTrue(words.startswith("−300 bp at "), words)
         self.assertTrue(words.endswith("removing part of myGene and myP"), words)
 
+    def test_a_feature_both_name_is_listed_once(self):
+        # pLannotate on the design and on the clone both call it myGene: one, the design's
+        feats = design_features.DesignAnnotator(out_dir=self.tmp / "d")("pX", self.seq)
+        clone = self.seq[:1150] + ("A" if self.seq[1150] != "A" else "C") + self.seq[1151:]
+        mine = [("myGene", "CDS", 1001, 1300, 1, None)]
+        (d,) = consequence.describe_all(clone, [{"plasmid_pos": 1151, "kind": "SNP",
+                                                 "plasmid": clone[1150], "design": self.seq[1150]}],
+                                        lift(feats, self.seq, clone) + mine)
+        self.assertEqual([f["name"] for f in d["features"]], ["myGene"])
+        self.assertEqual(d["features"][0]["source"], "design-pLannotate")
+
     def test_a_short_one_does_not(self):
         d, words = self._deleted(1150, 1152)
         self.assertEqual(d["removes"], [])

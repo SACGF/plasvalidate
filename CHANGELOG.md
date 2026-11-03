@@ -1,5 +1,56 @@
 # Changelog
 
+## 1.2.4
+
+- **Compare two clones side by side (#25).** Tick two samples on the run page and press **Compare**. The page
+  says whether their delivered sequences are identical ("identical (6,361 bp)"), how far apart they are ("differ
+  at 2 positions (99.94% identical): AmpR missense Ile125Arg; −AAG at 3,200") or that they are different
+  plasmids (under half aligning). Each difference is listed with its place on each clone, the change, the
+  feature it falls in, what it does (the codon and amino-acid change, a frameshift, what a long deletion
+  removes) and the share of each sample's reads behind it; both maps are drawn with the differences numbered,
+  and a row lights up on both. The differences download as TSV and both sequences as one FASTA. The clone with
+  the better verdict is the frame of reference; **Swap** turns them round. It is the design check's own
+  comparison (circular-aware, on either strand) with the other clone where the design stands, and changes no
+  verdict. A blank well, or a sample that didn't finish or assemble, can't be compared, and the page says why.
+  For whoever can view the run; kept with the run's results and worked out again after either sample is
+  re-run. The reads behind an insertion or deletion outside a homopolymer are not given: a sample's reads are
+  not kept after its run (#7).
+- **A FASTA design is annotated, and a long deletion says what it removes (#13).** A design uploaded as GenBank
+  named the user's own features; one uploaded as FASTA brought none, so a deletion that took out most of AmpR
+  was "861 bases missing here that the reference has", with no name. A FASTA design is now annotated with
+  pLannotate once per sequence (kept in the same cache as the samples), and the design's features, its
+  GenBank's or pLannotate's, are put on the clone and come first in naming where a difference falls. This now
+  happens during the run as well as in the validation report (which annotates only the designs it uses, not
+  every design of a set). A deletion of 30 bases or more, or one that takes a whole feature out, is named by
+  what it removes: "−861 bp at 3,500 removing AmpR" on the run page, "removes all of AmpR (861 bp) from the
+  design" in the report. pLannotate's names on a design are given plainly, with where they came from on hover.
+  The differences file gains a `removes` column.
+- **Each sample's differences on the run page.** With references, the Reference cell gave only "2 differences".
+  It now gives the most serious in a few words ("MYB nonsense Tyr10*", "+A at 4,175 in a run of 25 A"), "+1
+  more" for the rest and every one on hover, most serious first (a broken protein, a changed one, another
+  feature, a silent change, one between features). One where nanopore reads often go wrong (a long run, a
+  methylation site) ends "(may be a read error)", so a clone can be chosen at a glance. The shared run page
+  shows the same. A check stored before 1.2.4 still says how many; a re-run gives the words.
+- **Group alike.** A button beside the reference summary puts the samples checked against the same design
+  together and, within each design, the clones carrying the same changes: those matching the design first,
+  then the largest set of clones alike. A possible read error is left out of what makes two alike. Press it
+  again, or sort a column, for the usual order.
+- **A narrower run table.** Deliverables keeps Report, FASTA and GBK in the row and puts Export (zip), Validate
+  and Copy link under **⋯**; the results' time left is shown once in the run header instead of on every
+  row. The recovered size is the consensus length alone: the sizes a long homopolymer's reads allow (±3)
+  are the homopolymer check's to report, and stay in the results CSV. Column headings, the verdict pill and
+  the reference line no longer wrap.
+- **A stretch is never put down to the reads.** An insertion or deletion of more than 3 mixed bases was
+  marked a likely read error when a homopolymer or a methylation site sat at its edge (an 861-base deletion
+  was "in a run of 6 T"); nanopore reads miscall a base or a few, or a run's length. A sentence (the QC
+  reason, the report) spells out a change's bases only up to 20; the differences table and downloads keep them
+  all.
+- **Browser tests for the upload retry and a saved report's FASTA (#21).** The upload pages' retry
+  (`pvSendFile`) runs in headless Chrome against a scripted server: a first-try success, empty 400s from the web
+  server in front, the portal's own refusal (not retried), a 502, a dropped connection, one that never comes
+  back (paused for Resume after six tries) and a cancel. A report opened from a file makes both strands' FASTA
+  correctly.
+
 ## 1.2.3
 
 - **The read support's search finds what is shown, as you type.** It needed four or more bases (three gave

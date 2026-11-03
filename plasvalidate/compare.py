@@ -91,8 +91,11 @@ def _inputs(s: models.Sample) -> dict:
     rows, runs, features = jobs._support_for(s, asm)
     dname, dseq, dfeats = _design(s, asm)
     lifted = lift(dfeats, dseq, seq) if (dfeats and dseq) else []
+    # a feature the design and the clone's annotation both name: the design's, once
+    named = {(f[0], f[1]) for f in lifted}
+    own = [f for f in features or () if (f[0], f[1]) not in named]
     return {"sample": s, "seq": seq, "rows": rows, "runs": runs,
-            "features": lifted + list(features or ()), "design": dname}
+            "features": lifted + own, "design": dname}
 
 
 def _share(rows, pos: int, base: str) -> float | None:
