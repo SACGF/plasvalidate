@@ -102,7 +102,7 @@ input[type=file]::file-selector-button:hover{background:var(--soft);color:var(--
 
 .tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .tbl th{text-align:left;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;
-  color:var(--muted);font-weight:600;padding:9px 10px;border-bottom:1px solid #C7D6D2}
+  color:var(--muted);font-weight:600;padding:9px 10px;border-bottom:1px solid #C7D6D2;white-space:nowrap}
 .tbl td{padding:11px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
 .tbl tr:last-child td{border-bottom:none}
 .tbl th.sortable{cursor:pointer;user-select:none}.tbl th.sortable:hover{color:var(--accent)}
@@ -131,12 +131,12 @@ select.rowcfg.saving{opacity:.55;cursor:progress}
 select.rowcfg.saved{border-color:var(--pass);box-shadow:0 0 0 3px var(--pass-soft)}
 select.rowcfg.err{border-color:var(--fail);color:var(--fail);box-shadow:0 0 0 3px var(--fail-soft)}
 .ln{text-align:right}
-.ln .sub{white-space:nowrap;font-size:9px}   /* ins · sub · del stats under the recovered size */
+.ln .sub{white-space:nowrap;font-size:10.5px}   /* ins · sub · del stats under the recovered size */
 td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .eta{display:block;color:var(--accent);font-size:11px;line-height:1.2;margin-top:1px}
 
 .pl{display:inline-flex;align-items:center;gap:7px;font-size:11.5px;font-weight:600;
-  padding:3px 10px;border-radius:999px}
+  padding:3px 10px;border-radius:999px;white-space:nowrap}
 .pl.pend{background:#EEF2F1;color:#7C8A87}.pl.run{background:var(--soft);color:var(--accent)}
 .pl.pass{background:var(--pass-soft);color:var(--pass)}
 .pl.warn{background:var(--warn-soft);color:var(--warn)}
@@ -162,9 +162,17 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.sp-ring{animation:none}}
 
-.dl{display:inline-flex;gap:6px;flex-wrap:wrap}
-.dl a{font-size:11.5px;border:1px solid var(--line);border-radius:7px;padding:2px 8px;color:var(--muted)}
-.dl a:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+.dl{display:inline-flex;gap:5px;align-items:center;white-space:nowrap}
+.dl a,.dlmore summary{font-size:11.5px;border:1px solid var(--line);border-radius:7px;padding:2px 8px;color:var(--muted)}
+.dl a:hover,.dlmore summary:hover,.dlmore[open] summary{border-color:var(--accent);color:var(--accent);text-decoration:none}
+/* Export, Validate and Copy link under "⋯" */
+.dlmore{position:relative}
+.dlmore summary{list-style:none;cursor:pointer;line-height:1.5;padding:2px 7px;user-select:none}
+.dlmore summary::-webkit-details-marker{display:none}
+.dlmenu{position:absolute;right:0;top:calc(100% + 4px);z-index:30;display:flex;flex-direction:column;min-width:190px;
+  padding:5px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px -12px #0b201c59}
+.dl .dlmenu a{border:none;border-radius:6px;padding:6px 9px;font-size:12.5px;color:var(--ink)}
+.dl .dlmenu a:hover{background:var(--soft);color:var(--accent)}
 .assign{display:flex;gap:6px;align-items:center}
 .assign input{margin:0;width:150px;padding:6px 9px;font-size:12.5px}
 .assign button{padding:6px 12px;font-size:12.5px}
@@ -197,6 +205,7 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 /* retention clock in a run header (time left before results auto-delete) */
 .rk-clock{font-size:11.5px;color:var(--muted);cursor:help;white-space:nowrap;
   border:1px solid var(--line);border-radius:999px;padding:1px 8px;user-select:none}
+.rk-clock:empty{display:none}
 .rk-clock.soon{color:var(--warn);border-color:var(--warn-soft);background:var(--warn-soft)}
 
 /* link-style button (Delete run in the section header) */
@@ -635,7 +644,15 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .reftally{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;font-size:13px;margin:4px 0 10px;color:var(--muted)}
 .reftally b{color:var(--ink)}.reftally .ok{color:var(--pass);font-weight:600}.reftally .bad{color:var(--fail);font-weight:600}
 .reftally .linkbtn{margin-left:auto}
-.lrange{color:var(--warn);font-size:11.5px;font-weight:600;cursor:help}
+.reftally .groupbtn{margin-left:auto;font:inherit;font-size:12px;font-weight:600;padding:3px 11px;border-radius:999px;
+  border:1px solid var(--line);background:#fff;color:var(--muted);cursor:pointer}
+.reftally .groupbtn:hover{border-color:var(--accent);color:var(--accent);background:#fff}
+.reftally .groupbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.reftally .groupbtn + .linkbtn{margin-left:12px}
+/* Group alike: a line between groups, a heavier one between designs */
+.tbl tr.gstart td{border-top:2px solid #d5e2de}
+.tbl tr.dstart td{border-top:3px solid #a9c1bb}
+.refres .dmore{color:var(--muted);font-size:11px;cursor:help;white-space:nowrap}
 .reftally .warn{color:var(--warn);font-weight:600}
 .up-keep{border:1px solid #b7791f55;background:var(--warn-soft);border-radius:10px;padding:12px 14px;margin:10px 0}
 /* run share page: why a sample warned, failed or stopped, under its status */

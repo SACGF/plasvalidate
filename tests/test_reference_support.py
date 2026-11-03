@@ -18,7 +18,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from validation_engine.reference_support import describe_differences
+from validation_engine.reference_support import brief, briefs, describe_differences, signature
 from tests._support import temp_dir
 
 _HDR = "ref_pos\tplasmid_pos\tkind\tref\talt\tcontext\tlikely_artifact\tfeature\tframe\n"
@@ -182,6 +182,38 @@ class TestReading(unittest.TestCase):
 
     def test_no_reads_no_reading(self):
         self.assertEqual(self._read(), "")
+
+
+class TestInWords(unittest.TestCase):
+    """The run page's few words per difference, and the key that groups clones alike."""
+
+    SNP = {"kind": "SNP", "plasmid_pos": 1093, "ref_pos": 1093, "plasmid": "G", "design": "T",
+           "feature": "MYB", "frame": "nonsense Tyr10*"}
+    RUN = {"kind": "INS", "plasmid_pos": 4175, "ref_pos": 4174, "plasmid": "A", "design": "",
+           "run_base": "A", "run_reference": 25, "run_here": 26}
+    SHIFT = {"kind": "DEL", "plasmid_pos": 5902, "ref_pos": 5902, "plasmid": "",
+             "design": "TACTGCAACG", "feature": "AmpR", "frame": "frameshift"}
+    ORI = {"kind": "SNP", "plasmid_pos": 353, "ref_pos": 353, "plasmid": "C", "design": "A",
+           "feature": "p15A ori"}
+
+    def test_each_in_a_few_words(self):
+        self.assertEqual(brief(self.SNP), "MYB nonsense Tyr10*")
+        self.assertEqual(brief(self.RUN), "+A at 4,175 in a run of 25 A")
+        self.assertEqual(brief(self.SHIFT), "AmpR frameshift: \u221210 bp at 5,902")
+        self.assertEqual(brief(self.ORI), "A>C at 353 in p15A ori")
+        self.assertEqual(brief({"kind": "DEL", "plasmid_pos": 3001, "ref_pos": 3001,
+                                "plasmid": "", "design": "AAT"}), "\u2212AAT at 3,001")
+
+    def test_most_serious_first(self):
+        self.assertEqual(briefs([self.RUN, self.ORI, self.SHIFT, self.SNP]),
+                         ["MYB nonsense Tyr10*", "AmpR frameshift: \u221210 bp at 5,902",
+                          "A>C at 353 in p15A ori", "+A at 4,175 in a run of 25 A"])
+
+    def test_the_same_changes_give_the_same_key(self):
+        rotated = dict(self.SNP, plasmid_pos=93)        # the same change, the plasmid turned
+        self.assertEqual(signature([self.SNP, self.RUN]), signature([self.RUN, rotated]))
+        self.assertNotEqual(signature([self.SNP]), signature([self.SNP, self.RUN]))
+        self.assertEqual(signature([]), "")
 
 
 if __name__ == "__main__":

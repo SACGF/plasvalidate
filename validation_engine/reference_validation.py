@@ -260,7 +260,7 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
     Shared by the report (its summary by QC), the portal (the run page's batch table) and
     the command line, so they all say the same."""
     from .reference_match import read_match
-    from .reference_support import describe_differences, unresolved_run
+    from .reference_support import briefs, describe_differences, signature, unresolved_run
 
     run_dir = Path(run_dir)
     row = _summary_row(run_dir, barcode)
@@ -302,6 +302,10 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
         "likely_artifacts": sum(1 for d in diffs if d.get("likely_artifact")) if aligned else None,
         # long runs' lengths the reads don't settle (a warning, not a difference)
         "unresolved_runs": sum(1 for d in diffs if unresolved_run(d)) if aligned else None,
+        # each difference in a few words, most serious first, and one key for the set (the run
+        # page shows them and groups the samples carrying the same changes)
+        "differences": briefs(diffs) if aligned else None,
+        "difference_key": signature(diffs) if aligned else None,
         "ref_len": ref_len, "plasmid_len": plasmid_len,
         "insert": ((row or {}).get("insert") == "yes") or status == "region"
                   or bool((match or {}).get("insert")),

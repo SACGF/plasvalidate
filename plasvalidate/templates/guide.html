@@ -100,9 +100,12 @@
       <li><b>Submit.</b> Click <b>Submit to queue</b>. Every sample is queued and processing begins, and you
         can follow progress live on the run page and the console. With <b>Validation reports</b> on, each
         sample also gets its validation report against its reference once it finishes.</li>
-      <li><b>Report.</b> When a sample finishes, open its <b>Report</b>, or download the FASTA, GenBank or
-        full export. With references, the run page says how many samples are identical to their reference,
-        how many differ and how many match none, and gives every sample's check as a CSV.</li>
+      <li><b>Report.</b> When a sample finishes, open its <b>Report</b> or download the FASTA or GenBank;
+        the full export, <b>Validate</b> and <b>Copy link</b> are under <b>⋯</b>. With references, the run page
+        says how many samples are identical to their reference, how many differ and how many match none, and
+        gives every sample's check as a CSV. Each sample shows its most serious difference in a few words
+        (all of them on hover), and <b>Group alike</b> puts the samples checked against the same reference
+        together, the clones carrying the same changes side by side; press it again for the usual order.</li>
     </ol>
     <p style="margin:12px 0 0"><b>Which way round.</b> With a reference, each sequence is rotated and turned to
       start and read as the reference does, so it opens in SnapGene the same way round as your design. Without
@@ -300,7 +303,7 @@
       <li><b>Damaged read files (WARN).</b> A truncated or corrupt FASTQ was read up to the damage. The report
         names each file and how many complete reads were kept from it.</li>
       <li><b>Comparison to a reference (FAIL for any difference; WARN for a long run's length the reads don't settle).</b> Add references with the run (above), or
-        choose <b>Compare to a design</b> for a finished sample (<b>Validate</b> on the run page with an account)
+        choose <b>Compare to a design</b> for a finished sample (<b>Validate</b>, under <b>⋯</b> on the run page, with an account)
         and upload the design. To confirm an intended point mutation, use the mutated design, not the parent
         plasmid: no differences then means the mutation is there and nothing else changed. With a design sequence supplied, any
         difference between it and the delivered plasmid FAILs the sample, except an extra or missing base in a run of 8

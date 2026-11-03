@@ -45,16 +45,17 @@ function delivCell(r) {
       h += '<a href="/samples/' + r.sample_id + '/download/fasta">FASTA</a>';
       h += '<a href="/samples/' + r.sample_id + '/download/gbk">GBK</a>';
     }
-    h += '<a href="/samples/' + r.sample_id + '/export">Export</a>';
-    if (!r.control) h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate</a>';
-    // Convenience copy of the report's public hash link (same URL the Report link opens), so
-    // you can grab it without opening. Mirrors the server-rendered deliv_cell so a live poll
-    // doesn't wipe it.
+    // Export, Validate and Copy link under "⋯" (as the server-rendered deliv_cell), so the
+    // column stays narrow. The Copy link is the report's public hash link, the same URL the
+    // Report link opens, so you can grab it without opening.
+    h += '<details class="dlmore"><summary title="Export, validate, copy link" aria-label="More for this sample">⋯</summary><span class="dlmenu">';
+    h += '<a href="/samples/' + r.sample_id + '/export" title="The report and every deliverable as one zip">Export (zip)</a>';
+    if (!r.control) h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate against a design</a>';
     if (r.public_id)
       h += '<a href="#" class="sharebtn" data-share="/r/' + escAttr(r.public_id) +
            '" title="Copy this report\'s public link - anyone with it can view this one report">Copy link</a>';
+    h += '</span></details>';
   }
-  if (r.expires) h += '<span class="rk-clock" data-expires="' + escAttr(r.expires) + '"></span>';
   return h + '</span>';
 }
 
@@ -66,20 +67,9 @@ function fmtDur(s) {
   return m ? (m + 'm ' + sec + 's') : (sec + 's');
 }
 
-// "6,509-6,515" -> " ±3" (or " −2/+3"): what the long homopolymers' reads allow
-function rangeNote(len, range) {
-  if (!range || !len) return '';
-  var p = String(range).split('-'), lo = parseInt(p[0], 10), hi = parseInt(p[1], 10);
-  if (isNaN(lo) || isNaN(hi)) return '';
-  var down = len - lo, up = hi - len;
-  var t = (down === up) ? '±' + up : '−' + down + '/+' + up;
-  return ' <span class="lrange" title="If its long homopolymers are as long as a real share of the reads say, the plasmid is ' +
-    lo.toLocaleString() + ' to ' + hi.toLocaleString() + ' bp">' + t + '</span>';
-}
-
 function sizeCell(r) {
   if (!r.length) return '-';
-  var h = r.length.toLocaleString() + ' bp' + rangeNote(r.length, r.length_range);
+  var h = r.length.toLocaleString() + ' bp';
   // ins/sub/del under the recovered size, the same way the barcode sits under the alias
   if (r.subs != null)
     h += '<div class="bc sub">' + (r.ins || 0) + ' ins · ' + r.subs + ' sub · ' + (r.del || 0) + ' del</div>';
@@ -167,12 +157,28 @@ function initDonuts() {
 }
 
 // A finished sample's check against the run's references (the same as _run_section's ref_cell).
+// app._diff_brief: the most serious difference in a few words, "+N more", every one on hover
+function diffBrief(rr) {
+  var w = rr.differences || [];
+  if (!w.length)
+    return '<span class="mut yes">' + rr.n_differences + ' difference' + (rr.n_differences === 1 ? '' : 's') + '</span>';
+  var tip = escAttr(w.join('\n'));
+  var h = '<span class="mut yes" title="' + tip + '">' + escAttr(w[0]) + '</span>';
+  if (w.length > 1) h += ' <span class="dmore" title="' + tip + '">+' + (w.length - 1) + ' more</span>';
+  return h;
+}
+// app._diff_key: what makes two samples' differences the same, for Group alike
+function diffKey(rr) {
+  if (!rr.aligned) return '?';
+  if (!rr.n_differences) return '';
+  return rr.difference_key || '?';
+}
+
 function refCell(rr) {
   var sub;
   if (rr.aligned && rr.identity != null) {
     sub = rr.identity.toFixed(2) + '% · ' + (rr.n_differences
-      ? '<span class="mut yes">' + rr.n_differences + ' difference' + (rr.n_differences === 1 ? '' : 's') + '</span>'
-      : '<span class="mut no">no differences</span>');
+      ? diffBrief(rr) : '<span class="mut no">no differences</span>');
   } else if (rr.status === 'no_alignment') {
     sub = '<span class="mut yes">doesn\'t align</span>';
   } else {
@@ -205,14 +211,20 @@ function applyRows(rows) {
   rows.forEach(function (r) {
     var s = document.getElementById('status-' + r.sample_id);
     if (s) { s.innerHTML = pill(r); s.dataset.status = r.status; }   // dataset = the clean status (pill text has glyphs)
-    var d = document.getElementById('deliv-' + r.sample_id);
-    if (d) d.innerHTML = delivCell(r);
+    // rewritten only when it changes, so a poll doesn't shut an open "⋯" menu
+    var d = document.getElementById('deliv-' + r.sample_id), dh = delivCell(r);
+    if (d && d.getAttribute('data-h') !== dh) { d.innerHTML = dh; d.setAttribute('data-h', dh); }
+    // the results' time left, once per run in its header (updateClocks() renders it)
+    var rc = document.getElementById('rclock-' + r.run_id);
+    if (rc) { if (r.expires) rc.setAttribute('data-expires', r.expires); else rc.removeAttribute('data-expires'); }
     var sz = document.getElementById('size-' + r.sample_id);
     if (sz) sz.innerHTML = sizeCell(r);
     // the Reference column: once the sample is checked, the design, identity and verdict
     // (left alone on the configure screen, where it holds the design picker)
     var rf = document.getElementById('ref-' + r.sample_id);
     if (rf && r.ref && !rf.querySelector('select')) rf.innerHTML = refCell(r.ref);
+    var tr = d && d.closest('tr');
+    if (tr && r.ref) { tr.setAttribute('data-ref', r.ref.name || ''); tr.setAttribute('data-dkey', diffKey(r.ref)); }
     var tm = document.getElementById('time-' + r.sample_id);
     if (tm) tm.innerHTML = timeCell(r);
     // 24h raw-input expiry clock next to the barcode (updateClocks() renders it)
@@ -327,6 +339,16 @@ function applyRows(rows) {
   updateClocks();
 }
 
+// the Deliverables "⋯" menu: one open at a time; a click elsewhere or Esc shuts it
+document.addEventListener('click', function (e) {
+  var mine = e.target.closest('details.dlmore');
+  document.querySelectorAll('details.dlmore[open]').forEach(function (d) { if (d !== mine) d.open = false; });
+  if (mine && e.target.closest('.dlmenu a')) setTimeout(function () { mine.open = false; }, 1600);
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') document.querySelectorAll('details.dlmore[open]').forEach(function (d) { d.open = false; });
+});
+
 // expand / collapse a run section (chevron in the header)
 document.addEventListener('click', function (e) {
   var t = e.target.closest('.rtoggle');
@@ -423,11 +445,77 @@ function sortRows(table, idx, type, dir) {
   });
   rows.forEach(function (r) { tb.appendChild(r); });
 }
+// Group alike: the samples checked against the same design together (designs by name, the
+// samples without one last), and within a design the ones carrying the same changes: those
+// matching it first, then the biggest set of clones with the same changes. A sample whose
+// check predates the stored changes ('?') stands alone. Pressed again: the usual order.
+function _rowIndex(tr) { return parseInt(tr.getAttribute('data-i'), 10) || 0; }
+function groupRows(table) {
+  var tb = table.tBodies[0]; if (!tb) return;
+  var rows = Array.prototype.slice.call(tb.rows), size = {};
+  function key(tr) {
+    var ref = tr.getAttribute('data-ref'), dk = tr.getAttribute('data-dkey');
+    if (ref == null) return null;
+    return ref + '\u0001' + (dk === '?' ? '?' + _rowIndex(tr) : dk);
+  }
+  rows.forEach(function (tr) { var k = key(tr); if (k != null) size[k] = (size[k] || 0) + 1; });
+  rows.sort(function (a, b) {
+    var ka = key(a), kb = key(b);
+    if ((ka == null) !== (kb == null)) return ka == null ? 1 : -1;
+    if (ka != null && ka !== kb) {
+      var ra = a.getAttribute('data-ref'), rb = b.getAttribute('data-ref');
+      if (ra !== rb) return ra.localeCompare(rb, undefined, { numeric: true });
+      var ea = a.getAttribute('data-dkey') === '', eb = b.getAttribute('data-dkey') === '';
+      if (ea !== eb) return ea ? -1 : 1;
+      if (size[ka] !== size[kb]) return size[kb] - size[ka];
+      return ka < kb ? -1 : 1;
+    }
+    return _rowIndex(a) - _rowIndex(b);
+  });
+  var prev;
+  rows.forEach(function (tr) {
+    var k = key(tr);
+    tr.classList.toggle('gstart', prev !== undefined && k !== prev);
+    tr.classList.toggle('dstart', prev !== undefined && k !== prev &&
+      (k == null || prev == null || k.split('\u0001')[0] !== prev.split('\u0001')[0]));
+    prev = k;
+    tb.appendChild(tr);
+  });
+}
+function ungroupRows(table) {
+  var tb = table.tBodies[0]; if (!tb) return;
+  var rows = Array.prototype.slice.call(tb.rows);
+  rows.sort(function (a, b) { return _rowIndex(a) - _rowIndex(b); });
+  rows.forEach(function (tr) { tr.classList.remove('gstart', 'dstart'); tb.appendChild(tr); });
+}
+function _setGrouped(btn, on) {
+  var sec = document.getElementById('runsec-' + btn.getAttribute('data-run'));
+  var table = sec && sec.querySelector('table.tbl');
+  if (!table) return;
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  if (on) {
+    table.setAttribute('data-grouped', '1');
+    table.querySelectorAll('th.sortable').forEach(function (x) {
+      x.removeAttribute('data-dir'); x.classList.remove('sortasc', 'sortdesc');
+    });
+    groupRows(table);
+  } else {
+    table.removeAttribute('data-grouped');
+    ungroupRows(table);
+  }
+}
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('.groupbtn');
+  if (b) _setGrouped(b, !b.classList.contains('on'));
+});
+
 function reapplySorts() {
   // Don't re-sort (which detaches/re-appends rows) while an inline editor is open, or the
   // 1.5s poll would blur and auto-commit it mid-edit. Resumes on the next poll once closed.
   if (document.querySelector('.editin')) return;
   document.querySelectorAll('table.tbl').forEach(function (t) {
+    if (t.getAttribute('data-grouped')) { groupRows(t); return; }
     var th = t.querySelector('th.sortable[data-dir]');
     if (th) sortRows(t, th.cellIndex, th.getAttribute('data-sort'), th.getAttribute('data-dir'));
   });
@@ -436,6 +524,12 @@ document.addEventListener('click', function (e) {
   var th = e.target.closest('th.sortable');
   if (!th) return;
   var table = th.closest('table');
+  if (table.getAttribute('data-grouped')) {
+    var gb = document.querySelector('.groupbtn[data-run="' + (table.closest('.runsec') || { id: '' }).id.replace('runsec-', '') + '"]');
+    table.removeAttribute('data-grouped');
+    table.querySelectorAll('tr.gstart, tr.dstart').forEach(function (tr) { tr.classList.remove('gstart', 'dstart'); });
+    if (gb) { gb.classList.remove('on'); gb.setAttribute('aria-pressed', 'false'); }
+  }
   var dir = th.getAttribute('data-dir') === 'asc' ? 'desc' : 'asc';
   table.querySelectorAll('th.sortable').forEach(function (x) {
     x.removeAttribute('data-dir'); x.classList.remove('sortasc', 'sortdesc');
