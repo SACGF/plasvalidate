@@ -270,6 +270,13 @@ def describe_all(seq: str, differences: list[dict], features) -> list[dict]:
         # genes first, and the design's own (its GenBank, design_features) before pLannotate's
         hits.sort(key=lambda f: (f[1] != "CDS", not (len(f) > 6 and str(f[6]).startswith("design")),
                                  f[0]))
+        # the design's copy of a feature the clone's annotation also names: once, the design's
+        seen, kept = set(), []
+        for f in hits:
+            if (f[0], f[1]) not in seen:
+                seen.add((f[0], f[1]))
+                kept.append(f)
+        hits = kept
         e["features"] = [{"name": f[0], "type": f[1], "role": _role(f[1], f[0]),
                           "partial": bool(len(f) > 5 and f[5]),
                           "source": f[6] if len(f) > 6 else "pLannotate"} for f in hits]

@@ -5,4 +5,4 @@ Built as an orchestration layer that reproduces the EPI2ME
 delivery layer on top.
 """
 
-__version__ = "1.2.3"
+__version__ = "1.2.4"
