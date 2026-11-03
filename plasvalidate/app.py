@@ -3434,6 +3434,31 @@ def _compare_fasta(sa, sb):
                     headers={"Content-Disposition": _attachment(f"{fname}.fasta")})
 
 
+@app.get("/runs/{run_id}/design-clones", response_class=HTMLResponse)
+def design_clones_page(run_id: int, request: Request, design: str,
+                       op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Every clone of the run checked against one design, side by side (compare.py)."""
+    run = _owned_run(db, run_id, op)
+    m = compare_mod.design_clones(list(run.samples), design)
+    if not m["clones"] and not m["skipped"]:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no finished sample of this run was "
+                            "checked against that design")
+    return templates.TemplateResponse(request, "design_clones.html", {
+        "user": op, "run": run, "m": m, "design": design})
+
+
+@app.get("/runs/{run_id}/design-clones.tsv")
+def design_clones_tsv(run_id: int, design: str, op=Depends(auth.current_user),
+                      db: Session = Depends(get_session)):
+    run = _owned_run(db, run_id, op)
+    m = compare_mod.design_clones(list(run.samples), design)
+    if not m["clones"]:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return Response(compare_mod.design_tsv(m), media_type="text/tab-separated-values",
+                    headers={"Content-Disposition": _attachment(
+                        f"{_safe_filename(run.name)}_{_safe_filename(design)}_clones.tsv")})
+
+
 @app.get("/runs/{run_id}/compare.tsv")
 def compare_tsv(run_id: int, a: int, b: int, fixed: int = 0,
                 op=Depends(auth.current_user), db: Session = Depends(get_session)):

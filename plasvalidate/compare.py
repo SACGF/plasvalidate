@@ -404,3 +404,151 @@ def tsv(result: dict) -> str:
             d["n"], d["pos_a"], d["pos_b"], d["kind"], d["a"], d["b"], d["change"],
             "" if d["where"] == "-" else d["where"], d["effect"], d["a_share"], d["b_share"])))
     return "\n".join(lines) + "\n"
+
+
+# -- every clone of one design (a run's 4-12 colonies of one construct) --------------------
+
+_SERIOUS = ("protein broken", "protein changed", "regulatory element")
+
+
+def _rr(s: models.Sample) -> dict:
+    try:
+        return json.loads(s.job.reference_result or "{}") or {}
+    except ValueError:
+        return {}
+
+
+def design_clones(samples: list, design: str) -> dict:
+    """Every finished clone of *samples* that the run checked against *design*, each against
+    it: one row per difference any of them has from the design (by the design's position),
+    one column per clone, closest to the design first, with why in words. Cached per clone
+    (its check against the design), so a run of 96 opens quickly the second time."""
+    clones, skipped = [], []
+    for s in samples:
+        if s.job is None or s.job.status != models.JOB_DONE or _rr(s).get("name") != design:
+            continue
+        try:
+            clones.append(_against_design(s))
+        except NotComparable as exc:
+            skipped.append(str(exc))
+    rows: dict = {}
+    for c in clones:
+        for d in c["diffs"]:
+            row = rows.setdefault(d["key"], {"pos": d["pos"], "kind": d["kind"],
+                                             "design": d["design"], "change": d["change"],
+                                             "where": d["where"], "effect": d["effect"],
+                                             "impact": d["impact"], "cells": {}})
+            row["cells"][c["id"]] = d
+    order = sorted(clones, key=lambda c: c["rank"])
+    for i, c in enumerate(order, 1):
+        c["place"] = i
+    table = sorted(rows.values(), key=lambda r: (r["pos"] or 0, r["kind"]))
+    for r in table:
+        r["carriers"] = len(r["cells"])
+    return {"design": design, "clones": order, "rows": table, "skipped": skipped}
+
+
+def _against_design(s: models.Sample) -> dict:
+    """One clone against the design the run checked it against, kept in its deliverables."""
+    from validation_engine.reference_support import _doubtful, briefs
+    from validation_engine.reference_validation import reference_verdict
+    asm = _check(s)
+    dname, dseq, dfeats = _design(s, asm)
+    if not dseq:
+        raise NotComparable(f"{_name(s)}: the design it was checked against wasn't kept")
+    import hashlib
+    key = "|".join(str(x) for x in (CACHE_VERSION, s.job.id, s.job.finished_at, _name(s),
+                                    hashlib.sha256(dseq.encode()).hexdigest()[:16]))
+    path = (Path(s.job.deliverables_path) / "compare" / "design.json"
+            if s.job.deliverables_path else None)
+    if path is not None:
+        try:
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            if kept.get("key") == key:
+                return kept
+        except (OSError, ValueError):
+            pass
+    inp = _inputs(s)
+    rr = _rr(s)
+    check = reference_verdict(inp["seq"], dseq, features=inp["features"],
+                              support_rows=inp["rows"], runs=inp["runs"],
+                              insert=bool(rr.get("insert")), design_features=dfeats)
+    diffs, for_words = [], []
+    for d in check.differences:
+        pos = d.get("ref_pos")
+        if d["kind"] == "SNP":            # as the design reads it (the clone may run the other way)
+            dbase = dseq[pos - 1] if pos and pos <= len(dseq) else (d.get("design") or "")
+            cbase = (d.get("plasmid") or "") if d.get("design") == dbase else \
+                (d.get("plasmid") or "").translate(_COMP)
+        else:
+            dbase, cbase = d.get("design") or "", d.get("plasmid") or ""
+        doubt = _doubtful(d)
+        if not doubt:
+            for_words.append({**d, "plasmid_pos": pos, "design": dbase, "plasmid": cbase})
+        diffs.append({
+            "key": f"{pos}:{d['kind']}:{dbase}>{cbase}", "pos": pos, "kind": d["kind"],
+            "design": dbase, "clone": cbase,
+            "change": _change(d["kind"], dbase, cbase, "the design", "the clone"),
+            "where": ", ".join(f["name"] for f in d.get("features") or []) or "-",
+            "effect": d.get("consequence") or "", "impact": d.get("impact") or "",
+            "share": d.get("plasmid_share"), "depth": d.get("depth"), "read_error": doubt})
+    firm = [d for d in diffs if not d["read_error"]]
+    serious = [d for d in firm if d["impact"] in _SERIOUS]
+    depths = [int(float(r.get("depth") or 0)) for r in inp["rows"] or ()]
+    mean_depth = round(sum(depths) / len(depths)) if depths else 0
+    words = briefs(for_words)
+    if not diffs:
+        why = "matches the design"
+    elif not firm:
+        n = len(diffs)
+        why = f"matches the design but for {n} possible read error{'' if n == 1 else 's'}"
+    else:
+        n = len(firm)
+        why = f"{n} change{'' if n == 1 else 's'}: " + "; ".join(words[:2]) + (
+            f" and {n - 2} more" if n > 2 else "")
+    out = {
+        "id": s.id, "name": _name(s), "barcode": s.barcode, "verdict": s.job.verdict or "",
+        "report": f"/r/{s.public_id}" if s.public_id else f"/samples/{s.id}/report",
+        "length": len(inp["seq"]), "depth": mean_depth, "why": why, "diffs": diffs,
+        # closest first: no change that alters a protein or a regulatory element, then the
+        # fewest firm changes, fewest possible read errors, the better verdict, more reads
+        "rank": [len(serious), len(firm), len(diffs) - len(firm),
+                 _ORDER.get(s.job.verdict or "", 3), -mean_depth, s.barcode],
+        "key": key,
+    }
+    if path is not None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(out), encoding="utf-8")
+            tmp.replace(path)
+        except OSError as exc:
+            log.warning("%s against its design not kept: %s", s.id, exc)
+    return out
+
+
+def design_tsv(m: dict) -> str:
+    """The clones-of-one-design table as tab-separated text (cells never a formula)."""
+    from .services import _sheet_safe
+
+    def cell(x):
+        return "" if x is None else _sheet_safe(str(x).replace("\t", " ").replace("\n", " "))
+    clones = m["clones"]
+    lines = ["\t".join(cell(x) for x in ["design_position", "kind", "in_the_design", "where",
+                                         "what_it_does"] + [c["name"] for c in clones])]
+    for r in m["rows"]:
+        cells = []
+        for c in clones:
+            d = r["cells"].get(c["id"])
+            if d is None:
+                cells.append("as designed")
+            else:
+                share = f" {d['share'] * 100:.1f}%" if d.get("share") is not None else ""
+                cells.append((d["clone"] or "-") + share + (" (may be a read error)"
+                                                            if d["read_error"] else ""))
+        lines.append("\t".join(cell(x) for x in [r["pos"], r["kind"], r["design"] or "-",
+                                                 "" if r["where"] == "-" else r["where"],
+                                                 r["effect"]] + cells))
+    lines.append("\t".join(cell(x) for x in ["", "", "", "", "closest to the design"]
+                           + [f"{c['place']}: {c['why']}" for c in clones]))
+    return "\n".join(lines) + "\n"

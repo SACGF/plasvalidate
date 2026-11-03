@@ -707,3 +707,14 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .cmpbanner .cmpb-go.off{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 @media(prefers-reduced-motion:reduce){.cmpbanner{transition:none}}
 @media print{.cmpbanner{display:none}}
+/* clones of one design */
+.dctbl th,.dctbl td{vertical-align:top}
+.dctbl .dcclone{text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:500;color:var(--ink);min-width:140px;
+  white-space:normal}
+.dctbl .dcplace{font-size:11px;font-weight:700;color:var(--muted)}
+.dctbl .dcwhy{font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.35}
+.dctbl .dccell{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
+.dctbl .dccell.same{color:var(--pass);font-family:inherit;font-size:12px}
+.dctbl .dccell.changed{color:var(--fail);background:var(--fail-soft)}
+.dctbl .dccell.doubt{color:var(--warn);background:var(--warn-soft)}
+.refres a.mono{color:inherit}.refres a.mono:hover{color:var(--accent)}

@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{#- Every clone of a run checked against one design (compare.design_clones): one column per
+    clone, closest to the design first; one row per difference any of them has from it. -#}
+{% block title %}Clones of {{ design }} · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Clones of <span class="mono">{{ design }}</span></h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">← {{ run.name }}</a>
+</div>
+{%- macro chip(v) -%}<span class="pl {{ 'pass' if v=='PASS' else ('warn' if v=='WARN' else 'fail') }}">{{ v or '-' }}</span>{%- endmacro -%}
+{%- macro pct(x) -%}{{ '%.1f%%'|format(x * 100) if x is not none else '' }}{%- endmacro -%}
+
+<div class="card cmpsum">
+  {% set n = m.clones|length %}
+  <p class="cmpline">{{ n }} clone{{ '' if n == 1 else 's' }} of {{ design }} in this run, closest to the design first.
+  {%- set exact = m.clones|selectattr('why', 'equalto', 'matches the design')|list %}
+  {% if exact %} {{ exact|length }} match{{ 'es' if exact|length == 1 else '' }} it exactly.{% endif %}</p>
+  <p class="hint">Closest first: no change that alters a protein or a regulatory element, then the fewest changes, the fewest possible read errors, the better verdict and the most reads. It orders the clones; it isn't a QC verdict.</p>
+  {% for line in m.skipped %}<p class="hint">Left out: {{ line }}.</p>{% endfor %}
+</div>
+
+<div class="card cmpscroll">
+  <table class="tbl dctbl">
+    <thead>
+      <tr>
+        <th>Design position</th><th>In the design</th><th>What the change does</th>
+        {% for c in m.clones %}
+        <th class="dcclone">
+          <div class="dcplace">{{ c.place }}</div>
+          <a href="{{ c.report }}" target="_blank"><b>{{ c.name }}</b></a>{% if c.name != c.barcode %} <span class="bc">{{ c.barcode }}</span>{% endif %}
+          <div>{{ chip(c.verdict) }}</div>
+          <div class="dcwhy">{{ c.why }}</div>
+        </th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+    {% for r in m.rows %}
+      <tr>
+        <td class="ln mono">{{ '{:,}'.format(r.pos) if r.pos else '-' }}</td>
+        <td class="mono">{% if r.kind == 'SNP' %}{{ r.design }}{% elif r.kind == 'DEL' %}{{ r.design if r.design|length <= 20 else ('{:,}'.format(r.design|length) ~ ' bp') }}{% else %}-{% endif %}</td>
+        <td class="cmpeff">{{ r.effect or r.where }}</td>
+        {% for c in m.clones %}{% set d = r.cells.get(c.id) %}
+        {% if d %}
+        <td class="dccell {{ 'doubt' if d.read_error else 'changed' }}" title="{{ d.change }}{% if d.depth %}, {{ pct(d.share) }} of {{ d.depth }} reads{% endif %}">
+          {% if d.kind == 'SNP' %}{{ d.design }}→{{ d.clone }}{% elif d.kind == 'DEL' %}−{{ d.design if d.design|length <= 6 else ('{:,}'.format(d.design|length) ~ ' bp') }}{% else %}+{{ d.clone if d.clone|length <= 6 else ('{:,}'.format(d.clone|length) ~ ' bp') }}{% endif %}
+          {% if d.share is not none %}<div class="bc sub">{{ pct(d.share) }}</div>{% endif %}
+          {% if d.read_error %}<div class="bc sub">may be a read error</div>{% endif %}
+        </td>
+        {% else %}
+        <td class="dccell same">as designed</td>
+        {% endif %}
+        {% endfor %}
+      </tr>
+    {% else %}
+      <tr><td colspan="{{ 3 + m.clones|length }}">Every clone matches the design.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="cmpdl">
+  <a class="btn ghost" href="/runs/{{ run.id }}/design-clones.tsv?design={{ design|urlencode }}">Table (TSV) ↓</a>
+</div>
+{% endblock %}

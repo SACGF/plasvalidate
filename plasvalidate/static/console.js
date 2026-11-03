@@ -174,7 +174,7 @@ function diffKey(rr) {
   return rr.difference_key || '?';
 }
 
-function refCell(rr) {
+function refCell(rr, runId) {
   var sub;
   if (rr.aligned && rr.identity != null) {
     sub = rr.identity.toFixed(2) + '% · ' + (rr.n_differences
@@ -188,8 +188,13 @@ function refCell(rr) {
   if (rr.intended) sub += ' · <span class="mut yes">named for ' + escAttr(rr.intended) + '</span>';
   var tip = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' references'
     : 'The reference chosen for this sample';
-  return '<span class="refres" title="' + escAttr(tip) + '"><span class="mono">' + escAttr(rr.name) +
-    '</span><span class="sub">' + sub + '</span></span>';
+  // the design's name opens every clone of it in the run, side by side
+  var name = runId
+    ? '<a class="mono" href="/runs/' + runId + '/design-clones?design=' + encodeURIComponent(rr.name) +
+      '" title="Every clone of ' + escAttr(rr.name) + ' in this run, side by side">' + escAttr(rr.name) + '</a>'
+    : '<span class="mono">' + escAttr(rr.name) + '</span>';
+  return '<span class="refres" title="' + escAttr(tip) + '">' + name +
+    '<span class="sub">' + sub + '</span></span>';
 }
 
 // services.reference_tally as app._ref_tally_text words it
@@ -222,7 +227,7 @@ function applyRows(rows) {
     // the Reference column: once the sample is checked, the design, identity and verdict
     // (left alone on the configure screen, where it holds the design picker)
     var rf = document.getElementById('ref-' + r.sample_id);
-    if (rf && r.ref && !rf.querySelector('select')) rf.innerHTML = refCell(r.ref);
+    if (rf && r.ref && !rf.querySelector('select')) rf.innerHTML = refCell(r.ref, r.run_id);
     var tr = d && d.closest('tr');
     if (tr && r.ref) { tr.setAttribute('data-ref', r.ref.name || ''); tr.setAttribute('data-dkey', diffKey(r.ref)); }
     var tm = document.getElementById('time-' + r.sample_id);
