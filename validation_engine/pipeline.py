@@ -38,7 +38,7 @@ from pathlib import Path
 
 from . import __version__
 from . import adaptive
-from . import annotate_cache
+from . import annotate_cache, design_features
 from . import reference_match
 from .samplesheet import ROLE_NEGATIVE
 from . import timing
@@ -678,6 +678,12 @@ def run_barcode(
                         aliases={barcode: alias} if alias else None,
                         annotate_dir=d("annotate"), inserts=config.reference_inserts,
                         progress=None,
+                        # the design's own features (its GenBank's, or pLannotate's on it,
+                        # cached as the samples' are) name where each difference falls
+                        design_annotator=design_features.DesignAnnotator(
+                            references, cache=annotate_cache.from_config(config),
+                            threads=config.threads, out_dir=d("annotate") / "designs",
+                            plannotate=bool(config.report_annotation)),
                     )
 
             # -- base support (pileup vs the FINAL sequence for the report viewer) --

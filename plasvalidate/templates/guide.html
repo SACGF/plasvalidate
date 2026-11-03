@@ -87,7 +87,10 @@
         model. A BAM aligned to a reference is refused: its reads may have been clipped to fit it. A sample sheet is optional (columns: barcode, alias, approx_size, client,
         config, reference, type) and simply names and routes your samples. EPI2ME's <code>type</code> column marks
         a blank well: <code>negative_control</code> or <code>no_template_control</code>. <b>References</b> are optional too:
-        your designs as FASTA or GenBank, one file or several, with any number of sequences.</li>
+        your designs as FASTA or GenBank, one file or several, with any number of sequences. A GenBank
+        design's own features name where each difference falls; a FASTA design is annotated with
+        pLannotate once (hover a feature's name to see which), so a long deletion says what it removes,
+        for example "removes all of AmpR (861 bp)".</li>
       <li><b>Configure.</b> You then land on the configure screen. Give each sample an <b>expected size</b>
         of 500 to 500,000 bp (leave it blank to let the engine predict it) and a <b>configuration</b>, or use <b>Apply to all</b>
         to set them in one go. With references, each sample is checked against the one its plasmid differs from

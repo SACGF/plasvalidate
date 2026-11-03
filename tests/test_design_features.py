@@ -105,3 +105,115 @@ class DesignFeaturesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _fake_plannotate(calls: list, feats):
+    """steps.annotate.annotate_barcode's stand-in: pLannotate's feature table for *feats*
+    ((name, type, start0, end, strand)), and a record of each call."""
+    from types import SimpleNamespace
+
+    def run(label, fasta, out_dir, *, threads=1, cache=None, progress=None):
+        calls.append(label)
+        rows = ["Feature,Type,start location,end location,strand,fragment,"
+                "length of found feature,full length of feature in db"]
+        rows += [f"{n},{t},{s},{e},{st},False,{e - s},{e - s}" for n, t, s, e, st in feats]
+        (out_dir / f"{label}_pLann.csv").write_text("\n".join(rows) + "\n")
+        return SimpleNamespace(status="ok")
+    return run
+
+
+@unittest.skipIf(SeqIO is None, "needs Biopython and mappy")
+class FastaDesignTest(unittest.TestCase):
+    """#13: a design uploaded as FASTA gets pLannotate's features, annotated once; a long
+    deletion is named by what it removes from the design."""
+
+    def setUp(self):
+        from tests._support import temp_dir
+        self.tmp = temp_dir(self)
+        self.seq = _design(seed=5)
+        self.calls = []
+        patcher = __import__("unittest.mock", fromlist=["patch"]).patch(
+            "validation_engine.steps.annotate.annotate_barcode",
+            _fake_plannotate(self.calls, [("myGene", "CDS", 1000, 1300, 1),
+                                          ("myP", "promoter", 1300, 1400, 1)]))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_annotated_once_and_marked_as_pLannotates(self):
+        ann = design_features.DesignAnnotator(out_dir=self.tmp / "designs")
+        got = ann("pX", self.seq)
+        self.assertEqual(got[0], ("myGene", "CDS", 1001, 1300, 1, None, "design-pLannotate"))
+        self.assertEqual(ann("pX-again", self.seq.lower()), got)        # the same sequence
+        self.assertEqual(len(self.calls), 1)
+        # a later run with the same folder reads what was kept
+        again = design_features.DesignAnnotator(out_dir=self.tmp / "designs", plannotate=False)
+        self.assertEqual(again("pX", self.seq), got)
+        self.assertEqual(len(self.calls), 1)
+        # without pLannotate and nothing kept: none, and the design is still compared
+        self.assertEqual(design_features.DesignAnnotator(
+            out_dir=self.tmp / "other", plannotate=False)("pX", self.seq), [])
+
+    def test_a_genbank_design_keeps_its_own(self):
+        gb = self.tmp / "designs.gbk"
+        gb.write_text(_genbank(self.seq, [(FeatureLocation(1000, 1300, strand=1), "CDS", "mine")]))
+        ann = design_features.DesignAnnotator(gb, out_dir=self.tmp / "d")
+        self.assertEqual(ann("pMine", self.seq)[0][0], "mine")
+        self.assertEqual(self.calls, [])
+        # the portal's one FASTA of a run's designs, with the GenBank ones' features beside it
+        fa = self.tmp / "designs.fasta"
+        fa.write_text(f">pMine\n{self.seq}\n")
+        design_features.write_sidecar(fa, {"pMine": [("mine", "CDS", 1001, 1300, 1, None, "design")]})
+        ann = design_features.DesignAnnotator(fa, out_dir=self.tmp / "d")
+        self.assertEqual(ann("pMine", self.seq), [("mine", "CDS", 1001, 1300, 1, None, "design")])
+        self.assertEqual(ann("pOther", self.seq)[0][6], "design-pLannotate")   # not in it
+
+    def test_only_the_designs_asked_for_are_annotated(self):
+        ann = design_features.DesignAnnotator(out_dir=self.tmp / "d")
+        lazy = design_features.LazyFeatures(ann, {f"p{i}": _design(seed=i) for i in range(96)})
+        self.assertTrue(lazy)                  # empty yet, but "lazy or {}" must keep it
+        lazy.get("p3")
+        lazy.get("p3")
+        self.assertIsNone(lazy.get("not a design"))
+        self.assertEqual(len(self.calls), 1)
+
+    def _deleted(self, lo, hi):
+        from validation_engine.reference_support import brief
+        from validation_engine.reference_validation import reference_verdict
+        feats = design_features.DesignAnnotator(out_dir=self.tmp / "d")("pX", self.seq)
+        clone = self.seq[:lo] + self.seq[hi:]
+        check = reference_verdict(clone, self.seq, features=lift(feats, self.seq, clone),
+                                  design_features=feats)
+        (d,) = check.differences
+        return d, brief(d)
+
+    def test_a_long_deletion_says_what_it_removes(self):
+        d, words = self._deleted(1100, 1400)              # the end of myGene and all of myP
+        names = {r["name"]: (r["bases"], r["length"]) for r in d["removes"]}
+        self.assertEqual(names["myP"], (100, 100))
+        self.assertEqual(names["myGene"][1], 300)
+        self.assertEqual(d["impact"], "protein broken")
+        self.assertIn("removes", d["consequence"])
+        self.assertIn("all of myP (100 bp)", d["consequence"])
+        self.assertEqual(consequence._label({**d, "coding": None}), "myGene and myP removed")
+        self.assertTrue(words.startswith("−300 bp at "), words)
+        self.assertTrue(words.endswith("removing part of myGene and myP"), words)
+
+    def test_a_short_one_does_not(self):
+        d, words = self._deleted(1150, 1152)
+        self.assertEqual(d["removes"], [])
+        self.assertTrue(words.startswith("myGene frameshift"), words)
+
+    def test_the_variants_step_keeps_them_with_the_differences(self):
+        from validation_engine.steps import variants
+        (self.tmp / "asm.fasta").write_text(f">bc01\n{self.seq[:1100] + self.seq[1400:]}\n")
+        (self.tmp / "ref.fasta").write_text(f">pX\n{self.seq}\n")
+        out = self.tmp / "12_variants"
+        out.mkdir()
+        ann = design_features.DesignAnnotator(out_dir=self.tmp / "designs")
+        variants.variant_barcode("bc01", self.tmp / "asm.fasta", self.tmp / "ref.fasta",
+                                 out / "bc01.vcf", design_annotator=ann)
+        used = design_features.load_used(self.tmp, "bc01")
+        self.assertEqual(used[0][0], "myGene")
+        rows = (out / "bc01.differences.tsv").read_text().splitlines()
+        self.assertTrue(rows[0].endswith("\tremoves"))
+        self.assertIn("myP:promoter:100:100", rows[1])

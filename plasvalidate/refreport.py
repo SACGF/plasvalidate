@@ -183,11 +183,13 @@ def _coding_table(c: dict | None) -> str:
 def _places(d: dict) -> str:
     feats = d.get("features") or []
     if feats:
-        items = "; ".join(f'<b>{escape(f["name"])}</b> ({escape(f["role"])}'
-                          + (", a partial copy" if f.get("partial") else "")
-                          + (", as your reference's GenBank names it"
-                             if f.get("source") == "design" else "") + ")"
-                          for f in feats)
+        items = "; ".join(
+            (f'<b title="pLannotate\'s annotation of your reference">{escape(f["name"])}</b>'
+             if f.get("source") == "design-pLannotate" else f'<b>{escape(f["name"])}</b>')
+            + f' ({escape(f["role"])}'
+            + (", a partial copy" if f.get("partial") else "")
+            + (", as your reference's GenBank names it" if f.get("source") == "design" else "")
+            + ")" for f in feats)
         return f'<div class="dc-where">Falls in {items}.</div>'
     near = d.get("nearest") or []
     if near:

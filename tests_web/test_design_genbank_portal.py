@@ -71,6 +71,26 @@ class StoredTest(PortalTest):
         rec = next(SeqIO.parse(io.StringIO(out), "genbank"))
         notes = [f.qualifiers.get("note", [""])[0] for f in rec.features]
         self.assertEqual(sum("from the reference's own GenBank" in n for n in notes), 2)
+        # pLannotate's on a FASTA design aren't added: the clone's record has pLannotate's own
+        out = jobs._marked_genbank(d / "x.final.fasta", self.a, "clone", [], design_features=[
+            ("ori", "rep_origin", 101, 400, 1, None, "design-pLannotate")])
+        rec = next(SeqIO.parse(io.StringIO(out), "genbank"))
+        self.assertFalse(any("own GenBank" in f.qualifiers.get("note", [""])[0] for f in rec.features))
+
+    def test_a_runs_genbank_designs_reach_the_pipeline_with_their_features(self):
+        from plasvalidate import models
+        from validation_engine.design_features import DesignAnnotator
+        rs = references.create_set(self.db, self.run_.owner_id, "s3", None,
+                                   [_gb("pA", self.a), ">pC\n" + self.b + "\n"])
+        self.run_.ref_set_id = rs.id
+        self.db.commit()
+        import tempfile
+        sub = Path(tempfile.mkdtemp(prefix="pv-test-"))
+        path, mode, _ = jobs._sample_references(self.run_.samples[0], sub)
+        self.assertEqual(mode, "closest")
+        ann = DesignAnnotator(path, out_dir=sub / "d", plannotate=False)
+        self.assertEqual(ann("pA", self.a)[0][:4], ("myGene", "CDS", 101, 400))
+        self.assertEqual(ann("pC", self.b), [])          # a FASTA one: pLannotate's, in the run
 
     def test_the_download_and_the_report_name_it(self):
         self.assertEqual(webapp._REF_DOWNLOADS["design.gbk"][0], ".design.gbk")
@@ -78,6 +98,11 @@ class StoredTest(PortalTest):
         html = refreport._places({"features": [{"name": "myGene", "role": "a gene",
                                                 "source": "design"}]})
         self.assertIn("as your reference's GenBank names it", html)
+        # pLannotate's on a FASTA design: named plainly, where it came from on hover
+        html = refreport._places({"features": [{"name": "AmpR", "role": "a gene",
+                                                "source": "design-pLannotate"}]})
+        self.assertIn('title="pLannotate\'s annotation of your reference">AmpR</b>', html)
+        self.assertNotIn("GenBank", html)
 
 
 if __name__ == "__main__":

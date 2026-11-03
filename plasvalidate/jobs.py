@@ -16,6 +16,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -1494,6 +1495,17 @@ def _sample_references(sample: "models.Sample", subtree: Path):
                 fh.write(f">{ref.name}\n{seq}\n")
     if out.stat().st_size == 0:
         return None
+    # the designs uploaded as GenBank keep their own features through the run (the pipeline
+    # gives the others pLannotate's)
+    from validation_engine.design_features import genbank_features, write_sidecar
+    own = {}
+    for ref in refs:
+        if ref.genbank_path and Path(ref.genbank_path).is_file():
+            feats = next(iter(genbank_features(Path(ref.genbank_path)).values()), [])
+            if feats:
+                own[ref.name] = feats
+    if own:
+        write_sidecar(out, own)
     return out, mode, tuple(r.name for r in refs if r.is_insert)
 
 
@@ -1824,6 +1836,8 @@ def _marked_genbank(asm: Path, our: str, alias: str, diffs: list[dict],
                        + "; differences from the reference marked")
     n = len(our)
     for f in design_features or ():
+        if len(f) > 6 and f[6] != "design":
+            continue             # pLannotate's on a FASTA design: the clone's record has its own
         name, ftype, start, end, strand = f[:5]
         if start <= end:
             loc = FeatureLocation(start - 1, end, strand=strand)
@@ -2004,15 +2018,28 @@ def run_reference_validation(validation_id: int) -> str:
             except ValueError:
                 run_ref = None
         rows, runs, features = _support_for(v.sample, asm)
-        # a design uploaded as GenBank brings its own features (lifted onto the clone)
-        from validation_engine.design_features import genbank_features
-        design_feats = {}
+        # a design uploaded as GenBank brings its own features (lifted onto the clone); one
+        # uploaded as FASTA gets pLannotate's, annotated only when the report uses it (the
+        # closest and the runner-up of a set of up to 96) and cached as the samples' are
+        from validation_engine import annotate_cache as _ac
+        from validation_engine.config import PipelineConfig
+        from validation_engine.design_features import (DesignAnnotator, LazyFeatures,
+                                                       genbank_features)
+        cache_cfg = PipelineConfig()
+        _set_annotate_cache(cache_cfg, v.sample.run.owner_id if v.sample.run else None)
+        ann_dir = tempfile.TemporaryDirectory(prefix="pv-design-")
+        annotator = DesignAnnotator(cache=_ac.from_config(cache_cfg), out_dir=Path(ann_dir.name),
+                                    threads=settings.resources.pipeline_threads)
+        design_feats = LazyFeatures(annotator, {k: seqs[r.id] for k, r in by_key.items()})
         for k, r in by_key.items():
             if r.genbank_path and Path(r.genbank_path).is_file():
                 design_feats[k] = next(iter(genbank_features(Path(r.genbank_path)).values()), [])
-        res = _validate(our, {k: (seqs[r.id], r.is_insert) for k, r in by_key.items()},
-                        features=features, rows=rows, runs=runs, design_features=design_feats,
-                        prefer=next((k for k, r in by_key.items() if r.name == run_ref), None))
+        try:
+            res = _validate(our, {k: (seqs[r.id], r.is_insert) for k, r in by_key.items()},
+                            features=features, rows=rows, runs=runs, design_features=design_feats,
+                            prefer=next((k for k, r in by_key.items() if r.name == run_ref), None))
+        finally:
+            ann_dir.cleanup()
         res["features"] = features
         ranked, check, full_detail = res["ranked"], res["check"], res["full_detail"]
         best_ref = by_key[res["best"]]

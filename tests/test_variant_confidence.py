@@ -85,6 +85,34 @@ class TestClassifyVariantStatus(unittest.TestCase):
         self.assertEqual(_classify_variant_status(0.0, False, 0, 0, 0.5), "no_alignment")
 
 
+class TestAStretchIsNotAReadError(unittest.TestCase):
+    """Nanopore reads miscall a base or a few, or a run's length: an 861-base deletion that
+    starts at a run of 6 T was flagged as a likely read error "in a run of 6 T"."""
+
+    REF = "ACGTAGCTAGGATCCGA" + "T" * 6 + "GCATGCAAGCTTGGCACTGGCCGTCGTTTTACAACG" + "A" * 12 + "CGTGAC"
+
+    def _one(self, v):
+        (v,) = V.annotate_variants([v], self.REF)
+        return v
+
+    def test_a_long_mixed_deletion_is_not(self):
+        i = self.REF.index("TTTTTT")
+        v = self._one(V.Variant(pos=i + 1, ref=self.REF[i:i + 30], alt=self.REF[i], kind="DEL"))
+        self.assertFalse(v.likely_artifact)
+        self.assertEqual(v.context, "")
+
+    def test_a_run_length_change_still_is(self):
+        i = self.REF.index("A" * 12) - 1
+        v = self._one(V.Variant(pos=i + 1, ref=self.REF[i] + "AAAAA", alt=self.REF[i], kind="DEL"))
+        self.assertTrue(v.likely_artifact)
+        self.assertIn("run of", v.context)
+
+    def test_a_few_bases_at_a_run_still_are(self):
+        i = self.REF.index("TTTTTT")
+        v = self._one(V.Variant(pos=i + 1, ref=self.REF[i:i + 3], alt=self.REF[i], kind="DEL"))
+        self.assertTrue(v.likely_artifact)
+
+
 class TestHomopolymer(unittest.TestCase):
     def test_detects_run(self):
         seq = "ACGAAAAACGT"       # AAAAA run at indices 3..7

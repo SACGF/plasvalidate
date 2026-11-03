@@ -68,6 +68,9 @@ class Variant:
     feature: str = ""                     # annotated feature it falls in, if any
     q_idx: int | None = None              # internal: index in the aligned query
     strand: str = "+"                     # "-": the reference reads the plasmid's other strand
+    # a long deletion: the design's features it takes bases out of, "name:type:bases:length"
+    # joined by ";" (design_features.removed), genes first
+    removes: str = ""
 
 
 @dataclass
@@ -265,6 +268,17 @@ def _beside_run(reference: str, i: int, min_run: int = 4) -> tuple[str, int] | N
     return None
 
 
+# An insertion or deletion longer than this, of more than one base, is never a read error.
+READ_ERROR_MAX = 3
+
+
+def _a_stretch(v: Variant) -> bool:
+    if v.kind not in ("INS", "DEL"):
+        return False
+    changed = (v.ref if v.kind == "DEL" else v.alt)[1:].upper()
+    return len(changed) > READ_ERROR_MAX and len(set(changed)) > 1
+
+
 def annotate_variants(variants: list[Variant], reference: str) -> list[Variant]:
     """Tag each variant with its context, IN PLACE (returns the same list).
 
@@ -275,6 +289,12 @@ def annotate_variants(variants: list[Variant], reference: str) -> list[Variant]:
     """
     n = len(reference)
     for v in variants:
+        if _a_stretch(v):
+            # nanopore reads miscall a base or a few, or a run's length: not a stretch of
+            # mixed bases (an 861-base deletion was put down to "a run of 6 T" at its edge)
+            v.on_homopolymer = v.on_dam_dcm = v.likely_artifact = False
+            v.context, v.frame_consequence = "", None
+            continue
         i = (v.pos - 1) % n if n else 0
         hp = _homopolymer(v, reference, i) if n else None
         beside = _beside_run(reference, i) if (n and hp is None and v.kind == "SNP") else None
@@ -361,6 +381,26 @@ def _place(variants: list[Variant], features, assembly: str = "") -> None:
             v.frame_consequence = "in-frame" if net % 3 == 0 else "frameshift"
         elif v.kind == "SNP" and hits[0][1] == "CDS" and assembly and not partial:
             v.frame_consequence = _protein_change(v, hits[0], assembly, design_at)
+
+
+# A deletion this long, or one that takes a whole feature out, is named by what it removes.
+REMOVES_MIN = 30
+
+
+def _name_removed(variants: list[Variant], design_features, reflen: int) -> None:
+    """Each long deletion's design features it removes (*design_features* in the design's own
+    positions, which are the reference's: ``Variant.pos`` and ``ref``)."""
+    if not design_features or not reflen:
+        return
+    from ..design_features import removed
+    for v in variants:
+        if v.kind != "DEL" or len(v.ref) < 2:
+            continue
+        deleted = {((v.pos + j - 1) % reflen) + 1 for j in range(1, len(v.ref))}
+        hits = removed(deleted, design_features, reflen)
+        if hits and (len(deleted) >= REMOVES_MIN or any(h["bases"] == h["length"] for h in hits)):
+            v.removes = ";".join(f"{h['name'].replace(';', ',').replace(':', ' ')}:{h['type']}:"
+                                 f"{h['bases']}:{h['length']}" for h in hits[:4])
 
 
 @dataclass
@@ -745,12 +785,16 @@ def compare(
     min_coverage: float = 0.5,
     features=None,
     insert: bool = False,
+    design_features=None,
 ) -> Comparison:
     """Compare the delivered *assembly* with *reference*: the differences, each with its
     context, its position on the plasmid and the feature it falls in (*features*, see
     _place), the aligned-block identity, and how much of each sequence the alignment covers.
     *insert* checks the reference as an insert (a region of the plasmid) whatever its
     length; otherwise a reference under half the plasmid's length is one.
+    *design_features* (the reference's own, in its positions) name what a long deletion
+    removes; to name the feature a change falls in, put them, lifted onto the plasmid
+    (design_features.lift), in *features*.
     """
     # Case carries no meaning here (a design exported with lower-case feature regions gave
     # one fake SNP per lower-case base: 6,361 on an exact clone).
@@ -776,6 +820,7 @@ def compare(
         annotate_variants(deduped, reference)
         _set_plasmid_pos(deduped, walk_query, minus, to_plasmid)
         _place(deduped, features, assembly)
+        _name_removed(deduped, design_features, reflen)
         span = _span_on_plasmid(w0, wlen, len(walk_query), minus, to_plasmid, len(assembly))
         return Comparison(deduped, identity, "region", 1.0, plasmid_covered, span)
 
@@ -819,6 +864,7 @@ def compare(
     minus = getattr(hit, "strand", 1) == -1
     _set_plasmid_pos(deduped, walk_query, minus, to_plasmid)
     _place(deduped, features, assembly)
+    _name_removed(deduped, design_features, reflen)
     span = _span_on_plasmid(q_start, q_end - q_start, len(walk_query), minus, to_plasmid,
                             len(assembly))
     return Comparison(deduped, identity, status, ref_covered, plasmid_covered, span)
@@ -932,7 +978,7 @@ def _write_vcf(path: Path, chrom: str, reference: str, variants: list[Variant]) 
 
 DIFFERENCES_SUFFIX = "differences.tsv"
 _DIFF_COLUMNS = ("ref_pos", "plasmid_pos", "kind", "ref", "alt", "context", "likely_artifact",
-                 "feature", "frame", "strand")
+                 "feature", "frame", "strand", "removes")
 
 
 def _write_differences(path: Path, variants: list[Variant]) -> None:
@@ -943,7 +989,7 @@ def _write_differences(path: Path, variants: list[Variant]) -> None:
             fh.write("\t".join(str(x) for x in (
                 v.pos, "" if v.plasmid_pos is None else v.plasmid_pos, v.kind, v.ref, v.alt,
                 v.context, "yes" if v.likely_artifact else "no", v.feature,
-                v.frame_consequence or "", v.strand)) + "\n")
+                v.frame_consequence or "", v.strand, v.removes)) + "\n")
 
 
 def load_features(annotate_dir: Path | None, barcode: str) -> list[tuple]:
@@ -994,7 +1040,12 @@ def variant_barcode(
     reference_requested: bool = False,
     inserts=(),
     progress: "BarcodeProgress | None" = None,
+    design_annotator=None,
 ) -> VariantResult:
+    """Compare one barcode's plasmid with its reference. *design_annotator*
+    (design_features.DesignAnnotator) gives the reference's own features: lifted onto the
+    plasmid, they come first in naming where a change falls, and they name what a long
+    deletion removes."""
     if progress is not None:
         progress.start(barcode, 0)
     start = time.perf_counter()
@@ -1022,8 +1073,23 @@ def variant_barcode(
         log.warning("%s: reference not usable: %s", barcode, exc)
         return no_call(REFERENCE_UNUSABLE)
     insert = ref_name in set(inserts or ())
+    design_feats = []
+    if design_annotator is not None:
+        try:
+            from ..design_features import lift
+            design_feats = design_annotator(ref_name, reference) or []
+            features = lift(design_feats, reference, assembly) + list(features or ())
+        except Exception as exc:          # the design is still compared without them
+            log.warning("%s: the design's features weren't used: %s", barcode, exc)
+            design_feats = []
     cmp = compare(assembly, reference, min_coverage=min_coverage, features=features,
-                  insert=insert)
+                  insert=insert, design_features=design_feats)
+    if design_annotator is not None:
+        from ..design_features import save_used
+        try:
+            save_used(Path(out_path).parent, barcode, design_feats)
+        except OSError as exc:
+            log.warning("%s: the design's features weren't kept: %s", barcode, exc)
     variants, identity, status = cmp.variants, cmp.identity, cmp.status
 
     vcf: Path | None = None
@@ -1052,11 +1118,11 @@ def variant_barcode(
 
 def _variant_worker(task) -> VariantResult:
     (barcode, assembly_path, reference_path, out_path, min_coverage,
-     alias, requested, features, inserts) = task
+     alias, requested, features, inserts, annotator) = task
     return variant_barcode(
         barcode, assembly_path, reference_path, out_path, features=features,
         min_coverage=min_coverage, alias=alias, reference_requested=requested,
-        inserts=inserts, progress=None,
+        inserts=inserts, progress=None, design_annotator=annotator,
     )
 
 
@@ -1092,12 +1158,14 @@ def run(
     inserts=(),
     match: str = "name",
     progress: "BarcodeProgress | None" = None,
+    design_annotator=None,
 ) -> list[VariantResult]:
     """Call variants for every FASTA in *input_dir* against a matching reference.
 
     *aliases* maps a barcode to its sample-sheet alias, for alias-named references;
     *inserts* names the references to check as inserts (a region of the plasmid); *match*
     "closest" takes, for each sequence, the reference it differs from least.
+    *design_annotator* gives each reference's own features (see variant_barcode).
     """
     aliases = aliases or {}
     input_dir = Path(input_dir)
@@ -1130,17 +1198,17 @@ def run(
         (fasta.stem, fasta, reference_for(fasta),
          output_dir / f"{fasta.stem}.vcf", min_coverage,
          aliases.get(fasta.stem), references is not None,
-         load_features(annotate_dir, fasta.stem), tuple(inserts or ()))
+         load_features(annotate_dir, fasta.stem), tuple(inserts or ()), design_annotator)
         for fasta in fastas
     ]
 
     results: list[VariantResult] = []
     if processes == 1:
-        for (bc, fasta, ref, out_path, min_cov, alias, requested, feats, ins) in tasks:
+        for (bc, fasta, ref, out_path, min_cov, alias, requested, feats, ins, ann) in tasks:
             results.append(
                 variant_barcode(bc, fasta, ref, out_path, features=feats, min_coverage=min_cov,
                                 alias=alias, reference_requested=requested, inserts=ins,
-                                progress=progress)
+                                progress=progress, design_annotator=ann)
             )
     else:
         with mp.Pool(processes=processes) as pool:
