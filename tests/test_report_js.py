@@ -369,5 +369,30 @@ class ReportScriptTest(unittest.TestCase):
                                      ["GenBank", "/samples/7/download/gbk_rc"]])
 
 
+    def test_a_saved_reports_fasta_buttons(self):
+        # opened from a file, outside an export, the report makes its FASTA itself: the
+        # sequence, and the sequence read from the other strand (#21)
+        data = _demo()
+        seq = data["support"]["seq"]
+        out = self._run(data, """
+          var got=[],click=HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click=function(){
+            if(this.download)got.push([this.download,decodeURIComponent(this.href.split(',')[1])]);
+            else click.call(this);};
+          document.querySelector('[data-fasta=fwd]').click();
+          document.querySelector('[data-fasta=rc]').click();
+          out.files=got;out.left=document.querySelectorAll('a[download]').length;""")
+        (fwd_name, fwd), (rc_name, rc) = out["files"]
+        name = data["sample"].get("alias") or data["sample"]["barcode"]
+        self.assertEqual((fwd_name, rc_name), (f"{name}.fasta", f"{name}.revcomp.fasta"))
+        self.assertEqual(fwd.splitlines()[0], f">{name}")
+        self.assertEqual(rc.splitlines()[0], f">{name} reverse complement")
+        self.assertTrue(all(len(line) <= 60 for line in fwd.splitlines()[1:]))
+        self.assertEqual("".join(fwd.splitlines()[1:]), seq)
+        comp = str.maketrans("ACGTN", "TGCAN")
+        self.assertEqual("".join(rc.splitlines()[1:]), seq.translate(comp)[::-1])
+        self.assertEqual(out["left"], 0, "the temporary link is removed")
+
+
 if __name__ == "__main__":
     unittest.main()
