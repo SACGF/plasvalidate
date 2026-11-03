@@ -339,30 +339,56 @@ function applyRows(rows) {
   updateClocks();
 }
 
-// Compare (#25): two ticked samples of a run, side by side
-function _cmpUpdate(sec) {
-  var btn = sec && sec.querySelector('.cmpbtn');
-  if (!btn) return;
-  var ticked = sec.querySelectorAll('.rowcb:checked');
-  btn.disabled = ticked.length !== 2;
-  btn.title = ticked.length === 2 ? 'Compare these two samples side by side'
-    : 'Tick two finished samples to compare them side by side' +
-      (ticked.length > 2 ? ' (' + ticked.length + ' are ticked)' : '');
+// Compare (#25): two ticked samples, of one run or of two, side by side. A banner offers it
+// once exactly two are ticked anywhere on the page, or says why they can't be compared.
+function _cmpBanner() {
+  var b = document.getElementById('cmpbanner');
+  if (!b) {
+    b = document.createElement('div');
+    b.id = 'cmpbanner';
+    b.className = 'cmpbanner';
+    b.setAttribute('role', 'status');
+    b.innerHTML = '<span class="cmpb-text"></span><a class="btn cmpb-go" href="#">Compare →</a>';
+    document.body.appendChild(b);
+  }
+  return b;
+}
+function _cmpWhy(cb) {
+  var tr = cb.closest('tr'), name = cb.getAttribute('data-name') || 'this sample';
+  if (cb.getAttribute('data-blank')) return name + ' is a blank well';
+  var st = tr && tr.querySelector('td[data-status]');
+  var status = st ? st.getAttribute('data-status') : '';
+  if (status !== 'done') return name + " hasn't finished";
+  var size = tr.querySelector('td[id^="size-"]');
+  if (size && size.textContent.trim().charAt(0) === '-') return name + ' has no delivered sequence';
+  return '';
+}
+function _cmpUpdate() {
+  var ticked = Array.prototype.slice.call(document.querySelectorAll('.rowcb:checked'));
+  var b = document.getElementById('cmpbanner');
+  if (ticked.length !== 2) { if (b) b.classList.remove('on'); return; }
+  b = _cmpBanner();
+  var why = ticked.map(_cmpWhy).filter(Boolean);
+  var names = ticked.map(function (cb) { return cb.getAttribute('data-name'); });
+  var go = b.querySelector('.cmpb-go'), text = b.querySelector('.cmpb-text');
+  var two = ticked[0].getAttribute('data-run') !== ticked[1].getAttribute('data-run');
+  text.textContent = why.length ? ("Can't compare: " + why.join('; ') + '.')
+    : 'Compare ' + names[0] + ' and ' + names[1] + (two ? ', from two runs' : '') + '?';
+  go.classList.toggle('off', why.length > 0);
+  go.setAttribute('aria-disabled', why.length ? 'true' : 'false');
+  go.href = why.length ? '#' : '/compare?a=' + ticked[0].value + '&b=' + ticked[1].value;
+  // above the cookie notice while it shows (both sit at the foot of the page)
+  var c = document.getElementById('cookie-consent');
+  b.style.bottom = (c && getComputedStyle(c).display !== 'none') ? (c.offsetHeight + 30) + 'px' : '';
+  b.classList.add('on');
 }
 document.addEventListener('change', function (e) {
   // after Select all has ticked the rows (its handler comes later)
-  if (e.target.matches && e.target.matches('.rowcb, .selall')) {
-    var sec = e.target.closest('.runsec');
-    setTimeout(function () { _cmpUpdate(sec); }, 0);
-  }
+  if (e.target.matches && e.target.matches('.rowcb, .selall')) setTimeout(_cmpUpdate, 0);
 });
 document.addEventListener('click', function (e) {
-  var b = e.target.closest('.cmpbtn');
-  if (!b || b.disabled) return;
-  var sec = b.closest('.runsec'), ids = [];
-  sec.querySelectorAll('.rowcb:checked').forEach(function (cb) { ids.push(cb.value); });
-  if (ids.length === 2)
-    location.href = '/runs/' + b.getAttribute('data-run') + '/compare?a=' + ids[0] + '&b=' + ids[1];
+  var go = e.target.closest('.cmpb-go');
+  if (go && go.classList.contains('off')) e.preventDefault();
 });
 
 // the Deliverables "⋯" menu: one open at a time; a click elsewhere or Esc shuts it

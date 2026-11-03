@@ -29,7 +29,7 @@ from . import references as references_mod
 
 log = logging.getLogger(__name__)
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 # Below this share of B aligning to A they are different plasmids: no list of differences.
 SAME_PLASMID_MIN = 0.5
 _ORDER = {"PASS": 0, "WARN": 1, "FAIL": 2}
@@ -83,6 +83,15 @@ def _design(s: models.Sample, asm: Path) -> tuple[str, str, list]:
     return name, seq, feats
 
 
+def _overlap(f, g, n: int) -> float:
+    """The share of the shorter of two features (on one plasmid of length *n*) they share."""
+    def span(x):
+        s, e = x[2], x[3]
+        return set(range(s, e + 1)) if s <= e else set(range(s, n + 1)) | set(range(1, e + 1))
+    a, b = span(f), span(g)
+    return len(a & b) / max(1, min(len(a), len(b)))
+
+
 def _inputs(s: models.Sample) -> dict:
     from . import jobs
     from validation_engine.design_features import lift
@@ -91,29 +100,28 @@ def _inputs(s: models.Sample) -> dict:
     rows, runs, features = jobs._support_for(s, asm)
     dname, dseq, dfeats = _design(s, asm)
     lifted = lift(dfeats, dseq, seq) if (dfeats and dseq) else []
-    # a feature the design and the clone's annotation both name: the design's, once
-    named = {(f[0], f[1]) for f in lifted}
-    own = [f for f in features or () if (f[0], f[1]) not in named]
+    # a feature the design and the clone's annotation both have (by name, or in the same
+    # place under another name, "Amp(R)" and "AmpR"): the design's, once
+    n = len(seq) or 1
+    own = [f for f in features or ()
+           if not any((f[0], f[1]) == (g[0], g[1]) or (f[1] == g[1] and _overlap(f, g, n) >= 0.8)
+                      for g in lifted)]
     return {"sample": s, "seq": seq, "rows": rows, "runs": runs,
             "features": lifted + own, "design": dname}
 
 
-def _share(rows, pos: int, base: str) -> float | None:
-    """The share of a sample's reads with *base* at *pos* (1-based) of its own sequence."""
-    if not rows or not pos or not 0 < pos <= len(rows):
-        return None
-    row = rows[pos - 1]
-    try:
-        depth = int(float(row.get("depth") or 0))
-        n = int(float(row.get(base) or 0))
-    except (TypeError, ValueError):
-        return None
-    return n / depth if depth else None
-
-
 def _key(a: models.Sample, b: models.Sample) -> str:
+    # both jobs (a re-run), both names (an alias edited since) and the design features each
+    # check used (a design annotated since)
+    def used(s):
+        p = (Path(s.job.deliverables_path) / "support" / f"{s.barcode}.design_features.json"
+             if s.job.deliverables_path else None)
+        try:
+            return int(p.stat().st_mtime) if p else 0
+        except OSError:
+            return 0
     return "|".join(str(x) for x in (CACHE_VERSION, a.job.id, a.job.finished_at, b.job.id,
-                                     b.job.finished_at))
+                                     b.job.finished_at, _name(a), _name(b), used(a), used(b)))
 
 
 def _cache_path(a: models.Sample, b: models.Sample) -> Path | None:
@@ -145,59 +153,122 @@ def compare(a: models.Sample, b: models.Sample) -> dict:
     return out
 
 
+_ALIGNED = ("ok", "identical", "partial", "low_coverage", "region")
+# Read in the other direction (A against B), a change B has over A is the opposite one
+_OPPOSITE = {"SNP": "SNP", "INS": "DEL", "DEL": "INS"}
+SUMMARY_MAX = 3
+
+
+def _pct_floor(x: float) -> str:
+    """A percentage rounded down: one difference in 25 kb is "99.99%", never "100.00%"."""
+    return f"{math.floor(x * 100) / 100:.2f}%"
+
+
+def _a_side(ia: dict, ib: dict) -> dict:
+    """A's own reads at each difference: B read where a design stands and A as the clone, so
+    A's support track and measured runs give A's shares, keyed by (kind as B has it, A's
+    position)."""
+    from validation_engine.reference_validation import reference_verdict
+    back = reference_verdict(ia["seq"], ib["seq"], support_rows=ia["rows"], runs=ia["runs"])
+    out = {}
+    for d in back.differences:
+        if d.get("plasmid_pos"):
+            out[(_OPPOSITE[d["kind"]], d["plasmid_pos"])] = d
+    return out
+
+
+def _find(side: dict, kind: str, pos: int | None):
+    """The other direction's difference at *pos* (an indel's anchor can sit a base or two
+    apart either way)."""
+    if not pos:
+        return None
+    for k in (0, 1, -1, 2, -2):
+        hit = side.get((kind, pos + k))
+        if hit is not None:
+            return hit
+    return None
+
+
 def _compare(a: models.Sample, b: models.Sample) -> dict:
     from validation_engine.reference_support import briefs
     from validation_engine.reference_validation import reference_verdict
     ia, ib = _inputs(a), _inputs(b)
     na, nb = _name(a), _name(b)
-    # A stands where a design stands: never a region check, both are whole plasmids
+    la, lb = len(ia["seq"]), len(ib["seq"])
+    # A stands where a design stands; its features (A's positions) name what a long
+    # deletion takes out of it
     check = reference_verdict(ib["seq"], ia["seq"], features=ib["features"],
-                              support_rows=ib["rows"], runs=ib["runs"])
-    aligned = check.status in ("ok", "identical", "partial", "low_coverage")
-    covered = check.plasmid_covered or 0.0
-    same_plasmid = aligned and covered >= SAME_PLASMID_MIN
-    diffs = []
-    minus = _minus(ib["seq"], ia["seq"]) if same_plasmid and check.differences else False
+                              support_rows=ib["rows"], runs=ib["runs"],
+                              design_features=ia["features"])
+    aligned = check.status in _ALIGNED
+    of_b = check.plasmid_covered or 0.0       # the share of B that A covers
+    of_a = check.ref_covered or 0.0           # the share of A that B covers
+    # the same plasmid both ways round, so Swap gives the same answer
+    same_plasmid = aligned and min(of_a, of_b) >= SAME_PLASMID_MIN
+    side = _a_side(ia, ib) if same_plasmid and check.differences else {}
+    diffs, for_words = [], []
     for i, d in enumerate(check.differences if same_plasmid else [], 1):
         pa = d.get("ref_pos")
-        # the changed bases as A reads them (B may run the other way round)
-        a_bases, b_bases = (_rc(d.get("design") or ""), _rc(d.get("plasmid") or "")) if minus \
-            else (d.get("design") or "", d.get("plasmid") or "")
-        a_base = a_bases if d["kind"] == "SNP" else ""
+        # the changed bases as A reads them: a substitution's are on B's strand (B may run
+        # the other way round), an insertion's or deletion's already on A's
+        if d["kind"] == "SNP":
+            a_bases = ia["seq"][pa - 1] if pa and pa <= la else (d.get("design") or "")
+            b_bases = (d.get("plasmid") or "") if d.get("design") == a_bases else \
+                (d.get("plasmid") or "").translate(_COMP)
+        else:
+            a_bases, b_bases = d.get("design") or "", d.get("plasmid") or ""
+        back = _find(side, d["kind"], pa)
         coding = d.get("coding") or {}
+        effect = (d.get("consequence") or "").replace(" from the design", f" from {na}")
         diffs.append({
             "n": i, "kind": d["kind"], "pos_a": pa, "pos_b": d.get("plasmid_pos"),
             "a": a_bases, "b": b_bases,
             "change": _change(d["kind"], a_bases, b_bases, na, nb),
             "where": ", ".join(f["name"] for f in d.get("features") or []) or "-",
-            "effect": d.get("consequence") or "",
+            "effect": effect,
             "impact": d.get("impact") or "",
             "hgvs": coding.get("hgvs") or "",
-            "a_share": (_share(ia["rows"], pa, a_base) if a_base else None),
-            "a_share_other": (_share(ia["rows"], pa, b_bases) if a_base else None),
+            "a_share": back.get("plasmid_share") if back else None,
+            "a_share_other": back.get("reference_share") if back else None,
+            "a_depth": back.get("depth") if back else None,
             "b_share": d.get("plasmid_share"), "b_share_other": d.get("reference_share"),
+            "b_depth": d.get("depth"),
             "read_error": bool(d.get("likely_artifact")),
         })
-    words = briefs(check.differences) if same_plasmid else []
-    la, lb = len(ia["seq"]), len(ib["seq"])
+        # in the summary, as the table gives it: A's position, A's strand
+        for_words.append({**d, "plasmid_pos": pa, "design": a_bases, "plasmid": b_bases})
+    words = briefs(for_words)
+    unmatched_a = round((1 - of_a) * la) if same_plasmid else 0
+    unmatched_b = round((1 - of_b) * lb) if same_plasmid else 0
     if not same_plasmid:
-        summary = (f"{na} and {nb} are different plasmids: "
-                   + (f"only {covered * 100:.0f}% of {nb} aligns to {na}." if aligned
-                      else f"{nb} doesn't align to {na}."))
-    elif not diffs and la == lb:
-        summary = f"{na} and {nb} are identical ({la:,} bp)."
-    elif not diffs:
-        summary = (f"{na} and {nb} hold the same sequence over the stretch compared, but differ "
-                   f"in length ({la:,} and {lb:,} bp).")
+        less = na if of_a < of_b else nb          # the one the other covers least of
+        summary = (f"{na} ({la:,} bp) and {nb} ({lb:,} bp) are different plasmids: "
+                   + (f"only {min(of_a, of_b) * 100:.0f}% of {less} matches the other."
+                      if aligned else "they don't align."))
+    elif not diffs and not (unmatched_a > 10 or unmatched_b > 10):
+        summary = (f"{na} and {nb} are identical ({la:,} bp)." if la == lb else
+                   f"{na} and {nb} hold the same sequence, but differ in length ({la:,} and "
+                   f"{lb:,} bp).")
     else:
         n = len(diffs)
+        shown = words[:SUMMARY_MAX]
+        more = f" and {n - SUMMARY_MAX} more" if n > SUMMARY_MAX else ""
         summary = (f"{na} and {nb} differ at {n} position{'' if n == 1 else 's'} "
-                   f"({check.identity:.2f}% identical): " + "; ".join(words) + ".")
+                   f"({_pct_floor(check.identity or 0)} identical)"
+                   + (": " + "; ".join(shown) + more + "." if shown else "."))
     context = []
+    if unmatched_a > 10 or unmatched_b > 10:
+        context.append("Part of one has no match in the other: "
+                       + " and ".join(x for x in (
+                           f"{unmatched_a:,} bp of {na}" if unmatched_a > 10 else "",
+                           f"{unmatched_b:,} bp of {nb}" if unmatched_b > 10 else "") if x)
+                       + ". Only the stretch they share is compared base by base.")
     da, db = ia["design"], ib["design"]
     if da and da == db:
-        context.append(f"Both were checked against {da}, so {na}'s positions are the design's, "
-                       f"give or take its own differences from it.")
+        matches = [_name(s) for s in (a, b) if _design_matches(s)]
+        context.append(f"Both were checked against {da}" + (
+            f"; {' and '.join(matches)} {'match' if len(matches) > 1 else 'matches'} it." if matches
+            else "; neither matches it exactly."))
     elif da or db:
         context.append(f"They were checked against different designs: {da or 'none'} and "
                        f"{db or 'none'}.")
@@ -209,22 +280,20 @@ def _compare(a: models.Sample, b: models.Sample) -> dict:
                        "measured here: each sample's reads are not kept after its run.")
     return {
         "a": _card(a, ia), "b": _card(b, ib), "summary": summary, "context": context,
-        "same_plasmid": same_plasmid, "identity": check.identity if aligned else None,
-        "covered": covered, "differences": diffs,
+        "same_plasmid": same_plasmid,
+        "identity": check.identity if aligned else None, "covered": min(of_a, of_b),
+        "differences": diffs,
         "map_a": _map(ia["seq"], ia["features"], [(d["n"], d["pos_a"]) for d in diffs]),
         "map_b": _map(ib["seq"], ib["features"], [(d["n"], d["pos_b"]) for d in diffs]),
     }
 
 
-def _rc(seq: str) -> str:
-    return seq.upper().translate(_COMP)[::-1]
-
-
-def _minus(b_seq: str, a_seq: str) -> bool:
-    """B reads A's other strand."""
-    from validation_engine.benchmark import compare_detail
-    msa = compare_detail(b_seq, a_seq, want_msa=True).get("msa") or {}
-    return bool(msa.get("minus"))
+def _design_matches(s: models.Sample) -> bool:
+    try:
+        rr = json.loads(s.job.reference_result or "{}") or {}
+    except ValueError:
+        return False
+    return bool(rr.get("aligned")) and rr.get("n_differences") == 0
 
 
 def _change(kind: str, a_bases: str, b_bases: str, na: str, nb: str) -> str:
@@ -285,7 +354,8 @@ def svg(m: dict, title: str) -> str:
         a = 2 * math.pi * frac - math.pi / 2
         return cx + rad * math.cos(a), cy + rad * math.sin(a)
 
-    parts = [f'<svg class="cmpmap" viewBox="0 0 300 300" role="img" aria-label="{escape(title)}">',
+    # room either side for the labels (one at the circle's edge ran out of a 300-wide box)
+    parts = [f'<svg class="cmpmap" viewBox="-50 0 400 300" role="img" aria-label="{escape(title)}">',
              f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#DBE6E3" stroke-width="10"/>']
     for a in m["arcs"]:
         span = min(a["span"], 0.9999)
@@ -299,7 +369,7 @@ def svg(m: dict, title: str) -> str:
             lx, ly = pt(a["start"] + span / 2, r + 22)
             anchor = "start" if lx > cx + 4 else ("end" if lx < cx - 4 else "middle")
             parts.append(f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
-                         f'class="cmplbl">{escape(a["name"][:18])}</text>')
+                         f'class="cmplbl">{escape(a["name"][:16])}</text>')
     for mk in m["marks"]:
         x1, y1 = pt(mk["at"], r - 16)
         x2, y2 = pt(mk["at"], r + 8)
