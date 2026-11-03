@@ -17,9 +17,12 @@
 {%- endif -%}
 {% endmacro %}
 
-{% macro deliv_cell(s, expires=None, share=True) %}
+{#- Report, FASTA and GBK in the row; Export, Validate and Copy link under "⋯", so the column
+    stays narrow. console.js delivCell builds the same. The results' time left is the run's,
+    so it sits once in the run header, not on every row. -#}
+{% macro deliv_cell(s, share=True) %}
 {%- if s.job and s.job.is_viewable -%}
-<span class="dl">{% if s.public_id %}<a href="/r/{{ s.public_id }}" target="_blank">Report</a>{% else %}<a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% endif %}{% if s.job.status == 'done' %}{% if s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a>{% endif %}<a href="/samples/{{ s.id }}/export">Export</a>{% if not readonly and s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/reference-validation">Validate</a>{% endif %}{% if share and s.public_id %}<a href="#" class="sharebtn" data-share="/r/{{ s.public_id }}" title="Copy this report's public link - anyone with it can view this one report">Copy link</a>{% endif %}{% endif %}{% if expires %}<span class="rk-clock" data-expires="{{ expires }}" title="Working out time left...">🕒</span>{% endif %}</span>
+<span class="dl">{% if s.public_id %}<a href="/r/{{ s.public_id }}" target="_blank">Report</a>{% else %}<a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% endif %}{% if s.job.status == 'done' %}{% if s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a>{% endif %}<details class="dlmore"><summary title="Export, validate, copy link" aria-label="More for this sample">⋯</summary><span class="dlmenu"><a href="/samples/{{ s.id }}/export" title="The report and every deliverable as one zip">Export (zip)</a>{% if not readonly and s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/reference-validation">Validate against a design</a>{% endif %}{% if share and s.public_id %}<a href="#" class="sharebtn" data-share="/r/{{ s.public_id }}" title="Copy this report's public link - anyone with it can view this one report">Copy link</a>{% endif %}</span></details>{% endif %}</span>
 {%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
@@ -35,7 +38,7 @@
 </select>
 {%- elif rr -%}
 <span class="refres" title="{{ 'Closest of ' ~ rr.n_references ~ ' references' if rr.mode == 'closest' and rr.n_references > 1 else 'The reference chosen for this sample' }}"><span class="mono">{{ rr.name }}</span>
-  <span class="sub">{% if rr.aligned and rr.identity is not none %}{{ '%.2f'|format(rr.identity) }}% · {% if rr.n_differences %}<span class="mut yes">{{ rr.n_differences }} difference{{ '' if rr.n_differences == 1 else 's' }}</span>{% else %}<span class="mut no">no differences</span>{% endif %}{% elif rr.status == 'no_alignment' %}<span class="mut yes">doesn't align</span>{% else %}{{ rr.status|replace('_', ' ') }}{% endif %}{% if rr.intended %} · <span class="mut yes">named for {{ rr.intended }}</span>{% endif %}</span></span>
+  <span class="sub">{% if rr.aligned and rr.identity is not none %}{{ '%.2f'|format(rr.identity) }}% · {% if rr.n_differences %}{{ diff_brief(rr)|safe }}{% else %}<span class="mut no">no differences</span>{% endif %}{% elif rr.status == 'no_alignment' %}<span class="mut yes">doesn't align</span>{% else %}{{ rr.status|replace('_', ' ') }}{% endif %}{% if rr.intended %} · <span class="mut yes">named for {{ rr.intended }}</span>{% endif %}</span></span>
 {%- elif s.run.ref_set_id and s.reference_mode != 'none' -%}
 <span class="bc">{{ s.reference.name if s.reference_mode == 'chosen' and s.reference else 'closest match' }}</span>
 {%- else -%}<span class="bc">-</span>{%- endif -%}
@@ -72,6 +75,8 @@
     {% if run.lab %}<span class="rown rlab" title="saved to this lab: its members see it">lab: {{ run.lab.name }}</span>{% endif %}
     <span class="runmeta">{{ run.samples|length }} sample(s) ·
       <span title="total time spent processing this run's samples">Σ <span id="runtime-{{ run.id }}">{{ proc_label }}</span></span></span>
+    {#- the results' time left (updateClocks in console.js writes it; empty until the run ends) -#}
+    {% if not readonly %}<span class="rk-clock" id="rclock-{{ run.id }}"{% if expires %} data-expires="{{ expires }}"{% endif %}></span>{% endif %}
     <span class="sp"></span>
     <a class="linkbtn" href="/runs/{{ run.id }}/samplesheet" title="Download this run's sample sheet (CSV)">Sample sheet ↓</a>
     <a class="linkbtn" href="/runs/{{ run.id }}/export" title="Download every finished sample's report + deliverables as one zip">Export all ↓</a>
@@ -185,6 +190,7 @@
     <div class="reftally" id="reftally-{{ run.id }}">
       <b>Against the references:</b>
       <span class="rt-counts">{{ ref_tally_text(t)|safe }}</span>
+      <button type="button" class="groupbtn" data-run="{{ run.id }}" aria-pressed="false" title="Put the samples checked against the same design together, and within each design the ones carrying the same changes. Press again for the usual order.">Group alike</button>
       <a class="linkbtn" href="/runs/{{ run.id }}/reference-summary.csv" title="Each sample's reference, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
     </div>
     {%- endif %}
@@ -199,7 +205,8 @@
       <tbody>
       {% for s in run.samples %}
         {% set job = s.job %}{% set st = job.status if job else 'pending' %}
-        <tr>
+        {%- set rr = ref_result(job) if show_ref else None %}
+        <tr data-i="{{ loop.index0 }}"{% if rr %} data-ref="{{ rr.name }}" data-dkey="{{ diff_key(rr) }}"{% endif %}>
           {% if not readonly %}<td><input type="checkbox" class="rowcb" name="sample_ids" value="{{ s.id }}"></td>{% endif %}
           <td class="al">
             <span class="editable" data-field="alias" data-sample="{{ s.id }}">
@@ -222,11 +229,11 @@
               <span class="ev">{% if s.approx_size %}{{ '{:,}'.format(s.approx_size) }}{% else %}<span class="predict">predict</span>{% endif %}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit expected size">✎</button>{% endif %}
             </span>
           </td>
-          <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{{ range_note(job)|safe }}{% if job.refine_subs is not none %}<div class="bc sub">{{ job.refine_inserted_bp or 0 }} ins · {{ job.refine_subs }} sub · {{ job.refine_deleted_bp or 0 }} del</div>{% endif %}{% else %}-{% endif %}</td>
+          <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% if job.refine_subs is not none %}<div class="bc sub">{{ job.refine_inserted_bp or 0 }} ins · {{ job.refine_subs }} sub · {{ job.refine_deleted_bp or 0 }} del</div>{% endif %}{% else %}-{% endif %}</td>
           {% if show_ref %}<td id="ref-{{ s.id }}">{{ ref_cell(s, configure=configure and not readonly) }}</td>{% endif %}
           <td id="status-{{ s.id }}" data-status="{{ st }}">{{ status_pill(job, st) }}{% if not readonly and st in ['running','queued'] %}<button type="button" class="killbtn" data-sample="{{ s.id }}" title="Force-kill this pipeline run">✕</button>{% endif %}</td>
           <td class="mono time" id="time-{{ s.id }}">-</td>
-          <td id="deliv-{{ s.id }}">{{ deliv_cell(s, expires, share=not readonly) }}</td>
+          <td id="deliv-{{ s.id }}">{{ deliv_cell(s, share=not readonly) }}</td>
         </tr>
       {% endfor %}
       </tbody>

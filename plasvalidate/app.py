@@ -157,7 +157,10 @@ templates.env.globals.update(
     ref_tally=lambda run: services.reference_tally(run),
     ref_tally_text=lambda t: _ref_tally_text(t),
     ref_class_words=[list(c) for c in services.REFERENCE_CLASSES],
-    range_note=lambda job: _range_note(job),
+    # a sample's differences from its reference in a few words, and the key that groups the
+    # samples carrying the same ones (the run page's Group alike)
+    diff_brief=lambda rr: _diff_brief(rr),
+    diff_key=lambda rr: _diff_key(rr),
 )
 
 
@@ -721,19 +724,29 @@ def _crosscheck_json(sample: models.Sample) -> str | None:
     return json.dumps(label) if label else None
 
 
-def _range_note(job: "models.Job | None") -> str:
-    """The run page's "±3" beside a recovered size (console.js rangeNote words it the same):
-    the sizes allowed by the reads of its long homopolymers. HTML; empty without one."""
-    if job is None or not job.length or not job.length_range:
+def _diff_brief(rr: dict) -> str:
+    """The run page's differences for one sample (console.js diffBrief words it the same): the
+    most serious in a few words, "+N more" for the rest, and every one on hover. A check
+    stored before the words were kept says only how many. HTML."""
+    n = rr.get("n_differences") or 0
+    words = rr.get("differences") or []
+    if not words:
+        return f'<span class="mut yes">{n} difference{"" if n == 1 else "s"}</span>'
+    tip = escape("\n".join(words))
+    out = f'<span class="mut yes" title="{tip}">{escape(words[0])}</span>'
+    if len(words) > 1:
+        out += f' <span class="dmore" title="{tip}">+{len(words) - 1} more</span>'
+    return out
+
+
+def _diff_key(rr: dict) -> str:
+    """What makes two samples' differences the same, for Group alike: empty without any, the
+    set of changes when stored, else unknown (the check predates it)."""
+    if not rr.get("aligned"):
+        return "?"
+    if not rr.get("n_differences"):
         return ""
-    try:
-        lo, hi = (int(x) for x in job.length_range.split("-"))
-    except ValueError:
-        return ""
-    down, up = job.length - lo, hi - job.length
-    text = f"±{up}" if down == up else f"−{down}/+{up}"
-    return (f' <span class="lrange" title="If its long homopolymers are as long as a real share '
-            f'of the reads say, the plasmid is {lo:,} to {hi:,} bp">{text}</span>')
+    return rr.get("difference_key") or "?"
 
 
 def _ref_tally_text(t: dict) -> str:

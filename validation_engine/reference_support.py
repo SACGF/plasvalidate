@@ -251,6 +251,60 @@ def summarise(d: dict) -> str:
     return text
 
 
+def _seriousness(d: dict) -> tuple:
+    """Sort key, most serious first: a broken protein (nonsense, frameshift, a lost stop or
+    start), a changed one (missense, in-frame), then a change in any other feature, a silent
+    one, and one between features; a possible read error after a real change of the same kind."""
+    frame = (d.get("frame") or "").lower()
+    if frame.startswith(("nonsense", "frameshift", "stop lost", "start lost")):
+        rank = 0
+    elif frame.startswith(("missense", "in-frame")):
+        rank = 1
+    elif frame.startswith("synonymous"):
+        rank = 3
+    elif d.get("feature"):
+        rank = 2
+    else:
+        rank = 4
+    doubtful = bool(d.get("likely_artifact") or unresolved_run(d))
+    return (rank, doubtful, d.get("plasmid_pos") or d.get("ref_pos") or 0)
+
+
+def brief(d: dict) -> str:
+    """One difference in a few words, for the run page: the protein change when it has one
+    ("MYB nonsense Tyr10*"), otherwise the change and where ("+A at 4,175 in a run of 25 A",
+    "T>G at 353 in p15A ori")."""
+    pos = d.get("plasmid_pos") or d.get("ref_pos")
+    at = f" at {pos:,}" if pos else ""
+    if d.get("kind") == "SNP":
+        core = f"{d.get('design', '?')}>{d.get('plasmid', '?')}{at}"
+    else:
+        sign = "+" if d.get("kind") == "INS" else "\u2212"
+        bases = d.get("plasmid") if d.get("kind") == "INS" else d.get("design")
+        bases = bases or ""
+        core = (f"{sign}{bases}" if 0 < len(bases) <= 6 else f"{sign}{len(bases)} bp") + at
+        if d.get("run_base") and d.get("run_reference"):
+            core += f" in a run of {d['run_reference']} {d['run_base']}"
+    feature, frame = d.get("feature") or "", d.get("frame") or ""
+    if feature and frame and d.get("kind") == "SNP":
+        return f"{feature} {frame}"
+    if feature and frame:
+        return f"{feature} {frame}: {core}"
+    return f"{core} in {feature}" if feature else core
+
+
+def briefs(diffs: list[dict]) -> list[str]:
+    """:func:`brief` for each difference, most serious first."""
+    return [brief(d) for d in sorted(diffs, key=_seriousness)]
+
+
+def signature(diffs: list[dict]) -> str:
+    """The differences as one key, the same for two clones carrying the same changes against
+    the same reference (by reference position, so a rotated plasmid gives the same key)."""
+    return ";".join(sorted(f"{d.get('ref_pos')}:{d.get('kind')}:{d.get('design', '')}>"
+                           f"{d.get('plasmid', '')}" for d in diffs))
+
+
 def interpret(d: dict) -> str:
     """What the reads suggest about one difference, in plain words for the report. It
     informs; the verdict is already set (a FAIL for any difference, a WARN for a long run's

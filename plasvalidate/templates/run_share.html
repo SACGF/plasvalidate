@@ -224,8 +224,18 @@
       sub.appendChild(document.createTextNode(rr.identity.toFixed(2) + '% · '));
       var m = document.createElement('span');
       m.className = 'mut ' + (rr.n_differences ? 'yes' : 'no');
-      m.textContent = rr.n_differences ? rr.n_differences + ' difference' + (rr.n_differences === 1 ? '' : 's') : 'no differences';
+      // the most serious difference in a few words, "+N more", every one on hover (as the
+      // owner's run page)
+      var words = rr.differences || [];
+      m.textContent = !rr.n_differences ? 'no differences'
+        : words.length ? words[0] : rr.n_differences + ' difference' + (rr.n_differences === 1 ? '' : 's');
+      if (words.length) m.title = words.join('\n');
       sub.appendChild(m);
+      if (words.length > 1){
+        var more = document.createElement('span'); more.className = 'dmore';
+        more.textContent = ' +' + (words.length - 1) + ' more'; more.title = words.join('\n');
+        sub.appendChild(more);
+      }
     } else {
       sub.textContent = rr.status === 'no_alignment' ? "doesn't align" : String(rr.status || '').replace(/_/g, ' ');
     }
@@ -273,16 +283,6 @@
       }
       var ln = tr.querySelector('.rs');
       ln.textContent = r.length ? r.length.toLocaleString() + ' bp' : '';
-      if (r.length && r.length_range){
-        // the sizes its long homopolymers' reads allow, as the owner's run page shows them
-        var p = String(r.length_range).split('-'), lo = +p[0], hi = +p[1];
-        if (!isNaN(lo) && !isNaN(hi)){
-          var sp = document.createElement('span'); sp.className = 'lrange';
-          sp.textContent = ' ' + ((r.length - lo) === (hi - r.length) ? '±' + (hi - r.length) : '−' + (r.length - lo) + '/+' + (hi - r.length));
-          sp.title = 'If its long homopolymers are as long as a real share of the reads say, the plasmid is ' + lo.toLocaleString() + ' to ' + hi.toLocaleString() + ' bp';
-          ln.appendChild(sp);
-        }
-      }
       var rf = tr.querySelector('.rf');
       if (rf) paintRef(rf, r);
       var td = tr.lastElementChild;

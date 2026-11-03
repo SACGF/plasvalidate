@@ -96,6 +96,57 @@ class BatchSummaryTest(_Run):
         self.assertEqual(rows["barcode02"]["ref_mode"], "closest")
 
 
+class DifferencesInWordsTest(_Run):
+    """Each sample's differences on the run page, to pick a clone without opening its report,
+    and the keys Group alike sorts by."""
+
+    def setUp(self):
+        super().setUp()
+        s1, s2, s3, _ = self.samples
+        words = ["MYB nonsense Tyr10*", "+A at 4,175 in a run of 25 A"]
+        s2.job.reference_result = json.dumps({**json.loads(s2.job.reference_result),
+                                              "n_differences": 2, "differences": words,
+                                              "difference_key": "1093:SNP:T>G;4174:INS:>A"})
+        self.run_.submitted = True
+        self.db.commit()
+
+    def test_the_most_serious_shows_and_the_rest_on_hover(self):
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        self.assertIn(">MYB nonsense Tyr10*</span>", page)
+        self.assertIn(">+1 more</span>", page)
+        self.assertIn('title="MYB nonsense Tyr10*\n+A at 4,175 in a run of 25 A"', page)
+
+    def test_a_check_from_before_says_how_many(self):
+        rr = json.loads(_result("pB", 99.98, 3, verdict="FAIL"))
+        self.assertEqual(str(webapp._diff_brief(rr)), '<span class="mut yes">3 differences</span>')
+        self.assertEqual(webapp._diff_key(rr), "?")
+
+    def test_the_rows_carry_their_group_keys(self):
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        self.assertIn('data-ref="pA" data-dkey=""', page)                       # matches pA
+        self.assertIn('data-ref="pB" data-dkey="1093:SNP:T&gt;G;4174:INS:&gt;A"', page)
+        self.assertIn('data-ref="pA" data-dkey="?"', page)                      # didn't align
+        self.assertIn('class="groupbtn"', page)
+
+    def test_the_poll_carries_the_words(self):
+        rows = {r["barcode"]: r for r in self.client.get("/api/jobs").json()["rows"]}
+        self.assertEqual(rows["barcode02"]["ref"]["differences"][0], "MYB nonsense Tyr10*")
+
+    def test_the_deliverables_keep_three_in_the_row(self):
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        s = self.samples[0]
+        row = page[page.index(f'id="deliv-{s.id}"'):]
+        row = row[:row.index("</td>")]
+        before_menu = row[:row.index('<details class="dlmore">')]
+        for word in ("Report", "FASTA", "GBK"):
+            self.assertIn(f">{word}</a>", before_menu)
+        menu = row[row.index('<span class="dlmenu">'):]
+        for word in ("Export (zip)", "Validate against a design", "Copy link"):
+            self.assertIn(f">{word}</a>", menu)
+        self.assertNotIn("rk-clock", row)          # the results' time left is the run's
+        self.assertIn(f'id="rclock-{self.run_.id}"', page)
+
+
 class ValidationLinkTest(_Run):
     def test_a_finished_sample_offers_one(self):
         s1 = self.samples[0]
@@ -237,12 +288,15 @@ class ReverseComplementDownloadTest(_Run):
         r = self.client.get(f"/samples/{self.samples[0].id}/download/gbk_rc")
         self.assertEqual(r.status_code, 404)
 
-    def test_the_run_page_shows_the_size_range(self):
+    def test_the_run_page_gives_the_length_alone(self):
+        # the sizes a long run's reads allow are the homopolymer check's, not the size column's
         s = self.samples[0]
-        s.job.length, s.job.length_range = 6512, "6510-6515"
+        s.job.length, s.job.length_range = 6512, "6509-6515"
+        self.run_.submitted = True
         self.db.commit()
-        self.assertIn(">−2/+3</span>", webapp._range_note(s.job))
-        s.job.length_range = "6509-6515"
-        self.assertIn(">±3</span>", webapp._range_note(s.job))
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        self.assertIn("6,512 bp", page)
+        self.assertNotIn("±3", page)
+        self.assertNotIn("lrange", page)
         rows = list(csv.reader(io.StringIO(services.reference_summary_csv(self.run_))))
         self.assertEqual(rows[1][rows[0].index("plasmid_bp_range")], "6509-6515")
