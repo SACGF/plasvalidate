@@ -53,8 +53,10 @@ def _track(seq: str, depth=200, other: dict | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
-@unittest.skipIf(mappy is None, "needs mappy")
-class CompareTest(PortalTest):
+class _Clones(PortalTest):
+    """A run of four samples: s1 and s3 the same plasmid, s2 with a substitution and 12 bases
+    gone, turned and read from the other strand."""
+
     def setUp(self):
         super().setUp()
         self.run_, self.samples = self.make_run(4, job_status=models.JOB_DONE)
@@ -90,6 +92,10 @@ class CompareTest(PortalTest):
         q = "&".join(f"{k}={v}" for k, v in {"a": a.id, "b": b.id, **kw}.items())
         return self.client.get(f"/runs/{self.run_.id}/compare?{q}")
 
+
+
+@unittest.skipIf(mappy is None, "needs mappy")
+class CompareTest(_Clones):
     def test_identical_clones(self):
         s1, _, s3, _ = self.samples
         r = compare.compare(s1, s3)
@@ -263,3 +269,54 @@ class CompareTest(PortalTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(mappy is None, "needs mappy")
+class DesignClonesTest(_Clones):
+    """Every clone of one design side by side: a column per clone, closest first."""
+
+    def setUp(self):
+        super().setUp()
+        for s in self.samples[:3]:
+            Path(s.job.deliverables_path, f"{s.alias}.design.fasta").write_text(f">pX\n{self.a_seq}\n")
+            s.job.reference_result = json.dumps({"name": "pX", "aligned": True, "identity": 100.0,
+                                                 "n_differences": 0, "status": "ok"})
+        self.db.commit()
+
+    def test_the_clones_closest_first(self):
+        s1, s2, s3, _ = self.samples
+        m = compare.design_clones(list(self.run_.samples), "pX")
+        self.assertEqual([c["name"] for c in m["clones"]], ["s1", "s3", "s2"])
+        self.assertEqual(m["clones"][0]["why"], "matches the design")
+        self.assertTrue(m["clones"][2]["why"].startswith("2 changes: "), m["clones"][2]["why"])
+        snp = next(r for r in m["rows"] if r["kind"] == "SNP")
+        self.assertEqual((snp["pos"], snp["design"], snp["carriers"]), (1200, self.a_seq[1199], 1))
+        self.assertEqual(snp["cells"][s2.id]["clone"], self.swap)      # the design's strand
+        gap = next(r for r in m["rows"] if r["kind"] == "DEL")
+        self.assertEqual(gap["design"], self.a_seq[gap["pos"]:gap["pos"] + 12])
+
+    def test_the_page_its_table_and_the_link_to_it(self):
+        r = self.client.get(f"/runs/{self.run_.id}/design-clones?design=pX")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("3 clones of pX in this run", r.text)
+        self.assertIn("2 match it exactly", r.text)
+        self.assertEqual(r.text.count('class="dccell same">as designed'), 4)    # 2 rows x 2 clones
+        tsv = self.client.get(f"/runs/{self.run_.id}/design-clones.tsv?design=pX").text.splitlines()
+        self.assertEqual(tsv[0].split("\t")[-3:], ["s1", "s3", "s2"])
+        self.assertEqual(len(tsv), 4)                                   # header, 2 rows, ranks
+        self.run_.submitted = True
+        self.db.commit()
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        self.assertIn(f'href="/runs/{self.run_.id}/design-clones?design=pX"', page)
+
+    def test_a_design_no_clone_was_checked_against(self):
+        self.assertEqual(self.client.get(
+            f"/runs/{self.run_.id}/design-clones?design=nope").status_code, 404)
+
+    def test_only_for_those_who_can_see_the_run(self):
+        other = models.User(email="nosy2@t.test", password_hash="x")
+        self.db.add(other)
+        self.db.commit()
+        webapp.app.dependency_overrides[auth.current_user] = lambda: other
+        self.assertEqual(self.client.get(
+            f"/runs/{self.run_.id}/design-clones?design=pX").status_code, 404)

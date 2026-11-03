@@ -37,7 +37,7 @@
   <option value="none" {{ 'selected' if s.reference_mode == 'none' else '' }}>None</option>
 </select>
 {%- elif rr -%}
-<span class="refres" title="{{ 'Closest of ' ~ rr.n_references ~ ' references' if rr.mode == 'closest' and rr.n_references > 1 else 'The reference chosen for this sample' }}"><span class="mono">{{ rr.name }}</span>
+<span class="refres" title="{{ 'Closest of ' ~ rr.n_references ~ ' references' if rr.mode == 'closest' and rr.n_references > 1 else 'The reference chosen for this sample' }}"><a class="mono" href="/runs/{{ s.run_id }}/design-clones?design={{ rr.name|urlencode }}" title="Every clone of {{ rr.name }} in this run, side by side">{{ rr.name }}</a>
   <span class="sub">{% if rr.aligned and rr.identity is not none %}{{ '%.2f'|format(rr.identity) }}% · {% if rr.n_differences %}{{ diff_brief(rr)|safe }}{% else %}<span class="mut no">no differences</span>{% endif %}{% elif rr.status == 'no_alignment' %}<span class="mut yes">doesn't align</span>{% else %}{{ rr.status|replace('_', ' ') }}{% endif %}{% if rr.intended %} · <span class="mut yes">named for {{ rr.intended }}</span>{% endif %}</span></span>
 {%- elif s.run.ref_set_id and s.reference_mode != 'none' -%}
 <span class="bc">{{ s.reference.name if s.reference_mode == 'chosen' and s.reference else 'closest match' }}</span>
