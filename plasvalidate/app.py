@@ -129,6 +129,10 @@ def _fmt_hours(hours: int) -> str:
 
 
 # Retention wording shared by every template, so the text always matches the reaper.
+# A release's own scripts and stylesheet: their links carry the version, so a browser fetches
+# them afresh after a release instead of drawing the new page with the old ones (1.2.4 showed
+# the old run table until a hard reload).
+templates.env.globals["asset_v"] = __version__
 templates.env.globals.update(
     input_retention=lambda run: _fmt_hours(services.input_retention_hours(run)),
     result_retention=lambda run: f"{services.result_retention_days(run)} days",
