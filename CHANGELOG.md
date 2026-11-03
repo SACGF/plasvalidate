@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.2.5
+
+- **Every clone of one design side by side.** A design's name in the run page's Reference column opens every
+  clone of the run checked against it: a column per clone, numbered closest to the design first with why in
+  words ("matches the design", "1 change: AmpR missense Leu70Phe (G→A, 100.0%)"), and a row per difference
+  any of them has from the design, by the design's position. Each cell says "as designed", gives the clone's
+  change with the share of reads behind it, or marks a possible read error. Closest first means: no change
+  that alters a protein or a regulatory element, then the fewest changes, the fewest possible read errors,
+  the better verdict and the most reads. It orders the clones; it isn't a QC verdict. The table downloads
+  as TSV.
+- **Compare two runs' clones, from a bar that appears.** The Compare button in the run toolbar is gone: tick
+  any two samples, in one run or in two on the console, and a bar at the foot of the page offers "Compare
+  clone_A and clone_B?" (or says why they can't be: a blank well, a sample not finished). Two runs' samples
+  open at `/compare`, each sample's run checked for access on its own; the cards name each run.
+- **The run page gives each difference's bases and the reads behind it (#37).** "MYB nonsense Tyr10*
+  (T→G, 99.3%)", "+A at 4,175 in a run of 25 A (10.4%)": the reference's base, the clone's and the share of
+  reads carrying the clone's version, so a mixed clone shows as one (55.0%). An insertion or deletion whose
+  reads weren't measured shows no share. As before, a check made before this release says only how many.
+- **Compare, fixed.** When one clone came out on the other's other strand, an insertion's or deletion's bases
+  were shown as their reverse complement. The summary gave the second clone's positions while the table gave
+  the first's; both now give the first's. A clone under half the other's length is a different plasmid
+  whichever way round (Swap gave another answer). One difference in 25 kb is "99.99% identical", not
+  "100.00%". What a long deletion removes is named. An edited alias, or a design annotated since, is no
+  longer shown from a kept comparison. A feature both annotations have under different names ("Amp(R)",
+  "AmpR") is drawn once, and map labels at the edge are no longer cut off.
+- **Compare, more.** Each difference gives each sample's reads and depth ("99.4% of 500 reads"), the first
+  clone's measured as the second's are, so at a homopolymer's length too. The summary names at most three
+  changes, then "and N more"; it says which clone matches a shared design, and how much of one has no
+  match in the other. The page prints as a page for a lab notebook, and its table scrolls on a phone.
+- **A release's script and stylesheet are fetched afresh (#36).** After 1.2.4 was deployed a browser kept
+  1.2.3's `console.js` and `app.css`, whose live update drew the old run table until a hard reload. Every
+  link to them now carries the version.
+
 ## 1.2.4
 
 - **Compare two clones side by side (#25).** Tick two samples on the run page and press **Compare**. The page
