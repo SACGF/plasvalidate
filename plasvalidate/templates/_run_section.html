@@ -150,6 +150,7 @@
       <button class="btn" formaction="/runs/{{ run.id }}/submit" data-submit title="Queue every sample and start processing">Submit to queue →</button>
       {% else %}
       <span class="sp"></span>
+      <button type="button" class="ghost cmpbtn" data-run="{{ run.id }}" disabled title="Tick two finished samples to compare them side by side">Compare</button>
       <button class="ghost" formaction="/runs/{{ run.id }}/requeue" onclick="return confirm('Re-run the selected sample(s)? Their current results are replaced. (Raw reads are kept {{ input_retention(run) }} for this.)')" title="Reset and re-run the selected samples">Requeue</button>
       <button class="ghost" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear the selected sample(s)? Their results and reports are removed, but the samples stay in the run and can be re-run while the raw reads are kept ({{ input_retention(run) }}).')" title="Clear results but keep the samples (re-runnable while the raw is kept)">Clear selected</button>
       {% endif %}
