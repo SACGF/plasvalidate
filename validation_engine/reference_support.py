@@ -316,13 +316,18 @@ def _doubtful(d: dict) -> bool:
 
 
 def brief(d: dict) -> str:
-    """One difference in a few words, for the run page: the protein change when it has one
-    ("MYB nonsense Tyr10*"), otherwise the change and where ("+A at 4,175 in a run of 25 A",
-    "T>G at 353 in p15A ori")."""
+    """One difference in a few words, for the run page: the protein change when it has one,
+    with the bases and the share of reads carrying the clone's version ("MYB nonsense Tyr10*
+    (T→G, 99.3%)"), otherwise the change and where ("+A at 4,175 in a run of 25 A (10.4%)",
+    "T→G at 353 in p15A ori (99.8%)"). A share is given only where the reads were measured;
+    a mixed clone shows as one (55.0%)."""
     pos = d.get("plasmid_pos") or d.get("ref_pos")
     at = f" at {pos:,}" if pos else ""
+    share = d.get("plasmid_share")
+    pct = f"{share * 100:.1f}%" if share is not None else ""
+    bases = f"{d.get('design', '?')}→{d.get('plasmid', '?')}"
     if d.get("kind") == "SNP":
-        core = f"{d.get('design', '?')}>{d.get('plasmid', '?')}{at}"
+        core = f"{bases}{at}"
     else:
         sign = "+" if d.get("kind") == "INS" else "\u2212"
         bases = d.get("plasmid") if d.get("kind") == "INS" else d.get("design")
@@ -338,11 +343,15 @@ def brief(d: dict) -> str:
         text = f"{core} removing " + (", ".join(short[:-1]) + " and " + short[-1]
                                       if len(short) > 1 else short[0])
     elif feature and frame and d.get("kind") == "SNP":
-        text = f"{feature} {frame}"
+        # the protein change first; its bases and reads in brackets
+        text = f"{feature} {frame} ({bases}" + (f", {pct})" if pct else ")")
+        pct = ""
     elif feature and frame:
         text = f"{feature} {frame}: {core}"
     else:
         text = f"{core} in {feature}" if feature else core
+    if pct:
+        text += f" ({pct})"
     # where nanopore reads often go wrong (a long run, a methylation site): say so, so a
     # clone whose only other change is one of these can still be picked at a glance
     return text + " (may be a read error)" if _doubtful(d) else text

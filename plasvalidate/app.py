@@ -3358,22 +3358,27 @@ def run_detail(run_id: int, request: Request, op=Depends(auth.current_user), db:
 
 
 def _compare_pair(db: Session, run_id: int, a: int, b: int, op, fixed: int):
-    """The run and its two samples to compare (#25), A first: the better verdict, unless the
+    """The two samples of one run to compare (#25), A first: the better verdict, unless the
     page's Swap fixed the order. 404 unless both are samples of a run *op* may see."""
     run = _owned_run(db, run_id, op)
     if a == b or len(set(_scope_to_run(run, [a, b]))) != 2:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
-    sa, sb = db.get(models.Sample, a), db.get(models.Sample, b)
-    if not fixed:
-        sa, sb = compare_mod.order(sa, sb)
-    return run, sa, sb
+    return _ordered(db.get(models.Sample, a), db.get(models.Sample, b), fixed)
 
 
-@app.get("/runs/{run_id}/compare", response_class=HTMLResponse)
-def compare_page(run_id: int, request: Request, a: int, b: int, fixed: int = 0,
-                 op=Depends(auth.current_user), db: Session = Depends(get_session)):
-    """Two clones of the run side by side (compare.py)."""
-    run, sa, sb = _compare_pair(db, run_id, a, b, op, fixed)
+def _compare_any(db: Session, a: int, b: int, op, fixed: int):
+    """Any two samples *op* may see, of one run or of two: each sample's own run is checked
+    (_owned_sample), so a comparison never shows a sample of a run they can't open."""
+    if a == b:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return _ordered(_owned_sample(db, a, op), _owned_sample(db, b, op), fixed)
+
+
+def _ordered(sa, sb, fixed: int):
+    return (sa, sb) if fixed else compare_mod.order(sa, sb)
+
+
+def _compare_view(request: Request, op, sa, sb):
     result, error = None, None
     try:
         result = compare_mod.compare(sa, sb)
@@ -3382,16 +3387,30 @@ def compare_page(run_id: int, request: Request, a: int, b: int, fixed: int = 0,
     maps = ([compare_mod.svg(result["map_a"], result["a"]["name"]),
              compare_mod.svg(result["map_b"], result["b"]["name"])]
             if result and result["same_plasmid"] else [])
+    runs = [sa.run] if sa.run_id == sb.run_id else [sa.run, sb.run]
     return templates.TemplateResponse(request, "compare.html", {
-        "user": op, "run": run, "sa": sa, "sb": sb, "result": result, "error": error,
+        "user": op, "runs": runs, "sa": sa, "sb": sb, "result": result, "error": error,
         "maps": maps, "query": f"a={sa.id}&b={sb.id}&fixed=1",
-        "swap": f"/runs/{run.id}/compare?a={sb.id}&b={sa.id}&fixed=1"})
+        "swap": f"/compare?a={sb.id}&b={sa.id}&fixed=1"})
 
 
-@app.get("/runs/{run_id}/compare.tsv")
-def compare_tsv(run_id: int, a: int, b: int, fixed: int = 0,
-                op=Depends(auth.current_user), db: Session = Depends(get_session)):
-    run, sa, sb = _compare_pair(db, run_id, a, b, op, fixed)
+@app.get("/runs/{run_id}/compare", response_class=HTMLResponse)
+def compare_page(run_id: int, request: Request, a: int, b: int, fixed: int = 0,
+                 op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Two clones of the run side by side (compare.py)."""
+    sa, sb = _compare_pair(db, run_id, a, b, op, fixed)
+    return _compare_view(request, op, sa, sb)
+
+
+@app.get("/compare", response_class=HTMLResponse)
+def compare_any_page(request: Request, a: int, b: int, fixed: int = 0,
+                     op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """Two clones side by side, of one run or of two (the Compare banner)."""
+    sa, sb = _compare_any(db, a, b, op, fixed)
+    return _compare_view(request, op, sa, sb)
+
+
+def _compare_tsv(sa, sb):
     try:
         result = compare_mod.compare(sa, sb)
     except compare_mod.NotComparable as exc:
@@ -3401,10 +3420,7 @@ def compare_tsv(run_id: int, a: int, b: int, fixed: int = 0,
                     headers={"Content-Disposition": _attachment(f"{name}.differences.tsv")})
 
 
-@app.get("/runs/{run_id}/compare.fasta")
-def compare_fasta(run_id: int, a: int, b: int, fixed: int = 0,
-                  op=Depends(auth.current_user), db: Session = Depends(get_session)):
-    run, sa, sb = _compare_pair(db, run_id, a, b, op, fixed)
+def _compare_fasta(sa, sb):
     out = []
     for s in (sa, sb):
         asm = references_mod.assembly_path(s)
@@ -3416,6 +3432,30 @@ def compare_fasta(run_id: int, a: int, b: int, fixed: int = 0,
     fname = _safe_filename(f"{sa.alias or sa.barcode}_and_{sb.alias or sb.barcode}")
     return Response("\n".join(out) + "\n", media_type="text/plain",
                     headers={"Content-Disposition": _attachment(f"{fname}.fasta")})
+
+
+@app.get("/runs/{run_id}/compare.tsv")
+def compare_tsv(run_id: int, a: int, b: int, fixed: int = 0,
+                op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    return _compare_tsv(*_compare_pair(db, run_id, a, b, op, fixed))
+
+
+@app.get("/runs/{run_id}/compare.fasta")
+def compare_fasta(run_id: int, a: int, b: int, fixed: int = 0,
+                  op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    return _compare_fasta(*_compare_pair(db, run_id, a, b, op, fixed))
+
+
+@app.get("/compare.tsv")
+def compare_any_tsv(a: int, b: int, fixed: int = 0,
+                    op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    return _compare_tsv(*_compare_any(db, a, b, op, fixed))
+
+
+@app.get("/compare.fasta")
+def compare_any_fasta(a: int, b: int, fixed: int = 0,
+                      op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    return _compare_fasta(*_compare_any(db, a, b, op, fixed))
 
 
 @app.post("/runs/{run_id}/submit")

@@ -5,7 +5,7 @@
 <div class="head">
   <h1>Compare two clones</h1>
   <span class="sp"></span>
-  <a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">← {{ run.name }}</a>
+  {% for r in runs %}<a class="nav-link" href="/runs/{{ r.id }}" style="color:var(--muted)">← {{ r.name }}</a>{% endfor %}
 </div>
 
 {% if error %}
@@ -13,10 +13,11 @@
 {% else %}
 {%- macro chip(v) -%}<span class="pl {{ 'pass' if v=='PASS' else ('warn' if v=='WARN' else 'fail') }}">{{ v or '-' }}</span>{%- endmacro -%}
 <div class="cmpcards">
-  {% for c, tag in ((result.a, 'A'), (result.b, 'B')) %}
+  {% for c, tag, smp in ((result.a, 'A', sa), (result.b, 'B', sb)) %}
   <div class="card cmpcard">
     <div class="cmptag">{{ tag }}</div>
     <div class="cmpwho"><b>{{ c.name }}</b>{% if c.name != c.barcode %} <span class="bc">{{ c.barcode }}</span>{% endif %}</div>
+    {% if runs|length > 1 %}<div class="cmprun">run: {{ smp.run.name }}</div>{% endif %}
     <div class="cmpfacts">{{ chip(c.verdict) }} <span class="mono">{{ '{:,}'.format(c.length) }} bp</span>
       {% if c.design %}<span class="cmpdesign">· checked against {{ c.design }}</span>{% endif %}</div>
     <a href="{{ c.report }}" target="_blank">Open its report</a>
@@ -32,7 +33,7 @@
 </div>
 
 {% if result.differences %}
-<div class="card">
+<div class="card cmpscroll">
   <table class="tbl cmptbl">
     <thead><tr>
       <th>#</th><th style="text-align:right">On {{ result.a.name }}</th>
@@ -51,8 +52,8 @@
         <td>{{ d.change }}{% if d.read_error %} <span class="bc" title="It sits where nanopore reads often go wrong (a long run, a methylation site): confirm by Sanger">(may be a read error)</span>{% endif %}</td>
         <td>{{ d.where }}</td>
         <td class="cmpeff">{{ d.effect }}</td>
-        <td class="ln mono" title="{{ pct(d.a_share_other) }} with {{ result.b.name }}'s">{{ pct(d.a_share) }}</td>
-        <td class="ln mono" title="{{ pct(d.b_share_other) }} with {{ result.a.name }}'s">{{ pct(d.b_share) }}</td>
+        <td class="ln mono" title="{{ pct(d.a_share_other) }} with {{ result.b.name }}'s">{{ pct(d.a_share) }}{% if d.a_depth %}<div class="bc sub">of {{ '{:,}'.format(d.a_depth) }} reads</div>{% endif %}</td>
+        <td class="ln mono" title="{{ pct(d.b_share_other) }} with {{ result.a.name }}'s">{{ pct(d.b_share) }}{% if d.b_depth %}<div class="bc sub">of {{ '{:,}'.format(d.b_depth) }} reads</div>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
@@ -68,8 +69,8 @@
 {% endif %}
 
 <div class="cmpdl">
-  {% if result.differences %}<a class="btn ghost" href="/runs/{{ run.id }}/compare.tsv?{{ query }}">Differences (TSV) ↓</a>{% endif %}
-  <a class="btn ghost" href="/runs/{{ run.id }}/compare.fasta?{{ query }}">Both sequences (FASTA) ↓</a>
+  {% if result.differences %}<a class="btn ghost" href="/compare.tsv?{{ query }}">Differences (TSV) ↓</a>{% endif %}
+  <a class="btn ghost" href="/compare.fasta?{{ query }}">Both sequences (FASTA) ↓</a>
 </div>
 {% endif %}
 {% endblock %}

@@ -197,22 +197,32 @@ class TestInWords(unittest.TestCase):
            "feature": "p15A ori"}
 
     def test_each_in_a_few_words(self):
-        self.assertEqual(brief(self.SNP), "MYB nonsense Tyr10*")
+        self.assertEqual(brief(self.SNP), "MYB nonsense Tyr10* (T\u2192G)")
         self.assertEqual(brief(self.RUN), "+A at 4,175 in a run of 25 A")
         self.assertEqual(brief(self.SHIFT), "AmpR frameshift: \u221210 bp at 5,902")
-        self.assertEqual(brief(self.ORI), "A>C at 353 in p15A ori")
+        self.assertEqual(brief(self.ORI), "A\u2192C at 353 in p15A ori")
         self.assertEqual(brief({"kind": "DEL", "plasmid_pos": 3001, "ref_pos": 3001,
                                 "plasmid": "", "design": "AAT"}), "\u2212AAT at 3,001")
 
+    def test_the_bases_and_the_reads_behind_it(self):
+        self.assertEqual(brief(dict(self.SNP, plasmid_share=0.993)),
+                         "MYB nonsense Tyr10* (T\u2192G, 99.3%)")
+        self.assertEqual(brief(dict(self.SNP, plasmid_share=0.55)),           # a mixed clone
+                         "MYB nonsense Tyr10* (T\u2192G, 55.0%)")
+        self.assertEqual(brief(dict(self.ORI, plasmid_share=0.998)), "A\u2192C at 353 in p15A ori (99.8%)")
+        self.assertEqual(brief(dict(self.RUN, plasmid_share=0.104, likely_artifact=True)),
+                         "+A at 4,175 in a run of 25 A (10.4%) (may be a read error)")
+        self.assertEqual(brief(self.SHIFT), "AmpR frameshift: \u221210 bp at 5,902")   # not measured
+
     def test_most_serious_first(self):
         self.assertEqual(briefs([self.RUN, self.ORI, self.SHIFT, self.SNP]),
-                         ["MYB nonsense Tyr10*", "AmpR frameshift: \u221210 bp at 5,902",
-                          "A>C at 353 in p15A ori", "+A at 4,175 in a run of 25 A"])
+                         ["MYB nonsense Tyr10* (T\u2192G)", "AmpR frameshift: \u221210 bp at 5,902",
+                          "A\u2192C at 353 in p15A ori", "+A at 4,175 in a run of 25 A"])
 
     def test_a_possible_read_error_says_so(self):
         doubtful = dict(self.RUN, likely_artifact=True)
         self.assertEqual(brief(doubtful), "+A at 4,175 in a run of 25 A (may be a read error)")
-        self.assertEqual(briefs([doubtful, self.SNP])[0], "MYB nonsense Tyr10*")
+        self.assertEqual(briefs([doubtful, self.SNP])[0], "MYB nonsense Tyr10* (T\u2192G)")
         # a clone alike but for a miscounted run groups with the others; alone, "~"
         self.assertEqual(signature([self.SNP, doubtful]), signature([self.SNP]))
         self.assertEqual(signature([doubtful]), "~")

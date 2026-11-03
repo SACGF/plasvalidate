@@ -77,7 +77,7 @@ class CompareTest(PortalTest):
         self.addCleanup(self.client.close)
 
     def _finish(self, s, seq, track, verdict):
-        d = self.root / s.barcode
+        d = self.root / f"{s.id}_{s.barcode}"
         (d / "support").mkdir(parents=True)
         (d / f"{s.alias}.final.fasta").write_text(f">{s.alias}\n{seq}\n")
         (d / "support" / f"{s.barcode}.base_support.tsv").write_text(track)
@@ -112,11 +112,53 @@ class CompareTest(PortalTest):
         self.assertIn("12 bases", gap["change"])
         self.assertTrue(r["summary"].startswith("s1 and s2 differ at 2 positions ("), r["summary"])
 
+    def test_bases_and_summary_are_as_a_reads_them(self):
+        # B came out on A's other strand: a deletion's bases were turned twice, and the
+        # summary gave B's positions while the table gave A's
+        s1, s2, _, _ = self.samples
+        r = compare.compare(s1, s2)
+        gap = next(d for d in r["differences"] if d["kind"] == "DEL")
+        self.assertEqual(gap["a"], self.a_seq[gap["pos_a"]:gap["pos_a"] + 12])
+        snp = next(d for d in r["differences"] if d["kind"] == "SNP")
+        self.assertEqual(snp["b"], self.swap)
+        self.assertIn(f"at {gap['pos_a']:,}", r["summary"])
+        self.assertIn(f"{self.a_seq[1199]}\u2192{self.swap} at 1,200", r["summary"])
+
+    def test_a_short_clone_is_a_different_plasmid_either_way_round(self):
+        s1, _, s3, _ = self.samples
+        short = self.a_seq[:1200]
+        Path(s3.job.deliverables_path, f"{s3.alias}.final.fasta").write_text(f">x\n{short}\n")
+        Path(s3.job.deliverables_path, "support", f"{s3.barcode}.base_support.tsv").write_text(_track(short))
+        s3.job.finished_at = dt.datetime(2026, 11, 5, tzinfo=dt.timezone.utc)
+        self.db.commit()
+        for a, b in ((s1, s3), (s3, s1)):
+            r = compare.compare(a, b)
+            self.assertFalse(r["same_plasmid"], r["summary"])
+            self.assertIn("are different plasmids: only 40% of s1 matches the other", r["summary"])
+
+    def test_one_difference_in_a_long_plasmid_is_not_100_percent(self):
+        self.assertEqual(compare._pct_floor(99.996), "99.99%")
+        self.assertEqual(compare._pct_floor(99.9), "99.90%")
+
+    def test_each_samples_reads_and_depth(self):
+        s1, s2, _, _ = self.samples
+        snp = next(d for d in compare.compare(s1, s2)["differences"] if d["kind"] == "SNP")
+        self.assertEqual((snp["a_depth"], snp["b_depth"]), (200, 200))
+        page = self._get(s1, s2).text
+        self.assertIn("of 200 reads", page)
+
+    def test_an_edited_alias_is_not_kept_from_before(self):
+        s1, s2, _, _ = self.samples
+        compare.compare(s1, s2)
+        s2.alias = "clone7"
+        self.db.commit()
+        self.assertEqual(compare.compare(s1, s2)["b"]["name"], "clone7")
+
     def test_the_better_verdict_is_the_frame_unless_swapped(self):
         s1, s2, _, _ = self.samples
         self.assertEqual(compare.order(s2, s1), (s1, s2))     # PASS before FAIL
         page = self._get(s2, s1).text
-        self.assertIn(f"/runs/{self.run_.id}/compare?a={s2.id}&amp;b={s1.id}&amp;fixed=1", page)
+        self.assertIn(f"/compare?a={s2.id}&amp;b={s1.id}&amp;fixed=1", page)
         self.assertLess(page.index(">s1</b>"), page.index(">s2</b>"))
         page = self._get(s2, s1, fixed=1).text
         self.assertLess(page.index(">s2</b>"), page.index(">s1</b>"))
@@ -147,7 +189,8 @@ class CompareTest(PortalTest):
         self._finish_other(s3)
         r = compare.compare(s1, s3)
         self.assertFalse(r["same_plasmid"])
-        self.assertTrue(r["summary"].startswith("s1 and s3 are different plasmids"), r["summary"])
+        self.assertTrue(r["summary"].startswith("s1 (3,000 bp) and s3 (3,000 bp) are different plasmids"),
+                        r["summary"])
         self.assertNotIn("cmpmap", self._get(s1, s3).text)
 
     def _finish_other(self, s):
@@ -192,7 +235,30 @@ class CompareTest(PortalTest):
         self.run_.submitted = True
         self.db.commit()
         page = self.client.get(f"/runs/{self.run_.id}").text
-        self.assertIn('class="ghost cmpbtn" data-run="%d" disabled' % self.run_.id, page)
+        s1 = self.samples[0]
+        # each row says what the Compare banner needs: its name and run (console.js)
+        self.assertIn(f'value="{s1.id}" data-name="s1" data-run="{self.run_.id}"', page)
+        self.assertNotIn("cmpbtn", page)
+
+    def test_two_runs_compared(self):
+        s1 = self.samples[0]
+        other_run, (t1,) = self.make_run(1, job_status=models.JOB_DONE)
+        other_run.owner_id = self.run_.owner_id          # the same person's second run
+        self.db.commit()
+        self._finish(t1, self.a_seq, _track(self.a_seq), verdict="PASS")
+        r = self.client.get(f"/compare?a={s1.id}&b={t1.id}")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("are identical (3,000 bp)", r.text)
+        self.assertIn("run: test run", r.text)
+        self.assertEqual(self.client.get(f"/compare.fasta?a={s1.id}&b={t1.id}").status_code, 200)
+
+    def test_two_runs_need_both_to_be_yours(self):
+        s1 = self.samples[0]
+        stranger_run, (t1,) = self.make_run(1, job_status=models.JOB_DONE)   # another person's
+        self._finish(t1, self.a_seq, _track(self.a_seq), verdict="PASS")
+        for url in (f"/compare?a={s1.id}&b={t1.id}", f"/compare?a={t1.id}&b={s1.id}",
+                    f"/compare.tsv?a={s1.id}&b={t1.id}", f"/compare.fasta?a={t1.id}&b={s1.id}"):
+            self.assertEqual(self.client.get(url).status_code, 404, url)
 
 
 if __name__ == "__main__":

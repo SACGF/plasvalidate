@@ -675,7 +675,7 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .cmptbl tr.lit td{background:var(--soft)}
 .cmpmaps{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
 .cmpmaps .card{margin:0;display:flex;justify-content:center}
-.cmpmap{width:100%;max-width:360px;height:auto}
+.cmpmap{width:100%;max-width:440px;height:auto}
 .cmpmap .cmplbl{font-size:8px;fill:var(--ink)}
 .cmpmap .cmpname{font-size:11px;font-weight:600;fill:var(--ink)}
 .cmpmap .cmplen{font-size:9.5px;fill:var(--muted)}
@@ -684,4 +684,26 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .cmpmap .cmpmark.lit line{stroke-width:4}
 .cmpdl{display:flex;gap:10px;margin-top:14px}
 @media (max-width:880px){.cmpcards,.cmpmaps{grid-template-columns:1fr}}
+.cmpscroll{overflow-x:auto}                     /* the table scrolls on a phone */
+.cmptbl{min-width:760px}
+/* printed (or saved as PDF) for a lab notebook: the comparison alone */
+@media print{
+  .topnav,.cmpswap,.cmpdl,#cookie-consent,#github-link-bar,footer,.head .nav-link{display:none!important}
+  body{background:#fff}
+  .card{box-shadow:none;border:1px solid #ccc;break-inside:avoid}
+  .cmptbl tr{break-inside:avoid}
+  .cmpscroll{overflow:visible}.cmptbl{min-width:0}
+  .cmpmaps{grid-template-columns:1fr 1fr}
+}
 .cmpfacts .cmpdesign{color:var(--muted)}
+.cmpcard .cmprun{color:var(--muted);font-size:12.5px}
+/* the Compare banner: two samples ticked, of one run or two */
+.cmpbanner{position:fixed;left:50%;bottom:22px;transform:translate(-50%,140%);z-index:1001;display:flex;
+  align-items:center;gap:14px;padding:11px 12px 11px 18px;background:#fff;border:1px solid var(--line);
+  border-radius:14px;box-shadow:0 14px 40px -14px #0b201c66;font-size:13.5px;max-width:calc(100% - 32px);
+  opacity:0;pointer-events:none;transition:transform .2s ease,opacity .2s ease}
+.cmpbanner.on{transform:translate(-50%,0);opacity:1;pointer-events:auto}
+.cmpbanner .cmpb-go{padding:7px 14px;font-size:13px;white-space:nowrap}
+.cmpbanner .cmpb-go.off{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
+@media(prefers-reduced-motion:reduce){.cmpbanner{transition:none}}
+@media print{.cmpbanner{display:none}}
