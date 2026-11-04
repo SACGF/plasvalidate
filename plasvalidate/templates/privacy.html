@@ -39,12 +39,11 @@
   <div class="card">
     <p style="margin:0 0 10px">Every step of the analysis runs on the server that hosts this site. Your reads
       and results are not sent to any other service.</p>
-    <p style="margin:0">One file makes a request elsewhere: the interactive plasmid map
-      (<span class="mono">.plasmid_map.html</span>), yours or the example's, downloads rather than opening on
-      this site. When you open the downloaded file, it loads its plotting library from the Bokeh project's
-      servers (<span class="mono">cdn.bokeh.org</span>), so your browser contacts that site; the map's data stay
-      in the file. Reports and every other page load nothing from other sites. Signing in with GitHub goes
-      through GitHub's own sign-in page.</p>
+    <p style="margin:0">One file is built to be opened away from this site: the interactive plasmid map
+      (<span class="mono">.plasmid_map.html</span>), yours or the example's, downloads rather than opening here.
+      It carries its plotting library inside the file, so opening it contacts no other site. Reports and every
+      other page load nothing from other sites. Signing in with GitHub goes through GitHub's own sign-in
+      page.</p>
   </div>
 
   <h2 class="gh"><span class="gnum">3</span> How long it is kept</h2>

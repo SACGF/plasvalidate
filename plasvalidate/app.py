@@ -1544,8 +1544,8 @@ def demo_download(kind: str, request: Request):
     if not path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "example file not bundled")
     # Every file downloads, the interactive map included, as a user's own map does: the map
-    # loads Bokeh from cdn.bokeh.org, and rendered here that script would run on the
-    # portal's origin, with the signed-in visitor's cookies.
+    # carries BokehJS inside it, and rendered here that script would run on the portal's
+    # origin, with the signed-in visitor's cookies.
     return _static_file_response(request, path, media_type, filename=name)
 
 

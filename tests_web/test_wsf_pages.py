@@ -104,9 +104,11 @@ class PublicPagesTest(PortalTest):
             for path in ("/guide", "/privacy"):
                 self.assertNotIn("annotation cache", self._get(path), path)
 
-    def test_privacy_page_names_the_one_third_party_request(self):
-        # the interactive plasmid map loads its plotting library from Bokeh's CDN
-        self.assertIn("cdn.bokeh.org", self._get("/privacy"))
+    def test_privacy_page_says_the_map_contacts_no_other_site(self):
+        # 1.3.1: the interactive plasmid map carries BokehJS inside it
+        page = self._get("/privacy")
+        self.assertNotIn("cdn.bokeh.org", page)
+        self.assertIn("contacts no other site", page)
 
     def test_every_public_page_says_research_use_only(self):
         for path in ("/demo", "/guide", "/contact", "/privacy"):   # pages on base.html

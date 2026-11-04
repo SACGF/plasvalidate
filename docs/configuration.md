@@ -109,6 +109,9 @@ keys the cache by owner as well, which closes that at the cost of no hits betwee
 entry holds the annotated sequence, so deleting a run does not remove it; it goes once unused
 for `PLASVALIDATE_ANNOTATE_CACHE_DAYS`. The guide and the privacy statement say so.
 
+A cached map is about 1.4 MB, since each map carries BokehJS inside it, so the default 2 GB
+cache holds about 1,400 plasmids (it held over 15,000 before 1.3.1).
+
 **Pipeline**, read by the workers
 
 | Variable | Default | Notes |

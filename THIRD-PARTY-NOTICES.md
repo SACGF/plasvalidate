@@ -70,9 +70,9 @@ PlasValidate does not call bcftools itself.
 
 pLannotate's reference databases (downloaded by `plannotate setupdb`, not shipped here) carry
 their own terms; see pLannotate's documentation. pLannotate draws its interactive plasmid maps
-with Bokeh (3.9.1, BSD-3-Clause, installed with pLannotate), and each map loads the BokehJS
-library from `cdn.bokeh.org` in the viewer's browser; BokehJS is not copied into this
-repository.
+with Bokeh (3.9.1, BSD-3-Clause). PlasValidate asks it to embed BokehJS in each map, so every
+`.plasmid_map.html` it writes holds a copy of BokehJS 3.9.1 with its copyright and licence
+notice.
 
 Because these run as separate processes rather than linked libraries, their licences do not
 propagate to PlasValidate's own source. That changes if the project is ever redistributed as
@@ -96,8 +96,9 @@ Technologies' public `plasmid_2025.04` dataset, published at
 
 The same folder holds files PlasValidate generated from those reads: the example report
 (`demo_report.html`) and its deliverables (`demo/`). The feature annotations in them come from
-pLannotate and its databases (above), and the interactive map loads BokehJS from
-`cdn.bokeh.org`. The screenshots in `docs/images/` and `plasvalidate/static/landing/` show
+pLannotate and its databases (above), and the interactive map
+(`demo/barcode01.plasmid_map.html`) holds a copy of BokehJS 3.9.1 with its copyright and licence
+notice. The screenshots in `docs/images/` and `plasvalidate/static/landing/` show
 reports made from the same reads.
 
 Terms: Oxford Nanopore's open-data index says its datasets "are provided without restriction on

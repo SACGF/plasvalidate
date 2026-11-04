@@ -50,8 +50,10 @@ SUMMARY_FILENAME = "annotation_summary.tsv"
 
 # Options that change what pLannotate writes. They are part of the cache key, so a new one here
 # can never pick up an entry made without it. --cores only changes the speed (1 and 4 give the
-# same files), so it stays out of the key.
-PLANNOTATE_OPTIONS = ("--html", "--csv")
+# same files), so it stays out of the key. --htmlfull (1.3.1) embeds BokehJS in the map, so
+# opening it contacts no other site (--html loaded it from cdn.bokeh.org); the map is about
+# 1.3 MB instead of 74 KB, and the feature CSV is the same.
+PLANNOTATE_OPTIONS = ("--htmlfull", "--csv")
 
 
 @dataclass
