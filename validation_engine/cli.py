@@ -27,7 +27,7 @@ from . import pipeline as pipeline_mod
 from .config import (COMPRESS_CHOICES, GPU_ERRORS, HET_MIN_SITES, HYBRID_PASS_FAILED,
                      QC_SETTING_OFF, QC_SETTING_RANGES,
                      PipelineConfig, _compress_from_args)
-from .fastq import barcode_name, find_barcode_files, is_reads
+from .fastq import barcode_name, find_barcode_files, is_reads, peek_lengths
 from .progress import BarcodeProgress
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
@@ -2263,6 +2263,36 @@ def _input_bytes(directory: Path) -> int:
         return 0
 
 
+# Read lengths peeked at per barcode to order the pool, and the bin their most common length
+# is taken in (see _expected_work).
+ORDER_PEEK_READS = 200
+ORDER_LENGTH_BIN = 200
+ORDER_MIN_READ = 1000
+
+
+def _plasmid_length_hint(directory: Path) -> int:
+    """The most common length (to ORDER_LENGTH_BIN bp) of the first ORDER_PEEK_READS reads of
+    ORDER_MIN_READ bp or more in *directory*: about the plasmid's length, as whole-plasmid reads
+    are the commonest. 0 when there are none, or they can't be read (BAM)."""
+    from collections import Counter
+    bins = Counter(n // ORDER_LENGTH_BIN for n in peek_lengths(directory, ORDER_PEEK_READS)
+                   if n >= ORDER_MIN_READ)
+    if not bins:
+        return 0
+    return bins.most_common(1)[0][0] * ORDER_LENGTH_BIN + ORDER_LENGTH_BIN // 2
+
+
+def _expected_work(directory: Path) -> tuple[int, int]:
+    """The pool's sort key for a barcode, larger first: its plasmid's length, then its input
+    size. Every stage after the draw works to a depth of the plasmid (support 2,000x, refine,
+    Medaka, the read checks), so the plasmid's length sets a barcode's time far more than how
+    many reads came in: on FBC24981 a 7 kb plasmid took 40-50 s and a 2-3 kb one 20-25 s
+    whatever its input. Ordered by input size alone, barcode17 (a 7 kb mixture, 94th of 96 by
+    size, 85 s) started at 300 s and the run ended 46 s after the rest; by length first the
+    same replay ends within 1 s of the best order."""
+    return _plasmid_length_hint(directory), _input_bytes(directory)
+
+
 def _sheet_designs(sheet: Path | None, barcodes: list[str],
                    args: argparse.Namespace) -> dict:
     """{barcode: samplesheet.SheetDesign} from the sheet's full_reference and insert_reference
@@ -2429,10 +2459,12 @@ def cmd_auto(args: argparse.Namespace) -> int:
         ) + ((primers,) if primers is not None else ())
         for bc, raw in barcodes
     ]
-    # Largest input first (longest-processing-time first): the pool hands tasks out in order,
-    # so a big barcode submitted last finished last while the other workers sat idle.
-    tasks.sort(key=lambda t: _input_bytes(t[1] if args.start == "concat" else t[2] / "03_trim"),
-               reverse=True)
+    # Longest expected first (longest-processing-time first): the pool hands tasks out in
+    # order, so a long barcode submitted last finished last while the other workers sat idle.
+    # Each barcode's outputs are its own, so the order changes when it runs, not what it gives.
+    work = {t[0]: _expected_work(t[1] if args.start == "concat" else t[2] / "03_trim")
+            for t in tasks}
+    tasks.sort(key=lambda t: work[t[0]], reverse=True)
 
     results: list = []
 

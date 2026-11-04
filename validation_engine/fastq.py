@@ -193,6 +193,31 @@ def peek_reads(source: Path, n: int = 100) -> list[str]:
     return heads
 
 
+def peek_lengths(source: Path, n: int = 200) -> list[int]:
+    """The lengths of the first *n* reads, of *source* itself when it is a FASTQ file, else of
+    the first FASTQ chunk in a barcode folder in sorted order. [] for BAM, or when they can't be
+    read: a scheduling hint only."""
+    source = Path(source)
+    try:
+        if source.is_dir():
+            chunks = sorted(p for p in source.iterdir() if p.is_file() and is_reads(p))
+            if not chunks:
+                return []
+            source = chunks[0]
+        if not source.is_file() or not is_fastq(source):
+            return []
+        lengths: list[int] = []
+        with open_text(source) as fh:
+            for i, line in enumerate(fh):
+                if i % 4 == 1:
+                    lengths.append(len(line.rstrip("\n")))
+                    if len(lengths) >= n:
+                        break
+        return lengths
+    except (OSError, EOFError, ValueError, *ZLIB_ERRORS):
+        return []
+
+
 def barcode_name(path: Path) -> str:
     """Barcode name from a per-barcode read file's path (strips the FASTQ or BAM suffix, any
     case)."""
