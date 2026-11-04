@@ -981,15 +981,37 @@ _DIFF_COLUMNS = ("ref_pos", "plasmid_pos", "kind", "ref", "alt", "context", "lik
                  "feature", "frame", "strand", "removes")
 
 
-def _write_differences(path: Path, variants: list[Variant]) -> None:
-    """One row per difference, in the delivered plasmid's terms, for QC and the report."""
+def _aid_fields(v: Variant, assembly: str, reference: str) -> dict:
+    """Primers either side of *v* and a digest that tells it from the design (confirm), as
+    the table's columns; empty when there is no sequence or position."""
+    from .. import confirm
+    if not assembly or v.plasmid_pos is None:
+        return confirm.table_fields(None)
+    # the changed bases without the VCF anchor; confirm takes them on either strand
+    ref, alt = (v.ref, v.alt) if v.kind == "SNP" else (v.ref[1:], v.alt[1:])
+    try:
+        aid = confirm.aids(assembly, v.plasmid_pos, ref, alt, v.kind, design=reference or None)
+    except Exception as exc:          # the aids inform; never lose the differences to them
+        log.warning("primers and digest not worked out at %s: %s", v.plasmid_pos, exc)
+        aid = None
+    return confirm.table_fields(aid)
+
+
+def _write_differences(path: Path, variants: list[Variant], assembly: str = "",
+                       reference: str = "") -> None:
+    """One row per difference, in the delivered plasmid's terms, for QC and the report; with
+    the *assembly* (and its *reference*), primers either side and a digest (confirm)."""
+    from ..confirm import MAX_DIFFERENCES, TABLE_COLUMNS
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("\t".join(_DIFF_COLUMNS) + "\n")
-        for v in sorted(variants, key=lambda x: x.pos):
-            fh.write("\t".join(str(x) for x in (
+        fh.write("\t".join(_DIFF_COLUMNS + TABLE_COLUMNS) + "\n")
+        for j, v in enumerate(sorted(variants, key=lambda x: x.pos)):
+            # the first MAX_DIFFERENCES: a clone further from its design is another plasmid
+            aid = _aid_fields(v, assembly if j < MAX_DIFFERENCES else "", reference)
+            fh.write("\t".join(str(x).replace("\t", " ") for x in (
                 v.pos, "" if v.plasmid_pos is None else v.plasmid_pos, v.kind, v.ref, v.alt,
                 v.context, "yes" if v.likely_artifact else "no", v.feature,
-                v.frame_consequence or "", v.strand, v.removes)) + "\n")
+                v.frame_consequence or "", v.strand, v.removes,
+                *(aid[k] for k in TABLE_COLUMNS))) + "\n")
 
 
 def load_features(annotate_dir: Path | None, barcode: str) -> list[tuple]:
@@ -1095,7 +1117,8 @@ def variant_barcode(
     vcf: Path | None = None
     if status in ("ok", "identical", "low_coverage", "partial", "region"):
         _write_vcf(out_path, barcode, reference, variants)
-        _write_differences(out_path.with_name(f"{barcode}.{DIFFERENCES_SUFFIX}"), variants)
+        _write_differences(out_path.with_name(f"{barcode}.{DIFFERENCES_SUFFIX}"), variants,
+                           assembly, reference)
         vcf = out_path
 
     n_snp = sum(1 for v in variants if v.kind == "SNP")

@@ -936,10 +936,16 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     if variants and variants.get("status") in ("ok", "identical", "low_coverage", "partial",
                                                "region"):
         _vstatus = variants.get("status")
-        from validation_engine.reference_support import describe_differences, interpret
+        from validation_engine import confirm
+        from validation_engine.reference_support import (_final_seq, describe_differences,
+                                                         design_seq, interpret)
         _diffs = describe_differences(run_dir, barcode)
         for _d in _diffs:
             _d["reading"] = interpret(_d)
+        # primers either side of each and enzymes that cut one version, not the other
+        if _diffs:
+            confirm.add_to(_diffs, _final_seq(run_dir, barcode),
+                           design=design_seq(run_dir, barcode) or None)
         _pc = _to_float(variants.get("plasmid_covered_pct"))
         data["verification"] = {
             "ready": True, "has_reference": True,

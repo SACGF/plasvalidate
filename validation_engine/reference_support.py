@@ -28,6 +28,23 @@ def _final_seq(run_dir: Path, barcode: str) -> str:
     return ""
 
 
+def design_seq(run_dir: Path, barcode: str) -> str:
+    """The design the barcode was checked against (``10a_reference``; its longest record),
+    upper case; empty when there is none."""
+    for folder in (run_dir, run_dir / "barcodes" / barcode):
+        p = folder / "10a_reference" / f"{barcode}.reference.fasta"
+        if p.exists():
+            records, cur = [], None
+            for line in p.read_text(encoding="utf-8").splitlines():
+                if line.startswith(">"):
+                    cur = []
+                    records.append(cur)
+                elif cur is not None:
+                    cur.append(line.strip())
+            return max(("".join(r) for r in records), key=len, default="").upper()
+    return ""
+
+
 def _support(run_dir: Path, barcode: str) -> list[dict] | None:
     for folder in (run_dir, run_dir / "barcodes" / barcode):
         p = folder / "13_support" / f"{barcode}.base_support.tsv"
