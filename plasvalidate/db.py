@@ -162,7 +162,8 @@ def _ensure_columns() -> None:
                 ("refine_subs", "INTEGER"), ("refine_inserted_bp", "INTEGER"),
                 ("refine_deleted_bp", "INTEGER"), ("queued_at", ts),
                 ("reference_result", "TEXT"),      # the check against the run's references
-                ("length_range", "VARCHAR(40)")],  # sizes allowing for miscounted long runs
+                ("length_range", "VARCHAR(40)"),   # sizes allowing for miscounted long runs
+                ("annotate_key", "TEXT")],         # its annotation-cache entries (1.3.1)
         "sample": [("configuration_id", "INTEGER"),
                    ("public_id", "VARCHAR(64)"),    # per-report share token (backfilled + uniqued below)
                    ("crosscheck", "TEXT"),          # the run-level second-plasmid source labels
@@ -197,6 +198,9 @@ def _ensure_columns() -> None:
             ("notify_email", "VARCHAR(200)"),        # mail.py
             ("notified_done_at", ts), ("reminded_at", ts),
             ("primers_path", "TEXT"),                # its inserts' primers (primers.py)
+            # the owner's retention choice and "Delete raw reads now" (1.3.1)
+            ("keep_results_days", "INTEGER"), ("keep_reads_hours", "INTEGER"),
+            ("reads_deleted_at", ts),
         ],
         "reference": [("is_insert", "BOOLEAN DEFAULT FALSE"),
                       ("genbank_path", "TEXT")],          # a GenBank design's own record

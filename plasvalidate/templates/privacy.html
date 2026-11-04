@@ -50,9 +50,12 @@
   <div class="card">
     <ul class="gbul">
       <li><b>With an account:</b> raw reads are kept for {{ retention_policy.input }} after a run finishes,
-        and results for {{ retention_policy.results }}.</li>
+        and results for {{ retention_policy.results }}, unless you choose otherwise for a run
+        ({{ retention_policy.choices }}{% if retention_policy.keep_until_deleted %}, or until you delete
+        them{% endif %}). You can delete a run's raw reads, or the whole run, at any time from its page.</li>
       <li><b>Without an account:</b> raw reads are kept for {{ retention_policy.anon_input }} after a run
-        finishes, and results for {{ retention_policy.anon_results }}.</li>
+        finishes, and results for {{ retention_policy.anon_results }}. Such a run can't be deleted sooner
+        from its page; it is deleted when that time is up.</li>
       <li>An upload that is never submitted is deleted within 12 hours.</li>
       <li>A design you upload to compare a no-login sample against is kept with that run and deleted with it.</li>
       <li>Reference sets and configurations saved to an account are kept until you delete them, and the
@@ -60,8 +63,9 @@
         <a href="/account">Account</a> page removes the account and everything it holds at once.</li>
       {% if retention_policy.annotate_cache_on %}
       <li><b>The annotation cache</b> keeps pLannotate's output for each plasmid sequence, so the same
-        plasmid is not annotated twice. An entry holds the annotated sequence and is deleted once it has gone
-        unused for {{ retention_policy.annotate_cache }}, whether or not the run it came from still exists.
+        plasmid is not annotated twice. An entry holds the annotated sequence. When a run is deleted, the
+        cache entries made from its samples go too, unless another run still uses the same sequence; older
+        entries go once unused for {{ retention_policy.annotate_cache }}.
         {% if retention_policy.annotate_cache_per_user %}Each account has its own cache.{% else %}The cache is
         shared by everyone on this server: the same sequence always gives the same annotation, so no one sees
         your plasmid through it, but a sample that annotates unusually quickly shows that this exact sequence
@@ -69,6 +73,11 @@
       {% endif %}
       <li>When its results period ends, a run and its files are deleted automatically. With an account, you
         can delete your own runs sooner from the console.</li>
+      <li><b>Deletion records.</b> When a run, some of its samples or its raw reads are deleted, or how long a
+        run is kept is changed, a record is kept of what was done, when, by which account, the run's name and
+        how many samples. It holds no sequences, file names or internet addresses. You can see the records of
+        your runs on your <a href="/account/activity">Activity</a> page, and the administrators can see all of
+        them. They are deleted after {{ retention_policy.audit_days }} days, and with your account.</li>
       <li><b>Usage counts.</b> To report how the service is used, it keeps a count of what it has done:
         for each day, how many runs and samples, their verdicts and kinds of error, how long samples waited
         and ran, and their sizes in whole kilobases. These counts name no one, no run, address, file or
@@ -88,7 +97,8 @@
       <li><b>With an account,</b> your runs are listed only in your own console; other people can see a run
         or report only through a share link you give them, or a lab you save it to.</li>
       <li><b>Labs.</b> A run, reference set or configuration you save to a lab can be seen and used by every
-        member of that lab, and its managers can delete it. It stays yours: you can take it back at any time.
+        member of that lab, and its managers can delete it, and you will see who did. It stays yours: you can
+        take it back at any time.
         If you transfer a run to another account, it and its files become theirs.</li>
       <li><b>Without an account,</b> your run page is itself a share link: keep it private if the data is.</li>
       <li>The server's administrators can see every run, to operate and support the service.</li>

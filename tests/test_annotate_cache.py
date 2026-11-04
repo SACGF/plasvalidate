@@ -622,10 +622,51 @@ class TestDamagedEntries(_CacheCase):
         popen = _writer(n_features=3)
         with mock.patch.object(Path, "write_bytes", flaky), self.assertLogs(ac.log, "WARNING"):
             r = self.annotate(popen, out=out)
-        # fell back to pLannotate, whose files are the only ones there
+        # fell back to pLannotate, whose files are the only ones there (with the key of the
+        # entry it stored)
         self.assertEqual((len(popen.calls), r.status, r.source), (1, "ok", "plannotate"))
         self.assertEqual(sorted(p.name for p in out.iterdir()),
-                         ["bc01_pLann.csv", "bc01_pLann.gbk", "bc01_pLann.html"])
+                         ["bc01.cache_key", "bc01_pLann.csv", "bc01_pLann.gbk", "bc01_pLann.html"])
+
+
+class TestCacheKeyRecorded(_CacheCase):
+    """The step records which entry it used or made (11_annotate/<barcode>.cache_key), so the
+    portal can remove the entry once the last sample that used it is deleted (1.3.1)."""
+
+    def _key(self, fasta=None):
+        return ac.key_for(self.cache, fasta or self.fasta, annotate.PLANNOTATE_OPTIONS)
+
+    def test_a_miss_and_a_hit_both_record_the_key(self):
+        self.annotate(_writer())
+        self.assertEqual((self.tmp / "out_bc01" / "bc01.cache_key").read_text().strip(),
+                         self._key())
+        self.annotate(_must_not_run, out=self.tmp / "hit")
+        self.assertEqual((self.tmp / "hit" / "bc01.cache_key").read_text().strip(), self._key())
+
+    def test_no_key_without_a_cache_or_after_a_failure(self):
+        self.annotate(_writer(), cache=None)
+        self.assertFalse((self.tmp / "out_bc01" / "bc01.cache_key").exists())
+
+        class _Fail(_writer()):
+            returncode = 1
+
+            def __init__(self, cmd, *a, **k):
+                pass
+        out = self.tmp / "failed"
+        out.mkdir()
+        (out / "bc01.cache_key").write_text("stale\n")       # an earlier run's
+        self.annotate(_Fail, out=out)
+        self.assertFalse((out / "bc01.cache_key").exists())
+
+    def test_remove_takes_the_entry_out(self):
+        self.annotate(_writer())
+        key = self._key()
+        self.assertTrue(self.entries())
+        self.assertTrue(ac.remove(self.cache, key))
+        self.assertEqual(self.entries(), [])
+        self.assertFalse(ac.remove(self.cache, key))            # gone already
+        self.assertFalse(ac.remove(self.cache, "../../etc"))    # not a key: nothing touched
+        self.assertFalse(ac.remove(self.cache, "A" * 64))
 
 
 class TestCacheErrorsNeverFailASample(_CacheCase):

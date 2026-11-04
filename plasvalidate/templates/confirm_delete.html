@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{#- The server's confirmation of a delete (app._confirmed): nothing is deleted until this page's
+    form comes back with its token (and, for a whole run, the run's name typed again). -#}
+{% set what = {'run': 'Delete this run?', 'samples': 'Remove ' ~ n ~ ' sample' ~ ('' if n == 1 else 's') ~ ' from this run?',
+               'clear': 'Clear the results of ' ~ n ~ ' sample' ~ ('' if n == 1 else 's') ~ '?',
+               'reads': 'Delete the raw reads now?'}[action] %}
+{% block title %}{{ what }} · PlasValidate{% endblock %}
+{% block content %}
+<div class="head"><h1>{{ what }}</h1></div>
+{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
+
+<div class="card confirmcard" style="max-width:640px">
+  {% if expired %}
+  <p style="margin:0 0 14px">Nothing was deleted.</p>
+  <a class="btn" href="{{ return_to }}">Back to the run</a>
+  {% else %}
+  {% if action == 'run' %}
+  <p style="margin:0 0 10px">This deletes the run "<b>{{ run.name }}</b>" ({{ run.token or run.id }}) and everything in
+    it: {{ n }} sample{{ '' if n == 1 else 's' }}, {{ reports }} report{{ '' if reports == 1 else 's' }}{% if validations %}
+    and their {{ validations }} validation report{{ '' if validations == 1 else 's' }}{% endif %}{% if reads %}, and its raw reads ({{ reads }}){% endif %}.
+    Share links to it stop working. It cannot be undone.</p>
+  <p class="hint" style="margin:0 0 14px">Download anything you want to keep first:
+    <a href="/runs/{{ run.id }}/export">Export all</a>.</p>
+  {% elif action == 'samples' %}
+  <p style="margin:0 0 10px">Their reports, files and validation reports are deleted. The other samples stay. It
+    cannot be undone.</p>
+  {% elif action == 'clear' %}
+  <p style="margin:0 0 10px">Their reports and files are deleted.
+    {% if reads %}The samples stay in the run and can be run again while the raw reads are kept{% if reads_until %} (until {{ reads_until }}){% endif %}.
+    {% else %}The samples stay in the run; running them again means uploading their reads again.{% endif %}</p>
+  {% elif action == 'reads' %}
+  <p style="margin:0 0 10px">The reads uploaded for this run ({{ reads }}) are deleted now{% if reads_until %} instead of on
+    {{ reads_until }}{% endif %}. Its reports stay {% if keeps_forever %}until you delete them{% elif results_until %}until {{ results_until }}{% else %}for their usual time{% endif %}.
+    Running a sample again then means uploading its reads again.</p>
+  {% endif %}
+
+  {% if samples %}
+  <details class="confirmlist" {{ 'open' if samples|length <= 12 else '' }}>
+    <summary>{{ samples|length }} sample{{ '' if samples|length == 1 else 's' }}</summary>
+    <p class="mono" style="margin:6px 0 0;font-size:13px">{% for s in samples %}{{ s.alias or s.barcode }}{% if s.alias and s.alias != s.barcode %} ({{ s.barcode }}){% endif %}{{ ', ' if not loop.last else '' }}{% endfor %}</p>
+  </details>
+  {% endif %}
+
+  {% if owner_email %}
+  <p class="hint" style="margin:10px 0 0">It belongs to {{ owner_email }}; they will see that
+    {{ 'an administrator' if by_admin else 'you' }} did this, on their Activity page.</p>
+  {% endif %}
+
+  {% set url = {'run': '/runs/' ~ run.id ~ '/delete', 'samples': '/runs/' ~ run.id ~ '/delete-samples',
+                'clear': '/runs/' ~ run.id ~ '/clear', 'reads': '/runs/' ~ run.id ~ '/reads/delete'}[action] %}
+  <form method="post" action="{{ url }}" style="margin:16px 0 0">
+    <input type="hidden" name="confirm" value="{{ token }}">
+    <input type="hidden" name="return_to" value="{{ return_to }}">
+    {% for i in ids %}<input type="hidden" name="sample_ids" value="{{ i }}">{% endfor %}
+    {% if action == 'run' %}
+    <label>Type the run name to confirm: <span class="mono">{{ run.name }}</span>
+      <input name="typed" autocomplete="off" required autofocus spellcheck="false"></label>
+    {% endif %}
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
+      <button class="danger" type="submit">{{ {'run': 'Delete the run', 'samples': 'Remove the samples',
+        'clear': 'Clear the results', 'reads': 'Delete the raw reads'}[action] }}</button>
+      <a class="btn ghost" href="{{ return_to }}">Cancel</a>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

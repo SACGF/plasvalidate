@@ -14,7 +14,7 @@ import secrets
 import uuid
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -204,6 +204,13 @@ class Run(Base):
     archived_of: Mapped[Optional[int]] = mapped_column(ForeignKey("run.id"), default=None)
     archived_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # The owner's retention choice (services.result_retention_days): days its results are kept
+    # after the last sample finishes, 0 until they delete them, NULL the server's default. And
+    # hours its raw reads are kept, 0 deleted as soon as every sample has finished, NULL the
+    # default. When its raw reads were deleted on request ("Delete raw reads now").
+    keep_results_days: Mapped[Optional[int]] = mapped_column(default=None)
+    keep_reads_hours: Mapped[Optional[int]] = mapped_column(default=None)
+    reads_deleted_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
 
     owner: Mapped[Optional["User"]] = relationship()
     lab: Mapped[Optional["Lab"]] = relationship()
@@ -316,6 +323,10 @@ class Job(Base):
     # The sizes the plasmid could be if its long homopolymers are miscounted, "lo-hi"
     # (homopolymers.size_range); NULL when the reads agree on every run.
     length_range: Mapped[Optional[str]] = mapped_column(String(40), default=None)
+    # The annotation-cache entries its delivered sequence used or made (validation_engine.
+    # annotate_cache keys, space-separated: one per size candidate), so deleting the sample
+    # can drop them unless another sample still uses the same sequence. NULL before 1.3.1.
+    annotate_key: Mapped[Optional[str]] = mapped_column(Text, default=None)
     stage: Mapped[Optional[str]] = mapped_column(String(40), default=None)     # furthest stage while running
     worker: Mapped[Optional[str]] = mapped_column(String(100), default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)   # RQ job id (for cancel)
@@ -513,3 +524,40 @@ class ErrorEvent(Base):
     message: Mapped[str] = mapped_column(Text)
     traceback: Mapped[Optional[str]] = mapped_column(Text, default=None)
     version: Mapped[Optional[str]] = mapped_column(String(20), default=None)
+
+
+# --- retention, deletion and the audit trail (1.3.1, D1) ---------------------------------
+class AuditEvent(Base):
+    """Something deleted or changed in a run or an account (audit.py): what, when, who did it
+    and to whose run. It holds no sequence, file name, path or internet address, and no email
+    address: an account is named by its id and its email is looked up when the page is shown.
+    Kept for portal_settings.audit_days (365 by default), and deleted with the account it
+    belongs to."""
+
+    __tablename__ = "audit_event"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    action: Mapped[str] = mapped_column(String(30))
+    actor_kind: Mapped[str] = mapped_column(String(10))   # user|lab|admin|link|system|token
+    actor_id: Mapped[Optional[int]] = mapped_column(default=None)        # no FK: outlives the account
+    owner_id: Mapped[Optional[int]] = mapped_column(default=None, index=True)
+    lab_id: Mapped[Optional[int]] = mapped_column(default=None)
+    run_id: Mapped[Optional[int]] = mapped_column(default=None)
+    run_token: Mapped[Optional[str]] = mapped_column(String(32), default=None)
+    run_name: Mapped[Optional[str]] = mapped_column(String(300), default=None)
+    sample_count: Mapped[Optional[int]] = mapped_column(default=None)
+    n_bytes: Mapped[Optional[int]] = mapped_column(BigInteger, default=None)
+    detail: Mapped[Optional[str]] = mapped_column(Text, default=None)   # small JSON: numbers, keys
+
+
+class PortalSetting(Base):
+    """A setting a superuser changed on the Settings page (portal_settings.py). A missing row
+    means the environment's default."""
+
+    __tablename__ = "portal_setting"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_by: Mapped[Optional[int]] = mapped_column(default=None)

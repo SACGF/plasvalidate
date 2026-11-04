@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{#- The audit trail (audit.py): an owner's Activity page, or every account's on /admin/audit. -#}
+{% block title %}{{ 'Deletion records' if admin else 'Activity' }} · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>{{ 'Deletion records' if admin else 'Activity' }}</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="{{ '/logs' if admin else '/account' }}" style="color:var(--muted)">← {{ 'Workers' if admin else 'Account' }}</a>
+</div>
+<p class="hint" style="margin:0 0 14px">
+  {% if admin %}What was deleted or changed in every account's runs, and the settings, in the last
+  {{ retention_policy.audit_days }} days. Emails are looked up as the page is shown; the records hold none.
+  {% else %}What was deleted or changed in your runs, by you or anyone else, in the last
+  {{ retention_policy.audit_days }} days. Times are UTC.{% endif %}</p>
+
+{% if admin %}
+<form method="get" action="/admin/audit" class="card" style="margin-bottom:18px;display:flex;gap:14px;align-items:end;flex-wrap:wrap">
+  <label>Account <input type="email" name="account" value="{{ account }}" placeholder="their email" style="min-width:min(240px,100%)"></label>
+  <label>Action <select name="action">
+    <option value="">Every action</option>
+    {% for key, label in actions.items() %}<option value="{{ key }}" {{ 'selected' if key == action else '' }}>{{ label }}</option>{% endfor %}
+  </select></label>
+  <button class="btn" type="submit">Show</button>
+</form>
+{% endif %}
+
+{% if rows %}
+<div class="tblwrap">
+<table class="tbl audittbl">
+  <thead><tr><th>Time (UTC)</th><th>What</th><th>Run</th><th style="text-align:right">Samples</th>{% if admin %}<th>Whose</th>{% endif %}<th>By</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td class="mono" style="white-space:nowrap">{{ r.at }}</td>
+      <td>{{ r.label }}{% if r.size %} <span class="hint" style="margin:0">({{ r.size }})</span>{% endif %}</td>
+      <td>{{ r.run or '-' }}</td>
+      <td class="mono" style="text-align:right">{{ r.samples if r.samples is not none else '-' }}</td>
+      {% if admin %}<td>{{ r.owner or '-' }}</td>{% endif %}
+      <td>{{ r.by }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if pages > 1 %}
+{% set q = ('&account=' ~ (account|urlencode) ~ '&action=' ~ action) if admin else '' %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}<a class="btn ghost" href="?page={{ page - 1 }}{{ q }}">← Newer</a>{% endif %}
+  <span class="hint">Page {{ page }} of {{ pages }} · {{ total }} records</span>
+  {% if page < pages %}<a class="btn ghost" href="?page={{ page + 1 }}{{ q }}">Older →</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="card"><p class="hint" style="margin:0">Nothing {{ 'matches' if admin and (account or action) else 'yet' }}.
+  {% if not admin %}Deleting a run, its samples or its raw reads, changing how long it is kept, or a run
+  transferred to or from you, is listed here.{% endif %}</p></div>
+{% endif %}
+{% endblock %}

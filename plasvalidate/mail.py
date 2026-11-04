@@ -128,12 +128,17 @@ def run_finished(db: Session, run_id: int) -> bool:
     verdicts = Counter((s.job.verdict or "no verdict") if s.job.status == models.JOB_DONE
                        else "failed" for s in run.samples)
     tally = ", ".join(f"{n} {k}" for k, n in sorted(verdicts.items()))
-    deleted = (dt.datetime.now(dt.timezone.utc)
-               + dt.timedelta(days=result_retention_days(run))).strftime("%d %b %Y")
+    days = result_retention_days(run)
+    if days is None:                     # kept until the owner deletes them
+        kept = "The results are kept until you delete them."
+    else:
+        deleted = (dt.datetime.now(dt.timezone.utc)
+                   + dt.timedelta(days=days)).strftime("%d %b %Y")
+        kept = (f"The results are kept until about {deleted}; download anything you want to "
+                "keep before then.")
     body = (f"Your PlasValidate run \"{run.name}\" has finished: {len(run.samples)} sample(s), "
-            f"{tally}.\n\nOpen it: {_run_link(cfg[2], run)}\n\n"
-            f"The results are kept until about {deleted}; download anything you want to keep "
-            "before then.\n\nYou asked to be told when this run finished. This message holds "
+            f"{tally}.\n\nOpen it: {_run_link(cfg[2], run)}\n\n{kept}\n\n"
+            "You asked to be told when this run finished. This message holds "
             "no sequence data.\n")
     if send(run.notify_email, f"PlasValidate: run \"{run.name}\" finished", body):
         return True
@@ -146,10 +151,13 @@ def _expiry(run: models.Run) -> dt.datetime | None:
     fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
     if not fins:
         return None
+    days = result_retention_days(run)
+    if days is None:                     # kept until the owner deletes them: no reminder
+        return None
     last = max(fins)
     if last.tzinfo is None:
         last = last.replace(tzinfo=dt.timezone.utc)
-    return last + dt.timedelta(days=result_retention_days(run))
+    return last + dt.timedelta(days=days)
 
 
 def remind(db: Session, run: models.Run) -> bool:

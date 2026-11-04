@@ -8,6 +8,8 @@
   <a class="btn ghost" href="/admin/errors" style="margin-right:10px"
      title="App errors and failed samples in the last 24 hours">Errors{% if n_err %} <span class="banbadge">{{ n_err }}</span>{% endif %}</a>
   <a class="btn ghost" href="/admin/usage" style="margin-right:10px">Usage</a>
+  <a class="btn ghost" href="/admin/audit" style="margin-right:10px" title="What was deleted or changed, and by whom">Records</a>
+  <a class="btn ghost" href="/admin/settings" style="margin-right:10px" title="How long runs are kept">Settings</a>
   <form method="post" action="/purge-queue" style="margin:0"
         onsubmit="return confirm('Empty the queue and clear failed/finished history? Running jobs are left alone.')">
     <button class="ghost danger" type="submit">Purge queue</button>

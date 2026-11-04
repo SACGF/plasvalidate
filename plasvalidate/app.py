@@ -54,6 +54,7 @@ from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTIO
 from .db import get_session, init_db
 from . import db as db_mod
 from . import lineups as lineups_mod, primers as primers_mod
+from . import audit, portal_settings          # 1.3.1: retention limits and the audit trail
 
 log = logging.getLogger("plasvalidate")
 _HERE = Path(__file__).resolve().parent
@@ -135,18 +136,56 @@ def _fmt_hours(hours: int) -> str:
 # them afresh after a release instead of drawing the new page with the old ones (1.2.4 showed
 # the old run table until a hard reload).
 templates.env.globals["asset_v"] = __version__
+
+
+def _result_retention_text(run) -> str:
+    days = services.result_retention_days(run)
+    return "until you delete them" if days is None else f"{days} days"
+
+
+class _RetentionPolicy(dict):
+    """The retention wording every template shares (``retention_policy.results`` and the
+    rest), read from the limits in force (portal_settings: the environment's defaults, or what
+    a superuser saved on the Settings page) each time, so the text always matches the clean-up.
+    The annotation cache's wording is fixed at start and kept in the dict itself."""
+
+    _LIVE = ("input", "results", "anon_input", "anon_results", "choices",
+             "keep_until_deleted", "audit_days")
+
+    def __missing__(self, key):
+        if key not in self._LIVE:
+            raise KeyError(key)
+        p = portal_settings.current()
+        if key == "input":
+            return _fmt_hours(p.input_hours)
+        if key == "results":
+            return f"{p.results_days} days"
+        if key == "anon_input":
+            return _fmt_hours(p.anon_input_hours)
+        if key == "anon_results":
+            return f"{p.anon_results_days} days"
+        if key == "choices":                      # the owner's choices: "7, 30 or 90 days"
+            days = [str(d) for d in p.choices]
+            text = (", ".join(days[:-1]) + " or " + days[-1]) if len(days) > 1 else days[0]
+            return f"{text} days"
+        return getattr(p, key)
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
 templates.env.globals.update(
     input_retention=lambda run: _fmt_hours(services.input_retention_hours(run)),
-    result_retention=lambda run: f"{services.result_retention_days(run)} days",
-    retention_policy={
-        "input": _fmt_hours(INPUT_RETENTION_HOURS), "results": f"{RETENTION_DAYS} days",
-        "anon_input": _fmt_hours(ANON_INPUT_RETENTION_HOURS),
-        "anon_results": f"{ANON_RETENTION_DAYS} days",
+    result_retention=_result_retention_text,
+    retention_policy=_RetentionPolicy({
         # entries in the pLannotate cache go once unused this long
         "annotate_cache": f"{settings.annotate_cache_days:g} days",
         "annotate_cache_on": settings.annotate_cache_enabled,
         "annotate_cache_per_user": settings.annotate_cache_per_user,
-    },
+    }),
     # the run-level second-plasmid source, under a sample's verdict (defined below)
     second_plasmid=lambda sample: _second_plasmid(sample),
     second_text=lambda sample: _crosscheck_label(sample).get("second_text"),
@@ -518,7 +557,17 @@ async def _watchdog_tick() -> None:
         await asyncio.to_thread(jobs.sweep_idle_scratch)
         await asyncio.to_thread(mail.sweep)      # finished-run mail and expiry reminders
         await asyncio.to_thread(_prune_error_log)
+        await asyncio.to_thread(_prune_audit)
         jobs.record_watchdog_tick()
+
+
+def _prune_audit() -> None:
+    """Age out the audit trail (audit.prune). A failure here must not stop the tick."""
+    try:
+        with db_mod.SessionLocal() as db:
+            audit.prune(db)
+    except Exception as exc:
+        log.warning("audit trail not pruned: %s", exc)
 
 
 def _prune_error_log() -> None:
@@ -705,18 +754,7 @@ def _crosscheck_pending(run: models.Run) -> bool:
     """Every sample has finished but the run-level source check hasn't stored its labels yet
     (it runs just after the last sample, for up to about a minute): the run page keeps
     polling a little longer so they appear without a reload."""
-    jobs_ = [s.job for s in run.samples]
-    if not run.crosscheck or not jobs_ or any(
-            j is None or j.status not in (models.JOB_DONE, models.JOB_ERROR) for j in jobs_):
-        return False
-    if not any(s.job.status == models.JOB_DONE and not s.crosscheck for s in run.samples):
-        return False
-    last = max((j.finished_at for j in jobs_ if j.finished_at), default=None)
-    if last is None:
-        return False
-    if last.tzinfo is None:
-        last = last.replace(tzinfo=dt.timezone.utc)
-    return (dt.datetime.now(dt.timezone.utc) - last).total_seconds() < 300
+    return services.crosscheck_pending(run)
 
 
 def _crosscheck_label(sample: models.Sample) -> dict:
@@ -892,17 +930,23 @@ def _run_expiry_iso(run: models.Run) -> str | None:
     fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
     if not fins:
         return None
+    days = services.result_retention_days(run)
+    if days is None:                       # kept until the owner deletes them
+        return None
     last = max(fins)
     if last.tzinfo is None:
         last = last.replace(tzinfo=_dt.timezone.utc)
-    return (last + _dt.timedelta(days=services.result_retention_days(run))).isoformat()
+    return (last + _dt.timedelta(days=days)).isoformat()
 
 
 def _input_expiry_iso(run: models.Run) -> str | None:
     """When this run's RAW INPUT (kept ``input_retention_hours`` after the run finishes) is deleted (ISO 8601), or
     None if nothing has finished yet or a sample is still active - the reaper skips runs with an
-    active sample, so the retention clock hasn't started. Matches ``purge_expired_inputs``."""
+    active sample, so the retention clock hasn't started - or the reads are gone already.
+    Matches ``purge_expired_inputs``."""
     import datetime as _dt
+    if run.reads_deleted_at is not None:
+        return None
     active = {models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING}
     if any((s.job.status if s.job else models.JOB_PENDING) in active for s in run.samples):
         return None
@@ -3675,11 +3719,18 @@ def compare_any_fasta(a: int, b: int, fixed: int = 0,
 def submit_run_route(run_id: int, request: Request, op=Depends(auth.current_user),
                      return_to: str = Form(""), crosscheck: str = Form(""),
                      auto_validate: str = Form(""), notify: str = Form(""),
+                     keep_results: str = Form(""), reads_asap: str = Form(""),
                      db: Session = Depends(get_session)):
     """Submit a draft run from the configure screen: mark submitted + queue all samples."""
     run = _owned_run(db, run_id, op)
     if run.submitted:
         return RedirectResponse(f"/runs/{run_id}", status_code=302)
+    if keep_results.strip() or reads_asap:            # the configure screen's retention choice
+        try:
+            services.set_retention(db, run, results_days=_keep_value(keep_results),
+                                   reads_asap=bool(reads_asap), actor=op)
+        except ValueError as exc:
+            return _run_detail_error(request, op, db, run_id, str(exc))
     run.crosscheck = bool(crosscheck)     # the configure screen's checkbox (unticked: not sent)
     run.auto_validate = bool(auto_validate)   # likewise, shown when the run has references
     run.notify_email = op.email if (notify and mail.enabled()) else None    # "Email me"
@@ -4054,6 +4105,7 @@ def _run_detail_context(op, db: Session, run: models.Run, error: str | None = No
         "my_labs": labs_mod.user_labs(db, op.id),
         "is_owner": op.is_superuser or run.owner_id == op.id,
         "can_manage": auth.owns_run(run, op, manage=True),
+        "retention": _retention_box(db, run),
     }
 
 
@@ -4081,10 +4133,7 @@ def run_batch(
     if run.is_archived:
         return _run_detail_error(request, op, db, run_id, "This run is archived (read-only).")
     if not services.run_has_raw(run):
-        return _run_detail_error(request, op, db, run_id,
-            f"The raw reads for this run have expired and been removed (kept "
-            f"{_fmt_hours(services.input_retention_hours(run))} after a run). Upload them again "
-            "to re-run, or add reads to a sample (under ⋯).")
+        return _run_detail_error(request, op, db, run_id, _reads_gone_message(run))
     try:
         n = services.run_samples(db, run_id, None if run_all else (sample_ids or None))
     except ValueError as exc:
@@ -4104,10 +4153,7 @@ def requeue_batch(
 ):
     run = _owned_run(db, run_id, op)
     if not services.run_has_raw(run):
-        return _run_detail_error(request, op, db, run_id,
-            f"The raw reads for this run have expired and been removed (kept "
-            f"{_fmt_hours(services.input_retention_hours(run))} after a run). Upload them again "
-            "to re-run, or add reads to a sample (under ⋯).")
+        return _run_detail_error(request, op, db, run_id, _reads_gone_message(run))
     try:
         n = services.requeue_samples(db, run_id, sample_ids)
     except ValueError as exc:
@@ -4119,15 +4165,21 @@ def requeue_batch(
 @app.post("/runs/{run_id}/clear")
 def clear_batch(
     run_id: int,
+    request: Request,
     op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     return_to: str = Form(""),
+    confirm: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    _owned_run(db, run_id, op, manage=True)
+    run = _owned_run(db, run_id, op, manage=True)
     # "Clear" resets the selected samples' RESULTS but keeps the samples (re-runnable from the
-    # retained 24h raw). Actual removal is handled by the input-expiry + spent-run reaper.
-    n = services.clear_samples(db, run_id, sample_ids)
+    # retained raw). Actual removal is handled by the input-expiry + spent-run reaper.
+    ids = _scope_to_run(run, sample_ids)
+    page = _confirmed(request, op, "clear", run, ids, confirm=confirm, return_to=return_to)
+    if page is not None:
+        return page
+    n = services.clear_samples(db, run_id, ids, actor=op, audited=True)
     log.info("run %s: cleared results for %d sample(s)", run_id, n)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
@@ -4135,21 +4187,32 @@ def clear_batch(
 @app.post("/runs/{run_id}/delete-samples")
 def delete_samples_batch(
     run_id: int,
+    request: Request,
     op=Depends(auth.current_user),
     sample_ids: list[int] = Form(default=[]),
     return_to: str = Form(""),
+    confirm: str = Form(""),
     db: Session = Depends(get_session),
 ):
-    _owned_run(db, run_id, op, manage=True)
-    n = services.delete_samples(db, run_id, sample_ids)
+    run = _owned_run(db, run_id, op, manage=True)
+    ids = _scope_to_run(run, sample_ids)
+    page = _confirmed(request, op, "samples", run, ids, confirm=confirm, return_to=return_to)
+    if page is not None:
+        return page
+    n = services.delete_samples(db, run_id, ids, actor=op, audited=True)
     log.info("run %s: deleted %d sample(s)", run_id, n)
     return RedirectResponse(_safe_next(return_to, f"/runs/{run_id}"), status_code=302)
 
 
 @app.post("/runs/{run_id}/delete")
-def delete_run(run_id: int, op=Depends(auth.current_user), db: Session = Depends(get_session)):
-    _owned_run(db, run_id, op, manage=True)
-    services.delete_run(db, run_id)
+def delete_run(run_id: int, request: Request, op=Depends(auth.current_user),
+               confirm: str = Form(""), typed: str = Form(""),
+               db: Session = Depends(get_session)):
+    run = _owned_run(db, run_id, op, manage=True)
+    page = _confirmed(request, op, "run", run, [], confirm=confirm, typed=typed)
+    if page is not None:
+        return page
+    services.delete_run(db, run_id, actor=op, audited=True)
     log.info("deleted run %s", run_id)
     return RedirectResponse("/dashboard", status_code=302)
 
@@ -4365,10 +4428,11 @@ async def run_references_add(run_id: int, request: Request, op=Depends(auth.curr
 
 
 def _account_view(request: Request, op, db: Session, *, error: str | None = None,
-                  notice: str | None = None, status_code: int = 200):
+                  notice: str | None = None, status_code: int = 200, **extra):
     runs = db.scalar(select(func.count()).select_from(models.Run)
                      .where(models.Run.owner_id == op.id)) or 0
     return templates.TemplateResponse(request, "account.html", {
+        **extra, **_account_extra(db, op),
         "user": op, "error": error, "notice": notice, "runs": runs,
         "has_password": bool(op.password_hash) and op.password_hash != "x",
         "storage": _fmt_bytes(settings.user_usage_bytes(op.id)),
@@ -4512,7 +4576,7 @@ def admin_delete_user(uid: int, op=Depends(auth.require_superuser),
     if u is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "user not found")
     try:
-        counts = services.delete_user(db, uid)
+        counts = services.delete_user(db, uid, actor=op)
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
     log.info("admin %s deleted account %s (%d runs)", op.id, uid, counts["runs"])
@@ -4528,6 +4592,305 @@ def signout_everywhere(request: Request, op=Depends(auth.current_user),
     db.commit()
     auth.logout_session(request)
     return RedirectResponse("/login?signed_out=everywhere", status_code=303)
+
+
+# --------------------------------------------------------------------------- #
+# 1.3.1 (D1): retention choices, "Delete raw reads now", confirmed deletes, the audit trail
+#
+# Deleting a whole run, removing or clearing samples and deleting raw reads are confirmed by
+# the server, not a browser dialog: the first POST renders confirm_delete.html and deletes
+# nothing; the second carries a short-lived signed token bound to the user, their session
+# generation ("Sign out everywhere" voids it), the action, the run and the samples, and for a
+# whole run the run's name typed again. A draft (never submitted) skips it: nothing was made
+# from it yet, and its page keeps the browser's confirm. A no-login run is never deleted from
+# its link: it goes only when its time is up.
+# --------------------------------------------------------------------------- #
+from itsdangerous import BadSignature, URLSafeTimedSerializer  # noqa: E402
+
+_CONFIRM_SALT = "pv-confirm-v1"
+CONFIRM_SECONDS = 15 * 60
+_CONFIRM_EXPIRED = "This confirmation has expired. Start again from the run page."
+_CONFIRM_TYPE_NAME = "Type the run name exactly as shown to confirm."
+
+
+def _confirm_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(settings.secret_key, salt=_CONFIRM_SALT)
+
+
+def _ids_digest(ids) -> str:
+    import hashlib
+    return hashlib.sha256(",".join(str(i) for i in sorted(set(ids))).encode()).hexdigest()
+
+
+def _confirm_claims(op, action: str, run: models.Run, ids) -> dict:
+    return {"a": action, "u": op.id, "g": op.session_gen or 0, "r": run.id, "i": _ids_digest(ids)}
+
+
+def _confirm_token(op, action: str, run: models.Run, ids) -> str:
+    return _confirm_serializer().dumps(_confirm_claims(op, action, run, ids))
+
+
+def _confirm_valid(token: str, op, action: str, run: models.Run, ids) -> bool:
+    """The token was made for this user, session generation, action, run and samples, within
+    CONFIRM_SECONDS. No nonce is kept: a replay acts on rows already gone."""
+    try:
+        claims = _confirm_serializer().loads(token, max_age=CONFIRM_SECONDS)
+    except BadSignature:                    # SignatureExpired is one too
+        return False
+    return claims == _confirm_claims(op, action, run, ids)
+
+
+def _date(iso: str | None) -> str | None:
+    if not iso:
+        return None
+    try:
+        d = dt.datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    return f"{d.day} {d.strftime('%b %Y')}"
+
+
+def _confirm_page(request: Request, op, action: str, run: models.Run, ids, *, return_to: str = "",
+                  error: str | None = None, expired: bool = False, status_code: int = 200):
+    """The confirmation page for *action* on *run* (and the samples *ids*)."""
+    chosen = [s for s in run.samples if s.id in set(ids)] if ids else []
+    whole = action in ("run", "reads")
+    scope = run.samples if whole else chosen
+    reports = sum(1 for s in scope if s.job is not None and s.job.is_viewable)
+    sess = object_session(run)
+    n_val = 0
+    if sess is not None and scope:
+        n_val = sess.scalar(select(func.count()).select_from(models.RefValidation).where(
+            models.RefValidation.sample_id.in_([s.id for s in scope]))) or 0
+    owner = run.owner if (run.owner_id != op.id) else None
+    raw = services.raw_reads_bytes(run) if action in ("reads", "clear", "run") else None
+    return templates.TemplateResponse(request, "confirm_delete.html", {
+        "user": op, "action": action, "run": run, "samples": chosen, "n": len(scope),
+        "reports": reports, "validations": n_val,
+        "reads": _fmt_bytes(raw) if raw else None,
+        "results_until": _date(_run_expiry_iso(run)),
+        "reads_until": _date(_input_expiry_iso(run)),
+        "keeps_forever": services.result_retention_days(run) is None,
+        "owner_email": owner.email if owner is not None else None,
+        "by_admin": owner is not None and op.is_superuser,
+        "token": None if expired else _confirm_token(op, action, run, ids),
+        "ids": ids, "return_to": _safe_next(return_to, f"/runs/{run.id}"),
+        "error": error, "expired": expired}, status_code=status_code)
+
+
+def _confirmed(request: Request, op, action: str, run: models.Run, ids, *, confirm: str,
+               typed: str | None = None, return_to: str = ""):
+    """None when the delete may go ahead; otherwise the response to send instead (the
+    confirmation page, or back to the run when nothing was chosen)."""
+    if not run.submitted:
+        return None                        # a draft: nothing made from it yet
+    if action in ("clear", "samples") and not ids:
+        return RedirectResponse(_safe_next(return_to, f"/runs/{run.id}"), status_code=303)
+    if not confirm:
+        return _confirm_page(request, op, action, run, ids, return_to=return_to)
+    if not _confirm_valid(confirm, op, action, run, ids):
+        return _confirm_page(request, op, action, run, ids, return_to=return_to,
+                             error=_CONFIRM_EXPIRED, expired=True, status_code=400)
+    if action == "run" and (typed or "").strip() != (run.name or "").strip():
+        return _confirm_page(request, op, action, run, ids, return_to=return_to,
+                             error=_CONFIRM_TYPE_NAME, status_code=400)
+    return None
+
+
+def _reads_gone_message(run: models.Run) -> str:
+    """Why a run can't be re-run: its raw reads were deleted on request, or expired."""
+    if run.reads_deleted_at is not None:
+        when = run.reads_deleted_at
+        return (f"The raw reads for this run were deleted on {when.day} {when.strftime('%b %Y')}. "
+                "Upload them again to re-run, or add reads to a sample (under ⋯).")
+    return (f"The raw reads for this run have expired and been removed (kept "
+            f"{_fmt_hours(services.input_retention_hours(run))} after a run). Upload them again "
+            "to re-run, or add reads to a sample (under ⋯).")
+
+
+def _keep_value(raw: str) -> int | None:
+    """The retention select's value: days, 0 for "until I delete them", None when blank."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    if raw == "until":
+        return 0
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError("Choose one of the times offered.") from None
+
+
+def _retention_box(db: Session, run: models.Run) -> dict:
+    """What the run page's "Keep the results" box shows."""
+    pol = portal_settings.current()
+    days = services.result_retention_days(run, pol)
+    offered = services.results_choices(pol)
+    current = 0 if days is None else days
+    if current not in {v for v, _l in offered}:
+        offered = offered + [(current, f"{current} days")]
+    root = services._upload_session_root(run.raw_path, run.owner_id)
+    has_raw = services.run_has_raw(run)
+    return {
+        "anon": services.is_anonymous_run(run),
+        "choices": offered, "current": current,
+        "results_until": _date(_run_expiry_iso(run)), "forever": days is None,
+        "reads_asap": run.keep_reads_hours == 0,
+        "reads_on_server": root is None,
+        "has_reads": has_raw and root is not None,
+        "reads_until": _date(_input_expiry_iso(run)) if has_raw else None,
+        "reads_deleted": _date(run.reads_deleted_at.isoformat()) if run.reads_deleted_at else None,
+        "busy": has_raw and root is not None and services.reads_busy(db, run),
+    }
+
+
+def _run_page_error(request: Request, op, db: Session, run_id: int, msg: str, code: int):
+    page = _run_detail_error(request, op, db, run_id, msg)
+    page.status_code = code
+    return page
+
+
+@app.post("/runs/{run_id}/retention")
+def run_retention_route(run_id: int, request: Request, keep_results: str = Form(""),
+                        op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """The owner's "Keep the results" choice for a run (services.set_retention)."""
+    run = _owned_run(db, run_id, op)
+    _owner_only(op, run.owner_id)
+    if run.is_archived:
+        return _run_page_error(request, op, db, run_id, "This run is archived (read-only).", 409)
+    if services.is_anonymous_run(run):
+        return _run_page_error(request, op, db, run_id, "A run without an account keeps the "
+                               "times set for runs without an account.", 409)
+    try:
+        services.set_retention(db, run, results_days=_keep_value(keep_results), actor=op)
+    except ValueError as exc:
+        db.rollback()
+        return _run_detail_error(request, op, db, run_id, str(exc))
+    return RedirectResponse(f"/runs/{run_id}#run-retention", status_code=303)
+
+
+@app.post("/runs/{run_id}/reads/delete")
+def run_reads_delete_route(run_id: int, request: Request, confirm: str = Form(""),
+                           op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """"Delete raw reads now": the run's uploaded reads go at once; its results stay."""
+    run = _owned_run(db, run_id, op, manage=True)
+    if run.is_archived:
+        return _run_page_error(request, op, db, run_id, "This run is archived (read-only).", 409)
+    if not run.submitted:
+        return _run_page_error(request, op, db, run_id, "This upload isn't submitted yet: "
+                               "Discard & leave removes it with its reads.", 409)
+    if services._upload_session_root(run.raw_path, run.owner_id) is None:
+        return _run_page_error(request, op, db, run_id, services.READS_ON_SERVER, 409)
+    if not services.run_has_raw(run):
+        return _run_page_error(request, op, db, run_id, services.READS_GONE, 409)
+    if services.reads_busy(db, run):
+        return _run_page_error(request, op, db, run_id, services.READS_BUSY, 409)
+    page = _confirmed(request, op, "reads", run, [], confirm=confirm)
+    if page is not None:
+        return page
+    try:
+        services.delete_raw_reads(db, run, actor=op)
+    except ValueError as exc:
+        db.rollback()
+        return _run_page_error(request, op, db, run_id, str(exc), 409)
+    return RedirectResponse(f"/runs/{run_id}#run-retention", status_code=303)
+
+
+def _page_count(total: int) -> int:
+    return max(1, math.ceil(total / audit.PER_PAGE))
+
+
+# the configure screen's "Keep results" choices
+templates.env.globals["retention_choices"] = lambda: services.results_choices()
+
+
+def _account_extra(db: Session, op) -> dict:
+    """What the Account page's 1.3.1 cards need: the Activity card's period."""
+    return {"audit_days": portal_settings.current().audit_days}
+
+
+@app.get("/account/activity", response_class=HTMLResponse)
+def account_activity(request: Request, page: int = 1, op=Depends(auth.current_user),
+                     db: Session = Depends(get_session)):
+    """What was deleted or changed in this account's runs, by it or anyone else."""
+    page = max(1, min(page, 100_000))
+    events, total = audit.for_user(db, op.id, page)
+    return templates.TemplateResponse(request, "activity.html", {
+        "user": op, "rows": audit.describe(db, events, op), "page": page,
+        "pages": _page_count(total), "total": total, "admin": False})
+
+
+@app.get("/admin/audit", response_class=HTMLResponse)
+def admin_audit(request: Request, page: int = 1, account: str = "", action: str = "",
+                op=Depends(auth.require_superuser), db: Session = Depends(get_session)):
+    """Every account's deletion and change records (superuser), by account and action."""
+    page = max(1, min(page, 100_000))
+    account = account.strip().lower()
+    action = action if action in audit.LABELS else ""
+    uid = None
+    if account:
+        uid = db.scalar(select(models.User.id).where(models.User.email == account)) or -1
+    events, total = audit.for_admin(db, account_id=uid, action=action or None, page=page)
+    return templates.TemplateResponse(request, "activity.html", {
+        "user": op, "rows": audit.describe(db, events, op, admin_view=True), "page": page,
+        "pages": _page_count(total), "total": total, "admin": True,
+        "account": account, "action": action, "actions": audit.LABELS})
+
+
+def _settings_view(request: Request, op, db: Session, *, values: dict | None = None,
+                   error: str | None = None, warn: tuple[int, int] | None = None,
+                   reset: str = "", notice: str | None = None, status_code: int = 200):
+    pol = portal_settings.load(db)
+    shown = values or pol.as_dict()
+    return templates.TemplateResponse(request, "admin_settings.html", {
+        "user": op, "values": shown, "defaults": portal_settings.DEFAULTS.as_dict(),
+        "set": {k for k in portal_settings.KEYS if portal_settings.is_set(db, k)},
+        "labels": portal_settings.LABELS, "error": error, "warn": warn, "reset": reset,
+        "notice": notice, "fmt_hours": _fmt_hours}, status_code=status_code)
+
+
+@app.get("/admin/settings", response_class=HTMLResponse)
+def admin_settings(request: Request, saved: int = 0, op=Depends(auth.require_superuser),
+                   db: Session = Depends(get_session)):
+    """The retention limits (portal_settings): the environment's defaults until changed here."""
+    return _settings_view(request, op, db,
+                          notice="Saved. Every part of the site uses it within a minute."
+                          if saved else None)
+
+
+@app.post("/admin/settings", response_class=HTMLResponse)
+async def admin_settings_save(request: Request, op=Depends(auth.require_superuser),
+                              db: Session = Depends(get_session)):
+    """Save the Settings page, or reset one value to its default. A change that would delete
+    runs or raw reads at the next clean-up is shown first, and saved once "I understand" is
+    ticked."""
+    form = await request.form()
+    reset = str(form.get("reset") or "")
+    current = portal_settings.load(db)
+    if reset:
+        if reset not in portal_settings.KEYS:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "no such setting")
+        raw = {**current.as_dict(), reset: portal_settings.DEFAULTS.as_dict()[reset]}
+    else:
+        raw = {k: form.get(k, "") for k in portal_settings.KEYS}
+        raw["keep_until_deleted"] = "1" if form.get("keep_until_deleted") else "0"
+    try:
+        new = {k: portal_settings.parse(k, raw[k]) for k in portal_settings.KEYS}
+    except ValueError as exc:
+        return _settings_view(request, op, db, values=raw, error=str(exc), status_code=400)
+    proposed = portal_settings._with_default_choice(portal_settings.Retention(**new))
+    runs, reads = portal_settings.preview(db, proposed)
+    if (runs or reads) and not form.get("understood"):
+        return _settings_view(request, op, db, values=raw, warn=(runs, reads), reset=reset)
+    if reset:
+        portal_settings.reset(db, reset, op)
+    else:
+        for key in portal_settings.KEYS:
+            portal_settings.save(db, key, new[key], op)
+    db.commit()
+    portal_settings.clear_cache()
+    log.info("settings changed by %s", op.id)
+    return RedirectResponse("/admin/settings?saved=1", status_code=303)
 
 
 @app.post("/runs/{run_id}/share/reset")
@@ -5055,7 +5418,7 @@ def run_transfer_route(run_id: int, request: Request, email: str = Form(""),
     try:
         if target is None or target.banned:
             raise ValueError(f"there is no account {(email or '').strip() or '(blank)'}")
-        services.transfer_run(db, run, target)
+        services.transfer_run(db, run, target, actor=op)
     except ValueError as exc:
         return _run_detail_error(request, op, db, run_id, f"Not transferred: {exc}")
     log.info("run %s transferred by %s", run_id, op.email)

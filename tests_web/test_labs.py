@@ -21,7 +21,7 @@ from plasvalidate import app as webapp
 from plasvalidate import auth, configs, labs, models, references, services
 from plasvalidate.config import settings
 
-from tests_web.harness import PortalTest
+from tests_web.harness import PortalTest, confirmed_post
 from tests_web.test_login_throttle import _FakeRedis
 
 PW = "Right-Pw-123"
@@ -90,7 +90,9 @@ class RunAccessTest(_Lab):
         labs.set_role(self.db, self.lab, self.member.id, models.LAB_MANAGER)
         self.assertEqual(m.post(f"/runs/{self.run.id}/share/reset").status_code, 303)
         rid = self.run.id
-        self.assertIn(m.post(f"/runs/{rid}/delete").status_code, (302, 303))
+        # the server confirms it (1.3.1): the run's name typed again
+        self.assertIn(confirmed_post(m, f"/runs/{rid}/delete", typed=self.run.name).status_code,
+                      (302, 303))
         self.db.expire_all()
         self.assertIsNone(self.db.get(models.Run, rid))
 

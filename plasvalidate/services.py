@@ -16,6 +16,7 @@ import logging
 import math
 import shutil
 import time
+import re
 import uuid
 from pathlib import Path
 
@@ -25,10 +26,12 @@ from sqlalchemy.orm import Session, selectinload
 
 from validation_engine.fastq import is_reads
 
-from . import configs as configs_mod, jobs, models, usage
+from . import audit, configs as configs_mod, jobs, models, portal_settings, usage
 from . import references as references_mod
-from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,
+from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTION_DAYS,  # noqa: F401
                      INPUT_RETENTION_HOURS, RETENTION_DAYS, redact_url, settings)
+# (the retention constants are the environment's defaults; portal_settings.current() is what
+# is in force)
 
 log = logging.getLogger("plasvalidate")
 
@@ -587,6 +590,7 @@ def _reset_results(job: models.Job) -> None:
     job.verdict_reason = None
     job.refine_subs = job.refine_inserted_bp = job.refine_deleted_bp = None
     job.reference_result = job.length_range = None
+    job.annotate_key = None             # its cache entries stay: a re-run is likely to use them
     job.error = None
     job.started_at = job.finished_at = None
     job.deliverables_path = job.subtree_path = None
@@ -736,6 +740,8 @@ def archive_run(db: Session, run: models.Run) -> models.Run:
         archived_of=run.id,
         archived_at=dt.datetime.now(dt.timezone.utc),
         crosscheck=run.crosscheck,
+        keep_results_days=run.keep_results_days, keep_reads_hours=run.keep_reads_hours,
+        reads_deleted_at=run.reads_deleted_at,
     )
     db.add(archive)
     db.flush()
@@ -755,6 +761,7 @@ def archive_run(db: Session, run: models.Run) -> models.Run:
             sample_id=a_s.id, status=j.status, verdict=j.verdict, length=j.length,
             circular=j.circular, agreement=j.agreement, stage=j.stage, worker=j.worker,
             error=j.error, started_at=j.started_at, finished_at=j.finished_at,
+            annotate_key=j.annotate_key,
         )
         src = _deliverables_src(run.owner_id, run.id, s.barcode)
         if src.is_dir():
@@ -1093,21 +1100,29 @@ def _stop_sample_job(job) -> None:
         jobs.cancel_job(job.rq_id)
 
 
-def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
+def delete_samples(db: Session, run_id: int, sample_ids: list[int], *, actor=None,
+                   audited: bool = False) -> int:
     """Delete the SELECTED samples: stop their jobs, remove their outputs, their
-    reference validations, and drop the rows (the Job cascades)."""
+    reference validations, and drop the rows (the Job cascades). With *audited* (a submitted
+    run, from the run page) it is recorded as done by *actor*. Their annotation-cache entries
+    go too, unless another sample still uses the same sequence."""
     if not sample_ids:
         return 0
     run = db.get(models.Run, run_id)
     owner_id = run.owner_id if run is not None else None
+    chosen = _select_samples(db, run_id, sample_ids)
+    keys = _annotate_keys(chosen)
     n = 0
-    for s in _select_samples(db, run_id, sample_ids):
+    for s in chosen:
         _stop_sample_job(s.job)                      # kill a RUNNING horse before rmtree
         _purge_refvalidations_for_sample(db, s, owner_id)
         _remove_output_dirs(owner_id, run_id, s.barcode)
         db.delete(s)
         n += 1
+    if audited and n and run is not None and run.submitted:
+        audit.record(db, audit.SAMPLES_REMOVED, actor=actor, run=run, samples=n)
     db.commit()
+    _drop_annotation_entries(db, keys)
     # If that removed the last sample, the run is now empty - drop it too.
     if run is not None:
         db.refresh(run)
@@ -1120,7 +1135,8 @@ def delete_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
     return n
 
 
-def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
+def clear_samples(db: Session, run_id: int, sample_ids: list[int], *, actor=None,
+                  audited: bool = False) -> int:
     """Clear the SELECTED samples' RESULTS but KEEP the samples (re-runnable from the retained
     raw): cancel any queued/running job, drop their output dirs, and reset the job to a clean
     pending state. The sample rows stay in the run; actual removal is left to the 24h raw
@@ -1129,8 +1145,10 @@ def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
         return 0
     run = db.get(models.Run, run_id)
     owner_id = run.owner_id if run is not None else None
+    chosen = _select_samples(db, run_id, sample_ids)
+    keys = _annotate_keys(chosen)
     n = 0
-    for s in _select_samples(db, run_id, sample_ids):
+    for s in chosen:
         job = s.job
         if job is not None:
             _stop_sample_job(job)                    # kill a RUNNING horse before rmtree
@@ -1143,7 +1161,10 @@ def clear_samples(db: Session, run_id: int, sample_ids: list[int]) -> int:
         _remove_output_dirs(owner_id, run_id, s.barcode)
         n += 1
     _forget_crosscheck(run)
+    if audited and n and run is not None and run.submitted:
+        audit.record(db, audit.RESULTS_CLEARED, actor=actor, run=run, samples=n)
     db.commit()
+    _drop_annotation_entries(db, keys)
     return n
 
 
@@ -1158,12 +1179,14 @@ def _older_than(a, b, seconds: float) -> bool:
     return (b - a).total_seconds() > seconds
 
 
-def delete_user(db: Session, user_id: int) -> dict:
+def delete_user(db: Session, user_id: int, *, actor=None) -> dict:
     """Delete an account and everything it holds: each run (its samples, reports, uploads and
     validation reports, as delete_run removes them), each reference set and configuration,
-    the account's whole data folder, then the account. Returns the counts removed. Raises
-    ValueError for the portal's own no-login owner, which holds every visitor's runs.
-    (Annotation-cache entries hold no account; they expire on their own.)"""
+    the account's whole data folder, its audit trail, then the account. Returns the counts
+    removed. Raises ValueError for the portal's own no-login owner, which holds every
+    visitor's runs. *actor* is the administrator who deleted it, None for the account itself:
+    one "Account deleted" event is kept, naming no account. (Each run's annotation-cache
+    entries go as delete_run removes them.)"""
     from .config import is_internal_email
     user = db.get(models.User, user_id)
     if user is None:
@@ -1185,6 +1208,10 @@ def delete_user(db: Session, user_id: int) -> dict:
     from . import labs
     labs.forget_user(db, user_id)
     shutil.rmtree(settings.user_root(user_id), ignore_errors=True)
+    audit.forget_user(db, user_id)
+    audit.record(db, audit.ACCOUNT_DELETED, actor=actor,
+                 actor_kind=None if actor is not None else "user", owner_id=None,
+                 detail={"runs": counts["runs"]})
     db.delete(db.get(models.User, user_id))
     db.commit()
     log.info("deleted account %s: %d run(s), %d reference set(s), %d configuration(s)",
@@ -1192,7 +1219,7 @@ def delete_user(db: Session, user_id: int) -> dict:
     return counts
 
 
-def transfer_run(db: Session, run: models.Run, new_owner: models.User) -> None:
+def transfer_run(db: Session, run: models.Run, new_owner: models.User, *, actor=None) -> None:
     """Give *run* (and its archived copies) to *new_owner*, as a core facility hands a run to
     the scientist whose clones it holds. Its files (reads, sample sheet, reports, validation
     reports) move into the new owner's folder and count against their quota from now on. The
@@ -1245,6 +1272,14 @@ def transfer_run(db: Session, run: models.Run, new_owner: models.User) -> None:
         return text.replace(old, new, 1) if text and text.startswith(old) else text
 
     lab = run.lab_id if labs.role(db, new_owner.id, run.lab_id) is not None else None
+    old_owner = run.owner_id
+    n = len(run.samples)
+    # one event for each account, so both see it on their Activity page
+    audit.record(db, audit.RUN_TRANSFERRED, actor=actor, run=run, samples=n,
+                 detail={"from_owner": old_owner, "to_owner": new_owner.id})
+    audit.record(db, audit.RUN_TRANSFERRED, actor=actor, run=run, owner_id=new_owner.id,
+                 actor_kind=audit.kind_for(actor, old_owner), samples=n,
+                 detail={"from_owner": old_owner, "to_owner": new_owner.id})
     for r in group:
         r.raw_path, r.sample_sheet_path = swap(r.raw_path), swap(r.sample_sheet_path)
         r.primers_path = swap(r.primers_path)
@@ -1258,12 +1293,18 @@ def transfer_run(db: Session, run: models.Run, new_owner: models.User) -> None:
     log.info("run %s transferred to account %s", run.id, new_owner.id)
 
 
-def delete_run(db: Session, run_id: int) -> bool:
+def delete_run(db: Session, run_id: int, *, actor=None, audited: bool = False,
+               action: str = audit.RUN_DELETED) -> bool:
     """Delete a whole run: stop its jobs (killing a RUNNING work-horse, cancelling a queued
-    one), remove its outputs, drop it (its samples + jobs cascade)."""
+    one), remove its outputs, drop it (its samples + jobs cascade). With *audited*, a
+    submitted run's deletion is recorded as *action* by *actor* (None: the clean-up); a draft
+    never is. Its annotation-cache entries go too, unless another sample still uses them."""
     run = db.get(models.Run, run_id)
     if run is None:
         return False
+    keys = _annotate_keys(run.samples)
+    if audited and run.submitted:
+        audit.record(db, action, actor=actor, run=run, samples=len(run.samples))
     for s in run.samples:
         _stop_sample_job(s.job)                                 # kill a RUNNING horse before rmtree
         _purge_refvalidations_for_sample(db, s, run.owner_id)   # rows don't cascade from Sample
@@ -1287,6 +1328,7 @@ def delete_run(db: Session, run_id: int) -> bool:
                       ignore_errors=True)
         db.delete(own_set)
     db.commit()
+    _drop_annotation_entries(db, keys)
     return True
 
 
@@ -1309,27 +1351,256 @@ def is_anonymous_run(run: models.Run) -> bool:
     return run.owner is not None and run.owner.email == ANON_OWNER_EMAIL
 
 
-def input_retention_hours(run: models.Run) -> int:
-    """How long a finished run's raw reads are kept for re-runs."""
-    return ANON_INPUT_RETENTION_HOURS if is_anonymous_run(run) else INPUT_RETENTION_HOURS
+def input_retention_hours(run: models.Run, pol=None) -> int:
+    """How long a finished run's raw reads are kept for re-runs, in hours: the owner's choice
+    (0: deleted as soon as every sample has finished), never longer than the server's limit;
+    a no-login run always has the no-login limit."""
+    pol = pol if pol is not None else portal_settings.current()
+    if is_anonymous_run(run):
+        return pol.anon_input_hours
+    keep = run.keep_reads_hours
+    if keep is None:
+        return pol.input_hours
+    return max(0, min(int(keep), pol.input_hours))
 
 
-def result_retention_days(run: models.Run) -> int:
-    """How long a finished run's results (reports, deliverables) are kept."""
-    return ANON_RETENTION_DAYS if is_anonymous_run(run) else RETENTION_DAYS
+def result_retention_days(run: models.Run, pol=None) -> int | None:
+    """How long a finished run's results (reports, deliverables) are kept, in days, or None
+    when they are kept until the owner deletes them. The owner's choice is held to what the
+    server offers now: a choice no longer offered, or "until I delete them" once it is
+    withdrawn, falls to the longest choice offered. A no-login run always has the no-login
+    limit."""
+    pol = pol if pol is not None else portal_settings.current()
+    if is_anonymous_run(run):
+        return pol.anon_results_days
+    keep = run.keep_results_days
+    if keep is None:
+        return pol.results_days
+    if keep == 0:
+        return None if pol.keep_until_deleted else max(pol.choices)
+    return keep if keep in pol.choices else max(pol.choices)
+
+
+def results_choices(pol=None) -> list[tuple[int, str]]:
+    """``[(value, label)]`` an owner may choose for a run's results: the days offered, the
+    default marked, and "Until I delete them" (0) when the server allows it."""
+    pol = pol if pol is not None else portal_settings.current()
+    out = [(d, f"{d} day{'' if d == 1 else 's'}" + (" (the default)" if d == pol.results_days
+                                                    else "")) for d in pol.choices]
+    if pol.keep_until_deleted:
+        out.append((0, "Until I delete them"))
+    return out
+
+
+def _as_utc(t):
+    if t is not None and t.tzinfo is None:
+        return t.replace(tzinfo=dt.timezone.utc)
+    return t
+
+
+def _last_finished(run: models.Run):
+    fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
+    return _as_utc(max(fins)) if fins else None
+
+
+_ACTIVE = (models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING)
+
+
+def results_due(run: models.Run, pol, now) -> bool:
+    """A submitted run whose results period has ended (counted from its last finished sample,
+    or from when it was made if none has), under the limits *pol*."""
+    if not run.submitted or not run.samples:
+        return False
+    days = result_retention_days(run, pol)
+    if days is None:
+        return False
+    last = _last_finished(run) or _as_utc(run.created_at)
+    return last is not None and last < now - dt.timedelta(days=days)
+
+
+def reads_due(run: models.Run, pol, now) -> bool:
+    """A finished run whose raw reads have outlived their time under *pol*, and are still an
+    upload this server holds."""
+    if not run.submitted or any((s.job.status if s.job else models.JOB_PENDING) in _ACTIVE
+                                for s in run.samples):
+        return False
+    last = _last_finished(run)
+    if last is None or last >= now - dt.timedelta(hours=input_retention_hours(run, pol)):
+        return False
+    root = _upload_session_root(run.raw_path, run.owner_id)
+    return root is not None and root.exists()
+
+
+def retention_candidates(db: Session):
+    """Every submitted run, its samples and jobs loaded (the Settings page's preview)."""
+    return db.scalars(select(models.Run).where(models.Run.submitted.is_(True))
+                      .options(selectinload(models.Run.samples).selectinload(models.Sample.job))
+                      ).all()
+
+
+def crosscheck_pending(run: models.Run) -> bool:
+    """Every sample has finished but the run-level source check hasn't stored its labels yet
+    (it runs just after the last sample, for up to about a minute, and reads the raw reads)."""
+    jobs_ = [s.job for s in run.samples]
+    if not run.crosscheck or not jobs_ or any(
+            j is None or j.status not in (models.JOB_DONE, models.JOB_ERROR) for j in jobs_):
+        return False
+    if not any(s.job.status == models.JOB_DONE and not s.crosscheck for s in run.samples):
+        return False
+    last = max((j.finished_at for j in jobs_ if j.finished_at), default=None)
+    if last is None:
+        return False
+    return (dt.datetime.now(dt.timezone.utc) - _as_utc(last)).total_seconds() < 300
+
+
+def validations_pending(db: Session, run: models.Run) -> bool:
+    """A validation report of one of the run's samples is queued or running."""
+    return db.scalar(
+        select(models.RefValidation.id).join(models.Sample)
+        .where(models.Sample.run_id == run.id,
+               models.RefValidation.status.in_(_ACTIVE)).limit(1)) is not None
+
+
+READS_BUSY = "Wait until its samples have finished."
+READS_ON_SERVER = ("These reads are a folder on the server, not an upload. PlasValidate never "
+                   "deletes them.")
+READS_GONE = "The raw reads for this run have already been deleted."
+
+
+def reads_busy(db: Session, run: models.Run) -> bool:
+    """Something still needs the run's raw reads: a sample not finished, the run-level
+    cross-check about to run, or a validation report on its way."""
+    return (any((s.job.status if s.job else models.JOB_PENDING) in _ACTIVE for s in run.samples)
+            or crosscheck_pending(run) or validations_pending(db, run))
+
+
+def _dir_bytes(root: Path) -> int:
+    total = 0
+    for p in root.rglob("*"):
+        try:
+            if p.is_file() and not p.is_symlink():
+                total += p.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def raw_reads_bytes(run: models.Run) -> int | None:
+    """The size of a run's uploaded raw reads, or None when they are gone or aren't an upload."""
+    root = _upload_session_root(run.raw_path, run.owner_id)
+    if root is None or not root.exists() or not run_has_raw(run):
+        return None
+    return _dir_bytes(root)
+
+
+def delete_raw_reads(db: Session, run: models.Run, *, actor=None) -> int:
+    """Delete a run's uploaded raw reads now ("Delete raw reads now"), for it and its archived
+    copies, which share them. Its results stay. Refused (ValueError) while something still
+    needs them, for a server folder registered in place, and once they are gone. Recorded in
+    the audit trail; returns the bytes freed."""
+    root = _upload_session_root(run.raw_path, run.owner_id)
+    if root is None:
+        raise ValueError(READS_ON_SERVER)
+    if not root.exists() or not run_has_raw(run):
+        raise ValueError(READS_GONE)
+    if reads_busy(db, run):
+        raise ValueError(READS_BUSY)
+    n_bytes = _dir_bytes(root)
+    shutil.rmtree(root, ignore_errors=True)
+    now = dt.datetime.now(dt.timezone.utc)
+    for r in db.scalars(select(models.Run).where(models.Run.raw_path == run.raw_path)).all():
+        r.reads_deleted_at = now
+    audit.record(db, audit.READS_DELETED, actor=actor, run=run, samples=len(run.samples),
+                 n_bytes=n_bytes)
+    db.commit()
+    log.info("run %s: raw reads deleted on request (%d bytes)", run.id, n_bytes)
+    return n_bytes
+
+
+def set_retention(db: Session, run: models.Run, *, results_days: int | None,
+                  reads_asap: bool | None = None, actor=None) -> None:
+    """The owner's choice for *run*: *results_days* one of the choices offered (0 until they
+    delete them); *reads_asap* True deletes its raw reads as soon as every sample has finished
+    (None leaves that as it is). ValueError for a choice not offered, or one that would delete
+    the results within a day. Recorded when it changes something."""
+    pol = portal_settings.current()
+    offered = {v for v, _label in results_choices(pol)}
+    if results_days is not None and results_days not in offered:
+        raise ValueError("Choose one of the times offered.")
+    before = (run.keep_results_days, run.keep_reads_hours)
+    old_days = result_retention_days(run, pol)
+    keep = results_days if results_days != pol.results_days else None
+    new_reads = run.keep_reads_hours if reads_asap is None else (0 if reads_asap else None)
+    if results_days is not None:
+        last = _last_finished(run)
+        if (results_days and last is not None and run.submitted
+                and last + dt.timedelta(days=results_days)
+                < dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)):
+            raise ValueError("That would delete the results now. Delete the run instead.")
+        run.keep_results_days = keep
+    run.keep_reads_hours = new_reads
+    if (run.keep_results_days, run.keep_reads_hours) == before:
+        return
+    new_days = result_retention_days(run, pol)
+    if old_days is not None and (new_days is None or new_days > old_days):
+        run.reminded_at = None               # a later expiry: remind again before it (mail.py)
+    detail = {}
+    if before[0] != run.keep_results_days:
+        detail.update(results_from=old_days or 0, results_to=new_days or 0)
+    if before[1] != run.keep_reads_hours:
+        detail.update(reads_from=input_retention_hours(run, pol) if before[1] is None
+                      else before[1], reads_to=input_retention_hours(run, pol))
+    if run.submitted:
+        audit.record(db, audit.RETENTION_CHANGED, actor=actor, run=run, detail=detail)
+    db.commit()
+
+
+# The annotation-cache keys a job records (validation_engine.annotate_cache): sha256 hex.
+_CACHE_KEY = re.compile(r"[0-9a-f]{64}")
+
+
+def _annotate_keys(samples) -> set[str]:
+    return {k for s in samples if s.job is not None and s.job.annotate_key
+            for k in s.job.annotate_key.split() if _CACHE_KEY.fullmatch(k)}
+
+
+def _drop_annotation_entries(db: Session, keys) -> int:
+    """Remove the annotation-cache entries *keys* (made from samples just deleted or cleared)
+    unless a sample still in the database, of any run or owner, records the same one.
+    Best-effort; returns how many went."""
+    if not keys:
+        return 0
+    try:
+        from validation_engine import annotate_cache
+        cache = annotate_cache.make(True, settings.annotate_cache_dir, settings.annotate_cache_gb)
+        n = 0
+        for key in sorted(keys):
+            if db.scalar(select(models.Job.id).where(models.Job.annotate_key.contains(key))
+                         .limit(1)) is not None:
+                continue                      # another sample uses the same sequence
+            n += bool(annotate_cache.remove(cache, key))
+        if n:
+            log.info("annotation cache: removed %d entr%s of deleted samples", n,
+                     "y" if n == 1 else "ies")
+        return n
+    except Exception:                         # noqa: BLE001 - never fail a delete on the cache
+        log.warning("annotation cache entries of deleted samples not removed", exc_info=True)
+        return 0
 
 
 def purge_expired_runs(retention_days: int | None = None) -> int:
     """Delete runs whose results are older than the retention window - we keep deliverables
-    for the run's retention (``result_retention_days``: longer for signed-in users) after the
-    run finishes, then remove the run + its deliverables + any leftover uploads. Also sweeps
-    abandoned DRAFT runs (never submitted). ``retention_days`` overrides the per-run policy
-    for every run. Best-effort."""
+    for the run's retention (``result_retention_days``: the owner's choice, longer for
+    signed-in users) after the run finishes, then remove the run + its deliverables + any
+    leftover uploads, recording it in the audit trail. Also sweeps abandoned DRAFT runs (never
+    submitted, not recorded). ``retention_days`` overrides the per-run policy for every run.
+    Best-effort."""
     from .db import SessionLocal
 
     db = SessionLocal()
     removed = 0
     try:
+        pol = portal_settings.current(db)
         now = dt.datetime.now(dt.timezone.utc)
         draft_cutoff = now - dt.timedelta(hours=DRAFT_KEEP_HOURS)   # abandoned, unsubmitted
         # Only runs that COULD be due are worth loading. A run is a candidate once it is
@@ -1338,7 +1609,7 @@ def purge_expired_runs(retention_days: int | None = None) -> int:
         # this the sweep walked every run and every sample of every run on each tick, to
         # delete nothing.
         soonest = retention_days if retention_days is not None else min(
-            RETENTION_DAYS, ANON_RETENTION_DAYS)
+            pol.results_days, pol.anon_results_days, *pol.choices)
         candidates = (
             select(models.Run)
             .outerjoin(models.Sample, models.Sample.run_id == models.Run.id)
@@ -1365,21 +1636,16 @@ def purge_expired_runs(retention_days: int | None = None) -> int:
                 (models.JOB_QUEUED, models.JOB_RUNNING) for s in run.samples)
             has_report = any(s.job and s.job.is_viewable for s in run.samples)
             if run.submitted and not active and not has_report and not run_has_raw(run):
-                delete_run(db, run.id)
+                delete_run(db, run.id, audited=True, action=audit.RUN_EXPIRED)
                 removed += 1
                 continue
-            fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
-            last = max(fins) if fins else run.created_at
-            if last is not None and last.tzinfo is None:
-                last = last.replace(tzinfo=dt.timezone.utc)     # SQLite stores naive
-            created = run.created_at
-            if created is not None and created.tzinfo is None:
-                created = created.replace(tzinfo=dt.timezone.utc)
-            days = retention_days if retention_days is not None else result_retention_days(run)
-            expired = last is not None and last < now - dt.timedelta(days=days)
+            last = _last_finished(run) or _as_utc(run.created_at)
+            created = _as_utc(run.created_at)
+            days = retention_days if retention_days is not None else result_retention_days(run, pol)
+            expired = days is not None and last is not None and last < now - dt.timedelta(days=days)
             abandoned = (not run.submitted) and created is not None and created < draft_cutoff
             if expired or abandoned:
-                delete_run(db, run.id)
+                delete_run(db, run.id, audited=True, action=audit.RUN_EXPIRED)
                 removed += 1
         if removed:
             log.info("retention: purged %d run(s) (past retention or abandoned draft)", removed)
@@ -1393,47 +1659,59 @@ def purge_expired_runs(retention_days: int | None = None) -> int:
 
 def purge_expired_inputs(retention_hours: int | None = None) -> int:
     """Delete raw uploads for finished runs past the input-retention window. Raw is kept for
-    the run's ``input_retention_hours`` (longer for signed-in users; ``retention_hours``
-    overrides it for every run) after a run finishes so a sample can be requeued / re-run (new size or
-    config) without re-uploading; after that its reads go (deliverables are kept longer, see
-    purge_expired_runs). Runs with any active sample are skipped. Best-effort."""
+    the run's ``input_retention_hours`` (longer for signed-in users, 0 when the owner asked
+    for them to go as soon as every sample has finished; ``retention_hours`` overrides it for
+    every run) after a run finishes so a sample can be requeued / re-run (new size or config)
+    without re-uploading; after that its reads go (deliverables are kept longer, see
+    purge_expired_runs), recorded in the audit trail. Runs with any active sample, or the
+    run-level cross-check or a validation report still to come, are skipped. Best-effort."""
     from .db import SessionLocal
 
-    active = {models.JOB_PENDING, models.JOB_QUEUED, models.JOB_RUNNING}
     db = SessionLocal()
     removed = 0
     try:
+        pol = portal_settings.current(db)
         now = dt.datetime.now(dt.timezone.utc)
         # Only submitted runs with a sample that finished before the SHORTEST input window
-        # can be due; the per-run policy is applied below. Everything else is skipped
-        # without loading its samples.
+        # can be due, or runs whose owner asked for the reads to go at once; the per-run
+        # policy is applied below. Everything else is skipped without loading its samples.
         soonest_hours = retention_hours if retention_hours is not None else min(
-            INPUT_RETENTION_HOURS, ANON_INPUT_RETENTION_HOURS)
+            pol.input_hours, pol.anon_input_hours)
         due = (
             select(models.Run)
             .join(models.Sample, models.Sample.run_id == models.Run.id)
             .join(models.Job, models.Job.sample_id == models.Sample.id)
             .where(models.Run.submitted.is_(True),
-                   models.Job.finished_at < now - dt.timedelta(hours=soonest_hours))
+                   or_(models.Job.finished_at < now - dt.timedelta(hours=soonest_hours),
+                       models.Run.keep_reads_hours == 0))
             .options(selectinload(models.Run.samples).selectinload(models.Sample.job))
             .distinct()
         )
         for run in db.scalars(due).unique().all():
-            if any((s.job.status if s.job else models.JOB_PENDING) in active for s in run.samples):
+            if any((s.job.status if s.job else models.JOB_PENDING) in _ACTIVE for s in run.samples):
                 continue                       # being run / requeued - keep its reads
-            fins = [s.job.finished_at for s in run.samples if s.job and s.job.finished_at]
-            if not fins:
+            last = _last_finished(run)
+            if last is None:
                 continue                       # nothing finished yet - keep
-            last = max(fins)
-            if last.tzinfo is None:            # SQLite stores naive
-                last = last.replace(tzinfo=dt.timezone.utc)
-            hours = retention_hours if retention_hours is not None else input_retention_hours(run)
+            hours = retention_hours if retention_hours is not None else input_retention_hours(run, pol)
             if last >= now - dt.timedelta(hours=hours):
                 continue                       # still within the window - keep
             root = _upload_session_root(run.raw_path, run.owner_id)   # None = server path
-            if root is not None and root.exists():
-                shutil.rmtree(root, ignore_errors=True)
-                removed += 1
+            if root is None or not root.exists():
+                continue
+            if crosscheck_pending(run) or validations_pending(db, run):
+                continue                       # the cross-check or a validation still reads them
+            n_bytes = _dir_bytes(root)
+            shutil.rmtree(root, ignore_errors=True)
+            removed += 1
+            try:
+                audit.record(db, audit.READS_EXPIRED, run=run, samples=len(run.samples),
+                             n_bytes=n_bytes)
+                db.commit()
+            except Exception:
+                db.rollback()
+                log.warning("audit record for run %s's expired reads not kept", run.id,
+                            exc_info=True)
         if removed:
             log.info("removed raw input for %d run(s) past their retention window", removed)
         return removed

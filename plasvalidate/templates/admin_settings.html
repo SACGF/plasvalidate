@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{#- The retention limits (portal_settings.py): the environment's defaults until saved here. -#}
+{% block title %}Settings · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Settings</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/logs" style="color:var(--muted)">← Workers</a>
+</div>
+{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
+{% if notice %}<div class="card" role="status"><p class="hint" style="margin:0">{{ notice }}</p></div>{% endif %}
+<p class="hint" style="margin:0 0 14px">How long runs are kept. The server's environment sets the defaults;
+  a value saved here wins until it is reset. Every change is listed under
+  <a href="/admin/audit?action=settings_changed">Deletion records</a>.</p>
+
+<form method="post" action="/admin/settings" class="card settingsform" style="max-width:720px">
+  {% if warn %}
+  <div class="err" role="alert" style="margin-bottom:14px">This deletes about {{ warn[0] }} run{{ '' if warn[0] == 1 else 's' }}
+    and the raw reads of {{ warn[1] }} run{{ '' if warn[1] == 1 else 's' }} at the next clean-up, within a minute.
+    <label style="margin:8px 0 0;font-weight:400"><input type="checkbox" name="understood" value="1" style="width:auto;margin-right:6px">I understand</label>
+  </div>
+  {% if reset %}<input type="hidden" name="reset" value="{{ reset }}">{% endif %}
+  {% endif %}
+
+  {% macro row(key, unit, hint='') %}
+  <div class="setrow">
+    <label>{{ labels[key] }}{% if unit %} <span class="hint" style="margin:0">({{ unit }})</span>{% endif %}
+      <input name="{{ key }}" value="{{ values[key] }}" {% if key != 'choices' %}inputmode="numeric"{% endif %} required></label>
+    <span class="hint" style="margin:0">default {{ defaults[key] }}{% if hint %} · {{ hint }}{% endif %}
+      {% if key in set %}<button class="linkbtn" type="submit" name="reset" value="{{ key }}" formnovalidate>Reset to the default</button>{% endif %}</span>
+  </div>
+  {% endmacro %}
+
+  <h2 style="margin:0 0 10px;font-size:16px">With an account</h2>
+  {{ row('results_days', 'days', 'counted from when the last sample finishes') }}
+  {{ row('input_hours', 'hours', fmt_hours(defaults['input_hours']|int) ~ ' by default') }}
+  {{ row('choices', 'days, separated by commas', 'what an owner may choose for a run; the results default is always one of them') }}
+  <div class="setrow">
+    <label style="font-weight:400"><input type="checkbox" name="keep_until_deleted" value="1" {{ 'checked' if values['keep_until_deleted'] in (true, '1', 'on') else '' }} style="width:auto;margin-right:6px">
+      {{ labels['keep_until_deleted'] }}: an owner may keep a run until they delete it</label>
+    <span class="hint" style="margin:0">default {{ 'on' if defaults['keep_until_deleted'] else 'off' }} · for a server inside
+      your own organisation. Leave it off on a public server. The storage quota still applies.
+      {% if 'keep_until_deleted' in set %}<button class="linkbtn" type="submit" name="reset" value="keep_until_deleted" formnovalidate>Reset to the default</button>{% endif %}</span>
+  </div>
+
+  <h2 style="margin:18px 0 10px;font-size:16px">Without an account</h2>
+  {{ row('anon_results_days', 'days') }}
+  {{ row('anon_input_hours', 'hours') }}
+
+  <h2 style="margin:18px 0 10px;font-size:16px">Records</h2>
+  {{ row('audit_days', 'days', 'what was deleted or changed, and by whom; no sequences or file names') }}
+
+  <div style="margin-top:16px"><button class="btn" type="submit">Save</button></div>
+</form>
+{% endblock %}

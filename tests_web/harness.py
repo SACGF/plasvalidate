@@ -21,7 +21,7 @@ from pathlib import Path
 # Python imports before this module; plasvalidate builds its engine and settings from them.
 from tests_web import TMP as _TMP
 
-from plasvalidate import db, jobs, models, services  # noqa: E402
+from plasvalidate import db, jobs, models, portal_settings, services  # noqa: E402
 from plasvalidate.config import settings  # noqa: E402
 
 
@@ -51,6 +51,22 @@ def assert_throwaway_db() -> None:
             "'python -m unittest tests_web.<module>'.")
 
 
+def confirmed_post(client, url: str, data: dict | None = None, *, typed: str | None = None):
+    """POST a delete the server confirms (app._confirmed): the first POST renders the
+    confirmation page, whose token goes back with the second (and *typed*, the run's name,
+    for a whole run). Returns the second response, or the first when no page came back."""
+    import re
+    data = dict(data or {})
+    first = client.post(url, data=data)
+    m = re.search(r'name="confirm" value="([^"]+)"', first.text) if first.status_code == 200 else None
+    if m is None:
+        return first
+    data["confirm"] = m.group(1)
+    if typed is not None:
+        data["typed"] = typed
+    return client.post(url, data=data)
+
+
 class PortalTest(unittest.TestCase):
     """Fresh schema + a fake queue per test. The fake queue records enqueue/stop/cancel and
     tracks a controllable 'active RQ ids' set, so the lifecycle can be driven deterministically
@@ -61,6 +77,8 @@ class PortalTest(unittest.TestCase):
         assert_throwaway_db()
         models.Base.metadata.drop_all(db.engine)
         db.init_db()
+        portal_settings.clear_cache()      # the last test's saved settings were in its database
+        self.addCleanup(portal_settings.clear_cache)
         self.db = db.SessionLocal()
         self.addCleanup(self.db.close)
 
