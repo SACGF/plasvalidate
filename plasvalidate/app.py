@@ -1510,6 +1510,7 @@ def demo_report(request: Request, download: int = 0):
 # equivalent portal routes are owner-gated, hence the separate public copies.
 _DEMO_FILES = {
     "fasta": ("barcode01.final.fasta", "text/plain"),
+    "fastq": ("barcode01.final.fastq", "text/plain"),
     "gbk": ("barcode01.annotations.gbk", "chemical/seq-na-genbank"),
     "map": ("barcode01.plasmid_map.html", "text/html"),
     "csv": ("barcode01.annotations.csv", "text/csv"),
@@ -5990,6 +5991,8 @@ def _alias_stem(s: models.Sample) -> str:
 _ARTIFACTS = {
     "report": lambda s: "report.html",
     "fasta": lambda s: f"{_alias_stem(s)}.final.fasta",
+    # the same bases with their read-support quality (validation_engine.support_quality)
+    "fastq": lambda s: f"{_alias_stem(s)}.final.fastq",
     "gbk": lambda s: f"{_alias_stem(s)}.annotations.gbk",
     "csv": lambda s: f"{_alias_stem(s)}.annotations.csv",
     "map": lambda s: f"{_alias_stem(s)}.plasmid_map.html",

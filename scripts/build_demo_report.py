@@ -36,8 +36,8 @@ EXAMPLE = REPO / "plasvalidate" / "example_data"
 # against a reference and how a difference is reported (the demo page says it was planted).
 DESIGN = EXAMPLE / "demo" / "demo_design.fasta"
 DEMO_KINDS = {"FASTA": "fasta", "GBK": "gbk", "HTML": "map", "CSV": "csv",   # app._DEMO_FILES
-              "REF": "design", "TSV": "differences"}
-DEMO_FILES = (f"{BARCODE}.final.fasta", f"{BARCODE}.annotations.gbk",
+              "REF": "design", "TSV": "differences", "FASTQ": "fastq"}
+DEMO_FILES = (f"{BARCODE}.final.fasta", f"{BARCODE}.final.fastq", f"{BARCODE}.annotations.gbk",
               f"{BARCODE}.plasmid_map.html", f"{BARCODE}.annotations.csv",
               f"{BARCODE}.design.fasta", f"{BARCODE}.differences.tsv",
               f"{BARCODE}.consequences.tsv")

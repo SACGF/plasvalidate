@@ -1049,12 +1049,15 @@
       // the sizes its long homopolymers' reads allow (a poly-A tail read over a few lengths)
       var SR=D.size_range,srTxt=(SR&&SR.length===2)?(n(SR[0])+'–'+n(SR[1])+' bp if long runs are miscounted'):'';
       var lenFoot=[ratio!=null?(ratio>=0?'+':'')+ratio.toFixed(1)+'% vs expected':'',srTxt].filter(Boolean).join(' · ');
+      var RSQ_TIP='How strongly the reads back each base of the delivered sequence: -10 log10 of the share of reads that disagree there (another base, a missing base, or an extra base after it). It is capped by the depth (Q33 at 2,000 reads). It is not Medaka\'s quality, so it can\'t be compared number for number with EPI2ME\'s mean quality.';
       html+='<div class="glance">'+
         stat('Assembled length',n(g.length)+' <small>bp</small>',lenFoot,ratio!=null&&Math.abs(ratio)<=20)+
         stat('Topology',g.circular?'Circular':'Linear','',g.circular)+
         stat('Sequencing depth',(g.depth?n(Math.round(g.depth)):'-')+'<small>×</small>','all passing reads')+
         stat('Expected size',g.expected?n(g.expected)+' <small>bp</small>':'-','')+
         stat('Read quality','Q'+(g.mean_q?g.mean_q.toFixed(1):'-'),'mean')+
+        // read-support quality (1.3.1): PlasValidate's own pileup on the delivered sequence
+        (D.read_support_quality!=null?stat('Read-support quality','Q'+Number(D.read_support_quality).toFixed(1),'mean, from the reads',false,RSQ_TIP):'')+
         (SEC.annotation?stat('Features',g.features_n!=null?n(g.features_n):'-',''):'')+
         stat('Copy number',(g.copies||1)+'<small>×</small>',(g.copies||1)>=2?'tandem':'single unit',(g.copies||1)<2)+
         stat('Orientation',esc(g.orientation||'as assembled'),'')+'</div>';
@@ -1268,7 +1271,7 @@
     if(!window.__pvTick)window.__pvTick=setInterval(pvTick,1000);
   };
 
-  function stat(lab,big,foot,ok){return '<div class="stat"><div class="lab">'+esc(lab)+'</div><div class="big num'+(ok?' ok':'')+'">'+big+'</div>'+(foot?'<div class="foot'+(ok?' ok':'')+'">'+esc(foot)+'</div>':'<div class="foot"></div>')+'</div>';}
+  function stat(lab,big,foot,ok,tip){return '<div class="stat"'+(tip?' title="'+esc(tip)+'"':'')+'><div class="lab">'+esc(lab)+'</div><div class="big num'+(ok?' ok':'')+'">'+big+'</div>'+(foot?'<div class="foot'+(ok?' ok':'')+'">'+esc(foot)+'</div>':'<div class="foot"></div>')+'</div>';}
   function row(k,v,tip){return '<div class="row"><span class="k'+(tip?' rk-tip':'')+'"'+(tip?' title="'+esc(tip)+'"':'')+'>'+esc(k)+'</span><span class="v">'+v+'</span></div>';}
 
   // hover a feature table row -> spotlight its arc+label, dim the rest so

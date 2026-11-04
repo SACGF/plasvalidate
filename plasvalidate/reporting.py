@@ -100,7 +100,7 @@ def with_validation(html: str, info: dict | None) -> str:
 
 # deliverable ext -> the portal download-artifact key (see app.py _ARTIFACTS)
 _ARTIFACT_KEY = {"FASTA": "fasta", "GBK": "gbk", "CSV": "csv", "HTML": "map", "VCF": "vcf",
-                 "REF": "design", "TSV": "differences", "JSON": "provenance"}
+                 "REF": "design", "TSV": "differences", "JSON": "provenance", "FASTQ": "fastq"}
 
 
 def add_download_urls(data: dict, sample_id: int) -> dict:

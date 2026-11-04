@@ -114,7 +114,10 @@ python -m plasvalidate.report.generate_report --run <output folder> --barcode ba
 ```
 
 `export` writes `<alias>.final.fasta`, `<alias>.annotations.gbk`, `<alias>.annotations.csv`
-and `<alias>.plasmid_map.html` to `<output folder>/export/`, and with `--references` the design
+and `<alias>.plasmid_map.html` to `<output folder>/export/`, with `<alias>.final.fastq` (the same
+bases with their read-support quality, from PlasValidate's own pileup: see
+[architecture](architecture.md); not Medaka's quality) and `<alias>.provenance.json` (what
+produced it: versions and settings), and with `--references` the design
 each sample was checked against (`<alias>.design.fasta`) and each difference from it
 (`<alias>.differences.tsv`). Each row of that table gives a primer pair either side of the
 difference (`forward_primer`, `reverse_primer`, 5' to 3', their Tm and `product_bp`) and in

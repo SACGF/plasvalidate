@@ -5,6 +5,8 @@ named by the sample-sheet alias, matching EPI2ME wf-clone-validation so results 
 be opened or compared side-by-side:
 
   <alias>.final.fasta        polished plasmid sequence (header '>alias')
+  <alias>.final.fastq        the same bases with their read-support quality (support_quality),
+                             when the support step ran on them
   <alias>.annotations.gbk    GenBank annotation (load into SnapGene/Benchling)
   <alias>.plasmid_map.html   interactive circular plasmid map
   <alias>.annotations.csv    feature table
@@ -34,6 +36,7 @@ import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import support_quality
 from .samplesheet import load_sample_sheet, sanitize_alias
 from .steps.reorient import _longest_seq
 
@@ -173,6 +176,12 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
     final_fasta = out_dir / f"{stem}.final.fasta"
     _write_fasta(final_fasta, stem, seq)
     files.append(final_fasta.name)
+
+    # the same bases with their read-support quality, when the support track is of them
+    rsq = support_quality.for_sequence(run_dir, barcode, seq)
+    if rsq is not None:
+        support_quality.write_fastq(out_dir / f"{stem}.final.fastq", stem, seq, rsq[0])
+        files.append(f"{stem}.final.fastq")
 
     # pLannotate outputs, renamed to EPI2ME-style alias names.
     annotate = run_dir / "11_annotate"

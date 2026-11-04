@@ -236,6 +236,21 @@ def _read_base_support(run_dir: Path, barcode: str):
             "mean_depth": _to_float(summ.get("mean_depth")) if summ else None}
 
 
+def _read_support_quality(run_dir: Path, barcode: str) -> float | None:
+    """The delivered sequence's mean read-support quality (validation_engine.support_quality),
+    or None when export writes no FASTQ for it."""
+    from validation_engine import support_quality
+    from validation_engine.export import _final_fasta
+    from validation_engine.steps.reorient import _longest_seq
+    try:
+        fasta = _final_fasta(run_dir, barcode)
+        got = support_quality.for_sequence(run_dir, barcode, _longest_seq(fasta) or "") \
+            if fasta else None
+    except Exception:                   # a header stat; never lose the report to it
+        return None
+    return got[1] if got else None
+
+
 def _marker_done(run_dir: Path, rel: str) -> bool:
     """A stage is done once its completion marker exists (non-empty dir / any file)."""
     p = run_dir / rel
@@ -929,6 +944,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # so the viewer works offline; shares coordinates with the map + features above.
     support = _read_base_support(run_dir, barcode)
     data["support"] = {"ready": True, **support} if support else {"ready": False}
+    # read-support quality (1.3.1): the mean, from PlasValidate's own pileup on the delivered
+    # sequence, and export's <stem>.final.fastq is made from the same (None: not made)
+    data["read_support_quality"] = _read_support_quality(run_dir, barcode) if support else None
 
     # Only show the green identity/variant panel when the assembly actually aligned to the
     # reference. A 'no_alignment' result must NOT render as a certified reference match
@@ -1307,6 +1325,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
              "desc": (f"un-polished read-anchored draft · {length:,} bp"
                       if data["polish"]["failed"] else f"polished sequence · {length:,} bp")},
         ]
+        if data.get("read_support_quality") is not None:     # export writes it beside
+            files.append({"ext": "FASTQ", "name": f"{stem}.final.fastq",
+                          "desc": "per-base read-support quality, mean "
+                                  f"Q{data['read_support_quality']:.1f}"})
         # Only files the run actually wrote: with annotation off (or failed) there are no
         # pLannotate outputs, and a listed file that doesn't exist is a broken download.
         _ann = run_dir / "11_annotate"
