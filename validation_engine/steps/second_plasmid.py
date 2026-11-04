@@ -25,7 +25,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..fastq import gzip_open, iter_records, read_hash, write_record
+from ..fastq import gzip_open, iter_records, read_hash, shared_records, write_record
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +93,13 @@ def collect_reads(consensus: str, reads_path: Path, out_fastq: Path, *,
         from .heterogeneity import _genome_aligner
         eco = _genome_aligner(ecoli_fasta)
     buf = mappy.ThreadBuffer()
+    cap = max_depth * L if max_depth and max_depth > 0 else None
+    records = shared_records(reads_path)
+    if records is not None and cap is not None:
+        keep, bases, dropped = _collect_to_cap(records, aligner, eco, buf, L, cap,
+                                               span_frac, identity)
+        _write_kept(reads_path, out_fastq, keep)
+        return len(keep), bases, dropped
     picked: list[tuple[float, str, int]] = []       # (hash, read ID, length)
     dropped = 0
     for rec in iter_records(reads_path):
@@ -101,13 +108,11 @@ def collect_reads(consensus: str, reads_path: Path, out_fastq: Path, *,
             continue
         if _explained(list(aligner.map(q, buf=buf)), len(q), L, span_frac, identity):
             continue
-        if eco is not None and any((h.q_en - h.q_st) >= 0.5 * len(q) and h.mlen >= 0.8 * h.blen
-                                   for h in eco.map(q, buf=buf)):
+        if eco is not None and _is_ecoli(eco, q, buf):
             dropped += 1
             continue
         picked.append((read_hash(rec), rec.header.split()[0], len(q)))
     picked.sort()
-    cap = max_depth * L if max_depth and max_depth > 0 else None
     keep: set[str] = set()
     bases = 0
     for _, name, n in picked:
@@ -115,12 +120,53 @@ def collect_reads(consensus: str, reads_path: Path, out_fastq: Path, *,
             break
         keep.add(name)
         bases += n
+    _write_kept(reads_path, out_fastq, keep)
+    return len(keep), bases, dropped
+
+
+def _is_ecoli(eco, q: str, buf) -> bool:
+    return any((h.q_en - h.q_st) >= 0.5 * len(q) and h.mlen >= 0.8 * h.blen
+               for h in eco.map(q, buf=buf))
+
+
+def _collect_to_cap(records, aligner, eco, buf, L: int, cap: float, span_frac: float,
+                    identity: float) -> tuple[set, int, int]:
+    """:func:`collect_reads`'s ``(names kept, bases kept, E. coli dropped)``, for reads held
+    in memory, without mapping every read to both genomes. The reads are walked in the order
+    the kept ones are chosen in (hash, then ID, then length), so the reads kept are the first
+    unexplained, not E. coli ones until the cap is reached, as before. Past the cap no read is
+    kept, and only the count of unexplained reads that map to E. coli is still wanted: each read
+    is mapped to E. coli first, and to the delivered sequence only when it is E. coli. Without
+    an E. coli genome there is nothing past the cap to count."""
+    order = sorted((read_hash(rec), rec.header.split()[0], len(rec.seq), i)
+                   for i, rec in enumerate(records) if len(rec.seq) >= MIN_READ_LEN)
+    keep: set[str] = set()
+    bases = dropped = 0
+    for _, name, n, i in order:
+        q = records[i].seq.upper()
+        if bases < cap:
+            if _explained(list(aligner.map(q, buf=buf)), n, L, span_frac, identity):
+                continue
+            if eco is not None and _is_ecoli(eco, q, buf):
+                dropped += 1
+                continue
+            keep.add(name)
+            bases += n
+        elif eco is None:
+            break
+        elif _is_ecoli(eco, q, buf) and not _explained(list(aligner.map(q, buf=buf)), n, L,
+                                                         span_frac, identity):
+            dropped += 1
+    return keep, bases, dropped
+
+
+def _write_kept(reads_path: Path, out_fastq: Path, keep: set) -> None:
+    """The reads named in *keep*, in file order, to *out_fastq*."""
     out_fastq.parent.mkdir(parents=True, exist_ok=True)
     with gzip_open(out_fastq, "wt", compresslevel=1) as fh:
         for rec in iter_records(reads_path):
             if rec.header.split()[0] in keep:
                 write_record(fh, rec)
-    return len(keep), bases, dropped
 
 
 def _load(path: Path) -> str:
