@@ -25,6 +25,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import uuid
 
 import anyio.to_thread
@@ -154,6 +155,8 @@ templates.env.globals.update(
     mix_summary=lambda sample: _mix_summary(sample),
     same_as=lambda sample: _same_as(sample),
     same_group=lambda sample: _same_group(sample),
+    same_link=lambda sample: _same_link(sample),
+    best_clone=lambda sample: _best(sample),
     # a stored job/comparison error as this viewer may see it
     shown_error=lambda text, viewer=None: _shown_error(text, viewer),
     # a finished sample's check against the run's references (Job.reference_result)
@@ -683,6 +686,8 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
                       else None),
         "same_as": _same_as(sample),
         "same_group": _same_group(sample),
+        "same_link": _same_link(sample),
+        "best": _best(sample),
         # a blank well, and what the run-level check found in it; a second plasmid assembled
         "control": sample.role == models.ROLE_NEGATIVE,
         "control_text": _crosscheck_label(sample).get("control_text"),
@@ -737,7 +742,7 @@ def _diff_brief(rr: dict) -> str:
     if not words:
         return f'<span class="mut yes">{n} difference{"" if n == 1 else "s"}</span>'
     tip = escape("\n".join(words))
-    out = f'<span class="mut yes" title="{tip}">{escape(words[0])}</span>'
+    out = f'<span class="mut yes dwords" title="{tip}">{escape(words[0])}</span>'
     if len(words) > 1:
         out += f' <span class="dmore" title="{tip}">+{len(words) - 1} more</span>'
     return out
@@ -797,6 +802,25 @@ def _same_as(sample: models.Sample) -> str | None:
     """"differs from the plasmid of barcode21 by only 4 bases (99.92% identical): ...": another
     sample of the run delivered a plasmid at most 0.1% different (jobs.run_crosscheck), or None."""
     return _crosscheck_label(sample).get("same_text")
+
+
+def _same_link(sample: models.Sample) -> str | None:
+    """The Compare page for the sample and the nearest other sample delivering the same
+    plasmid (#38), which the SAME label opens; None without one."""
+    pairs = _crosscheck_label(sample).get("same") or []
+    other = next((x for x in sample.run.samples if pairs and x.barcode == pairs[0][0]), None)
+    return f"/compare?a={sample.id}&b={other.id}" if other is not None else None
+
+
+def _best(sample: models.Sample) -> dict | None:
+    """The run's pick for the sample's design, when it is this one (#34): ``{"design", "of",
+    "why", "url"}`` (the url opens every clone of the design), or None."""
+    best = _crosscheck_label(sample).get("best")
+    if not best:
+        return None
+    return {**best, "url": f"/runs/{sample.run_id}/design-clones?design={quote(best['design'])}",
+            "tip": f"Closest to {best['design']} of its {best['of']} clones in this run: "
+                   f"{best['why']}. Click for them side by side."}
 
 
 def _same_group(sample: models.Sample) -> str | None:
@@ -1530,7 +1554,7 @@ def demo_download(kind: str, request: Request):
 # and read the resulting report, without an account. It is flood-guarded to one active run
 # per client IP and runs at LOWEST priority, so it can never delay a signed-in user's work.
 _SAMPLE_READS = _HERE / "example_data" / "sample" / "barcode01.sample.fastq.gz"
-# The example plasmid's published design, to try "Compare to a design" on the sample run.
+# The example plasmid's published design, to try "Validate against a design" on the sample run.
 _SAMPLE_DESIGN = _HERE / "example_data" / "sample" / "barcode01.design.fasta"
 _SAMPLE_USER_EMAIL = ANON_OWNER_EMAIL
 
@@ -2954,13 +2978,15 @@ _MAX_BARCODE_CHARS = 50
 
 
 async def _receive_fastq(request: Request, base: Path, granted: int,
-                         max_files: int | None = None) -> JSONResponse:
+                         max_files: int | None = None, *, into: Path | None = None,
+                         prefix: str = "") -> JSONResponse:
     """Stream one uploaded FASTQ into the session, placed by its barcode. Shared by the
     signed-in and no-login upload routes, which have already checked the session and reserved
     ``granted`` bytes; whatever isn't written is given back. The session holds at most
     ``max_files`` files, and its files' expansion is bounded as a whole (_tally_session).
     A connection that drops mid-file is logged as one line (session, file, bytes, time), not
-    a traceback."""
+    a traceback. *into* puts every file in that one sample's folder whatever its path (reads
+    added to a sample, #19), named with *prefix* so they never replace its first reads."""
     import time
     from starlette.requests import ClientDisconnect
     placed: dict = {}
@@ -3003,6 +3029,17 @@ async def _receive_fastq(request: Request, base: Path, granted: int,
                 f"bytes, {_MAX_NAME_BYTES - 3} for a FASTQ that isn't gzipped). Shorten it and "
                 "upload it again.")
         placed["name"] = name
+        if into is not None:
+            name = prefix + name
+            if len(name.encode("utf-8")) > _MAX_NAME_BYTES - 3:
+                name = prefix + name[len(prefix):][-(_MAX_NAME_BYTES - 3 - len(prefix.encode())):]
+            placed["name"], placed["barcode"] = name, into.name
+            is_bam = name.endswith(".bam")
+            already_gz = name.endswith(".gz") or is_bam
+            placed["sink"] = _UploadSink(
+                into / name, compress=False, input_gz=already_gz, max_bytes=granted,
+                require_first=_BAM_MAGIC if is_bam else b"@", session=base, max_files=max_files)
+            return placed["sink"]
         # Use the barcodeNN folder if the upload is already split into barcodes; otherwise a
         # flat folder of FASTQs is ONE sample ("barcode01"), which finalize checks.
         barcode = _barcode_of(relpath)
@@ -3083,6 +3120,93 @@ async def upload_run_file(token: str, request: Request, op=Depends(auth.current_
             f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit, this run "
             f"hit the {MAX_RUN_BYTES // 1024**3} GB cap, or your storage quota is used up.")
     return await _receive_fastq(request, base, granted, MAX_UPLOAD_FILES)
+
+
+# -- more reads for a finished sample (#19): a second flow cell, or a top-up -----------------
+# They go into the sample's own folder of the run's upload, beside the first reads (or alone,
+# when those were already removed), and the sample runs again on all of them.
+_BATCH_RE = re.compile(r"^[A-Za-z0-9]{4,16}$")
+
+
+def _add_reads_target(db: Session, sample_id: int, op) -> tuple[models.Sample, Path]:
+    """The sample reads can be added to, and its upload's folder; or an HTTP error."""
+    s = _owned_sample(db, sample_id, op, manage=True)
+    if s.run.is_archived:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This run is archived (read-only).")
+    if s.job is not None and s.job.status in (models.JOB_QUEUED, models.JOB_RUNNING):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "This sample is running: add reads once it has finished.")
+    root = services._upload_session_root(s.run.raw_path, s.run.owner_id)
+    if root is None:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "This run's reads are a folder on the server, not an upload: add "
+                            "the new reads to that folder and re-run the sample.")
+    return s, root
+
+
+def _reads_now(raw: Path) -> tuple[int, int]:
+    """(files, bytes) of reads a sample's folder holds."""
+    try:
+        files = [f for f in raw.iterdir() if f.is_file() and _READS_RE.search(f.name)]
+    except OSError:
+        return 0, 0
+    return len(files), sum(f.stat().st_size for f in files)
+
+
+@app.get("/samples/{sample_id}/add-reads", response_class=HTMLResponse)
+def add_reads_page(sample_id: int, request: Request, op=Depends(auth.current_user),
+                   db: Session = Depends(get_session)):
+    s, _root = _add_reads_target(db, sample_id, op)
+    n, size = _reads_now(Path(s.run.raw_path) / s.barcode)
+    return templates.TemplateResponse(request, "add_reads.html", {
+        "user": op, "s": s, "run": s.run, "n_files": n, "n_bytes": size,
+        "limits": _upload_limits(op), "batch": secrets.token_hex(4)})
+
+
+@app.post("/samples/{sample_id}/add-reads/file")
+async def add_reads_file(sample_id: int, request: Request, batch: str = "",
+                         op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """One file of the reads added to a sample, named for this batch (so a retried file
+    replaces its own copy and never one of the sample's first reads)."""
+    _refuse_during_redeploy()
+    if not _BATCH_RE.match(batch or ""):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad batch")
+    s, root = _add_reads_target(db, sample_id, op)
+    into = Path(s.run.raw_path) / s.barcode
+    uid = op.id
+
+    def reserve() -> int:
+        into.mkdir(parents=True, exist_ok=True)
+        with _user_upload_lock(uid):
+            return _reserve_for_request(request, root, MAX_RUN_BYTES,
+                                        quota_remaining=settings.user_quota_remaining(uid))
+    granted = await anyio.to_thread.run_sync(reserve)
+    if granted < 0:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"upload paused - the server is at its {_MAX_DISK_PCT}% storage limit, this run "
+            f"hit the {MAX_RUN_BYTES // 1024**3} GB cap, or your storage quota is used up.")
+    return await _receive_fastq(request, root, granted, MAX_UPLOAD_FILES, into=into,
+                                prefix=f"added-{batch}-")
+
+
+@app.post("/samples/{sample_id}/add-reads/done")
+def add_reads_done(sample_id: int, op=Depends(auth.current_user),
+                   db: Session = Depends(get_session)):
+    """The reads are in: run the sample again on all of them."""
+    s, root = _add_reads_target(db, sample_id, op)
+    services.remove_parts(root)        # left by a file cut off mid-way
+    if not _reads_now(Path(s.run.raw_path) / s.barcode)[0]:
+        return JSONResponse({"ok": False, "error": "no reads were added"}, status_code=400)
+    if not jobs.queue_available():
+        return JSONResponse({"ok": False, "error": "job queue (Redis) not reachable"},
+                            status_code=503)
+    try:
+        services.requeue_samples(db, s.run_id, [s.id])
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    log.info("sample %s: reads added, re-queued", s.id)
+    return JSONResponse({"ok": True, "url": f"/runs/{s.run_id}"})
 
 
 @app.post("/runs/upload/{token}/sheet")
@@ -3378,7 +3502,9 @@ def _ordered(sa, sb, fixed: int):
     return (sa, sb) if fixed else compare_mod.order(sa, sb)
 
 
-def _compare_view(request: Request, op, sa, sb):
+def _compare_view(request: Request, op, sa, sb, *, public: bool = False):
+    """The Compare page; *public* for its share link (#41): no run links, and its downloads
+    through the same link."""
     result, error = None, None
     try:
         result = compare_mod.compare(sa, sb)
@@ -3387,11 +3513,18 @@ def _compare_view(request: Request, op, sa, sb):
     maps = ([compare_mod.svg(result["map_a"], result["a"]["name"]),
              compare_mod.svg(result["map_b"], result["b"]["name"])]
             if result and result["same_plasmid"] else [])
-    runs = [sa.run] if sa.run_id == sb.run_id else [sa.run, sb.run]
+    runs = [] if public else ([sa.run] if sa.run_id == sb.run_id else [sa.run, sb.run])
+    shared = f"/r/compare/{sa.public_id}/{sb.public_id}" if sa.public_id and sb.public_id else None
+    query = f"a={sa.id}&b={sb.id}&fixed=1"
     return templates.TemplateResponse(request, "compare.html", {
         "user": op, "runs": runs, "sa": sa, "sb": sb, "result": result, "error": error,
-        "maps": maps, "query": f"a={sa.id}&b={sb.id}&fixed=1",
-        "swap": f"/compare?a={sb.id}&b={sa.id}&fixed=1"})
+        "maps": maps, "public": public,
+        "legend": (compare_mod.legend(result["map_a"], result["map_b"]) if maps else []),
+        "tsv_url": f"{shared}/differences.tsv" if public else f"/compare.tsv?{query}",
+        "fasta_url": f"{shared}/sequences.fasta" if public else f"/compare.fasta?{query}",
+        "share": None if public else shared,
+        "swap": (f"/r/compare/{sb.public_id}/{sa.public_id}" if public
+                 else f"/compare?a={sb.id}&b={sa.id}&fixed=1")})
 
 
 @app.get("/runs/{run_id}/compare", response_class=HTMLResponse)
@@ -3893,8 +4026,9 @@ def run_batch(
         return _run_detail_error(request, op, db, run_id, "This run is archived (read-only).")
     if not services.run_has_raw(run):
         return _run_detail_error(request, op, db, run_id,
-            "The raw reads for this run have expired and been removed (kept 24 hours after a run). "
-            "Please upload them again to re-run.")
+            f"The raw reads for this run have expired and been removed (kept "
+            f"{_fmt_hours(services.input_retention_hours(run))} after a run). Upload them again "
+            "to re-run, or add reads to a sample (under ⋯).")
     try:
         n = services.run_samples(db, run_id, None if run_all else (sample_ids or None))
     except ValueError as exc:
@@ -3915,8 +4049,9 @@ def requeue_batch(
     run = _owned_run(db, run_id, op)
     if not services.run_has_raw(run):
         return _run_detail_error(request, op, db, run_id,
-            "The raw reads for this run have expired and been removed (kept 24 hours after a run). "
-            "Please upload them again to re-run.")
+            f"The raw reads for this run have expired and been removed (kept "
+            f"{_fmt_hours(services.input_retention_hours(run))} after a run). Upload them again "
+            "to re-run, or add reads to a sample (under ⋯).")
     try:
         n = services.requeue_samples(db, run_id, sample_ids)
     except ValueError as exc:
@@ -4391,6 +4526,26 @@ def reference_insert_route(ref_id: int, on: str = Form(""), op=Depends(auth.curr
     return JSONResponse({"ok": True, "insert": ref.is_insert})
 
 
+@app.get("/references/{ref_id}/map")
+def reference_map_route(ref_id: int, op=Depends(auth.current_user),
+                        db: Session = Depends(get_session)):
+    """A design's map for the References page (#33): drawn from its features when they are
+    made, else its annotation is queued ("queued"; the page asks again)."""
+    ref = db.get(models.Reference, ref_id)
+    if ref is None or not _may_use_set(db, op, ref.ref_set):
+        return JSONResponse({"state": "missing"}, status_code=404)
+    state = jobs.request_design_map(ref)
+    if state != "ready":
+        return JSONResponse({"state": state})
+    m = jobs.design_map(ref) or {}
+    seq = references_mod.load_seq(ref.full_path)
+    drawn = compare_mod._map(seq, [tuple(f) for f in m.get("features") or ()], [])
+    return JSONResponse({
+        "state": "ready", "svg": compare_mod.svg(drawn, ref.name),
+        "legend": [{"colour": c, "words": w} for c, w in compare_mod.legend(drawn)],
+        "n": len(m.get("features") or ()), "source": m.get("source") or ""})
+
+
 def _reference_choice(run: models.Run, value: str) -> tuple[str, "int | None"]:
     """A reference choice from the configure screen: 'closest', 'none' or a design's id in
     the run's set, as (Sample.reference_mode, Sample.reference_id)."""
@@ -4493,8 +4648,8 @@ def _rerun_after_edit(db: Session, sample: models.Sample) -> JSONResponse | None
     if not (raw.is_dir() and any(raw.iterdir())):
         return JSONResponse(
             {"ok": False, "error": "The raw reads for this sample have expired and been removed "
-             "(kept 24 hours after a run). Please upload them again to re-run at a new size or "
-             "configuration."},
+             f"(kept {_fmt_hours(services.input_retention_hours(sample.run))} after a run). Add "
+             "them again (Add reads, under ⋯) to re-run at a new size or configuration."},
             status_code=400)
     try:
         # inline edit: discard the old result, don't archive it
@@ -4591,7 +4746,7 @@ def download_reference_summary(run_id: int, op=Depends(auth.current_user),
 RESULTS_COLUMNS = [
     "barcode", "alias", "client", "status", "qc_verdict", "reason", "plasmid_bp",
     "plasmid_bp_range", "other_plasmids", "same_as", "reference", "identity_pct",
-    "differences", "reference_check", "error",
+    "differences", "what_differs", "reference_check", "error",
 ]
 
 
@@ -4602,6 +4757,7 @@ def _run_results_csv(run: models.Run, *, public: bool = False) -> str:
     the client column is left blank (it names the owner's customers)."""
     import csv
     import io
+    from validation_engine.reference_validation import what_differs
     safe = services._sheet_safe
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -4617,7 +4773,7 @@ def _run_results_csv(run: models.Run, *, public: bool = False) -> str:
             safe(ref.get("name", "")),
             "" if ref.get("identity") is None else f"{ref['identity']:.3f}",
             "" if ref.get("n_differences") is None else ref["n_differences"],
-            ref.get("verdict", ""), safe(r["error"] or ""),
+            safe(what_differs(ref)), ref.get("verdict", ""), safe(r["error"] or ""),
         ])
     return buf.getvalue()
 
@@ -5342,7 +5498,7 @@ def _inject_report_nav(html: str, sample: models.Sample, size: int | None = None
                    f'<a href="{base}/export">Export all</a>')
         if (public_id and sample.job and sample.job.status == models.JOB_DONE
                 and services.is_anonymous_run(sample.run)):
-            actions = f'<a href="/r/{public_id}/validate">Compare to a design</a>' + actions
+            actions = f'<a href="/r/{public_id}/validate">Validate against a design</a>' + actions
     # Share view: a per-report token has no run listing to go "back" to, so drop the back-link
     # entirely. Owner view keeps the dashboard back-link.
     back = '' if public_id else '<a class="pv-back" href="/dashboard">&larr; Back</a>'
@@ -5533,6 +5689,7 @@ def _render_report(sample: models.Sample, *, public_id: str | None = None) -> HT
         html = reporting.with_crosscheck(html, _crosscheck_json(sample))
         html = _publicise_html(html, sample.id, public_id)
         html = reporting.with_validation(html, _validation_info(sample, public_id))
+        html = reporting.with_goto(html)
     else:
         # Queued or running (or a finished job whose bake is missing): serve the live-polling
         # shell, which shows progress and swaps itself to the full report the moment it is
@@ -6036,6 +6193,31 @@ def _share_validation_url(sample: models.Sample) -> str | None:
 def _public_run_or_404(db: Session, share_id: str, request: Request) -> models.Run:
     _throttle_share(request)
     return auth.resolve_run_share(db, share_id)
+
+
+# A comparison's share link (#41) is the two reports' own links put together: it shows only
+# what holding both report links already does, and stops when either report's link is reset.
+def _public_pair(db: Session, pa: str, pb: str, request: Request):
+    if pa == pb:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return _public_sample_or_404(db, pa, request), _public_sample_or_404(db, pb, request)
+
+
+@app.get("/r/compare/{pa}/{pb}", response_class=HTMLResponse)
+def public_compare(pa: str, pb: str, request: Request, db: Session = Depends(get_session)):
+    """Two shared clones side by side, read-only, in the order the link gives them."""
+    sa, sb = _public_pair(db, pa, pb, request)
+    return _compare_view(request, None, sa, sb, public=True)
+
+
+@app.get("/r/compare/{pa}/{pb}/differences.tsv")
+def public_compare_tsv(pa: str, pb: str, request: Request, db: Session = Depends(get_session)):
+    return _compare_tsv(*_public_pair(db, pa, pb, request))
+
+
+@app.get("/r/compare/{pa}/{pb}/sequences.fasta")
+def public_compare_fasta(pa: str, pb: str, request: Request, db: Session = Depends(get_session)):
+    return _compare_fasta(*_public_pair(db, pa, pb, request))
 
 
 @app.get("/r/run/{share_id}", response_class=HTMLResponse)

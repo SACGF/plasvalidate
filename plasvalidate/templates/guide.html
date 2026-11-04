@@ -173,7 +173,14 @@
         plasmid can differ by a base or two here; the assembled length also gives the sizes the plasmid could
         be if they are miscounted.</li>
       <li><b>Alignment to the reference.</b> With a reference: the stretch of the plasmid it covers, a mark at each
-        difference, and each difference with the reads behind it.</li>
+        difference, and each difference with the reads behind it. Under each difference, a line opens to a primer
+        pair either side of it on the delivered plasmid (5′ to 3′, each primer's Tm and the product's size) and the
+        enzymes whose site it makes or breaks, with the fragments each version gives. The pair gives a 400 to 900
+        bp product with the difference at least 60 bp from each primer; the primers are 18 to 25 nt, with a Tm of
+        57 to 63 °C (SantaLucia nearest neighbours, 50 mM Na+, 250 nM primer) within 2 °C of each other, 40 to
+        60% GC, a G or C at the 3′ end, no run of 4 of one base and a 3′ end found once on the plasmid. The
+        enzymes are common commercial ones cutting either version 4 times or fewer. When none meets these rules,
+        the line says so. The differences file carries the same columns.</li>
       <li><b>Sequencing summary.</b> The reads behind the sample: how many passed the filter, their quality and length, the yield, the predicted size, and what they
         are made of. <i>Plasmid purity</i> is the share of plasmid-length reads the delivered sequence explains end
         to end; <i>non-plasmid reads</i> is the share of the reads checked that barely align to it, such as host DNA or
@@ -189,8 +196,8 @@
   <h2 class="gh"><span class="gnum">4</span> Reading the verdict</h2>
   <div class="card">
     <p style="margin:0 0 12px"><b>PASS</b> means every check passed. <b>WARN</b> means the sequence was
-      delivered but something deserves a look before you rely on it. <b>FAIL</b> means the result should not
-      be used as it stands. Each check below appears in the report's QC checklist or as a banner. Without a
+      delivered and one check found something the reason names. <b>FAIL</b> means a check found the
+      sequence or the sample doesn't meet it. Each check below appears in the report's QC checklist or as a banner. Without a
       design, a PASS says the sequence is what the reads support, not that it is the plasmid you designed:
       a clone whose reads all agree passes even if it differs from its design, so compare it with the design
       when you have one.</p>
@@ -239,8 +246,7 @@
       <li><b>Possible minority clone (WARN).</b> A second version of the plasmid in a few percent of the molecules,
         under the mixed-clone check's floor: differences at two or more positions travel together on the same
         reads more often than read errors do (an exact test, p of 0.001 or less, in 3% or more of the
-        molecules). The reason gives the share and the positions. The colony may hold two versions; picking
-        another avoids it. In mixtures it caught a 5% minority every time and flagged no clean clone.</li>
+        molecules). The reason gives the share and the positions. The colony may hold two versions. In mixtures it caught a 5% minority every time and flagged no clean clone.</li>
       <li><b>Possible second version (WARN).</b> Shown in the single-clone row. At a position where nanopore reads
         don't usually go wrong (not a homopolymer reading a few bases short or long, and not a single-base miscall
         or a one- or two-base slip at a Dam or Dcm methylation site), 20% to 50% of the reads carry a
@@ -312,7 +318,7 @@
       <li><b>Damaged read files (WARN).</b> A truncated or corrupt FASTQ was read up to the damage. The report
         names each file and how many complete reads were kept from it.</li>
       <li><b>Comparison to a reference (FAIL for any difference; WARN for a long run's length the reads don't settle).</b> Add references with the run (above), or
-        choose <b>Compare to a design</b> for a finished sample (<b>Validate</b>, under <b>⋯</b> on the run page, with an account)
+        choose <b>Validate against a design</b> for a finished sample (in its report, or under <b>⋯</b> on the run page)
         and upload the design. To confirm an intended point mutation, use the mutated design, not the parent
         plasmid: no differences then means the mutation is there and nothing else changed. With a design sequence supplied, any
         difference between it and the delivered plasmid FAILs the sample, except an extra or missing base in a run of 8

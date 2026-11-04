@@ -7,7 +7,7 @@
   {% if user %}<a class="nav-link" href="/dashboard" style="color:var(--muted)">← Console</a>{% endif %}
 </div>
 
-<div class="guide">
+<div class="guide shareguide">
   <div class="card">
     <p style="margin:0 0 6px"><strong>{{ rows|length }} sample{{ '' if rows|length == 1 else 's' }}</strong>
       in this run. Each opens its own report as soon as it starts; this page updates itself
@@ -68,6 +68,7 @@
     <p style="margin:8px 0">
       <a class="linkbtn" href="/r/run/{{ share_id }}/export" title="Every finished sample's report and files as one zip">Export all ↓</a>
       <a class="linkbtn" href="/r/run/{{ share_id }}/results.csv" title="Every sample's verdict, reason, size and reference check, as a spreadsheet">Results (CSV) ↓</a></p>
+    <div class="tblwrap">
     <table class="tbl" id="run-share-table">
       <thead><tr><th>Sample</th><th>Config</th><th style="text-align:right">Approx size</th>
         <th style="text-align:right">Recovered size</th>{% if with_ref %}<th>Reference</th>{% endif %}
@@ -75,18 +76,19 @@
       <tbody>
       {% for r in rows %}
         <tr data-barcode="{{ r.barcode }}">
-          <td><div class="bc">{{ r.alias }}{% if r.control %}<span class="ctlflag" title="A blank well: its reads are matched against this run's plasmids, not assembled">BLANK</span>{% endif %}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
+          <td class="al"><div>{{ r.alias }}{% if r.control %}<span class="ctlflag" title="A blank well: its reads are matched against this run's plasmids, not assembled">BLANK</span>{% endif %}</div>{% if r.alias != r.barcode %}<div class="bc sub">{{ r.barcode }}</div>{% endif %}</td>
           <td class="cf">{{ r.config }}</td>
           <td class="ln ap">{{ '{:,}'.format(r.approx_size) if r.approx_size else 'predict' }}</td>
           <td class="ln rs"></td>
           {% if with_ref %}<td class="rf"></td>{% endif %}
           <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}{% if r.same_as %}<span class="sameflag" title="{{ r.same_as[:1]|upper }}{{ r.same_as[1:] }}">SAME</span>{% endif %}</td>
           <td class="mono tm"></td>
-          <td class="lk"><a href="{{ r.report_url }}">Report</a>{% if r.validation_url %} · <a class="vrep" href="{{ r.validation_url }}">Validation report</a>{% endif %}{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Compare to a design</a>{% endif %}</td>
+          <td class="lk"><a href="{{ r.report_url }}">Report</a>{% if r.validation_url %} · <a class="vrep" href="{{ r.validation_url }}">Validation report</a>{% endif %}{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Validate against a design</a>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
   </div>
 </div>
 
@@ -111,7 +113,7 @@
   }
   // why: a WARN or FAIL's reason, or an error in plain words with the raw text under Details
   function why(r){
-    var box = document.createElement('div'); box.className = 'bc sub why';
+    var box = document.createElement('div'); box.className = 'sub why';
     if (r.status === 'error' && r.error_help){
       var b = document.createElement('b'); b.textContent = r.error_help.headline + '. ';
       box.appendChild(b); box.appendChild(document.createTextNode(r.error_help.advice));
@@ -150,13 +152,16 @@
     [['Samples', String(rows.length)],
      ['QC', c.PASS + ' ✓ · ' + c.WARN + ' ⚠ · ' + c.FAIL + ' ✗'],
      ['Avg recovered', n ? Math.round(sum / n).toLocaleString() + ' bp' : '-'],
-     ['Progress', st.done + ' finished · ' + st.running + ' running · ' + st.queued + ' queued' +
-       (st.pending ? ' · ' + st.pending + ' pending' : '') + (st.error ? ' · ' + st.error + ' errored' : '')]
+     // the count in big type and the rest under it (all of it in big type ran to 5 lines)
+     ['Progress', st.done + ' / ' + rows.length + ' finished', [st.running + ' running', st.queued + ' queued']
+       .concat(st.pending ? [st.pending + ' pending'] : []).concat(st.error ? [st.error + ' errored'] : []).join(' · ')]
     ].forEach(function(kv){
       var d = document.createElement('div'); d.className = 'rcell';
       var k = document.createElement('div'); k.className = 'rk'; k.textContent = kv[0];
       var v = document.createElement('div'); v.className = 'rv'; v.textContent = kv[1];
-      d.appendChild(k); d.appendChild(v); el.appendChild(d);
+      d.appendChild(k); d.appendChild(v);
+      if (kv[2]) { var sub = document.createElement('div'); sub.className = 'rsub'; sub.textContent = kv[2]; d.appendChild(sub); }
+      el.appendChild(d);
     });
   }
   // the cross-contamination card, live from the poll
@@ -308,7 +313,7 @@
       }
       if (r.compare_url && !td.querySelector('.cmp')){
         var a = document.createElement('a');
-        a.className = 'cmp'; a.href = r.compare_url; a.textContent = 'Compare to a design';
+        a.className = 'cmp'; a.href = r.compare_url; a.textContent = 'Validate against a design';
         td.appendChild(document.createTextNode(' · ')); td.appendChild(a);
       }
       if (['pending','queued','running'].indexOf(r.status) >= 0) active = true;

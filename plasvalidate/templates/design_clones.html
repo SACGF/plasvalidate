@@ -20,7 +20,7 @@
   {% for line in m.skipped %}<p class="hint">Left out: {{ line }}.</p>{% endfor %}
 </div>
 
-<div class="card cmpscroll">
+<div class="card cmpscroll dcscroll">
   <table class="tbl dctbl">
     <thead>
       <tr>
@@ -38,18 +38,18 @@
     <tbody>
     {% for r in m.rows %}
       <tr>
-        <td class="ln mono">{{ '{:,}'.format(r.pos) if r.pos else '-' }}</td>
+        <th scope="row" class="ln mono">{{ '{:,}'.format(r.pos) if r.pos else '-' }}</th>
         <td class="mono">{% if r.kind == 'SNP' %}{{ r.design }}{% elif r.kind == 'DEL' %}{{ r.design if r.design|length <= 20 else ('{:,}'.format(r.design|length) ~ ' bp') }}{% else %}-{% endif %}</td>
         <td class="cmpeff">{{ r.effect or r.where }}</td>
         {% for c in m.clones %}{% set d = r.cells.get(c.id) %}
         {% if d %}
         <td class="dccell {{ 'doubt' if d.read_error else 'changed' }}" title="{{ d.change }}{% if d.depth %}, {{ pct(d.share) }} of {{ d.depth }} reads{% endif %}">
-          {% if d.kind == 'SNP' %}{{ d.design }}→{{ d.clone }}{% elif d.kind == 'DEL' %}−{{ d.design if d.design|length <= 6 else ('{:,}'.format(d.design|length) ~ ' bp') }}{% else %}+{{ d.clone if d.clone|length <= 6 else ('{:,}'.format(d.clone|length) ~ ' bp') }}{% endif %}
+          {% if d.cpos %}<a href="{{ c.report }}#pos={{ d.cpos }}" target="_blank" title="The reads here in {{ c.name }}'s report">{% endif %}{% if d.kind == 'SNP' %}{{ d.design }}→{{ d.clone }}{% elif d.kind == 'DEL' %}−{{ d.design if d.design|length <= 6 else ('{:,}'.format(d.design|length) ~ ' bp') }}{% else %}+{{ d.clone if d.clone|length <= 6 else ('{:,}'.format(d.clone|length) ~ ' bp') }}{% endif %}{% if d.cpos %}</a>{% endif %}
           {% if d.share is not none %}<div class="bc sub">{{ pct(d.share) }}</div>{% endif %}
           {% if d.read_error %}<div class="bc sub">may be a read error</div>{% endif %}
         </td>
         {% else %}
-        <td class="dccell same">as designed</td>
+        <td class="dccell same" title="as designed">·<span class="vh">as designed</span></td>
         {% endif %}
         {% endfor %}
       </tr>

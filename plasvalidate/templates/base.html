@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>{% block title %}PlasValidate{% endblock %}</title>
   <link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">
+  {% block head %}{% endblock %}
 </head>
 <body>
   <nav class="topnav">
@@ -39,12 +40,12 @@
     <span>·</span><a href="/privacy" style="color:inherit">Privacy</a>
     <span>·</span><span>For research use only</span>
   </footer>
-  <div id="cookie-consent" class="card" style="position:fixed;left:16px;right:16px;bottom:16px;max-width:720px;margin:0 auto;display:none;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;z-index:1000;font-size:13px">
-    <span style="flex:1;min-width:240px;margin:0">This site uses a single essential cookie to keep you signed in, and only if you choose to sign in. No tracking or third-party cookies are ever set.</span>
+  <div id="cookie-consent" class="card" role="region" aria-label="Cookie notice" style="position:fixed;left:16px;right:16px;bottom:16px;max-width:720px;margin:0 auto;display:none;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;z-index:1000;font-size:13px">
+    <span class="cookie-text" style="flex:1;min-width:240px;margin:0">This site uses a single essential cookie to keep you signed in, and only if you choose to sign in. No tracking or third-party cookies are ever set.</span>
     <button type="button" class="btn" onclick="dismissCookieConsent()">OK</button>
   </div>
   {% if user and show_github_link_bar(request, user) %}
-  <div id="github-link-bar" class="card" style="position:fixed;left:16px;right:16px;bottom:16px;max-width:720px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;z-index:999;font-size:13px">
+  <div id="github-link-bar" class="card" role="region" aria-label="Link GitHub" style="position:fixed;left:16px;right:16px;bottom:16px;max-width:720px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;z-index:999;font-size:13px">
     <span style="flex:1;min-width:240px;margin:0">You tried to sign in with GitHub using this account's email. Link the two, and either sign-in opens this account.</span>
     <form method="post" action="/auth/github/link/dismiss" style="margin:0"><input type="hidden" name="next" value="{{ request.url.path }}"><button type="submit" class="btn ghost">Not now</button></form>
     <a class="btn" href="/auth/github/link">Link GitHub</a>
@@ -55,6 +56,18 @@
     function stackBars(){ var c=document.getElementById('cookie-consent'), g=document.getElementById('github-link-bar'); if(g){ g.style.bottom=(c && c.style.display!=='none') ? (c.offsetHeight+28)+'px' : '16px'; } }
     (function(){ try{ if(!localStorage.getItem('pv-cookie-ack')){ document.getElementById('cookie-consent').style.display='flex'; } }catch(e){} stackBars(); })();
     function dismissCookieConsent(){ try{ localStorage.setItem('pv-cookie-ack','1'); }catch(e){} var el=document.getElementById('cookie-consent'); if(el) el.style.display='none'; stackBars(); }
+  </script>
+  <script>
+    // the "i" tips and the "2 other plasmids" lists: reached by the keyboard and read out, not
+    // only on a mouse's hover (a tip's words are its name); Esc puts one away
+    window.pvTips = function(root){ (root || document).querySelectorAll('i.info[data-tip], .xtip[data-tip]').forEach(function(t){
+      if (t.getAttribute('data-tipped')) return;
+      t.setAttribute('data-tipped', '1'); t.tabIndex = 0; t.setAttribute('role', 'img');
+      var lead = t.classList.contains('xtip') ? t.textContent : (t.getAttribute('aria-label') || 'About this');
+      t.setAttribute('aria-label', lead + ': ' + t.getAttribute('data-tip')); }); };
+    pvTips();
+    document.addEventListener('keydown', function(e){ var a = document.activeElement;
+      if (e.key === 'Escape' && a && a.matches && a.matches('i.info, .xtip')) a.blur(); });
   </script>
   {% block script %}{% endblock %}
 </body>

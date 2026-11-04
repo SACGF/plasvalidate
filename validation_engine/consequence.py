@@ -367,8 +367,8 @@ def summary(items: list[dict]) -> str:
     artefacts = sum(1 for i in items if i.get("likely_artifact"))
     if artefacts:
         text += (f" {artefacts} {'sits' if artefacts == 1 else 'sit'} where nanopore reads "
-                 "often go wrong (a homopolymer or a methylation site): confirm by Sanger "
-                 "before acting on it.")
+                 "often go wrong (a homopolymer or a methylation site), so the reads may "
+                 "not settle it.")
     return text
 
 

@@ -40,16 +40,16 @@
       </svg>
     </section>
 
-    <section class="signin">
+    <main class="signin">
       <div class="signin-card">
         <h2>Sign in</h2>
         <p class="signin-sub">Welcome back - enter your details to continue.</p>
-        {% if error %}<div class="err">{{ error }}</div>{% endif %}
+        {% if error %}<div class="err" role="alert" id="form-err">{{ error }}</div>{% endif %}
         {% if notice %}<div class="hint" role="status" style="margin:0 0 12px">{{ notice }}</div>{% endif %}
         <form method="post" action="/login">
           <input type="hidden" name="next" value="{{ next or '' }}">
           <label>Email
-            <input name="email" type="email" autocomplete="username" required autofocus>
+            <input name="email" type="email" autocomplete="username" required{% if error %} aria-describedby="form-err"{% else %} autofocus{% endif %}>
           </label>
           <label>Password
             <input name="password" type="password" autocomplete="current-password" required>
@@ -69,7 +69,7 @@
         <div class="auth-foot"><a href="/demo">See an example report</a> - no account needed</div>
         <div class="auth-foot"><a href="/guide">User guide</a> · <a href="/contact">Contact</a></div>
       </div>
-    </section>
+    </main>
   </div>
 </body>
 </html>

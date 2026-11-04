@@ -15,14 +15,20 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 COPY = [
     REPO / "validation_engine" / "qc.py",
+    REPO / "validation_engine" / "consequence.py",
+    REPO / "validation_engine" / "confirm.py",
+    REPO / "validation_engine" / "crosscheck.py",
+    REPO / "validation_engine" / "reference_support.py",
+    REPO / "plasvalidate" / "compare.py",
+    REPO / "plasvalidate" / "static" / "console.js",
     REPO / "plasvalidate" / "report" / "src" / "report.js",
-    REPO / "plasvalidate" / "templates" / "guide.html",
-    REPO / "plasvalidate" / "templates" / "privacy.html",
+    *sorted((REPO / "plasvalidate" / "templates").glob("*.html")),
     REPO / "README.md",
     *sorted((REPO / "docs").glob("*.md")),
 ]
 LAB = re.compile(r"re-?streak|single colony|confirm (it |this )?by sanger|re-?transform|"
-                 r"colony pcr|new (mini)?prep|re-?extract|re-?purif", re.I)
+                 r"colony pcr|new (mini)?prep|re-?extract|re-?purif|pick(ing)? another|"
+                 r"before acting|before you rely", re.I)
 
 
 class TestNoLabAdvice(unittest.TestCase):
@@ -34,7 +40,8 @@ class TestNoLabAdvice(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_the_phrases_are_caught(self):
-        for s in ("Re-streak and pick a single colony.", "confirm by Sanger", "a new miniprep"):
+        for s in ("Re-streak and pick a single colony.", "confirm by Sanger", "a new miniprep",
+                  "picking another avoids it", "before acting on it"):
             self.assertRegex(s, LAB)
 
 

@@ -10,19 +10,22 @@
 {%- if st == 'pending' -%}<span class="pl pend">Pending</span>
 {%- elif st == 'queued' -%}<span class="pl pend">Queued</span>
 {%- elif st == 'running' -%}<span class="pl run"><span class="sp-ring"></span>Running</span>
-{%- elif st == 'error' -%}<span class="pl fail err-pill" title="click for the error" data-err="{{ shown_error(job.error, user) or '' }}">Error ⓘ</span>
-{%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}"{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} title="{{ job.verdict_reason }}"{% endif %}>{{ job.verdict or 'Done' }}{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} ⓘ{% endif %}</span>
+{%- elif st == 'error' -%}<button type="button" class="pl fail err-pill" aria-haspopup="dialog" title="click for the error" data-err="{{ shown_error(job.error, user) or '' }}">Error ⓘ</button>
+{%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}"{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} title="{{ job.verdict_reason }}"{% endif %}>{{ job.verdict or 'Done' }}{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} ⓘ<span class="vh">: {{ job.verdict_reason }}</span>{% endif %}</span>
 {%- if second_plasmid(job.sample) -%}<span class="mixflag" title="{{ mix_tip(job.sample) }}">MIX</span>{%- endif -%}
-{%- if same_as(job.sample) -%}<span class="sameflag" title="{{ same_as(job.sample)[:1]|upper }}{{ same_as(job.sample)[1:] }}">SAME</span>{%- endif -%}
+{%- if same_as(job.sample) -%}{%- set sl = same_link(job.sample) -%}{%- set stip = same_as(job.sample)[:1]|upper ~ same_as(job.sample)[1:] -%}
+{%- if sl -%}<a href="{{ sl }}" class="sameflag" title="{{ stip }}. Click to compare them.">SAME</a>{%- else -%}<span class="sameflag" title="{{ stip }}">SAME</span>{%- endif -%}{%- endif -%}
+{%- set bk = best_clone(job.sample) -%}{%- if bk -%}<a class="bestflag" href="{{ bk.url }}" title="{{ bk.tip }}" aria-label="Best clone of {{ bk.design }}">★</a>{%- endif -%}
 {%- endif -%}
 {% endmacro %}
 
-{#- Report, FASTA and GBK in the row; Export, Validate and Copy link under "⋯", so the column
+{#- Report and FASTA in the row; GBK, Export, Validate and Copy link under "⋯", so the column
     stays narrow. console.js delivCell builds the same. The results' time left is the run's,
     so it sits once in the run header, not on every row. -#}
 {% macro deliv_cell(s, share=True) %}
 {%- if s.job and s.job.is_viewable -%}
-<span class="dl">{% if s.public_id %}<a href="/r/{{ s.public_id }}" target="_blank">Report</a>{% else %}<a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% endif %}{% if s.job.status == 'done' %}{% if s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a><a href="/samples/{{ s.id }}/download/gbk">GBK</a>{% endif %}<details class="dlmore"><summary title="Export, validate, copy link" aria-label="More for this sample">⋯</summary><span class="dlmenu"><a href="/samples/{{ s.id }}/export" title="The report and every deliverable as one zip">Export (zip)</a>{% if not readonly and s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/reference-validation">Validate against a design</a>{% endif %}{% if share and s.public_id %}<a href="#" class="sharebtn" data-share="/r/{{ s.public_id }}" title="Copy this report's public link - anyone with it can view this one report">Copy link</a>{% endif %}</span></details>{% endif %}</span>
+<span class="dl">{% if s.public_id %}<a href="/r/{{ s.public_id }}" target="_blank">Report</a>{% else %}<a href="/samples/{{ s.id }}/report" target="_blank">Report</a>{% endif %}{% if s.job.status == 'done' %}{% if s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/download/fasta">FASTA</a>{% endif %}<details class="dlmore"><summary title="GenBank, export, validate, copy link" aria-label="More for {{ s.alias or s.barcode }}">⋯</summary><span class="dlmenu">{% if s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/download/gbk" title="The annotated plasmid as GenBank">GenBank (GBK)</a>{% endif %}<a href="/samples/{{ s.id }}/export" title="The report and every deliverable as one zip">Export (zip)</a>{% if not readonly and s.role != 'negative_control' %}<a href="/samples/{{ s.id }}/reference-validation">Validate against a design</a>{% endif %}{% if share and s.run.raw_path %}<a href="/samples/{{ s.id }}/add-reads" title="Reads from another flow cell, or a top-up run: added to this sample, which runs again on all of them">Add reads</a>{% endif %}{% if share and s.public_id %}<a href="#" class="sharebtn" data-share="/r/{{ s.public_id }}" title="Copy this report's public link - anyone with it can view this one report">Copy link</a>{% endif %}</span></details>{% elif s.job.status == 'error' and share %}<a href="/samples/{{ s.id }}/add-reads" title="Add reads to this sample and run it again">Add reads</a>{% endif %}</span>
+{%- elif s.job and s.job.status == 'error' and share -%}<span class="dl"><a href="/samples/{{ s.id }}/add-reads" title="Add reads to this sample and run it again">Add reads</a></span>
 {%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
@@ -31,7 +34,7 @@
 {% macro ref_cell(s, configure=False) %}
 {%- set rr = ref_result(s.job) -%}
 {%- if configure and s.run.ref_set -%}
-<select class="rowref tin" data-sample="{{ s.id }}" data-prev="{{ s.reference_id if s.reference_mode == 'chosen' else s.reference_mode }}" title="the reference this sample is checked against">
+<select class="rowref tin" aria-label="Reference for {{ s.alias or s.barcode }}" data-sample="{{ s.id }}" data-prev="{{ s.reference_id if s.reference_mode == 'chosen' else s.reference_mode }}" title="the reference this sample is checked against">
   <option value="closest" {{ 'selected' if s.reference_mode == 'closest' else '' }}>Closest match</option>
   {% for r in s.run.ref_set.references %}<option value="{{ r.id }}" {{ 'selected' if s.reference_mode == 'chosen' and s.reference_id == r.id else '' }}>{{ r.name }}</option>{% endfor %}
   <option value="none" {{ 'selected' if s.reference_mode == 'none' else '' }}>None</option>
@@ -39,12 +42,13 @@
 {%- elif rr -%}
 <span class="refres" title="{{ 'Closest of ' ~ rr.n_references ~ ' references' if rr.mode == 'closest' and rr.n_references > 1 else 'The reference chosen for this sample' }}"><a class="mono" href="/runs/{{ s.run_id }}/design-clones?design={{ rr.name|urlencode }}" title="Every clone of {{ rr.name }} in this run, side by side">{{ rr.name }}</a>
   <span class="sub">{% if rr.aligned and rr.identity is not none %}{{ '%.2f'|format(rr.identity) }}% · {% if rr.n_differences %}{{ diff_brief(rr)|safe }}{% else %}<span class="mut no">no differences</span>{% endif %}{% elif rr.status == 'no_alignment' %}<span class="mut yes">doesn't align</span>{% else %}{{ rr.status|replace('_', ' ') }}{% endif %}{% if rr.intended %} · <span class="mut yes">named for {{ rr.intended }}</span>{% endif %}</span></span>
+{%- elif s.role == 'negative_control' -%}<span class="bc">-</span>
 {%- elif s.run.ref_set_id and s.reference_mode != 'none' -%}
-<span class="bc">{{ s.reference.name if s.reference_mode == 'chosen' and s.reference else 'closest match' }}</span>
+<span class="bc">{{ s.reference.name if s.reference_mode == 'chosen' and s.reference else 'closest match' }}{% if s.job and s.job.status in ['pending', 'queued', 'running'] and s.run.submitted %}, to come{% endif %}</span>
 {%- else -%}<span class="bc">-</span>{%- endif -%}
 {% endmacro %}
 
-{% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False, configure=False, expires=None, input_expires=None) %}
+{% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False, configure=False, expires=None, input_expires=None, own_page=False) %}
 {%- set show_ref = run.ref_set_id or (run.samples|selectattr('job')|map(attribute='job')|selectattr('reference_result')|list) -%}
 {%- set ns = namespace(pass=0, warn=0, fail=0, running=0, queued=0, pending=0, done=0, err=0, lensum=0, lencount=0, subsum=0, inssum=0, delsum=0, statcount=0) -%}
 {%- for s in run.samples -%}
@@ -68,20 +72,23 @@
   <div class="runhead">
     {% if selectable %}<input type="checkbox" class="runcb" name="run_ids" value="{{ run.id }}" form="archdel"
       title="Select this run for deletion" onclick="event.stopPropagation()">{% endif %}
-    <button type="button" class="rtoggle" data-run="{{ run.id }}" title="Expand / collapse" aria-label="Expand or collapse run">▸</button>
-    <h2>{{ run.name }}</h2>
+    <button type="button" class="rtoggle" data-run="{{ run.id }}" title="Expand / collapse" aria-label="Expand or collapse run" aria-expanded="{{ 'true' if expanded else 'false' }}">▸</button>
+    {#- on the run's own page its name is the page's heading already -#}
+    {% if not own_page %}<h2>{{ run.name }}</h2>{% endif %}
     <span class="rtok" title="run id">{{ run.token or run.id }}</span>
-    {% if run.owner %}<span class="rown" title="owner">{{ run.owner.email }}</span>{% endif %}
+    {% if run.owner and not (user and run.owner_id == user.id) %}<span class="rown" title="owner">{{ run.owner.email }}</span>{% endif %}
     {% if run.lab %}<span class="rown rlab" title="saved to this lab: its members see it">lab: {{ run.lab.name }}</span>{% endif %}
     <span class="runmeta">{{ run.samples|length }} sample(s) ·
       <span title="total time spent processing this run's samples">Σ <span id="runtime-{{ run.id }}">{{ proc_label }}</span></span></span>
     {#- the results' time left (updateClocks in console.js writes it; empty until the run ends) -#}
-    {% if not readonly %}<span class="rk-clock" id="rclock-{{ run.id }}"{% if expires %} data-expires="{{ expires }}"{% endif %}></span>{% endif %}
+    {% if not readonly %}<span class="rk-clock" id="rclock-{{ run.id }}"{% if expires %} data-expires="{{ expires }}"{% endif %}></span>
+    {#- the raw reads' time left, the same for every sample of the run: once, here -#}
+    <span class="rk-clock inp" id="rinclk-{{ run.id }}" data-kind="input"{% if input_expires %} data-expires="{{ input_expires }}"{% endif %} title="Raw reads are kept {{ input_retention(run) }} after the run for re-runs"></span>{% endif %}
     <span class="sp"></span>
     <a class="linkbtn" href="/runs/{{ run.id }}/samplesheet" title="Download this run's sample sheet (CSV)">Sample sheet ↓</a>
     <a class="linkbtn" href="/runs/{{ run.id }}/export" title="Download every finished sample's report + deliverables as one zip">Export all ↓</a>
     <a class="linkbtn" href="/runs/{{ run.id }}/results.csv" title="Every sample's verdict, reason, size and reference check, as a spreadsheet">Results (CSV) ↓</a>
-    {% if not readonly %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
+    {% if not readonly and not own_page %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
     {% if not user or may_manage_run(run, user) %}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
           onsubmit="return confirm('Delete this run and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
@@ -118,20 +125,21 @@
     <input type="hidden" name="return_to" value="{{ request.url.path }}">
     {% if not readonly %}
     <div class="toolbar">
-      <label class="sel"><input type="checkbox" class="selall"> <span class="selcount">Select all</span></label>
+      <label class="sel"><input type="checkbox" class="selall" aria-label="Select all samples"> <span class="selcount" role="status">Select all</span></label>
+      {% if not configure %}<button type="button" class="ghost platebtn" data-run="{{ run.id }}" aria-pressed="false" aria-controls="plate-{{ run.id }}" title="The samples as a 96-well plate: each well's verdict and design">Plate</button>{% endif %}
       {% if configure %}
       <span class="tdiv"></span>
-      <input name="approx_size" class="tin sm" inputmode="numeric" placeholder="size (bp)">
+      <input name="approx_size" class="tin sm" inputmode="numeric" placeholder="size (bp)" aria-label="Expected size for all samples (bp)">
       <button class="ghost" formaction="/runs/{{ run.id }}/bulk-size" name="all" value="1" title="Set this expected size on every sample (blank = predict)">Apply size to all</button>
       <span class="tdiv"></span>
-      <select name="configuration_id" class="tin">
+      <select name="configuration_id" class="tin" aria-label="Configuration for all samples">
         <option value="">Default config</option>
         {% for c in configs %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
       </select>
       <button class="ghost" formaction="/runs/{{ run.id }}/bulk-config" name="all" value="1" title="Apply this config to every sample">Apply config to all</button>
       {% if run.ref_set %}
       <span class="tdiv"></span>
-      <select name="reference" class="tin">
+      <select name="reference" class="tin" aria-label="Reference for all samples">
         <option value="closest">Closest match</option>
         {% for r in run.ref_set.references %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}
         <option value="none">No reference</option>
@@ -163,8 +171,8 @@
     {%- set seconds = [] -%}{%- set blanks = [] -%}
     {%- for s in run.samples if s.crosscheck and second_text(s) -%}{%- set _ = seconds.append(s) -%}{%- endfor -%}
     {%- for s in run.samples if s.crosscheck and control_text(s) -%}{%- set _ = blanks.append(s) -%}{%- endfor -%}
-    <div class="xmix" id="xmix-{{ run.id }}"{% if not mixed and not groups and not seconds and not blanks %} style="display:none"{% endif %}>
-      <div class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></div>
+    <details class="xmix" open id="xmix-{{ run.id }}"{% if not mixed and not groups and not seconds and not blanks %} style="display:none"{% endif %}>
+      <summary class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></summary>
       <div class="xmix-rows" id="xmix-rows-{{ run.id }}">
       {%- for s in mixed %}
         {%- set parts = mix_summary(s).split(' · ') %}
@@ -181,9 +189,12 @@
       </div>
       <div class="xmix-rows" id="xblank-rows-{{ run.id }}">
       {%- if blanks %}<div class="xmix-sub">Blank wells</div>{% endif %}
-      {%- for s in blanks %}<div class="xmix-row"><a href="/samples/{{ s.id }}/report" target="_blank">{{ s.alias }}</a>: {{ control_text(s) }}</div>{%- endfor %}
+      {#- the clean ones on one line (each one's counts on hover), any others in full -#}
+      {%- set clean = blanks|selectattr('job')|selectattr('job.verdict', 'equalto', 'PASS')|list %}
+      {%- if clean %}<div class="xmix-row xclean">Clean: {% for s in clean %}<a href="/samples/{{ s.id }}/report" target="_blank" title="{{ control_text(s) }}">{{ s.alias }}</a>{{ ', ' if not loop.last else '' }}{% endfor %} (none above the level that would mean contamination)</div>{% endif %}
+      {%- for s in blanks if s not in clean %}<div class="xmix-row"><a href="/samples/{{ s.id }}/report" target="_blank">{{ s.alias }}</a>: {{ control_text(s) }}</div>{%- endfor %}
       </div>
-    </div>
+    </details>
     {%- if show_ref and not configure -%}
     {%- set t = ref_tally(run) -%}
     <script>window.PV_REF_CLASSES = {{ ref_class_words|tojson }};</script>
@@ -194,10 +205,13 @@
       <a class="linkbtn" href="/runs/{{ run.id }}/reference-summary.csv" title="Each sample's reference, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
     </div>
     {%- endif %}
-    <table class="tbl">
+    {#- the plate map (#15): console.js draws it from the table's rows when Plate is pressed -#}
+    <div class="plate" id="plate-{{ run.id }}" hidden></div>
+    <div class="tblwrap">
+    <table class="tbl runtbl{{ ' cfgmode' if configure else '' }}">
       <thead><tr>
         {% if not readonly %}<th style="width:30px"></th>{% endif %}<th class="sortable" data-sort="text">Sample</th><th>Config</th>
-        <th class="sortable" data-sort="num" style="text-align:right">Approx size</th>
+        <th class="sortable" data-sort="num" style="text-align:right" title="The size you gave, or predict">Expected</th>
         <th class="sortable" data-sort="num" style="text-align:right">Recovered size</th>
         {% if show_ref %}<th class="sortable" data-sort="text">Reference</th>{% endif %}
         <th class="sortable" data-sort="status">Status</th><th class="sortable" data-sort="time">Time</th><th>Deliverables</th>
@@ -206,17 +220,17 @@
       {% for s in run.samples %}
         {% set job = s.job %}{% set st = job.status if job else 'pending' %}
         {%- set rr = ref_result(job) if show_ref else None %}
-        <tr data-i="{{ loop.index0 }}"{% if rr %} data-ref="{{ rr.name }}" data-dkey="{{ diff_key(rr) }}"{% endif %}>
-          {% if not readonly %}<td><input type="checkbox" class="rowcb" name="sample_ids" value="{{ s.id }}" data-name="{{ s.alias or s.barcode }}" data-run="{{ run.id }}"{% if s.role == 'negative_control' %} data-blank="1"{% endif %}></td>{% endif %}
+        <tr id="srow-{{ s.id }}" data-i="{{ loop.index0 }}"{% if rr %} data-ref="{{ rr.name }}" data-dkey="{{ diff_key(rr) }}"{% endif %}>
+          {% if not readonly %}<td class="c-cb"><input type="checkbox" class="rowcb" name="sample_ids" value="{{ s.id }}" aria-label="Select {{ s.alias or s.barcode }}" data-name="{{ s.alias or s.barcode }}" data-run="{{ run.id }}"{% if s.role == 'negative_control' %} data-blank="1"{% endif %}></td>{% endif %}
           <td class="al">
             <span class="editable" data-field="alias" data-sample="{{ s.id }}">
-              <span class="ev">{{ s.alias }}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit alias">✎</button>{% endif %}
+              <span class="ev">{{ s.alias }}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit alias" aria-label="Edit alias of {{ s.alias or s.barcode }}">✎</button>{% endif %}
             </span>
-            <div class="bc sub">{{ s.barcode }}{% if configure and not readonly %} <label class="ctlbox" title="A well with no template DNA: its reads are matched against this run's plasmids, not assembled, and it fails if one of them is there"><input type="checkbox" class="rowctl" data-sample="{{ s.id }}"{{ ' checked' if s.role == 'negative_control' else '' }}>blank well</label>{% elif s.role == 'negative_control' %} <span class="ctlflag" title="A blank well: its reads are matched against this run's plasmids, not assembled">BLANK</span>{% endif %}{% if not readonly %} <span class="rk-clock inp" id="inpclk-{{ s.id }}" data-kind="input"{% if input_expires %} data-expires="{{ input_expires }}"{% endif %} title="Raw reads are kept {{ input_retention(run) }} after the run for re-runs"></span>{% endif %}</div>
+            <div class="bc sub">{{ s.barcode }}{% if configure and not readonly %} <label class="ctlbox" title="A well with no template DNA: its reads are matched against this run's plasmids, not assembled, and it fails if one of them is there"><input type="checkbox" class="rowctl" data-sample="{{ s.id }}"{{ ' checked' if s.role == 'negative_control' else '' }}>blank well</label>{% elif s.role == 'negative_control' %} <span class="ctlflag" title="A blank well: its reads are matched against this run's plasmids, not assembled">BLANK</span>{% endif %}</div>
           </td>
-          <td>
+          <td class="c-cfg">
             {% if not readonly %}
-            <select class="rowcfg {{ 'assigned' if s.configuration_id else '' }}" data-sample="{{ s.id }}" data-prev="{{ s.configuration_id or '' }}" title="pipeline configuration for this sample">
+            <select class="rowcfg {{ 'assigned' if s.configuration_id else '' }}" aria-label="Configuration for {{ s.alias or s.barcode }}" data-sample="{{ s.id }}" data-prev="{{ s.configuration_id or '' }}" title="pipeline configuration for this sample">
               <option value="">Default</option>
               {% for c in configs %}<option value="{{ c.id }}" {{ 'selected' if s.configuration_id == c.id else '' }}>{{ c.name }}</option>{% endfor %}
             </select>
@@ -224,20 +238,21 @@
               <span class="bc">{{ s.configuration.name if s.configuration else 'Default' }}</span>
             {% endif %}
           </td>
-          <td class="ln mono">
+          <td class="ln mono c-approx">
             <span class="editable" data-field="approx" data-sample="{{ s.id }}">
-              <span class="ev">{% if s.approx_size %}{{ '{:,}'.format(s.approx_size) }}{% else %}<span class="predict">predict</span>{% endif %}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit expected size">✎</button>{% endif %}
+              <span class="ev">{% if s.approx_size %}{{ '{:,}'.format(s.approx_size) }}{% else %}<span class="predict">predict</span>{% endif %}</span>{% if not readonly %}<button type="button" class="editbtn" title="Edit expected size" aria-label="Edit expected size of {{ s.alias or s.barcode }}">✎</button>{% endif %}
             </span>
           </td>
-          <td class="ln mono" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% if job.refine_subs is not none %}<div class="bc sub">{{ job.refine_inserted_bp or 0 }} ins · {{ job.refine_subs }} sub · {{ job.refine_deleted_bp or 0 }} del</div>{% endif %}{% else %}-{% endif %}</td>
-          {% if show_ref %}<td id="ref-{{ s.id }}">{{ ref_cell(s, configure=configure and not readonly) }}</td>{% endif %}
-          <td id="status-{{ s.id }}" data-status="{{ st }}">{{ status_pill(job, st) }}{% if not readonly and st in ['running','queued'] %}<button type="button" class="killbtn" data-sample="{{ s.id }}" title="Force-kill this pipeline run">✕</button>{% endif %}</td>
-          <td class="mono time" id="time-{{ s.id }}">-</td>
-          <td id="deliv-{{ s.id }}">{{ deliv_cell(s, share=not readonly) }}</td>
+          <td class="ln mono c-size" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% if job.refine_subs is not none and (job.refine_subs or job.refine_inserted_bp or job.refine_deleted_bp) %}<div class="bc sub" title="Bases the read-guided polishing changed in the assembly (not differences from the design)">polish: {{ job.refine_inserted_bp or 0 }} ins · {{ job.refine_subs }} sub · {{ job.refine_deleted_bp or 0 }} del</div>{% endif %}{% else %}-{% endif %}</td>
+          {% if show_ref %}<td class="c-ref" id="ref-{{ s.id }}">{{ ref_cell(s, configure=configure and not readonly) }}</td>{% endif %}
+          <td class="c-status" id="status-{{ s.id }}" data-status="{{ st }}">{{ status_pill(job, st) }}{% if not readonly and st in ['running','queued'] %}<button type="button" class="killbtn" data-sample="{{ s.id }}" title="Force-kill this pipeline run" aria-label="Force-kill {{ s.alias or s.barcode }}">✕</button>{% endif %}</td>
+          <td class="mono time c-time" id="time-{{ s.id }}">-</td>
+          <td class="c-deliv" id="deliv-{{ s.id }}">{{ deliv_cell(s, share=not readonly) }}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
   </form>
 </section>
 {% endmacro %}

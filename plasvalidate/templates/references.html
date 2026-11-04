@@ -49,7 +49,8 @@
       <tbody>
       {% for r in s.references %}
         <tr>
-          <td class="al">{{ r.name }}</td>
+          <td class="al">{{ r.name }}
+            <details class="refmap" data-ref="{{ r.id }}"><summary>Map</summary><div class="refmapbody" aria-live="polite"></div></details></td>
           <td class="ln mono">{{ '{:,}'.format(r.full_length) if r.full_length else '-' }}</td>
           <td class="ln mono">{{ '{:,}'.format(r.insert_length) if r.insert_length else '-' }}</td>
           <td><input type="checkbox" class="refins" data-ref="{{ r.id }}" {{ 'checked' if r.is_insert else '' }}{{ '' if can_edit else ' disabled' }} aria-label="Check {{ r.name }} as an insert"></td>
@@ -67,6 +68,31 @@
 // the new set's file boxes take dropped files, as if they were chosen
 ['full_fasta', 'insert_fasta'].forEach(function (name) {
   pvDropInput(document.querySelector('input[name=' + name + ']'));
+});
+// a design's map (#33), asked for when it is first opened: a FASTA design is annotated once
+// in the background (about 10 s), then it comes straight back
+document.querySelectorAll('details.refmap').forEach(function (d) {
+  var body = d.querySelector('.refmapbody'), tries = 0;
+  function esc(t) { var e = document.createElement('span'); e.textContent = t; return e.innerHTML; }
+  function load() {
+    fetch('/references/' + d.getAttribute('data-ref') + '/map').then(function (r) { return r.json(); })
+      .then(function (m) {
+        if (m.state === 'ready') {
+          d.setAttribute('data-ready', '1');
+          body.innerHTML = m.svg + '<div class="cmplegend">' + m.legend.map(function (x) {
+            return '<span><i style="background:' + esc(x.colour) + '"></i>' + esc(x.words) + '</span>';
+          }).join('') + '</div><p class="hint">' + (m.n ? m.n + ' feature' + (m.n === 1 ? '' : 's') +
+            (m.source === 'GenBank' ? ' from its GenBank file' : ', annotated by pLannotate') :
+            'No features were found in it') + '.</p>';
+        } else if (m.state === 'queued' && ++tries < 60) {
+          body.innerHTML = '<p class="hint">Annotating the design (about 10 seconds)…</p>';
+          setTimeout(load, 2000);
+        } else {
+          body.innerHTML = '<p class="hint">The map could not be made just now; close and open it to try again.</p>';
+        }
+      }).catch(function () { body.innerHTML = '<p class="hint">The map could not be loaded.</p>'; });
+  }
+  d.addEventListener('toggle', function () { if (d.open && !d.getAttribute('data-ready')) { tries = 0; load(); } });
 });
 // a reference marked (or unmarked) as an insert: saved at once
 document.querySelectorAll('.refins').forEach(function (cb) {

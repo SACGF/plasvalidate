@@ -37,6 +37,18 @@ class CharsetFirstTest(PortalTest):
         out = reporting.with_crosscheck("<p>r</p>", '{"lines": [{"text": "x"}]}')
         self.assertTrue(out.startswith("<script>window.PV_CROSSCHECK="), out)
 
+    def test_an_old_report_opens_at_a_position(self):
+        """#39: a report baked before #pos= gets the handler as it is served, once."""
+        html = "<html><head></head><body><p>r</p></body></html>"
+        out = reporting.with_goto(html)
+        self.assertIn("window.pvHashGoto=function", out)
+        self.assertLess(out.index("pvHashGoto"), out.index("</body>"))
+        self.assertEqual(reporting.with_goto(out), out)
+        from plasvalidate.report import generate_report
+        from pathlib import Path
+        tpl = Path(generate_report.__file__).with_name("report_template.html").read_text()
+        self.assertIn("pvHashGoto", tpl)                     # a new one has its own
+
 
 class DotNameTest(PortalTest):
     def setUp(self):

@@ -7,19 +7,20 @@ function escAttr(s) {
     .replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function killBtn(id) {
-  return ' <button type="button" class="killbtn" data-sample="' + id + '" title="Force-kill this pipeline run">✕</button>';
+function killBtn(id, name) {
+  return ' <button type="button" class="killbtn" data-sample="' + id + '" title="Force-kill this pipeline run" aria-label="Force-kill ' +
+    escAttr(name || 'this sample') + '">✕</button>';
 }
 
 function pill(r) {
   if (r.status === 'pending') return '<span class="pl pend">Pending</span>';
-  if (r.status === 'queued')  return '<span class="pl pend">Queued' + (r.queue_pos ? ' · #' + r.queue_pos : '') + '</span>' + killBtn(r.sample_id);
-  if (r.status === 'running') return '<span class="pl run"><span class="sp-ring"></span>' + (r.stage || 'Running') + '</span>' + killBtn(r.sample_id);
+  if (r.status === 'queued')  return '<span class="pl pend">Queued' + (r.queue_pos ? ' · #' + r.queue_pos : '') + '</span>' + killBtn(r.sample_id, r.alias || r.barcode);
+  if (r.status === 'running') return '<span class="pl run"><span class="sp-ring"></span>' + (r.stage || 'Running') + '</span>' + killBtn(r.sample_id, r.alias || r.barcode);
   if (r.status === 'error') {
     // the error in plain words, with the raw text after it (jobs.explain_error)
     var h = r.error_help, txt = h ? h.headline + '.\n' + h.advice + '\n\nDetails:\n' + (r.error || '') : r.error;
-    return '<span class="pl fail err-pill" title="' + escAttr(h ? h.headline : 'click for the error') +
-      '" data-err="' + escAttr(txt) + '">Error ⓘ</span>';
+    return '<button type="button" class="pl fail err-pill" aria-haspopup="dialog" title="' + escAttr(h ? h.headline : 'click for the error') +
+      '" data-err="' + escAttr(txt) + '">Error ⓘ</button>';
   }
   var v = r.verdict || 'Done';
   var c = v === 'PASS' ? 'pass' : (v === 'WARN' ? 'warn' : (v === 'FAIL' ? 'fail' : 'pend'));
@@ -27,35 +28,43 @@ function pill(r) {
   // MIX: the sample's reads include another sample's plasmid from this run (the cross-check)
   var xc = r.second_plasmid ? '<span class="mixflag" title="' + escAttr(r.mix_tip || r.second_plasmid) + '">MIX</span>' : '';
   // SAME: another sample of the run delivered the same plasmid
-  if (r.same_as) xc += '<span class="sameflag" title="' + escAttr(r.same_as.charAt(0).toUpperCase() + r.same_as.slice(1)) + '">SAME</span>';
+  // (a link to their comparison, #38)
+  if (r.same_as) {
+    var st = escAttr(r.same_as.charAt(0).toUpperCase() + r.same_as.slice(1));
+    xc += r.same_link ? '<a href="' + escAttr(r.same_link) + '" class="sameflag" title="' + st + '. Click to compare them.">SAME</a>'
+                      : '<span class="sameflag" title="' + st + '">SAME</span>';
+  }
+  // the clone to pick for its design (#34), opening every clone of it side by side
+  if (r.best) xc += '<a class="bestflag" href="' + escAttr(r.best.url) + '" title="' + escAttr(r.best.tip) +
+    '" aria-label="Best clone of ' + escAttr(r.best.design) + '">★</a>';
   if ((v === 'WARN' || v === 'FAIL') && r.reason)
-    return '<span class="pl ' + c + '" title="' + escAttr(r.reason) + '">' + v + ' ⓘ</span>' + xc;
+    return '<span class="pl ' + c + '" title="' + escAttr(r.reason) + '">' + v + ' ⓘ<span class="vh">: ' + escAttr(r.reason) + '</span></span>' + xc;
   return '<span class="pl ' + c + '">' + v + '</span>' + xc;
 }
 
 function delivCell(r) {
-  if (!r.viewable) return '<span class="bc">-</span>';
+  var more = '<a href="/samples/' + r.sample_id + '/add-reads" title="Add reads to this sample and run it again">Add reads</a>';
+  if (!r.viewable) return r.status === 'error' ? '<span class="dl">' + more + '</span>' : '<span class="bc">-</span>';
   // The report opens at its own public hash link (the same link you'd share). Fall back to the
   // owner route only if a public_id somehow isn't present, so we never emit a broken /r/ link.
   var reportHref = r.public_id ? '/r/' + escAttr(r.public_id) : '/samples/' + r.sample_id + '/report';
   var h = '<span class="dl"><a href="' + reportHref + '" target="_blank">Report</a>';
   if (r.status === 'done') {
     // a blank well has no sequence: nothing to download as one, or to validate
-    if (!r.control) {
-      h += '<a href="/samples/' + r.sample_id + '/download/fasta">FASTA</a>';
-      h += '<a href="/samples/' + r.sample_id + '/download/gbk">GBK</a>';
-    }
-    // Export, Validate and Copy link under "⋯" (as the server-rendered deliv_cell), so the
-    // column stays narrow. The Copy link is the report's public hash link, the same URL the
-    // Report link opens, so you can grab it without opening.
-    h += '<details class="dlmore"><summary title="Export, validate, copy link" aria-label="More for this sample">⋯</summary><span class="dlmenu">';
+    if (!r.control) h += '<a href="/samples/' + r.sample_id + '/download/fasta">FASTA</a>';
+    // GBK, Export, Validate and Copy link under "⋯" (as the server-rendered deliv_cell), so
+    // the column stays narrow. The Copy link is the report's public hash link, the same URL
+    // the Report link opens, so you can grab it without opening.
+    h += '<details class="dlmore"><summary title="GenBank, export, validate, copy link" aria-label="More for ' + escAttr(r.alias || r.barcode) + '">⋯</summary><span class="dlmenu">';
+    if (!r.control) h += '<a href="/samples/' + r.sample_id + '/download/gbk" title="The annotated plasmid as GenBank">GenBank (GBK)</a>';
     h += '<a href="/samples/' + r.sample_id + '/export" title="The report and every deliverable as one zip">Export (zip)</a>';
     if (!r.control) h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate against a design</a>';
+    h += '<a href="/samples/' + r.sample_id + '/add-reads" title="Reads from another flow cell, or a top-up run: added to this sample, which runs again on all of them">Add reads</a>';
     if (r.public_id)
       h += '<a href="#" class="sharebtn" data-share="/r/' + escAttr(r.public_id) +
            '" title="Copy this report\'s public link - anyone with it can view this one report">Copy link</a>';
     h += '</span></details>';
-  }
+  } else if (r.status === 'error') h += more;
   return h + '</span>';
 }
 
@@ -70,9 +79,11 @@ function fmtDur(s) {
 function sizeCell(r) {
   if (!r.length) return '-';
   var h = r.length.toLocaleString() + ' bp';
-  // ins/sub/del under the recovered size, the same way the barcode sits under the alias
-  if (r.subs != null)
-    h += '<div class="bc sub">' + (r.ins || 0) + ' ins · ' + r.subs + ' sub · ' + (r.del || 0) + ' del</div>';
+  // what polishing changed, under the recovered size (only when it changed anything, and
+  // labelled, so it isn't read as differences from the design)
+  if (r.subs != null && (r.subs || r.ins || r.del))
+    h += '<div class="bc sub" title="Bases the read-guided polishing changed in the assembly (not differences from the design)">polish: ' +
+      (r.ins || 0) + ' ins · ' + r.subs + ' sub · ' + (r.del || 0) + ' del</div>';
   return h;
 }
 
@@ -100,16 +111,17 @@ function updateClocks() {
     if (isNaN(dl)) return;
     var left = dl - Date.now();
     var input = el.getAttribute('data-kind') === 'input';   // 24h raw-input clock vs 7d results clock
-    el.textContent = (input ? '⏳ ' : '🕒 ') + fmtLeftShort(left);
+    el.textContent = (input ? 'reads ' : 'results ') + fmtLeftShort(left);
     if (input) {
       el.title = left <= 0
         ? 'Raw reads are being removed now - re-run before they expire.'
-        : 'Raw reads (kept 24h for re-runs) are deleted in ' + fmtLeftLong(left) + '.';
+        : 'Raw reads, kept for re-runs, are deleted in ' + fmtLeftLong(left) + '.';
     } else {
       el.title = left <= 0
         ? 'These results are being removed now.'
         : 'Results are deleted in ' + fmtLeftLong(left) + ' - download to keep them.';
     }
+    el.setAttribute('aria-label', el.title);
     el.classList.toggle('soon', left > 0 && left < (input ? 3600000 : 86400000));  // input: soon < 1h
   });
 }
@@ -163,7 +175,7 @@ function diffBrief(rr) {
   if (!w.length)
     return '<span class="mut yes">' + rr.n_differences + ' difference' + (rr.n_differences === 1 ? '' : 's') + '</span>';
   var tip = escAttr(w.join('\n'));
-  var h = '<span class="mut yes" title="' + tip + '">' + escAttr(w[0]) + '</span>';
+  var h = '<span class="mut yes dwords" title="' + tip + '">' + escAttr(w[0]) + '</span>';
   if (w.length > 1) h += ' <span class="dmore" title="' + tip + '">+' + (w.length - 1) + ' more</span>';
   return h;
 }
@@ -211,29 +223,56 @@ function refTallyHtml(t) {
   return parts.join(' · ');
 }
 
+// A cell rewritten only when its HTML changes, so a poll neither shuts an open "⋯" menu nor
+// throws the keyboard focus out of it (to the page); focus goes back to the same control.
+function _setCell(el, html) {
+  if (!el || el.getAttribute('data-h') === html) return;
+  var had = el.contains(document.activeElement) ? document.activeElement : null;
+  var cls = had && had.className;
+  el.innerHTML = html;
+  el.setAttribute('data-h', html);
+  if (had) {
+    var back = (cls && el.querySelector('.' + String(cls).split(' ')[0])) || el.querySelector('button, a, summary');
+    if (back) back.focus();
+  }
+}
+// what a screen reader hears when a sample finishes or the run does (a polite live region)
+function pvSay(text) {
+  var live = document.getElementById('pv-live');
+  if (!live) {
+    live = document.createElement('div');
+    live.id = 'pv-live'; live.className = 'vh';
+    live.setAttribute('role', 'status'); live.setAttribute('aria-live', 'polite');
+    document.body.appendChild(live);
+  }
+  live.textContent = '';
+  setTimeout(function () { live.textContent = text; }, 50);
+}
+window.pvSay = pvSay;
 function applyRows(rows) {
-  var runTotal = {}, stats = {};
+  var runTotal = {}, stats = {}, said = [];
   rows.forEach(function (r) {
     var s = document.getElementById('status-' + r.sample_id);
-    if (s) { s.innerHTML = pill(r); s.dataset.status = r.status; }   // dataset = the clean status (pill text has glyphs)
-    // rewritten only when it changes, so a poll doesn't shut an open "⋯" menu
-    var d = document.getElementById('deliv-' + r.sample_id), dh = delivCell(r);
-    if (d && d.getAttribute('data-h') !== dh) { d.innerHTML = dh; d.setAttribute('data-h', dh); }
+    if (s) {
+      var was = s.dataset.status;
+      if (was && was !== r.status && (r.status === 'done' || r.status === 'error'))
+        said.push((r.alias || r.barcode) + ': ' + (r.status === 'error' ? 'error' : (r.verdict || 'done')));
+      _setCell(s, pill(r)); s.dataset.status = r.status;   // dataset = the clean status (pill text has glyphs)
+    }
+    _setCell(document.getElementById('deliv-' + r.sample_id), delivCell(r));
     // the results' time left, once per run in its header (updateClocks() renders it)
     var rc = document.getElementById('rclock-' + r.run_id);
     if (rc) { if (r.expires) rc.setAttribute('data-expires', r.expires); else rc.removeAttribute('data-expires'); }
-    var sz = document.getElementById('size-' + r.sample_id);
-    if (sz) sz.innerHTML = sizeCell(r);
+    _setCell(document.getElementById('size-' + r.sample_id), sizeCell(r));
     // the Reference column: once the sample is checked, the design, identity and verdict
     // (left alone on the configure screen, where it holds the design picker)
     var rf = document.getElementById('ref-' + r.sample_id);
-    if (rf && r.ref && !rf.querySelector('select')) rf.innerHTML = refCell(r.ref, r.run_id);
-    var tr = d && d.closest('tr');
+    if (rf && r.ref && !rf.querySelector('select')) _setCell(rf, refCell(r.ref, r.run_id));
+    var tr = s && s.closest('tr');
     if (tr && r.ref) { tr.setAttribute('data-ref', r.ref.name || ''); tr.setAttribute('data-dkey', diffKey(r.ref)); }
-    var tm = document.getElementById('time-' + r.sample_id);
-    if (tm) tm.innerHTML = timeCell(r);
+    _setCell(document.getElementById('time-' + r.sample_id), timeCell(r));
     // 24h raw-input expiry clock next to the barcode (updateClocks() renders it)
-    var ic = document.getElementById('inpclk-' + r.sample_id);
+    var ic = document.getElementById('rinclk-' + r.run_id);
     if (ic) { if (r.input_expires) ic.setAttribute('data-expires', r.input_expires); else ic.removeAttribute('data-expires'); }
     if (r.elapsed) runTotal[r.run_id] = (runTotal[r.run_id] || 0) + r.elapsed;
 
@@ -251,6 +290,7 @@ function applyRows(rows) {
       if (r.subs != null) { rs.subsum += r.subs; rs.inssum += (r.ins || 0); rs.delsum += (r.del || 0); rs.statcount++; }
     } else rs.pending++;
   });
+  if (said.length) pvSay(said.slice(0, 5).join('. ') + (said.length > 5 ? '. And ' + (said.length - 5) + ' more.' : '.'));
 
   // the line above a run's table: how its samples compare with their references (the classes
   // come from the server, services.reference_class; the words from window.PV_REF_CLASSES)
@@ -289,9 +329,16 @@ function applyRows(rows) {
           (r.second_url ? ' <a class="xmix-tail" href="' + escAttr(r.second_url) + '">FASTA ↓</a>' : '') + '</div>';
       }).join('');
     var bb = document.getElementById('xblank-rows-' + rid);
+    // the clean ones on one line (each one's counts on hover), any others in full
+    var clean = blanks[rid].filter(function (r) { return r.verdict === 'PASS'; });
     if (bb) bb.innerHTML = (blanks[rid].length ? '<div class="xmix-sub">Blank wells</div>' : '') +
-      blanks[rid].map(function (r) { return '<div class="xmix-row">' + named(r) + escAttr(r.control_text) + '</div>'; }).join('');
+      (clean.length ? '<div class="xmix-row xclean">Clean: ' + clean.map(function (r) {
+        return '<a href="/samples/' + r.sample_id + '/report" target="_blank" title="' + escAttr(r.control_text) + '">' +
+          escAttr(r.alias || r.barcode) + '</a>'; }).join(', ') + ' (none above the level that would mean contamination)</div>' : '') +
+      blanks[rid].filter(function (r) { return r.verdict !== 'PASS'; })
+        .map(function (r) { return '<div class="xmix-row">' + named(r) + escAttr(r.control_text) + '</div>'; }).join('');
     var sb = document.getElementById('xsame-rows-' + rid);
+    if (window.pvTips && body) setTimeout(function () { window.pvTips(body); }, 0);
     if (sb) sb.innerHTML = (sames[rid].length ? '<div class="xmix-sub">Same plasmid in more than one sample</div>' : '') +
       sames[rid].map(function (g) { return '<div class="xmix-row xsame">' + escAttr(g) + '</div>'; }).join('');
     body.innerHTML = mixes[rid].map(function (r) {
@@ -370,9 +417,11 @@ function _cmpWhy(cb) {
 }
 function _cmpUpdate() {
   var ticked = Array.prototype.slice.call(document.querySelectorAll('.rowcb:checked'));
-  var b = document.getElementById('cmpbanner');
-  if (ticked.length !== 2) { if (b) b.classList.remove('on'); return; }
-  b = _cmpBanner();
+  var b = _cmpBanner();
+  if (ticked.length !== 2) { b.classList.remove('on'); return; }
+  // next in the keyboard order after the table it was ticked in (it is drawn fixed at the foot)
+  var wrap = ticked[1].closest('table');
+  if (wrap && wrap.nextSibling !== b) wrap.parentNode.insertBefore(b, wrap.nextSibling);
   var why = ticked.map(_cmpWhy).filter(Boolean);
   var names = ticked.map(function (cb) { return cb.getAttribute('data-name'); });
   var go = b.querySelector('.cmpb-go'), text = b.querySelector('.cmpb-text');
@@ -387,6 +436,12 @@ function _cmpUpdate() {
   b.style.bottom = (c && getComputedStyle(c).display !== 'none') ? (c.offsetHeight + 30) + 'px' : '';
   b.classList.add('on');
 }
+// on a phone the cross-check card starts folded: its heading says it is there
+if (window.matchMedia && window.matchMedia('(max-width:680px)').matches)
+  document.querySelectorAll('details.xmix').forEach(function (d) { d.open = false; });
+// made empty at once, so a screen reader announces its first words (a live region that
+// appears already filled is often read out late or not at all)
+if (document.querySelector('.rowcb')) _cmpBanner();
 document.addEventListener('change', function (e) {
   // after Select all has ticked the rows (its handler comes later)
   if (e.target.matches && e.target.matches('.rowcb, .selall')) setTimeout(_cmpUpdate, 0);
@@ -403,7 +458,12 @@ document.addEventListener('click', function (e) {
   if (mine && e.target.closest('.dlmenu a')) setTimeout(function () { mine.open = false; }, 1600);
 });
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape') document.querySelectorAll('details.dlmore[open]').forEach(function (d) { d.open = false; });
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.dlmore[open]').forEach(function (d) {
+    var had = d.contains(document.activeElement);
+    d.open = false;
+    if (had) d.querySelector('summary').focus();
+  });
 });
 
 // expand / collapse a run section (chevron in the header)
@@ -411,7 +471,7 @@ document.addEventListener('click', function (e) {
   var t = e.target.closest('.rtoggle');
   if (!t) return;
   var sec = document.getElementById('runsec-' + t.getAttribute('data-run'));
-  if (sec) sec.classList.toggle('collapsed');
+  if (sec) t.setAttribute('aria-expanded', sec.classList.toggle('collapsed') ? 'false' : 'true');
 });
 
 // "Share" on a finished report: copy that ONE report's /r/<public_id> link (absolute, so it
@@ -423,7 +483,7 @@ document.addEventListener('click', function (e) {
   e.preventDefault();
   var url = window.location.origin + t.getAttribute('data-share');
   var label = t.textContent;
-  var done = function () { t.textContent = 'Copied'; setTimeout(function () { t.textContent = label; }, 1500); };
+  var done = function () { t.textContent = 'Copied'; pvSay('Link copied'); setTimeout(function () { t.textContent = label; }, 1500); };
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(url).then(done, function () {
       try { window.prompt('Copy this report\'s share link:', url); } catch (err) {}
@@ -434,18 +494,38 @@ document.addEventListener('click', function (e) {
 });
 
 // error popup - click an "Error" pill to read the failure message
+// (a dialog: focus moves into it, Tab stays in it, Esc closes it and focus goes back)
+var _modalFrom = null;
+function _closeErrModal() {
+  var ov = document.getElementById('pv-modal');
+  if (!ov || ov.style.display === 'none') return;
+  ov.style.display = 'none';
+  if (_modalFrom && document.contains(_modalFrom)) _modalFrom.focus();
+  _modalFrom = null;
+}
 function showErrModal(title, text) {
   var ov = document.getElementById('pv-modal');
   if (!ov) {
     ov = document.createElement('div'); ov.id = 'pv-modal'; ov.className = 'pv-modal';
-    ov.innerHTML = '<div class="pv-modal-box"><div class="pv-modal-h"><b class="pv-modal-t"></b>' +
-      '<button type="button" class="pv-modal-x" aria-label="Close">×</button></div><pre class="pv-modal-b"></pre></div>';
+    ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    ov.setAttribute('aria-labelledby', 'pv-modal-t');
+    ov.innerHTML = '<div class="pv-modal-box"><div class="pv-modal-h"><b class="pv-modal-t" id="pv-modal-t"></b>' +
+      '<button type="button" class="pv-modal-x" aria-label="Close">×</button></div><pre class="pv-modal-b" tabindex="0"></pre></div>';
     document.body.appendChild(ov);
-    ov.addEventListener('click', function (e) { if (e.target === ov || e.target.classList.contains('pv-modal-x')) ov.style.display = 'none'; });
+    ov.addEventListener('click', function (e) { if (e.target === ov || e.target.classList.contains('pv-modal-x')) _closeErrModal(); });
+    ov.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); _closeErrModal(); return; }
+      if (e.key !== 'Tab') return;
+      var x = ov.querySelector('.pv-modal-x'), pre = ov.querySelector('.pv-modal-b');
+      if (e.shiftKey && document.activeElement === x) { e.preventDefault(); pre.focus(); }
+      else if (!e.shiftKey && document.activeElement === pre) { e.preventDefault(); x.focus(); }
+    });
   }
   ov.querySelector('.pv-modal-t').textContent = title || 'Error';
   ov.querySelector('.pv-modal-b').textContent = text || '(no error message recorded)';
+  _modalFrom = document.activeElement;
   ov.style.display = 'flex';
+  ov.querySelector('.pv-modal-x').focus();
 }
 document.addEventListener('click', function (e) {
   var p = e.target.closest('.err-pill');
@@ -507,15 +587,35 @@ function sortRows(table, idx, type, dir) {
 // matching it first, then the biggest set of clones with the same changes. A sample whose
 // check predates the stored changes ('?') stands alone. Pressed again: the usual order.
 function _rowIndex(tr) { return parseInt(tr.getAttribute('data-i'), 10) || 0; }
+// A line above each design's group of two or more, opening them side by side (#38)
+function _dropHeads(tb) {
+  Array.prototype.slice.call(tb.querySelectorAll('tr.ghead')).forEach(function (h) { h.remove(); });
+}
+function _groupHead(table, ref, n) {
+  var sec = table.closest('.runsec'), rid = sec ? sec.id.replace('runsec-', '') : '';
+  var tr = document.createElement('tr'), td = document.createElement('td');
+  tr.className = 'ghead';
+  td.colSpan = (table.tHead && table.tHead.rows[0]) ? table.tHead.rows[0].cells.length : 1;
+  td.innerHTML = '<span class="mono">' + escAttr(ref) + '</span>: ' + n + ' clones · ' +
+    '<a href="/runs/' + escAttr(rid) + '/design-clones?design=' + encodeURIComponent(ref) +
+    '">Compare these ' + n + ' →</a>';
+  tr.appendChild(td);
+  return tr;
+}
 function groupRows(table) {
   var tb = table.tBodies[0]; if (!tb) return;
-  var rows = Array.prototype.slice.call(tb.rows), size = {};
+  _dropHeads(tb);
+  var rows = Array.prototype.slice.call(tb.rows), size = {}, per = {};
   function key(tr) {
     var ref = tr.getAttribute('data-ref'), dk = tr.getAttribute('data-dkey');
     if (ref == null) return null;
     return ref + '\u0001' + (dk === '?' ? '?' + _rowIndex(tr) : dk);
   }
-  rows.forEach(function (tr) { var k = key(tr); if (k != null) size[k] = (size[k] || 0) + 1; });
+  rows.forEach(function (tr) {
+    var k = key(tr); if (k != null) size[k] = (size[k] || 0) + 1;
+    var ref = tr.getAttribute('data-ref');
+    if (ref != null && tr.getAttribute('data-dkey') !== '?') per[ref] = (per[ref] || 0) + 1;
+  });
   rows.sort(function (a, b) {
     var ka = key(a), kb = key(b);
     if ((ka == null) !== (kb == null)) return ka == null ? 1 : -1;
@@ -535,12 +635,16 @@ function groupRows(table) {
     tr.classList.toggle('gstart', prev !== undefined && k !== prev);
     tr.classList.toggle('dstart', prev !== undefined && k !== prev &&
       (k == null || prev == null || k.split('\u0001')[0] !== prev.split('\u0001')[0]));
+    var ref = tr.getAttribute('data-ref');
+    if (ref != null && (prev === undefined || prev == null || prev.split('\u0001')[0] !== ref) && per[ref] > 1)
+      tb.appendChild(_groupHead(table, ref, per[ref]));
     prev = k;
     tb.appendChild(tr);
   });
 }
 function ungroupRows(table) {
   var tb = table.tBodies[0]; if (!tb) return;
+  _dropHeads(tb);
   var rows = Array.prototype.slice.call(tb.rows);
   rows.sort(function (a, b) { return _rowIndex(a) - _rowIndex(b); });
   rows.forEach(function (tr) { tr.classList.remove('gstart', 'dstart'); tb.appendChild(tr); });
@@ -554,7 +658,7 @@ function _setGrouped(btn, on) {
   if (on) {
     table.setAttribute('data-grouped', '1');
     table.querySelectorAll('th.sortable').forEach(function (x) {
-      x.removeAttribute('data-dir'); x.classList.remove('sortasc', 'sortdesc');
+      x.removeAttribute('data-dir'); x.removeAttribute('aria-sort'); x.classList.remove('sortasc', 'sortdesc');
     });
     groupRows(table);
   } else {
@@ -565,6 +669,96 @@ function _setGrouped(btn, on) {
 document.addEventListener('click', function (e) {
   var b = e.target.closest('.groupbtn');
   if (b) _setGrouped(b, !b.classList.contains('on'));
+});
+
+// ---- the plate map (#15): the run's samples as a 96-well plate, each well's verdict and
+// design, drawn from the table's own rows (so it is as live as they are). Barcode N goes in the
+// Nth well, down each column as the 96-barcode kits' plates are laid out (A1, B1 ... H1, A2),
+// or along each row; the choice is kept in this browser.
+var PLATE_ROWS = 'ABCDEFGH';
+function _plateOrder() { try { return localStorage.getItem('pv-plate-order') || 'col'; } catch (e) { return 'col'; } }
+function _well(n, order) {
+  var i = n - 1;
+  return order === 'row' ? PLATE_ROWS.charAt(Math.floor(i / 12)) + (i % 12 + 1)
+                         : PLATE_ROWS.charAt(i % 8) + (Math.floor(i / 8) + 1);
+}
+function drawPlate(runId) {
+  var box = document.getElementById('plate-' + runId), sec = document.getElementById('runsec-' + runId);
+  var table = sec && sec.querySelector('table.runtbl');
+  if (!box || !table || box.hidden) return;
+  var order = _plateOrder(), at = {}, designs = {}, off = 0;
+  Array.prototype.forEach.call(table.tBodies[0].rows, function (tr) {
+    if (!tr.hasAttribute('data-i')) return;
+    var bc = tr.querySelector('td.al .bc'), m = bc && /barcode0*(\d+)/i.exec(bc.textContent);
+    var n = m ? parseInt(m[1], 10) : 0;
+    if (!n || n > 96) { off++; return; }
+    var st = tr.querySelector('td.c-status'), pl = st && st.querySelector('.pl');
+    var status = st ? st.getAttribute('data-status') : '';
+    var v = !pl ? 'pend' : pl.classList.contains('pass') ? 'pass' : pl.classList.contains('warn') ? 'warn'
+          : pl.classList.contains('fail') ? 'fail' : status === 'running' ? 'run' : 'pend';
+    var ref = tr.getAttribute('data-ref') || '';
+    if (ref) designs[ref] = (designs[ref] || 0) + 1;
+    var ev = tr.querySelector('td.al .ev');
+    at[_well(n, order)] = { id: tr.id, name: ev ? ev.textContent.trim() : 'barcode' + n, n: n, v: v, ref: ref,
+      text: pl ? pl.firstChild.textContent.trim() : status, mix: !!(st && st.querySelector('.mixflag')),
+      best: !!(st && st.querySelector('.bestflag')), blank: !!tr.querySelector('.ctlflag') };
+  });
+  var names = Object.keys(designs).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+  var num = {}; names.forEach(function (d, i) { num[d] = i + 1; });
+  var h = '<div class="platebar"><b>Plate</b> <label class="hint">wells filled <select class="plateorder" aria-label="How barcodes fill the plate">' +
+    '<option value="col"' + (order === 'col' ? ' selected' : '') + '>down each column (A1, B1 … H1, A2)</option>' +
+    '<option value="row"' + (order === 'row' ? ' selected' : '') + '>along each row (A1, A2 … A12, B1)</option></select></label></div>';
+  h += '<div class="pgrid" role="grid" aria-label="Plate map"><span></span>';
+  for (var c = 1; c <= 12; c++) h += '<span class="pcol" aria-hidden="true">' + c + '</span>';
+  for (var r = 0; r < 8; r++) {
+    h += '<span class="prow" aria-hidden="true">' + PLATE_ROWS.charAt(r) + '</span>';
+    for (c = 1; c <= 12; c++) {
+      var w = PLATE_ROWS.charAt(r) + c, x = at[w];
+      if (!x) { h += '<div class="well wempty" title="' + w + ': no sample"></div>'; continue; }
+      var tip = w + ' · barcode' + (x.n < 10 ? '0' : '') + x.n + ' · ' + x.name + ' · ' + (x.text || x.v) +
+        (x.ref ? ' · ' + x.ref : '') + (x.mix ? ' · MIX' : '') + (x.best ? ' · best clone' : '') + (x.blank ? ' · blank well' : '');
+      h += '<a class="well v-' + x.v + (x.mix ? ' mix' : '') + '" href="#' + x.id + '" data-ref="' + escAttr(x.ref) +
+        '" title="' + escAttr(tip) + '" aria-label="' + escAttr(tip) + '">' +
+        (x.blank ? 'B' : (x.ref ? num[x.ref] : '')) + (x.best ? '<i class="wbest" aria-hidden="true">★</i>' : '') + '</a>';
+    }
+  }
+  h += '</div><div class="pleg">' + names.map(function (d) {
+    return '<button type="button" class="plegd" data-ref="' + escAttr(d) + '"><b>' + num[d] + '</b> ' + escAttr(d) +
+      ' <span class="hint">' + designs[d] + '</span></button>';
+  }).join('') + '<span class="plegv"><i class="well v-pass"></i>PASS <i class="well v-warn"></i>WARN <i class="well v-fail"></i>FAIL ' +
+    '<i class="well v-run"></i>running <i class="well v-pend"></i>to come</span></div>' +
+    (off ? '<p class="hint">' + off + ' sample' + (off === 1 ? ' is' : 's are') + ' not on the plate: no barcode number from 1 to 96.</p>' : '');
+  if (box.getAttribute('data-h') !== h) { box.innerHTML = h; box.setAttribute('data-h', h); }
+}
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('.platebtn');
+  if (!b) return;
+  var box = document.getElementById('plate-' + b.getAttribute('data-run'));
+  if (!box) return;
+  box.hidden = !box.hidden;
+  b.classList.toggle('on', !box.hidden);
+  b.setAttribute('aria-pressed', box.hidden ? 'false' : 'true');
+  drawPlate(b.getAttribute('data-run'));
+});
+document.addEventListener('change', function (e) {
+  if (!e.target.classList || !e.target.classList.contains('plateorder')) return;
+  try { localStorage.setItem('pv-plate-order', e.target.value); } catch (err) {}
+  var box = e.target.closest('.plate');
+  if (box) drawPlate(box.id.replace('plate-', ''));
+});
+// /runs/<id>#plate opens with the plate shown (a link to a run's plate)
+if (location.hash === '#plate') document.querySelectorAll('.platebtn').forEach(function (b) { b.click(); });
+// a design in the key lights its wells (hover or keyboard focus)
+['mouseover', 'focusin', 'mouseout', 'focusout'].forEach(function (ev) {
+  document.addEventListener(ev, function (e) {
+    var k = e.target.closest && e.target.closest('.plegd');
+    if (!k) return;
+    var on = ev === 'mouseover' || ev === 'focusin', box = k.closest('.plate');
+    box.classList.toggle('pick', on);
+    box.querySelectorAll('.well[data-ref]').forEach(function (w) {
+      w.classList.toggle('lit', on && w.getAttribute('data-ref') === k.getAttribute('data-ref'));
+    });
+  });
 });
 
 function reapplySorts() {
@@ -584,16 +778,27 @@ document.addEventListener('click', function (e) {
   if (table.getAttribute('data-grouped')) {
     var gb = document.querySelector('.groupbtn[data-run="' + (table.closest('.runsec') || { id: '' }).id.replace('runsec-', '') + '"]');
     table.removeAttribute('data-grouped');
+    if (table.tBodies[0]) _dropHeads(table.tBodies[0]);
     table.querySelectorAll('tr.gstart, tr.dstart').forEach(function (tr) { tr.classList.remove('gstart', 'dstart'); });
     if (gb) { gb.classList.remove('on'); gb.setAttribute('aria-pressed', 'false'); }
   }
   var dir = th.getAttribute('data-dir') === 'asc' ? 'desc' : 'asc';
   table.querySelectorAll('th.sortable').forEach(function (x) {
-    x.removeAttribute('data-dir'); x.classList.remove('sortasc', 'sortdesc');
+    x.removeAttribute('data-dir'); x.removeAttribute('aria-sort'); x.classList.remove('sortasc', 'sortdesc');
   });
   th.setAttribute('data-dir', dir);
+  th.setAttribute('aria-sort', dir === 'asc' ? 'ascending' : 'descending');
   th.classList.add(dir === 'asc' ? 'sortasc' : 'sortdesc');
   sortRows(table, th.cellIndex, th.getAttribute('data-sort'), dir);
+});
+
+// each sortable header's words in a button, so the keyboard can sort too (Enter or Space)
+document.querySelectorAll('th.sortable').forEach(function (th) {
+  if (th.querySelector('.thsort')) return;
+  var b = document.createElement('button');
+  b.type = 'button'; b.className = 'thsort';
+  while (th.firstChild) b.appendChild(th.firstChild);
+  th.appendChild(b);
 });
 
 function applySummary(s) {
@@ -625,6 +830,7 @@ function poll() {
     .then(function (d) {
       var rows = d.rows || [], s = d.summary || {};
       applyRows(rows); applySummary(d.summary);
+      document.querySelectorAll('.plate:not([hidden])').forEach(function (p) { drawPlate(p.id.replace('plate-', '')); });
       var busy = (s.running || 0) + (s.pending || 0) > 0 || rows.some(function (r) {
         return r.status === 'running' || r.status === 'queued';   // a draft's rows are pending
       });
@@ -772,6 +978,7 @@ function startEdit(editable) {
   var cur = field === 'approx' ? ev.textContent.replace(/[^\d]/g, '') : ev.textContent.trim();
   var inp = document.createElement('input');
   inp.className = 'editin' + (field === 'alias' ? ' al' : '');
+  inp.setAttribute('aria-label', field === 'alias' ? 'Alias' : 'Expected size in bp (blank to predict)');
   inp.value = cur;
   if (field === 'approx') { inp.setAttribute('inputmode', 'numeric'); inp.placeholder = 'predict'; }
   ev.style.display = 'none';

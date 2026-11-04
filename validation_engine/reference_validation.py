@@ -342,7 +342,7 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
 # CSV and the command line's reference_summary.tsv.
 SUMMARY_COLUMNS = [
     "barcode", "alias", "reference", "chosen", "identity_pct", "differences", "substitutions",
-    "insertions_deletions", "where_reads_often_go_wrong", "reference_bp", "plasmid_bp",
+    "insertions_deletions", "where_reads_often_go_wrong", "what_differs", "reference_bp", "plasmid_bp",
     "plasmid_bp_range", "size_difference_bp", "reference_check", "qc_verdict",
 ]
 
@@ -364,6 +364,13 @@ def summary_chosen(rr: dict | None) -> str:
     return text
 
 
+def what_differs(rr: dict | None) -> str:
+    """The differences in words, most serious first ("MYB nonsense Tyr10* (T→G, 99.3%); +A at
+    4,175 ..."), as the run page gives them; empty without any, or for a check stored before
+    the words were kept."""
+    return "; ".join((rr or {}).get("differences") or [])
+
+
 def summary_row(barcode: str, alias: str, rr: dict | None, *, chosen: str | None = None,
                 length_range: str = "", qc_verdict: str = "", cell=str) -> list:
     """A sample's SUMMARY_COLUMNS row from its run_summary (*rr*, None when unchecked).
@@ -377,7 +384,7 @@ def summary_row(barcode: str, alias: str, rr: dict | None, *, chosen: str | None
         summary_chosen(rr) if chosen is None else chosen,
         "" if rr.get("identity") is None else f"{rr['identity']:.3f}",
         num("n_differences"), num("snps"), num("indels"), num("likely_artifacts"),
-        rr.get("ref_len") or "", rr.get("plasmid_len") or "", length_range or "", delta,
+        cell(what_differs(rr)), rr.get("ref_len") or "", rr.get("plasmid_len") or "", length_range or "", delta,
         rr.get("verdict", ""), qc_verdict or "",
     ]
 

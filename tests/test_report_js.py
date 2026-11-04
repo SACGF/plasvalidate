@@ -153,7 +153,7 @@ class ReportScriptTest(unittest.TestCase):
         shared = self._run(data, probe, validation={"state": "compare", "url": "/r/abc/validate"},
                            served=True)
         self.assertEqual(shared["cells"][:5], cells)
-        self.assertIn("Compare to a design", shared["cells"][5])
+        self.assertIn("Validate against a design", shared["cells"][5])
         # a comparison made afterwards fills them, the size left as a dash
         later = self._run(data, probe, validation={
             "state": "later", "name": "pA", "identity": 99.95, "n_differences": 2,
@@ -249,6 +249,37 @@ class ReportScriptTest(unittest.TestCase):
         first = min((f for f in _demo()["map"]["features"] if f.get("s") is not None),
                     key=lambda f: f["s"])
         self.assertEqual(out["feat"], [first["s"], first["e"]], first.get("n"))
+
+    def test_each_difference_opens_to_its_primers_and_digest(self):
+        # (#14) a line under each difference: the pair and the enzymes, opened for the
+        # sequences, their Tm and where they sit, and each version's fragments
+        from validation_engine import confirm
+        data = _with_reference(_demo())
+        seq = data["support"]["seq"]
+        i = seq.index("GGATCC") + 2               # a substitution that breaks a BamHI site
+        diffs = data["verification"]["differences"]
+        diffs.append({"plasmid_pos": i + 1, "kind": "SNP", "change": f"{seq[i]} here, T in "
+                      "the reference", "plasmid": seq[i], "design": "T", "plasmid_share": 0.99,
+                      "reference_share": 0.0, "feature": "", "frame": "", "reading": ""})
+        confirm.add_to(diffs, seq)
+        diffs[1]["confirm"] = None                # a difference without them shows no line
+        aid = diffs[-1]["confirm"]
+        out = self._run(data, """
+          out.n=document.querySelectorAll('.dftbl .dfaid').length;
+          var rows=document.querySelectorAll('.dftbl .dfaid');
+          out.sum=[].map.call(rows,function(r){return r.querySelector('summary').textContent;});
+          out.body=rows[rows.length-1].querySelector('details').textContent;
+          out.note=document.querySelector('.aidnote').textContent;""")
+        self.assertEqual(out["n"], 3)
+        self.assertEqual(out["sum"][-1], aid["primers_text"] + " · Enzymes: BamHI")
+        self.assertTrue(out["sum"][0].endswith(" · No enzyme in the table"), out["sum"][0])
+        f, r = aid["primers"]["forward"], aid["primers"]["reverse"]
+        self.assertIn(f"Forward5′-{f['seq']}-3′ {f['tm']:.1f} °C", out["body"])
+        self.assertIn(f"Reverse5′-{r['seq']}-3′ {r['tm']:.1f} °C", out["body"])
+        self.assertIn(f"BamHIcuts this clone, not the design: {len(seq):,} bp linear vs "
+                      f"{len(seq):,} bp uncut (GGATCC)", out["body"])
+        self.assertIn("the design's version is this plasmid with the design's bases", out["note"])
+        self.assertIn("Worked out for 3 of the 4 differences.", out["note"])
 
     def test_the_reference_line_and_the_maps_marks(self):
         out = self._run(_with_reference(_demo()), """
@@ -368,6 +399,157 @@ class ReportScriptTest(unittest.TestCase):
         self.assertEqual(out["rc"], [["FASTA", "/samples/7/download/fasta_rc"],
                                      ["GenBank", "/samples/7/download/gbk_rc"]])
 
+
+    def test_the_read_support_from_the_keyboard(self):
+        # #16: the per-base counts and panning worked only with a mouse. The viewer takes the
+        # focus; the arrows move a cursor base (through a deletion's columns zoomed in), Shift
+        # with an arrow pans, + and - zoom, Home and End go to the ends, and the counts follow.
+        data = _with_reference(_demo())
+        L = len(data["support"]["seq"])
+        out = self._run(data, """
+          var st=window.__sv,svg=document.getElementById('sv-svg'),box=document.getElementById('sv-inspect');
+          function key(k,shift){var e=new KeyboardEvent('keydown',{key:k,shiftKey:!!shift,bubbles:true,cancelable:true});
+            svg.dispatchEvent(e);return e.defaultPrevented;}
+          function txt(){return box.textContent.replace(/\\u00a0/g,' ');}
+          out.attrs=[svg.getAttribute('tabindex'),svg.getAttribute('role'),svg.getAttribute('aria-roledescription'),
+            svg.getAttribute('aria-label'),box.getAttribute('aria-live'),
+            document.getElementById('sv-qinfo').getAttribute('role'),
+            [].map.call(document.querySelectorAll('.sv-bar button'),function(b){return b.getAttribute('aria-label');})];
+          svg.focus();out.focused=document.activeElement===svg;
+          out.first=[key('ArrowRight'),st.cur,txt()];
+          out.next=[key('ArrowRight'),st.cur,txt(),document.querySelectorAll('#sv-svg .sv-cur').length];
+          key('End');out.end=[st.cur,st.win[1],txt()];
+          key('Home');out.home=[st.cur,st.win[0]];
+          var w0=st.win.slice();key('+');out.zin=[st.win[1]-st.win[0],w0[1]-w0[0]];
+          key('-');out.zout=st.win[1]-st.win[0];
+          for(var i=0;i<60;i++)key('ArrowRight');out.follow=[st.cur[0],st.win[0]<=60&&st.win[1]>60];
+          var p0=st.win[0],sp=st.win[1]-st.win[0];out.pan=[key('ArrowRight',true),st.win[0]-p0,sp];
+          key('ArrowLeft',true);out.panBack=st.win[0]-p0;
+          // the deletion after base 1,402: its two columns, then the next base
+          st.win=[1380,1430];st.cur=[1401,null];svDraw();
+          key('ArrowRight');out.gap1=[st.cur,txt()];
+          key('ArrowRight');out.gap2=st.cur;
+          key('ArrowRight');out.after=[st.cur,txt()];
+          key('ArrowLeft');out.back=st.cur;
+          out.other=key('a');
+          // a position typed in the search opens its counts
+          pvFind('1,386');out.find=[st.cur,txt()];""")
+        self.assertEqual(out["attrs"][:3], ["0", "application", "read support viewer"])
+        self.assertIn("Left and Right arrows move one base", out["attrs"][3])
+        self.assertEqual(out["attrs"][4:6], ["polite", "status"])
+        self.assertEqual(out["attrs"][6], ["Previous match", "Next match", "Zoom out", "Zoom in", None])
+        self.assertTrue(out["focused"])
+        self.assertEqual(out["first"][:2], [True, [0, None]], "the first press: the first base in view")
+        self.assertIn("Position 1 ·", out["first"][2])
+        self.assertEqual(out["next"][1], [1, None])
+        self.assertIn("Position 2 ·", out["next"][2])
+        self.assertEqual(out["next"][3], 1, "the cursor's column is drawn")
+        self.assertEqual(out["end"][:2], [[L - 1, None], L])
+        self.assertIn(f"Position {L:,} ·", out["end"][2])
+        self.assertEqual(out["home"], [[0, None], 0])
+        self.assertEqual(out["zin"], [25, 50])
+        self.assertEqual(out["zout"], 50)
+        self.assertEqual(out["follow"], [60, True], "the view follows the cursor")
+        self.assertEqual(out["pan"], [True, 5, 50])
+        self.assertEqual(out["panBack"], 0)
+        self.assertEqual(out["gap1"][0], [1401, 0])
+        self.assertIn("After position 1,402", out["gap1"][1])
+        self.assertEqual(out["gap2"], [1401, 1])
+        self.assertEqual(out["after"][0], [1402, None])
+        self.assertIn("Position 1,403", out["after"][1])
+        self.assertEqual(out["back"], [1401, 1])
+        self.assertFalse(out["other"], "other keys are left alone")
+        self.assertEqual(out["find"][0], [1385, None])
+        self.assertIn("Position 1,386", out["find"][1])
+
+    def test_names_for_assistive_technology(self):
+        # #16: the icons, charts and map say what they show; the tables' rows are buttons; the
+        # page has a main landmark, a title naming the sample, and a finished run's steps fold
+        out = self._run(_with_reference(_demo()), """
+          out.icons=[].map.call(document.querySelectorAll('.check svg'),function(s){return [s.getAttribute('role'),s.getAttribute('aria-label')];});
+          out.glyph=document.querySelector('.chip svg').getAttribute('aria-hidden');
+          out.map=document.querySelector('.pmap').getAttribute('aria-label');
+          out.charts=[].map.call(document.querySelectorAll('.chart svg,.alstrip'),function(s){return [s.getAttribute('role'),s.getAttribute('aria-label')];});
+          out.main=!!document.querySelector('main #sheet');
+          var stEl=document.getElementById('pv-status');
+          out.status=[stEl.getAttribute('role'),document.getElementById('sheet').contains(stEl)];
+          out.title=document.title;
+          var tog=document.querySelector('.steps-tog'),grid=document.getElementById('pv-steps');
+          out.steps=[document.querySelector('.steps h2').textContent,tog.getAttribute('aria-expanded'),grid.hidden,
+            document.querySelector('.steps #pv-elapsed')!==null];
+          tog.click();out.open=[tog.getAttribute('aria-expanded'),grid.hidden];
+          var wf=document.querySelector('.wf-toggle');
+          out.wf=wf?[wf.getAttribute('aria-expanded'),wf.getAttribute('aria-controls')]:null;
+          if(wf){wf.click();out.wfOpen=[wf.getAttribute('aria-expanded'),document.getElementById('pv-waterfall').hidden];}
+          var fb=document.querySelectorAll('.ftbl:not(.dftbl):not(.hptbl) tbody .golink');
+          out.fbtn=[fb.length,document.querySelectorAll('.ftbl:not(.dftbl):not(.hptbl) tbody tr').length];
+          fb[0].focus();out.spot=document.getElementById(fb[0].id.replace('fgo','frow')).style.background;
+          window.__sv.hl=null;fb[0].click();out.went=window.__sv.hl;
+          fb[0].blur();out.unspot=document.getElementById(fb[0].id.replace('fgo','frow')).style.background;
+          window.__sv.hl=null;
+          var row=document.querySelector('.dftbl .dfrow');
+          var e=new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true});row.dispatchEvent(e);
+          out.space=[window.__sv.hl,e.defaultPrevented];""")
+        self.assertTrue(out["icons"])
+        self.assertTrue(all(r == "img" and lab in ("Pass", "Warning", "Fail") for r, lab in out["icons"]),
+                        out["icons"])
+        self.assertEqual(out["glyph"], "true")
+        self.assertTrue(out["map"].startswith("Plasmid map: 6,361 bp circular, 5 features"), out["map"])
+        self.assertIn("3 differences from the reference", out["map"])
+        self.assertEqual(len(out["charts"]), 4, "two histograms, the agreement chart, the strip")
+        self.assertTrue(all(r == "img" and lab for r, lab in out["charts"]), out["charts"])
+        self.assertIn("3 differences (listed in the table below)", out["charts"][3][1])
+        self.assertTrue(out["main"])
+        self.assertEqual(out["status"], ["status", False])
+        self.assertEqual(out["title"], "barcode01 · FAIL · Plasmid validation report")
+        self.assertEqual(out["steps"], ["Pipeline progress 9 steps", "false", True, True])
+        self.assertEqual(out["open"], ["true", False])
+        if out["wf"]:
+            self.assertEqual(out["wf"], ["false", "pv-waterfall"])
+            self.assertEqual(out["wfOpen"], ["true", False])
+        self.assertEqual(out["fbtn"][0], out["fbtn"][1], "a button in every feature row")
+        self.assertEqual(out["spot"], "var(--accent-soft)", "focus spotlights it as a hover does")
+        self.assertIsNotNone(out["went"])
+        self.assertEqual(out["unspot"], "")
+        self.assertEqual(out["space"], [[1385, 1386], True])
+
+    def test_a_live_report_polled_again(self):
+        # #16: the live report re-rendered the whole page every 1.5 s, taking the focus with it.
+        # The same data again leaves the page alone; new data keeps the focus and the search,
+        # and a screen reader hears a change of step or verdict.
+        data = _demo()
+        live = json.loads(json.dumps(data))
+        live["_done"] = False
+        live["verdict"] = {"ready": False}
+        for p in live["progress"][5:]:
+            p["done"] = False
+        done = json.loads(json.dumps(live))
+        done["_done"] = True
+        done["verdict"] = data["verdict"]
+        for p in done["progress"]:
+            p["done"] = True
+        blob = json.dumps([live, done]).replace("</", "<\\/")
+        out = self._run(live, """
+          var D=%s,sheet=document.getElementById('sheet'),st=document.getElementById('pv-status');
+          out.title0=document.title;out.said0=st.textContent;
+          var first=sheet.firstChild,svg=document.getElementById('sv-svg');svg.focus();
+          render(JSON.parse(JSON.stringify(D[0])));
+          out.same=[sheet.firstChild===first,document.activeElement===svg];
+          var q=document.getElementById('sv-q');q.focus();q.value='1,386';pvFind(q.value);q.setSelectionRange(2,4);
+          var nxt=JSON.parse(JSON.stringify(D[0]));nxt.progress[5].done=true;nxt.elapsed+=3;render(nxt);
+          var q2=document.getElementById('sv-q');
+          out.kept=[sheet.firstChild!==first,document.activeElement===q2,q2.value,q2.selectionStart,
+            document.getElementById('sv-qinfo').textContent];
+          out.said1=st.textContent;
+          render(JSON.parse(JSON.stringify(D[1])));out.said2=st.textContent;out.title2=document.title;""" % blob,
+                        )
+        self.assertEqual(out["title0"], "barcode01 · In progress · Plasmid validation report")
+        self.assertEqual(out["said0"], "", "nothing is announced as the page opens")
+        self.assertEqual(out["same"], [True, True])
+        self.assertEqual(out["kept"], [True, True, "1,386", 2, "base 1,386"])
+        self.assertEqual(out["said1"], "barcode01: Step: " + data["progress"][6]["label"])
+        self.assertEqual(out["said2"], "barcode01: Verdict: FAIL")
+        self.assertEqual(out["title2"], "barcode01 · FAIL · Plasmid validation report")
 
     def test_a_saved_reports_fasta_buttons(self):
         # opened from a file, outside an export, the report makes its FASTA itself: the

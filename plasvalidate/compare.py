@@ -29,7 +29,7 @@ from . import references as references_mod
 
 log = logging.getLogger(__name__)
 
-CACHE_VERSION = 2
+CACHE_VERSION = 4
 # Below this share of B aligning to A they are different plasmids: no list of differences.
 SAME_PLASMID_MIN = 0.5
 _ORDER = {"PASS": 0, "WARN": 1, "FAIL": 2}
@@ -235,6 +235,15 @@ def _compare(a: models.Sample, b: models.Sample) -> dict:
             "b_depth": d.get("depth"),
             "read_error": bool(d.get("likely_artifact")),
         })
+        # primers either side on B and the enzymes telling B from A (#14); never lose the
+        # difference to them
+        try:
+            from validation_engine import confirm
+            diffs[-1]["confirm"] = (confirm.for_compare(ia["seq"], ib["seq"], diffs[-1], na, nb)
+                                    if i <= confirm.MAX_DIFFERENCES else None)
+        except Exception:
+            log.warning("confirmation aids not worked out", exc_info=True)
+            diffs[-1]["confirm"] = None
         # in the summary, as the table gives it: A's position, A's strand
         for_words.append({**d, "plasmid_pos": pa, "design": a_bases, "plasmid": b_bases})
     words = briefs(for_words)
@@ -269,9 +278,12 @@ def _compare(a: models.Sample, b: models.Sample) -> dict:
         context.append(f"Both were checked against {da}" + (
             f"; {' and '.join(matches)} {'match' if len(matches) > 1 else 'matches'} it." if matches
             else "; neither matches it exactly."))
+    elif da and db:
+        context.append(f"They were checked against different designs: {_name(a)} against {da}, "
+                       f"{_name(b)} against {db}.")
     elif da or db:
-        context.append(f"They were checked against different designs: {da or 'none'} and "
-                       f"{db or 'none'}.")
+        context.append(f"Only {_name(a) if da else _name(b)} was checked against a design "
+                       f"({da or db}).")
     for s in (a, b):
         if s.job and s.job.verdict_reason and s.job.verdict != "PASS":
             context.append(f"{_name(s)}: {s.job.verdict}, {s.job.verdict_reason.split('; ')[0]}.")
@@ -316,13 +328,20 @@ def _card(s: models.Sample, inp: dict) -> dict:
 
 # -- the maps: a circle per plasmid, its features as arcs and each difference as a tick ----
 
-_COLOURS = (("cds", "#0B6E64"), ("promoter", "#B7791F"), ("rep_origin", "#6B46C1"),
-            ("origin", "#6B46C1"), ("terminator", "#9B2C2C"))
+# feature colours, with the legend's words (the last for any other type)
+_COLOURS = (("cds", "#0B6E64", "coding sequence"), ("promoter", "#B7791F", "promoter"),
+            ("rep_origin", "#6B46C1", "origin"), ("origin", "#6B46C1", "origin"),
+            ("terminator", "#9B2C2C", "terminator"))
+_OTHER = ("#7C8A87", "other feature")
+# Marks closer than this share of the plasmid are drawn as one ("3-5"), and labels stand at
+# least this far apart (SVG units) down each side.
+_GROUP_FRAC = 0.01
+_LABEL_GAP = 10
 
 
-def _colour(ftype: str) -> str:
+def _colour(ftype: str) -> tuple[str, str]:
     t = (ftype or "").lower()
-    return next((c for k, c in _COLOURS if k in t), "#7C8A87")
+    return next(((c, w) for k, c, w in _COLOURS if k in t), _OTHER)
 
 
 def _map(seq: str, features, marks) -> dict:
@@ -337,15 +356,66 @@ def _map(seq: str, features, marks) -> dict:
             continue
         seen.add(key)
         span = (end - start + 1) if start <= end else (n - start + 1 + end)
-        arcs.append({"name": name, "colour": _colour(ftype), "start": (start - 1) / n,
+        colour, kind = _colour(ftype)
+        arcs.append({"name": name, "colour": colour, "kind": kind, "start": (start - 1) / n,
                      "span": span / n, "label": span / n >= 0.02})
     arcs.sort(key=lambda x: -x["span"])
     return {"length": len(seq), "arcs": arcs[:40],
             "marks": [{"n": i, "at": (p - 1) / n} for i, p in marks if p]}
 
 
+def _mark_groups(marks: list) -> list:
+    """Marks closer together than _GROUP_FRAC, as one each: ``[(at, [n, ...])]``."""
+    groups: list = []
+    for mk in sorted(marks, key=lambda x: x["at"]):
+        if groups and mk["at"] - groups[-1][0][-1] < _GROUP_FRAC:
+            groups[-1][0].append(mk["at"])
+            groups[-1][1].append(mk["n"])
+        else:
+            groups.append(([mk["at"]], [mk["n"]]))
+    return [(sum(ats) / len(ats), sorted(ns)) for ats, ns in groups]
+
+
+def _numbers(ns: list) -> str:
+    """"3", "3-5" for a run, else "3, 7"."""
+    if len(ns) == 1:
+        return str(ns[0])
+    if ns == list(range(ns[0], ns[-1] + 1)):
+        return f"{ns[0]}-{ns[-1]}"
+    return ", ".join(str(x) for x in ns)
+
+
+def _spread(items: list, lo: float, hi: float) -> None:
+    """Move labels (dicts with "y") down one side apart, at least _LABEL_GAP, within lo..hi."""
+    items.sort(key=lambda x: x["y"])
+    for i in range(1, len(items)):
+        items[i]["y"] = max(items[i]["y"], items[i - 1]["y"] + _LABEL_GAP)
+    over = (items[-1]["y"] - hi) if items else 0
+    if over > 0:                                  # ran off the bottom: push them back up
+        items[-1]["y"] -= over
+        for i in range(len(items) - 2, -1, -1):
+            items[i]["y"] = min(items[i]["y"], items[i + 1]["y"] - _LABEL_GAP)
+    for it in items:
+        it["y"] = max(it["y"], lo)
+
+
+def legend(*maps) -> list:
+    """The feature colours the maps use, in the legend's words: ``[(colour, words)]``."""
+    out, seen = [], set()
+    order = [w for _, _, w in _COLOURS] + [_OTHER[1]]
+    for m in maps:
+        for a in m["arcs"]:
+            kind = a.get("kind") or _OTHER[1]
+            if kind not in seen:
+                seen.add(kind)
+                out.append((a["colour"], kind))
+    return sorted(out, key=lambda x: order.index(x[1]) if x[1] in order else len(order))
+
+
 def svg(m: dict, title: str) -> str:
-    """One map as inline SVG (escaped here: names come from annotations and aliases)."""
+    """One map as inline SVG (escaped here: names come from annotations and aliases). Labels
+    are moved apart down each side with a leader line to their arc; marks closer than 1% of
+    the plasmid are drawn as one; each mark is a link to its row of the table (#40)."""
     from html import escape
     cx = cy = 150
     r = 98
@@ -355,8 +425,13 @@ def svg(m: dict, title: str) -> str:
         return cx + rad * math.cos(a), cy + rad * math.sin(a)
 
     # room either side for the labels (one at the circle's edge ran out of a 300-wide box)
-    parts = [f'<svg class="cmpmap" viewBox="-50 0 400 300" role="img" aria-label="{escape(title)}">',
+    nm = len(m["marks"])
+    marked = (f"; {nm} difference{'' if nm == 1 else 's'} marked, numbered as in the table"
+              if nm else "")
+    parts = [f'<svg class="cmpmap" viewBox="-50 0 400 300" role="group" '
+             f'aria-label="Map of {escape(title)}, {m["length"]:,} bp{marked}">',
              f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#DBE6E3" stroke-width="10"/>']
+    left, right = [], []
     for a in m["arcs"]:
         span = min(a["span"], 0.9999)
         x1, y1 = pt(a["start"], r)
@@ -366,17 +441,31 @@ def svg(m: dict, title: str) -> str:
                      f'fill="none" stroke="{a["colour"]}" stroke-width="10" opacity=".85">'
                      f'<title>{escape(a["name"])}</title></path>')
         if a["label"]:
-            lx, ly = pt(a["start"] + span / 2, r + 22)
-            anchor = "start" if lx > cx + 4 else ("end" if lx < cx - 4 else "middle")
-            parts.append(f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
-                         f'class="cmplbl">{escape(a["name"][:16])}</text>')
-    for mk in m["marks"]:
-        x1, y1 = pt(mk["at"], r - 16)
-        x2, y2 = pt(mk["at"], r + 8)
-        tx, ty = pt(mk["at"], r - 28)
-        parts.append(f'<g class="cmpmark" data-d="{mk["n"]}"><line x1="{x1:.1f}" y1="{y1:.1f}" '
-                     f'x2="{x2:.1f}" y2="{y2:.1f}"/><text x="{tx:.1f}" y="{ty + 3:.1f}" '
-                     f'text-anchor="middle">{mk["n"]}</text></g>')
+            mid = a["start"] + span / 2
+            ex, ey = pt(mid, r + 6)
+            bx, by = pt(mid, r + 16)
+            item = {"name": a["name"], "ex": ex, "ey": ey, "bx": bx, "by": by, "y": by}
+            (right if bx >= cx else left).append(item)
+    for side, items in ((1, right), (-1, left)):
+        _spread(items, 8, 296)
+        for it in items:
+            lx = cx + side * (r + 28)
+            anchor = "start" if side > 0 else "end"
+            parts.append(f'<polyline class="cmplead" points="{it["ex"]:.1f},{it["ey"]:.1f} '
+                         f'{it["bx"]:.1f},{it["by"]:.1f} {lx - side * 3:.1f},{it["y"]:.1f}"/>')
+            parts.append(f'<text x="{lx:.1f}" y="{it["y"] + 3:.1f}" text-anchor="{anchor}" '
+                         f'class="cmplbl">{escape(it["name"][:16])}</text>')
+    for at, ns in _mark_groups(m["marks"]):
+        x1, y1 = pt(at, r - 16)
+        x2, y2 = pt(at, r + 8)
+        tx, ty = pt(at, r - 30)
+        label = _numbers(ns)
+        words = (f"Difference {ns[0]}" if len(ns) == 1 else
+                 f"Differences {label}")
+        parts.append(f'<a class="cmpmark" href="#cmpd-{ns[0]}" data-ds="{" ".join(map(str, ns))}" '
+                     f'aria-label="{words}"><title>{words}: see the table</title>'
+                     f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"/>'
+                     f'<text x="{tx:.1f}" y="{ty + 3:.1f}" text-anchor="middle">{label}</text></a>')
     parts.append(f'<text x="{cx}" y="{cy - 4}" text-anchor="middle" class="cmpname">{escape(title[:24])}</text>')
     parts.append(f'<text x="{cx}" y="{cy + 14}" text-anchor="middle" class="cmplen">{m["length"]:,} bp</text>')
     parts.append("</svg>")
@@ -386,8 +475,10 @@ def svg(m: dict, title: str) -> str:
 def tsv(result: dict) -> str:
     """The differences as a tab-separated table."""
     a, b = result["a"]["name"], result["b"]["name"]
+    from validation_engine import confirm
     cols = ["n", f"position_in_{a}", f"position_in_{b}", "kind", f"in_{a}", f"in_{b}", "change",
-            "where", "what_it_does", f"reads_{a}_own_base", f"reads_{b}_own_base"]
+            "where", "what_it_does", f"reads_{a}_own_base", f"reads_{b}_own_base",
+            *confirm.TABLE_COLUMNS]
 
     from .services import _sheet_safe
 
@@ -402,7 +493,8 @@ def tsv(result: dict) -> str:
     for d in result["differences"]:
         lines.append("\t".join(cell(x) for x in (
             d["n"], d["pos_a"], d["pos_b"], d["kind"], d["a"], d["b"], d["change"],
-            "" if d["where"] == "-" else d["where"], d["effect"], d["a_share"], d["b_share"])))
+            "" if d["where"] == "-" else d["where"], d["effect"], d["a_share"], d["b_share"],
+            *confirm.table_fields(d.get("confirm")).values())))
     return "\n".join(lines) + "\n"
 
 
@@ -448,6 +540,41 @@ def design_clones(samples: list, design: str) -> dict:
     return {"design": design, "clones": order, "rows": table, "skipped": skipped}
 
 
+def best_clones(samples: list, excluded=()) -> dict:
+    """The clone to pick for each design two or more of *samples* were checked against
+    (#34): design_clones' first, if it matches the design (or does but for possible read
+    errors) and its QC didn't fail for anything else. A clone in *excluded* (one carrying a
+    second plasmid) never gets it; nor does any clone when none qualifies, which says as much.
+    ``{sample id: {"design", "of", "why"}}``."""
+    designs: dict = {}
+    for s in samples:
+        if (s.job is None or s.job.status != models.JOB_DONE
+                or s.role == models.ROLE_NEGATIVE):
+            continue
+        rr = _rr(s)
+        if rr.get("aligned") and rr.get("name"):
+            designs.setdefault(rr["name"], []).append(s)
+    out = {}
+    for design, group in sorted(designs.items()):
+        if len(group) < 2:
+            continue
+        try:
+            m = design_clones(group, design)
+        except Exception:                       # a run-level extra: never stop the others
+            log.warning("best clone of %s not found", design, exc_info=True)
+            continue
+        for c in m["clones"]:
+            if c["id"] in excluded:
+                continue
+            if any(not d["read_error"] for d in c["diffs"]):
+                break                           # the closest changes the design: no pick
+            if c["verdict"] == "FAIL" and not c["diffs"]:
+                break                           # matches, but failed QC on something else
+            out[c["id"]] = {"design": design, "of": len(m["clones"]), "why": c["why"]}
+            break
+    return out
+
+
 def _against_design(s: models.Sample) -> dict:
     """One clone against the design the run checked it against, kept in its deliverables."""
     from validation_engine.reference_support import _doubtful, briefs
@@ -487,6 +614,7 @@ def _against_design(s: models.Sample) -> dict:
             for_words.append({**d, "plasmid_pos": pos, "design": dbase, "plasmid": cbase})
         diffs.append({
             "key": f"{pos}:{d['kind']}:{dbase}>{cbase}", "pos": pos, "kind": d["kind"],
+            "cpos": d.get("plasmid_pos"),               # on the clone, for its report's #pos=
             "design": dbase, "clone": cbase,
             "change": _change(d["kind"], dbase, cbase, "the design", "the clone"),
             "where": ", ".join(f["name"] for f in d.get("features") or []) or "-",

@@ -531,6 +531,7 @@ def run_crosscheck(db, run_id: int) -> bool:
     informative = [smp.informative for _, smp in loaded if not smp.control and smp.informative]
     typical = statistics.median(informative) if informative else None
     names = {s.barcode: s.alias for s in run.samples if s.alias}
+    best = _best_clones(run, plasmids, results)
     for s, smp in plasmids:
         r = results.get(s.barcode) or crosscheck.Result(s.barcode)
         mixes = [x for x in r.sources if x.level == "mix"]     # 2% or more (crosscheck.py)
@@ -562,9 +563,30 @@ def run_crosscheck(db, run_id: int) -> bool:
                 "match": list(m) if m else None,
                 "url": f"/samples/{s.id}/download/second" if s.barcode in seconds else None,
                 "file": fname or None}
+        if s.id in best:
+            label["best"] = best[s.id]
         s.crosscheck = json.dumps(crosscheck_named(label, names))
     db.commit()
     return True
+
+
+def _best_clones(run, plasmids, results) -> dict:
+    """compare.best_clones for the run, leaving out every clone that carries another plasmid
+    (#34). Best-effort: the other labels are stored whatever happens here."""
+    from validation_engine import crosscheck
+
+    from . import compare
+    mixed = set()
+    for s, _smp in plasmids:
+        r = results.get(s.barcode) or crosscheck.Result(s.barcode)
+        if (any(x.level == "mix" for x in r.sources)
+                or any(k in (s.job.verdict_reason or "") for k in _SECOND_PLASMID_REASONS)):
+            mixed.add(s.id)
+    try:
+        return compare.best_clones([s for s, _ in plasmids], excluded=mixed)
+    except Exception:
+        log.warning("best clones for run %s not found (non-fatal)", run.id, exc_info=True)
+        return {}
 
 
 def _fasta_seq(path: Path | None) -> str:
@@ -638,6 +660,106 @@ def _same_group_label(members: tuple, diffs: int, length: int | None = None) -> 
     else:
         how = f"differ by only {crosscheck.bases(diffs)}" + (f" ({pct} identical)" if pct else "")
     return f"{who} {how}: {crosscheck.SAME_MEANING}"
+
+
+# -- a design's map on the References page (#33) ------------------------------------------
+# Its features are kept beside its FASTA, made once: a GenBank design's own, or pLannotate's
+# (6-9 s, in the low lane, never in a page request). A pending marker stops a second queue.
+DESIGN_MAP_SUFFIX = ".map.json"
+DESIGN_MAP_PENDING_S = 600
+
+
+def design_map_path(ref: "models.Reference") -> Path:
+    return Path(ref.full_path).with_name(Path(ref.full_path).stem + DESIGN_MAP_SUFFIX)
+
+
+def design_map(ref: "models.Reference") -> dict | None:
+    """``{"features": [...], "source": "GenBank" | "pLannotate"}`` when made, else None (a
+    GenBank design's is made here and now: reading its own features takes no time)."""
+    path = design_map_path(ref)
+    genbank = bool(ref.genbank_path and Path(ref.genbank_path).is_file())
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        # never another design's, kept before; a GenBank design's own features over any other
+        if kept.get("sha") == _design_sha(ref) and (kept.get("source") == "GenBank") == genbank:
+            return kept
+    except (OSError, ValueError, AttributeError):
+        pass
+    if genbank:
+        from validation_engine.design_features import genbank_features
+        feats = next(iter(genbank_features(Path(ref.genbank_path)).values()), [])
+        return _keep_design_map(ref, feats, "GenBank")
+    return None
+
+
+def _design_sha(ref: "models.Reference") -> str:
+    import hashlib
+
+    from . import references as references_mod
+    return hashlib.sha256(references_mod.load_seq(ref.full_path).encode()).hexdigest()[:16]
+
+
+def _keep_design_map(ref: "models.Reference", feats, source: str) -> dict:
+    path = design_map_path(ref)
+    out = {"features": [list(f) for f in feats or ()], "source": source, "sha": _design_sha(ref)}
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(out), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        log.warning("design map not kept: %s", exc)
+    path.with_suffix(".pending").unlink(missing_ok=True)
+    return out
+
+
+def request_design_map(ref: "models.Reference") -> str:
+    """Queue the design's annotation unless it is made or already queued: "ready", "queued"
+    or "failed" (the queue is down)."""
+    if design_map(ref) is not None:
+        return "ready"
+    pending = design_map_path(ref).with_suffix(".pending")
+    try:
+        if time.time() - pending.stat().st_mtime < DESIGN_MAP_PENDING_S:
+            return "queued"
+    except OSError:
+        pass
+    try:
+        pending.write_text(str(time.time()), encoding="utf-8")
+        queue_low.enqueue(annotate_design_job, ref.id, job_timeout=DESIGN_MAP_PENDING_S)
+    except Exception:
+        log.warning("design map for reference %s not queued", ref.id, exc_info=True)
+        pending.unlink(missing_ok=True)
+        return "failed"
+    return "queued"
+
+
+def annotate_design_job(ref_id: int) -> str:
+    """The worker's side of request_design_map: pLannotate on the design, through the
+    samples' annotation cache, kept as its map."""
+    from .db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        ref = db.get(models.Reference, ref_id)
+        if ref is None:
+            return "gone"
+        if design_map(ref) is not None:
+            return "done"
+        from validation_engine import annotate_cache as _ac
+        from validation_engine.config import PipelineConfig
+        from validation_engine.design_features import DesignAnnotator
+
+        from . import references as references_mod
+        cfg = PipelineConfig()
+        _set_annotate_cache(cfg, ref.ref_set.owner_id if ref.ref_set else None)
+        with tempfile.TemporaryDirectory(prefix="pv-design-map-") as tmp:
+            feats = DesignAnnotator(cache=_ac.from_config(cfg), out_dir=Path(tmp),
+                                    threads=settings.resources.pipeline_threads)(
+                ref.name, references_mod.load_seq(ref.full_path))
+        _keep_design_map(ref, feats, "pLannotate")
+        return "done"
+    finally:
+        db.close()
 
 
 def enqueue_crosscheck(run_id: int) -> str:

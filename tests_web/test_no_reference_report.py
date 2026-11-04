@@ -4,7 +4,7 @@ Without a reference the report showed a green PASS and nothing about what it mea
 the guide warns that a PASS says the reads support the sequence, not that it is the design.
 And comparing a finished sample with a design afterwards left its report saying no reference
 was supplied, with no link to the comparison. Now the report says "Not checked against a
-reference" with what a PASS means and a "Compare to a design" link, or draws the newest
+reference" with what a PASS means and a "Validate against a design" link, or draws the newest
 comparison made since (its reference, identity, differences and verdict, linked).
 
 Run (web env, repo root):  python -m unittest tests_web.test_no_reference_report -v

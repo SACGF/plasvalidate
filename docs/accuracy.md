@@ -73,7 +73,7 @@ The 4 SUP samples that differed from the design are barcode51 on each flow cell,
 in which about 70% of the reads carry a one-base variant and 30% the design's base.
 PlasValidate delivers the majority version, as EPI2ME does (the two sequences are
 byte-identical), and WARNs on all four, naming the position. Given the design
-(**Compare to a design** in the portal, or `--references` on the command line), it FAILs each
+(**Validate against a design** in the portal, or `--references` on the command line), it FAILs each
 of these samples and lists the difference with the reads behind it: 68% of reads carry barcode51's variant and 31% the design's base. Against their
 designs, barcode02's base is carried by 99.7% of reads, and barcode19's shorter run by 97% (a
 homopolymer, which the report marks as a place nanopore reads can miscount).
