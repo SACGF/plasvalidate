@@ -59,6 +59,7 @@ is the minority version; all 4 WARN. Among the scored samples, no assembly that 
 the design received a PASS.
 
 **Known limitations, in brief.** It is tested on R10.4.1 reads of plasmids grown in E. coli.
+Tested on plasmids up to 22 kb; above 30 kb a sample WARNs.
 A minority under about 15-30% of the molecules, depending on the problem, can pass. Below 60x
 consensus depth every sample FAILs. Without a design, a sample whose reads all agree passes
 even if it differs from its design. Mixtures are failed, not separated. The full results and

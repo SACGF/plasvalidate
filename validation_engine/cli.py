@@ -394,7 +394,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["flye", "miniasm", "canu"], metavar="NAME",
         help="primary assembler for each subsample: 'miniasm' (miniasm + minipolish, the "
              "default: more accurate, faster and reproducible on the 384-clone benchmark), "
-             "'flye' (--nano-hq) or 'canu' (needs canu on PATH, not supported on ARM). The "
+             "'flye' (--nano-hq) or 'canu' (needs canu on PATH). The "
              "--fallback-assembler still applies on failure regardless (default: %(default)s).",
     )
     reconcile_opt.add_argument(

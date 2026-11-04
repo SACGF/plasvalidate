@@ -56,6 +56,11 @@ SECOND_SPECIES_FAIL = 0.10
 MIN_INFORMATIVE_READS = 50   # phased reads needed to read the mixed-clone check as it stands
 MIN_SPANNING_READS = 5       # whole-molecule reads that resolve near-identical copies
 MIN_CALL_READS = 25          # from here a second plasmid is called when clearly above the line
+# The declared size limit (1.3.1): the largest plasmid the benchmarks and the ELP set hold is
+# TESTED_UP_TO_BP (p12); above UNTESTED_ABOVE_BP a sample WARNs, since every check leans on reads
+# that span the whole plasmid, and those thin out as plasmids grow.
+TESTED_UP_TO_BP = 22_256
+UNTESTED_ABOVE_BP = 30_000
 
 
 @dataclass
@@ -575,6 +580,14 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
                         f"the read lengths don't support the expected size")
         elif off > PREDICT_WARN:
             warn.append(f"read-length ~{re_} bp is {off * 100:.0f}% off expected {exp} bp")
+
+    # Above the tested range: the assembled length, else the operator's size, else the reads'
+    # prediction (so a sample that didn't assemble is still told).
+    size = record.length or record.expected_size or record.predicted_size
+    if size and size > UNTESTED_ABOVE_BP:
+        warn.append(f"{size:,} bp is larger than any plasmid PlasValidate has been tested on "
+                    f"(up to {TESTED_UP_TO_BP:,} bp); its checks rely on reads that span the "
+                    f"whole plasmid, which are fewer at this size")
 
     # Damaged read files that were partly read: the reads they held after the damage are lost.
     if record.salvaged:
