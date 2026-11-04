@@ -485,7 +485,10 @@ workers the `plasvalidate` group from step 1.
   goes to no other service, and internet addresses are held briefly and expire on their own.
   Three things on the host can quietly break that, so settle them before launch:
   - backups stay on machines you run and expire within the results retention (30 days by
-    default), as under [Backups](#backups);
+    default), as under [Backups](#backups). The database holds the deletion records (kept
+    365 days, `PLASVALIDATE_AUDIT_DAYS`), which name runs and accounts by their ids; a backup
+    kept longer keeps them longer too. A run deleted on request is gone from the backups
+    only once the last backup holding it expires;
   - NGINX's access log records every visitor's address and the share-link URLs they open, so
     rotate it within a week (`daily` and `rotate 7` in `/etc/logrotate.d/nginx`, which covers
     every `/var/log/nginx/*.log`, the portal's own access and upload logs included);
@@ -494,6 +497,13 @@ workers the `plasvalidate` group from step 1.
     which can be months: set `MaxRetentionSec=7day` in `/etc/systemd/journald.conf`.
 
   If any of these has to be kept longer, change the privacy page first.
+- **The API.** It is off (`PLASVALIDATE_API=off`). To let a LIMS or a script use it, turn it on
+  with `approved` first: then a superuser lets each account in with the "API" switch in the
+  Workers page's user table, and the account makes its tokens on its Account page. `all` lets
+  every account in, which suits a server inside your own organisation; read SECURITY.md's API
+  section before using `all` on a public one. Check that NGINX's log format records no
+  `Authorization` header (the default `combined` format doesn't). [api.md](api.md) has the
+  routes.
 
 ### A smaller machine
 
