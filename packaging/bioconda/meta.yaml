@@ -1,0 +1,101 @@
+{% set name = "plasvalidate" %}
+{% set version = "1.2.5" %}
+# sha256 of GitHub's archive of the v1.2.5 tag. While the repository is private that URL
+# answers 404; the hash was taken from the same archive fetched with a token, and matches
+# `git archive --format=tar --prefix=plasvalidate-1.2.5/ v1.2.5 | gzip -n` byte for byte.
+{% set sha256 = "4b9632567c8d3e50442d4d73655e20a5a45985f8c94737909768a99326b6e84a" %}
+
+package:
+  name: {{ name }}
+  version: {{ version }}
+
+source:
+  url: https://github.com/SACGF/plasvalidate/archive/refs/tags/v{{ version }}.tar.gz
+  sha256: {{ sha256 }}
+
+build:
+  number: 0
+  noarch: python
+  script: {{ PYTHON }} -m pip install . --no-deps --no-build-isolation --no-cache-dir -vvv
+  entry_points:
+    - validation-engine = validation_engine.cli:main
+    - plasvalidate = plasvalidate.cli:main
+  run_exports:
+    - {{ pin_subpackage(name, max_pin="x") }}
+
+requirements:
+  host:
+    - python >=3.10
+    - pip
+    - setuptools >=77
+  run:
+    - python >=3.10
+    # engine: Python libraries (pyproject.toml's dependencies)
+    - mappy >=2.24
+    - numpy >=1.21
+    - pyabpoa >=1.4
+    - python-edlib >=1.3
+    - python-isal >=1.8
+    - biopython >=1.79              # the genbank extra (pLannotate needs it too)
+    # engine: tools run as subprocesses (environment.yml)
+    - minimap2 >=2.31
+    - miniasm >=0.3
+    - minipolish >=0.2.1
+    - racon >=1.5.0
+    - flye >=2.9.6
+    - medaka >=2.2.1
+    - plannotate >=2.0.0
+    - samtools
+    # portal (pyproject.toml's web extra), and the Redis server `plasvalidate serve` starts
+    - fastapi >=0.110
+    - starlette >=0.49.1
+    - anyio
+    - uvicorn-standard >=0.29
+    - gunicorn >=23
+    - jinja2 >=3.1.6
+    - python-multipart >=0.0.18
+    - itsdangerous >=2.1
+    - sqlalchemy >=2.0
+    - psycopg2 >=2.9
+    - redis-py >=5.0
+    - rq >=1.16
+    - bcrypt >=4.0
+    - zipstream-ng >=1.7
+    - authlib >=1.9.1
+    - httpx >=0.27
+    - redis-server
+
+test:
+  imports:
+    - validation_engine
+    - plasvalidate
+  # No `pip check`: Medaka's package declares pip names conda doesn't use (ont-mappy,
+  # ont-parasail) and a pysam ceiling its conda package does not keep, so it always fails.
+  commands:
+    - validation-engine --help
+    - plasvalidate --help
+    - validation-engine --version
+    - plasvalidate --version
+
+about:
+  home: https://plasvalidate.com
+  license: CC-BY-NC-4.0
+  license_family: CC
+  license_file:
+    - LICENSE
+    - THIRD-PARTY-NOTICES.md
+  summary: Plasmid reconstruction and quality control from Oxford Nanopore reads.
+  description: |
+    PlasValidate assembles each barcode's plasmid from its Oxford Nanopore reads alone,
+    polishes it, starts it at its origin of replication, annotates it and checks it against
+    its reads, giving a PASS, WARN or FAIL verdict per sample with the reason. Designs
+    (FASTA or GenBank) are optional. `validation-engine` runs the pipeline from the command
+    line; `plasvalidate` runs the web portal. pLannotate's databases are downloaded once
+    after installing, with `plannotate setupdb`. Free for non-commercial research use
+    (CC BY-NC 4.0); commercial use needs a separate licence.
+  dev_url: https://github.com/SACGF/plasvalidate
+  doc_url: https://github.com/SACGF/plasvalidate/tree/main/docs
+
+extra:
+  recipe-maintainers:
+    - AshtonPooley
