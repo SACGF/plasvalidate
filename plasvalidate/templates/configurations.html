@@ -105,6 +105,43 @@
   </div>
 {% endmacro %}
 
+{# Read-only view of a built-in (Fast): the engine preset's values over the default's, what it
+   changes and what it gives up. Not editable. #}
+{% macro builtin_detail(cfg, vals, changed, notes) %}
+  <div class="card cfgcard">
+    <div class="cfghead">
+      <span class="cfgname" style="font-weight:600">{{ cfg.name }}</span>
+      <span class="pl builtin">built-in</span>
+    </div>
+    <p class="hint" style="margin:0 0 10px">{{ notes.gives_up }} Its reports and run-page rows
+      say they were made with {{ cfg.name }}, and list each check it did not run as
+      "not run ({{ cfg.name }})". Built in and <b>not editable</b>; create your own
+      configuration to customise the pipeline.</p>
+    <div class="cfgsec">What {{ cfg.name }} changes</div>
+    <table class="tbl cfgdiff">
+      <thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">{{ cfg.name }}</th></tr></thead>
+      <tbody>
+      {% for label, was, now in notes.changes %}<tr><td>{{ label }}</td><td class="mono">{{ was }}</td><td class="mono"><b>{{ now }}</b></td></tr>{% endfor %}
+      </tbody></table>
+    <p class="hint" style="margin:8px 0 14px">Not run ({{ cfg.name }}): {{ notes.not_run | join(', ') }}.
+      It keeps the checks that decide whether the sequence is right (assembly, circularity, size,
+      depth, agreement, the comparison with a design) and the mixed-clone FAIL.</p>
+    {% for sec in (sections or ['Pipeline']) %}
+      {% set secfields = fields | selectattr('section', 'equalto', sec) | list %}
+      {% if secfields %}
+        <div class="cfgsec">{{ sec }}</div>
+        <div class="cfggrid">
+          {% for f in secfields %}
+            {% if f.group and loop.changed(f.group) %}<div class="cfgsub">{{ f.group }}</div>{% endif %}
+            <div class="cfgf"><span>{{ f.label }}</span>
+              <div class="mono" style="padding:6px 0;{{ 'font-weight:600' if f.key in changed else 'color:var(--muted)' }}">{{ f.label_of(vals.get(f.key)) }}</div></div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endfor %}
+  </div>
+{% endmacro %}
+
 {% block content %}
 <div class="head">
   <h1>Pipeline configurations</h1>
@@ -122,6 +159,7 @@
     {% for c in configs %}
       <a class="cfg-item {{ 'on' if selected and selected.id == c.id else '' }}" href="/configurations/{{ c.id }}">
         <span class="cfg-item-name">{{ c.name }}</span>
+        {% if c.builtin %}<span class="pl builtin">built-in</span>{% endif %}
         {% if c.lab %}<span class="hint" style="margin:0">{{ c.lab.name }}</span>{% endif %}
       </a>
     {% endfor %}
@@ -131,6 +169,8 @@
   <div class="cfg-detail">
     {% if is_new %}
       {{ config_detail(none, prefill, prefill_approx) }}
+    {% elif selected and selected.builtin %}
+      {{ builtin_detail(selected, builtin_values, builtin_changed, builtin_notes(selected.builtin)) }}
     {% elif selected %}
       {% if selected.owner_id == user.id or user.is_superuser %}
         <div style="margin-bottom:10px">{% with action="/configurations/" ~ selected.id ~ "/lab", current=selected.lab, return_to="/configurations/" ~ selected.id %}{% include "_lab_choice.html" %}{% endwith %}</div>

@@ -81,7 +81,7 @@
           <td class="ln ap">{{ '{:,}'.format(r.approx_size) if r.approx_size else 'predict' }}</td>
           <td class="ln rs"></td>
           {% if with_ref %}<td class="rf"></td>{% endif %}
-          <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}{% if r.same_as %}<span class="sameflag" title="{{ r.same_as[:1]|upper }}{{ r.same_as[1:] }}">SAME</span>{% endif %}</td>
+          <td class="st">{{ r.status }}{% if r.second_plasmid %}<span class="mixflag" title="{{ r.mix_tip }}">MIX</span>{% endif %}{% if r.preset_note %}<span class="fastflag" title="{{ r.preset_note }}">{{ r.preset|upper }}</span>{% endif %}{% if r.same_as %}<span class="sameflag" title="{{ r.same_as[:1]|upper }}{{ r.same_as[1:] }}">SAME</span>{% endif %}</td>
           <td class="mono tm"></td>
           <td class="lk"><a href="{{ r.report_url }}">Report</a>{% if r.validation_url %} · <a class="vrep" href="{{ r.validation_url }}">Validation report</a>{% endif %}{% if r.compare_url %} · <a class="cmp" href="{{ r.compare_url }}">Validate against a design</a>{% endif %}</td>
         </tr>
@@ -279,6 +279,11 @@
         var xc = document.createElement('span');
         xc.className = 'mixflag'; xc.textContent = 'MIX'; xc.title = r.mix_tip || r.second_plasmid;
         st.appendChild(xc);
+      }
+      if (r.preset_note){
+        var pf = document.createElement('span');
+        pf.className = 'fastflag'; pf.textContent = (r.preset || '').toUpperCase(); pf.title = r.preset_note;
+        st.appendChild(pf);
       }
       if (r.same_as){
         var sf = document.createElement('span');

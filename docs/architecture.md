@@ -86,11 +86,16 @@ the same answer in any order. Stages worth knowing about:
   `crosscheck.control_verdict` against the run's median plasmid-length reads.
   The same pass splits the non-plasmid reads into E. coli (the bundled K-12 genome) and
   other DNA, for information only; `--no-ecoli-split` turns that off.
-- **One configuration.** PlasValidate ships a single default, called Default in the portal: up
-  to 12 subsamples per barcode, assembled once a barcode has 24x of plasmid-length reads. An
-  A/B of every setting found nothing worth a second preset: at full depth nothing beat the
-  defaults. With miniasm the default usually stops after 4 subsamples anyway, and on the
-  benchmark capping it at 3 saved little time and matched the design less often.
+- **Two built-in configurations.** Default, the engine's own values: up to 12 subsamples per
+  barcode, assembled once a barcode has 24x of plasmid-length reads. An A/B of every setting
+  found nothing that beat it at full depth. Fast (1.3.1, `validation_engine.config.PRESETS`,
+  `--preset fast`) trades some accuracy for speed: 3 subsamples first, about half the reads
+  for refine, Medaka and the read checks, pLannotate's fast mode, and no minority-clone test or
+  second-plasmid assembly. It keeps every check that decides whether the sequence is right and
+  the mixed-clone FAIL. The checks it skips are recorded (`qc_config.json`'s `not_run`) and
+  shown as "not run (Fast)" in the report, `qc_summary.tsv` and the run page; they are never
+  verdict reasons. The portal keeps Fast as a row owned by no one (`configuration.builtin`)
+  so samples can point at it, and always runs it with the engine's values.
 - **Fallbacks** fire only when miniasm's replicates fail or conflict with the size the reads
   show: Flye assembles a fresh draw, and if that fails too, a read-guided abPOA consensus is
   built from full-length reads (`steps/read_consensus.py`). The read-guided consensus also
