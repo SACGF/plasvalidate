@@ -1,17 +1,27 @@
 # What a `local` build (--build-arg ASSETS=local) bakes into the image, checked with
-# `sha256sum --strict -c` before anything is installed: Medaka's nine R10.4.1 models and
-# pLannotate's database bundle v2 (the 20 files and its manifest). vendor_assets.py copies
-# these from an environment into the folder given as --build-context plv_vendor=<dir>.
-# Changing a line here changes what every release image carries: say why in the commit.
+# `sha256sum --strict -c` before anything is installed: Medaka's default model set (the 14
+# models `validation-engine models fetch --set default` installs) and pLannotate's database
+# bundle v2 (the 20 files and its manifest). vendor_assets.py copies these from an environment
+# into the folder given as --build-context plv_vendor=<dir>.
+# A `# pending` line is a model whose file has not been fetched on the machine these hashes
+# were taken on. After the approved fetch (validation-engine models fetch --set default), record
+# it with vendor_assets.py --record; vendor_assets.py, and so a release build, refuses while any
+# is pending. Changing a line here changes what every release image carries: say why in the
+# commit.
 5f1f1186b0b734aae9c4c72aadc705a921128ccce4b919ea9134074a8d144278  medaka/r1041_e82_400bps_bacterial_methylation_model_pt.tar.gz
+4e5769848bed7b4e490c111fd8ddf4dad674500db72771a7ec15d4df727afc85  medaka/r1041_e82_400bps_sup_v5.0.0_model_pt.tar.gz
+143ba9c04f4026c6d49680af807b466c33a11208e367b8e9bc5b83e87c429e2d  medaka/r1041_e82_400bps_sup_v5.2.0_model_pt.tar.gz
+# pending  medaka/r1041_e82_260bps_hac_v4.0.0_model_pt.tar.gz
+# pending  medaka/r1041_e82_260bps_hac_v4.1.0_model_pt.tar.gz
+# pending  medaka/r1041_e82_400bps_hac_g615_model_pt.tar.gz
+# pending  medaka/r1041_e82_400bps_hac_g632_model_pt.tar.gz
+# pending  medaka/r1041_e82_400bps_hac_v4.0.0_model_pt.tar.gz
+# pending  medaka/r1041_e82_400bps_hac_v4.1.0_model_pt.tar.gz
+# pending  medaka/r1041_e82_400bps_hac_v4.2.0_model_pt.tar.gz
 b4c9d946f6a845421a6581c33ee49558556ac3979019bb68e33706f3bd3fadd7  medaka/r1041_e82_400bps_hac_v4.3.0_model_pt.tar.gz
 8ca91baf9861f6a6270fefd3c7dc31efa9a55fa9e25c5e7e31a10e1bee8ded6f  medaka/r1041_e82_400bps_hac_v5.0.0_model_pt.tar.gz
 27103066aae241f9172e6d473caf8fe4489d354e2d2948e79d18e7336a728ca3  medaka/r1041_e82_400bps_hac_v5.2.0_model_pt.tar.gz
-27f545cfe5b6460716b8af1452c21bf6f2b4f58d81b6191fcb12d06e2a259f27  medaka/r1041_e82_400bps_hac_v6.0.0_model_pt.tar.gz
-8f930d531c056a94be187c65b8b52b717b876f73c37920d11b57684d63708cb2  medaka/r1041_e82_400bps_hac_variant_v5.0.0_model_pt.tar.gz
-4e5769848bed7b4e490c111fd8ddf4dad674500db72771a7ec15d4df727afc85  medaka/r1041_e82_400bps_sup_v5.0.0_model_pt.tar.gz
-143ba9c04f4026c6d49680af807b466c33a11208e367b8e9bc5b83e87c429e2d  medaka/r1041_e82_400bps_sup_v5.2.0_model_pt.tar.gz
-4ab58f9f800725528c8557c401bef3e54f0dbb8e361ac6c2023dccb46707c261  medaka/r1041_e82_400bps_sup_variant_v5.0.0_model_pt.tar.gz
+# pending  medaka/r941_min_hac_g507_model_pt.tar.gz
 21fd2f816be872b3a4fb039b20db86c61d875e178ef8a0d3b9ea6c17ef095d3b  plannotate/BLAST_dbs/snapgene.nhr
 c131b4e572c6bc95708f76271cfdee89937517488eec410d8ebaaedf32f5b8d9  plannotate/BLAST_dbs/snapgene.nin
 3070b17495447d44c49fc3bee2eb40ee68fed3445cad26ca6a661a50afeae797  plannotate/BLAST_dbs/snapgene.nsq

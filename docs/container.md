@@ -27,10 +27,11 @@ Bioconda recipe. Neither is published yet.
   pins it to 2.9.1, the version the tests ran with, and takes its CPU build, which is several
   GB smaller than the CUDA one. A GPU build is a build argument away (see
   [A GPU](#a-gpu)).
-- Medaka's nine R10.4.1 models: `r1041_e82_400bps_bacterial_methylation`, the hac models
-  v4.3.0, v5.0.0, v5.2.0 and v6.0.0, the sup models v5.0.0 and v5.2.0, and the v5.0.0
-  variant models (18 MB). Reads from another basecaller model fetch theirs the first time,
-  which needs the network.
+- Medaka's default model set, the 14 models `validation-engine models fetch --set default`
+  installs: the bacterial methylation model, PlasValidate's `--no-bacteria` model, Medaka's
+  default and every hac basecaller's own model. `validation-engine models check` lists them.
+  Reads from a basecaller model outside the set fetch theirs the first time, which needs the
+  network; an `--offline` run stops instead, naming the model.
 - pLannotate's databases, unless the image is built without them (see below).
 - `LICENSE`, `THIRD-PARTY-NOTICES.md`, `CHANGELOG.md` and the lock file in
   `/opt/conda/share/plasvalidate/`, every conda package's own licence files in
@@ -60,7 +61,8 @@ models). Only the files the Dockerfile copies are sent to the build (`.dockerign
 | `CUDA_VERSION` | `12.9` | With `cuda`: the CUDA version the solver may assume the host's driver supports. |
 | `PLANNOTATE_DB` | `bake` | `none` leaves pLannotate's databases out of the image. |
 | `PLANNOTATE_DATABASE_SHA256` | unset | The sha256 the database archive must have. |
-| `MEDAKA_MODELS` | the nine above | The Medaka models put in the image, space-separated; empty for none. |
+| `MEDAKA_SET` | `default` | The Medaka models put in the image: `default` (the 14 above), `all` (every consensus model Medaka knows) or `none`. |
+| `MEDAKA_MODELS` | empty | More Medaka models to add to the set, space-separated. |
 | `MICROMAMBA_IMAGE` | `mambaorg/micromamba:2.3.3` | The base image. A release pins it by digest, from `packaging/docker/base-image.txt`. |
 | `ASSETS` | `download` | `local` installs Medaka's models and pLannotate's databases from the `plv_vendor` build context instead of downloading them (see below). |
 | `VERSION` | empty | The release, recorded as the image's `org.opencontainers.image.version` label; the self-test checks `validation-engine --version` against it. |
@@ -245,7 +247,12 @@ the base image comes from Docker Hub (`registry-1.docker.io`, `auth.docker.io`,
    mambaorg/micromamba:2.3.3`). The release script refuses to build while it says
    `UNRECORDED`.
 2. **Vendor the assets** (`vendor_assets.py`, above). It exits 1 on any file that doesn't
-   match `assets.sha256`.
+   match `assets.sha256`, and while any model there is still `# pending`: 8 of the 14 were
+   never fetched on the machine the hashes were taken on (only 6 were installed). Fetch them
+   once, with the network approved (`validation-engine models fetch --set default`), record
+   their hashes (`vendor_assets.py --env <env> --out <dir> --record`) and commit
+   `assets.sha256`. The image then builds from `validation-engine models fetch --set default
+   --from /vendor/medaka` and checks the set with `validation-engine models check`.
 3. **Build** `plasvalidate:VERSION` (CPU) and `plasvalidate:VERSION-cuda12.9` (GPU, with
    `--build-arg TORCH_VARIANT=cuda --build-arg CUDA_VERSION=12.9`), both in `local` mode.
 4. **Self-test** each with no network: `scripts/onsite_smoke.sh plasvalidate:VERSION`

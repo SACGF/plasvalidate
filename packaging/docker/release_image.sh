@@ -6,7 +6,8 @@
 #   packaging/docker/release_image.sh VERSION [--run] [--step STEP]
 #
 # Without --run it only prints the commands. Steps, in order (default: all):
-#   check     the base image is pinned by digest (packaging/docker/base-image.txt)
+#   check     the base image is pinned by digest (packaging/docker/base-image.txt) and every
+#             model in assets.sha256 has its hash recorded
 #   vendor    copy and check Medaka's models and pLannotate's databases (vendor_assets.py)
 #   build     the CPU image plasvalidate:VERSION and the GPU image plasvalidate:VERSION-cuda12.9
 #   selftest  the self-test in both, with no network (scripts/onsite_smoke.sh)
@@ -26,7 +27,7 @@
 #   CUDA_TAG     the CUDA version of the GPU image (default: 12.9)
 set -euo pipefail
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 2; }
 [ $# -ge 1 ] || usage
 VERSION=$1; shift
 RUN=0; STEP=all
@@ -67,6 +68,13 @@ if want check; then
        echo "  docker inspect --format '{{index .RepoDigests 0}}' mambaorg/micromamba:2.3.3" >&2
        [ "$RUN" = 1 ] && exit 1 ;;
   esac
+  if grep -q '^# pending' "$ROOT/packaging/docker/assets.sha256"; then
+    echo "release_image.sh: Medaka models in assets.sha256 are still pending (no hash yet):" >&2
+    grep '^# pending' "$ROOT/packaging/docker/assets.sha256" | sed 's/^# pending */  /' >&2
+    echo "  fetch them (validation-engine models fetch --set default), then" >&2
+    echo "  vendor_assets.py --env <env> --out <dir> --record" >&2
+    [ "$RUN" = 1 ] && exit 1
+  fi
 fi
 
 if want vendor; then

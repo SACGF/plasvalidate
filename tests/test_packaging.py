@@ -236,6 +236,10 @@ class TestReleaseImage(unittest.TestCase):
         self.assertIn("RUN --network=none --mount=type=bind,from=plv_vendor,target=/vendor",
                       self.dockerfile)
         self.assertIn("sha256sum --strict -c /tmp/assets.sha256", self.dockerfile)
+        self.assertIn('validation-engine models fetch --set "$MEDAKA_SET" $extra --from '
+                      '/vendor/medaka', self.dockerfile)
+        self.assertEqual(
+            self.dockerfile.count('validation-engine models check --set "$MEDAKA_SET"'), 2)
         self.assertIn("COPY packaging/docker/assets.sha256 /tmp/assets.sha256", self.dockerfile)
         self.assertIn("_validate_database_manifest", self.dockerfile)
         self.assertIn('org.opencontainers.image.version="${VERSION}"', self.dockerfile)
@@ -246,10 +250,17 @@ class TestReleaseImage(unittest.TestCase):
         assets = self.va.read_assets()
         for digest in assets.values():
             self.assertRegex(digest, r"^[0-9a-f]{64}$")
-        models = self._arg("MEDAKA_MODELS").split()
-        self.assertEqual(len(models), 9)
-        self.assertEqual({f"medaka/{m}_model_pt.tar.gz" for m in models},
-                         {k for k in assets if k.startswith("medaka/")})
+        self.assertEqual(self._arg("MEDAKA_SET"), "default")
+        self.assertEqual(self._arg("MEDAKA_MODELS"), "")
+        named = {k for k in assets if k.startswith("medaka/")} | set(self.va.read_pending())
+        self.assertEqual(len(named), 14)
+        self.assertTrue(all(n.endswith("_model_pt.tar.gz") for n in named))
+        # the set itself, from Medaka's own tables, when Medaka is installed here
+        from validation_engine import medaka_models
+        cat = medaka_models.catalogue()
+        if cat is not None:
+            self.assertEqual(named, {f"medaka/{m}_model_pt.tar.gz"
+                                     for m in medaka_models.model_set(cat, "default")})
         try:
             from plannotate._package_data import REQUIRED_DATABASE_FILES
         except ImportError:
@@ -291,6 +302,16 @@ class TestReleaseImage(unittest.TestCase):
                                            "--check"]), 1)
             (sp / "medaka" / "data" / "m1_model_pt.tar.gz").unlink()
             self.assertEqual(self.va.main(args), 1)
+            # a pending model refuses, until --record takes its hash from the environment
+            (sp / "medaka" / "data" / "m1_model_pt.tar.gz").write_bytes(b"model one")
+            (sp / "medaka" / "data" / "m2_model_pt.tar.gz").write_bytes(b"model two")
+            sums.write_text(sums.read_text() + "# pending  medaka/m2_model_pt.tar.gz\n")
+            self.assertEqual(self.va.main(args), 1)
+            self.assertEqual(self.va.main(args + ["--record"]), 0)
+            self.assertIn(f"{hashlib.sha256(b'model two').hexdigest()}  medaka/m2_model_pt.tar.gz",
+                          sums.read_text())
+            self.assertEqual(self.va.read_pending(sums), [])
+            self.assertEqual((out / "medaka" / "m2_model_pt.tar.gz").read_bytes(), b"model two")
 
     def test_entry_script_runs_the_selftest(self):
         self.assertIn('if [ "${1:-}" = "selftest" ]', ENTRY.read_text(encoding="utf-8"))

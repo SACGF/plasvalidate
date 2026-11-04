@@ -9,7 +9,7 @@ selftest``); on a host with the conda environment it runs the same way from the 
 It stages the bundled reads (``plasvalidate/example_data/sample/barcode01.sample.fastq.gz``,
 the regression panel's ``example`` sample) as ``barcode01/`` in a temporary folder, runs
 
-    validation-engine -p 1 auto <in> -o <out> --threads 2 --no-progress
+    validation-engine -p 1 auto <in> -o <out> --threads 2 --no-progress --offline
 
 and checks, printing one line each:
 
@@ -223,7 +223,7 @@ def run_sample(engine: list[str], sample: Path, work: Path, threads: int,
     out = work / "out"
     before = model_files()
     cmd = [*engine, "-p", "1", "auto", str(work / "in"), "-o", str(out), "--threads",
-           str(threads), "--no-progress", *extra]
+           str(threads), "--no-progress", "--offline", *extra]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True)
     except OSError as exc:
