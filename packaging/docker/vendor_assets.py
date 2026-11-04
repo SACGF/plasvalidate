@@ -11,6 +11,12 @@ It copies every file named in ``assets.sha256`` (beside this script) into <dir> 
 and ``plannotate/``), then checks each copy against ``assets.sha256`` and each database file
 against pLannotate's own ``database-manifest.json``. It exits 1, naming the file, on any
 missing file or any mismatch, and 0 when <dir> is ready. ``--check`` only checks <dir>.
+
+A ``# pending`` line in ``assets.sha256`` names a model whose hash was never taken (the file
+had not been fetched where the others were): it exits 1 while any is pending. Once the model
+is installed (``validation-engine models fetch --set default``, with network approval),
+``--record`` copies it, writes its sha256 into ``assets.sha256`` in place of the pending line,
+and goes on as usual. Commit the changed ``assets.sha256`` with the reason.
 """
 
 from __future__ import annotations
@@ -27,6 +33,9 @@ HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "assets.sha256"
 
 
+_PENDING = "# pending"
+
+
 def read_assets(path: Path = ASSETS) -> dict[str, str]:
     """``{relative path: sha256}`` from a sha256sum file (comment lines skipped)."""
     out = {}
@@ -36,6 +45,20 @@ def read_assets(path: Path = ASSETS) -> dict[str, str]:
         digest, name = line.split(None, 1)
         out[name.strip().lstrip("*")] = digest
     return out
+
+
+def read_pending(path: Path = ASSETS) -> list[str]:
+    """The files named on ``# pending`` lines: in the set, their hash not yet recorded."""
+    return [line[len(_PENDING):].strip() for line in path.read_text(encoding="utf-8").splitlines()
+            if line.startswith(_PENDING)]
+
+
+def record(path: Path, rel: str, digest: str) -> None:
+    """Replace *rel*'s pending line in *path* with its hash, in place."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = [f"{digest}  {rel}" if ln.startswith(_PENDING) and ln[len(_PENDING):].strip() == rel
+             else ln for ln in lines]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def sha256(path: Path) -> str:
@@ -96,8 +119,30 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, required=True, help="the vendor folder")
     ap.add_argument("--assets", type=Path, default=ASSETS, help="default: %(default)s")
     ap.add_argument("--check", action="store_true", help="only check --out")
+    ap.add_argument("--record", action="store_true",
+                    help="take the hash of each pending model from --env and write it into "
+                         "the assets file")
     a = ap.parse_args(argv)
+    if a.record:
+        if a.env is None:
+            ap.error("--record needs --env")
+        sp = site_packages(a.env)
+        for rel in read_pending(a.assets):
+            src = source_of(sp, rel)
+            if not src.is_file():
+                print(f"vendor: {rel}: still not in {a.env}; fetch it first "
+                      f"(validation-engine models fetch --set default)", file=sys.stderr)
+                return 1
+            record(a.assets, rel, sha256(src))
+            print(f"vendor: recorded {rel}")
     assets = read_assets(a.assets)
+    pending = read_pending(a.assets)
+    if pending:
+        for rel in pending:
+            print(f"vendor: {rel}: pending, its sha256 not yet recorded", file=sys.stderr)
+        print("vendor: fetch the models with network approval (validation-engine models fetch "
+              "--set default), then run this again with --record", file=sys.stderr)
+        return 1
     if not a.check:
         if a.env is None:
             ap.error("--env is needed unless --check")

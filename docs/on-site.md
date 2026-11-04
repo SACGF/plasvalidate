@@ -94,14 +94,16 @@ in its own container, put NGINX with TLS in front ([deploy.md](deploy.md)), and 
 
 ## 6. With the network off
 
-- **Medaka's models** for R10.4.1 reads are in the image: the bacterial methylation model, the
-  hac models v4.3.0, v5.0.0, v5.2.0 and v6.0.0, the sup models v5.0.0 and v5.2.0, and the
-  v5.0.0 variant models. Reads from another basecaller model need
-  theirs, which Medaka would try to download: that sample fails with the reason.
+- **Medaka's models**: the image carries the default set, the 14 models of `validation-engine
+  models fetch --set default` (the bacterial methylation model, the `--no-bacteria` model,
+  Medaka's default and every hac basecaller's own model); `validation-engine models check`
+  lists them. Reads from a basecaller model outside the set need its model: run with
+  `--offline` (or `PLASVALIDATE_OFFLINE=1`) and such a run stops at the start, naming the
+  model, instead of Medaka trying to download it. To add one, copy its
+  `*_model_pt.tar.gz` file in and run `validation-engine models fetch --model NAME --from DIR`.
 - **pLannotate's databases** are in the image.
-- **The plasmid map** in a report loads its drawing library (BokehJS) from `cdn.bokeh.org` in
-  1.3.0, so offline the map pane stays empty; the rest of the report works. A self-contained
-  map is planned for 1.3.1.
+- **The plasmid map** in a report carries its drawing library (BokehJS) inside it, so it
+  opens with no network.
 - **GitHub sign-in and mail** stay off unless they are set up ([configuration.md](configuration.md));
   neither is needed. Without mail the portal offers a browser notification instead.
 

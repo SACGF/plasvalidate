@@ -25,7 +25,9 @@
 #                    leave them to a one-off `plannotate setupdb` into a volume
 #   PLANNOTATE_DATABASE_SHA256
 #                    if set, the database archive must have this sha256 (download mode)
-#   MEDAKA_MODELS    the Medaka models put in the image (space-separated; empty for none)
+#   MEDAKA_SET       the Medaka models put in the image: default (the 14 of `validation-engine
+#                    models fetch --set default`), all (every consensus model), or none
+#   MEDAKA_MODELS    more Medaka models to add to the set (space-separated)
 #
 # The base image's tag is pinned here; a release pins it by digest as well, from
 # packaging/docker/base-image.txt (MICROMAMBA_IMAGE=mambaorg/micromamba:2.3.3@sha256:...).
@@ -46,7 +48,8 @@ ARG TORCH_VERSION=2.9.1
 ARG CUDA_VERSION=12.9
 ARG PLANNOTATE_DB=bake
 ARG PLANNOTATE_DATABASE_SHA256=""
-ARG MEDAKA_MODELS="r1041_e82_400bps_bacterial_methylation r1041_e82_400bps_sup_v5.0.0 r1041_e82_400bps_hac_v5.0.0 r1041_e82_400bps_sup_v5.2.0 r1041_e82_400bps_hac_v5.2.0 r1041_e82_400bps_hac_v6.0.0 r1041_e82_400bps_hac_v4.3.0 r1041_e82_400bps_sup_variant_v5.0.0 r1041_e82_400bps_hac_variant_v5.0.0"
+ARG MEDAKA_SET=default
+ARG MEDAKA_MODELS=""
 
 LABEL org.opencontainers.image.title="PlasValidate" \
       org.opencontainers.image.description="Plasmid reconstruction and quality control from Oxford Nanopore reads" \
@@ -118,8 +121,14 @@ RUN set -eux; \
       *) echo "ASSETS must be download or local, not '$ASSETS'" >&2; exit 1 ;; esac; \
     case "$PLANNOTATE_DB" in bake|none) ;; \
       *) echo "PLANNOTATE_DB must be bake or none, not '$PLANNOTATE_DB'" >&2; exit 1 ;; esac; \
+    case "$MEDAKA_SET" in default|all|none) ;; \
+      *) echo "MEDAKA_SET must be default, all or none, not '$MEDAKA_SET'" >&2; exit 1 ;; esac; \
+    extra=""; for m in $MEDAKA_MODELS; do extra="$extra --model $m"; done; \
     if [ "$ASSETS" = download ]; then \
-      if [ -n "$MEDAKA_MODELS" ]; then medaka tools download_models --models $MEDAKA_MODELS; fi; \
+      if [ "$MEDAKA_SET" != none ]; then \
+        validation-engine models fetch --set "$MEDAKA_SET" $extra; \
+        validation-engine models check --set "$MEDAKA_SET" $extra; \
+      fi; \
       if [ "$PLANNOTATE_DB" = bake ]; then \
         PLANNOTATE_DATABASE_SHA256="$PLANNOTATE_DATABASE_SHA256" plannotate setupdb; \
         plannotate databases > /dev/null; \
@@ -135,8 +144,11 @@ RUN --network=none --mount=type=bind,from=plv_vendor,target=/vendor \
       cd /vendor; \
       sha256sum --strict -c /tmp/assets.sha256; \
       sp="$(python -c 'import importlib.util as u; print(u.find_spec("plannotate").submodule_search_locations[0].rsplit("/", 1)[0])')"; \
-      mkdir -p "$sp/medaka/data"; \
-      for m in $MEDAKA_MODELS; do install -m 0644 "medaka/${m}_model_pt.tar.gz" "$sp/medaka/data/"; done; \
+      extra=""; for m in $MEDAKA_MODELS; do extra="$extra --model $m"; done; \
+      if [ "$MEDAKA_SET" != none ]; then \
+        validation-engine models fetch --set "$MEDAKA_SET" $extra --from /vendor/medaka; \
+        validation-engine models check --set "$MEDAKA_SET" $extra; \
+      fi; \
       if [ "$PLANNOTATE_DB" = bake ]; then \
         for d in BLAST_dbs diamond_dbs infernal_dbs; do \
           install -d "$sp/plannotate/data/$d"; \
