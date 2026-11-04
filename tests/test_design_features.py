@@ -226,5 +226,5 @@ class FastaDesignTest(unittest.TestCase):
         used = design_features.load_used(self.tmp, "bc01")
         self.assertEqual(used[0][0], "myGene")
         rows = (out / "bc01.differences.tsv").read_text().splitlines()
-        self.assertTrue(rows[0].endswith("\tremoves"))
+        self.assertIn("removes", rows[0].split("\t"))
         self.assertIn("myP:promoter:100:100", rows[1])

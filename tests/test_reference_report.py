@@ -57,6 +57,12 @@ class TestDifferencesInTheReport(unittest.TestCase):
         self.assertEqual(d["feature"], "AmpR")
         self.assertAlmostEqual(d["plasmid_share"], 1.0)
         self.assertTrue(d["reading"].startswith("The reads agree"))
+        # primers either side of it and the digest (#14), worked out on the delivered plasmid
+        aid = d["confirm"]
+        self.assertTrue(aid["worked_out"])
+        self.assertTrue(aid["primers_text"].startswith("Primers either side (product "))
+        self.assertEqual(aid["primers"]["forward"]["seq"],
+                         seq[aid["primers"]["forward"]["from"] - 1:aid["primers"]["forward"]["to"]])
         rows = {i[0]: i for i in data["checks"]["items"]}
         # one difference is one failed check, the identity said in the same row (1.2: the
         # separate green "Identity >= 99%" row beside a failed match is gone)
