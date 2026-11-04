@@ -1,2 +1,2 @@
-ref_pos	plasmid_pos	kind	ref	alt	context	likely_artifact	feature	frame	strand	removes
-1667	1667	SNP	G	A		no	AmpR	missense Leu70Phe	+	
+ref_pos	plasmid_pos	kind	ref	alt	context	likely_artifact	feature	frame	strand	removes	primers	forward_primer	forward_primer_tm	reverse_primer	reverse_primer_tm	product_bp	digest
+1667	1667	SNP	G	A		no	AmpR	missense Leu70Phe	+		Primers either side (product 599 bp)	GTAAGTTGGCCGCAGTGTTATCAC	60.0	CGCTTGTGGTGGATCACAGTTATTG	60.0	599	DraI cuts this clone 4 times, the design 3 times: 2,872 + 2,778 + 692 + 19 bp vs 3,470 + 2,872 + 19 bp
