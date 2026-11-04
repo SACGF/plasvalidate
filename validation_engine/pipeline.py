@@ -50,6 +50,7 @@ from .steps import concat as concat_step
 from .steps import control as control_step
 from .steps import heterogeneity as heterogeneity_step
 from .steps import hostfilter as hostfilter_step
+from .steps import inserts as inserts_step
 from .steps import polish as polish_step
 from .steps import predict as predict_step
 from .steps import refine as refine_step
@@ -85,6 +86,7 @@ _DIRS = {
     "repolish": "10b_polish",
     "annotate": "11_annotate",
     "variants": "12_variants",
+    "inserts": "12b_inserts",
     "support": "13_support",
     "heterogeneity": "14_heterogeneity",
     "structural": "15_structural",
@@ -95,7 +97,9 @@ _DIRS = {
 # mixed-clone and structural verdicts.
 _EXTRA_DIRS = {"support": ("heterogeneity", "structural", "second"),
                # which reference the barcode is checked against, picked as reorient starts
-               "reorient": ("reference",)}
+               "reorient": ("reference",),
+               # the inserts found by --primers are found right after the variants
+               "variants": ("inserts",)}
 # subsample -> reconcile run as one adaptive unit, which redraws and reassembles all four
 # whichever of them the run starts at.
 _ADAPTIVE_UNIT = ("subsample", "assemble", "deconcat", "reconcile")
@@ -254,8 +258,22 @@ def provenance_settings(config: PipelineConfig) -> dict:
             for f in dataclasses.fields(config) if f.name not in PROVENANCE_PRIVATE}
 
 
+def _primers_record(primers: Path | None, config: PipelineConfig) -> dict | None:
+    """What provenance.json says about --primers: the file, its sha256, the mismatches."""
+    if primers is None:
+        return None
+    import hashlib
+    try:
+        digest = hashlib.sha256(Path(primers).read_bytes()).hexdigest()
+    except OSError:
+        digest = None
+    return {"file": Path(primers).name, "sha256": digest,
+            "max_mismatches": config.primer_mismatches}
+
+
 def _write_provenance(subtree: Path, gzip_reads: bool, disk_pct: float | None,
-                      config: PipelineConfig, barcode: str = "") -> None:
+                      config: PipelineConfig, barcode: str = "",
+                      primers: Path | None = None) -> None:
     """Record what produced this subtree. Best-effort: never fails the run. The report reads
     ``config`` to tell the primary assembler from the fallback. ``settings`` holds every
     setting as given (``compress`` as asked; ``intermediates`` says what it came to)."""
@@ -271,6 +289,8 @@ def _write_provenance(subtree: Path, gzip_reads: bool, disk_pct: float | None,
                    "fallback_assembler": config.fallback_assembler},
         "settings": provenance_settings(config),
     }
+    if primers is not None:                 # only with --primers: the default file is as before
+        payload["primers"] = _primers_record(primers, config)
     try:
         (subtree / PROVENANCE_FILENAME).write_text(json.dumps(payload, indent=1),
                                                     encoding="utf-8")
@@ -400,6 +420,8 @@ def run_barcode(
     alias: str | None = None,
     reference_name: str | None = None,
     role: str = "",
+    primers: Path | None = None,
+    insert_references: Path | None = None,
 ) -> BarcodeResult:
     """Run every active stage for a single barcode inside its own subtree.
 
@@ -412,6 +434,9 @@ def run_barcode(
     its sheet's reference cell: the design to check it against, or "none" for no check.
     ``role`` is its sheet's type: ROLE_NEGATIVE for a blank well, which is not assembled (its
     reads are counted and kept for the run-level check, ``steps/control``).
+    ``primers`` is a primers file (``--primers``): each pair's insert is then found on the
+    final sequence (``12b_inserts``), a label only; ``insert_references`` a FASTA of the
+    designs' own inserts by design name, placed beside it. Without primers nothing of it runs.
     """
     if reference_name and reference_name.strip().lower() in reference_match.NO_REFERENCE:
         references = None                     # the sheet asks for no check of this barcode
@@ -427,7 +452,7 @@ def run_barcode(
     log.info("%s: %s intermediates (compress=%s, disk %s%% used)", barcode,
              "gzip" if gzip_reads else "plain", config.compress,
              "?" if disk_pct is None else disk_pct)
-    _write_provenance(subtree, gzip_reads, disk_pct, config, barcode)
+    _write_provenance(subtree, gzip_reads, disk_pct, config, barcode, primers)
     config = dataclasses.replace(config, compress=gzip_reads)
     _write_qc_config(subtree, config)          # thresholds QC reads (worker + report agree)
     start_i = STAGES.index(start)
@@ -721,6 +746,19 @@ def run_barcode(
                             plannotate=bool(config.report_annotation)),
                     )
 
+            # -- inserts (--primers only): each primer pair's insert on the final sequence --
+            # A label: QC reads none of it. A blank well and an unassembled sample have no
+            # sequence to search; the second plasmid is not searched.
+            if (active("variants") and primers is not None and config.assembly_needed
+                    and not control):
+                with timing.span("inserts"):
+                    inserts_step.run(
+                        final_dir / f"{barcode}.fasta", d("inserts"), primers,
+                        barcode=barcode, alias=alias,
+                        max_mismatches=config.primer_mismatches,
+                        variants_dir=d("variants") if references is not None else None,
+                        insert_reference=insert_references)
+
             # -- base support (pileup vs the FINAL sequence for the report viewer) --
             # Per-final-position A/C/G/T read counts + depth, in the SAME coordinates as the
             # published sequence/map/annotations, so the report's base-support viewer can
@@ -834,15 +872,17 @@ def _run_barcode_task(task: tuple) -> BarcodeResult:
     """Picklable process-pool entry point (spawn-safe on Windows). The task is
     ``(barcode, raw_dir, subtree, config, host_reference, references, approx, start)``
     with an optional ninth element, the barcode's sample-sheet alias, tenth, its sheet's
-    reference cell, and eleventh, its sheet's role."""
+    reference cell, eleventh, its sheet's role, and twelfth, the primers file."""
     barcode, raw_dir, subtree, config, host_reference, references, approx, start = task[:8]
     alias = task[8] if len(task) > 8 else None
     ref_name = task[9] if len(task) > 9 else None
     role = task[10] if len(task) > 10 else ""
+    primers = task[11] if len(task) > 11 else None
     return run_barcode(
         barcode, raw_dir, subtree, config,
         host_reference=host_reference, references=references,
         approx_size=approx, start=start, alias=alias, reference_name=ref_name, role=role or "",
+        primers=primers,
     )
 
 
@@ -862,6 +902,7 @@ _SUMMARY_FILES = [
     ("10b_polish", "polish_summary.tsv"),
     ("11_annotate", "annotation_summary.tsv"),
     ("12_variants", "variant_summary.tsv"),
+    ("12b_inserts", "insert_summary.tsv"),
     ("13_support", "support_summary.tsv"),
     ("14_heterogeneity", "heterogeneity_summary.tsv"),
     ("14_heterogeneity", "control_summary.tsv"),
@@ -875,7 +916,7 @@ _KNOWN_SUMMARIES = {name for _, name in _SUMMARY_FILES} | {"readdeconcat_summary
 # Stage dirs whose per-barcode *final* files are republished to the top level
 # (small deliverables only — big intermediates stay in the subtree).
 _ARTIFACT_DIRS = ["08_reconcile", "08b_refine", "09_polish", "10_reorient", "10a_reference",
-                  "10b_polish", "11_annotate", "12_variants", "16_second"]
+                  "10b_polish", "11_annotate", "12_variants", "12b_inserts", "16_second"]
 
 
 def _free_stage_reads(stage_dir: Path, barcode: str) -> int:
