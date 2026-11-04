@@ -109,6 +109,7 @@ FLAGS = [
     (["--qc-min-agree-columns", "0.95"], "qc_min_agree_columns", 0.95),
     (["--qc-disable-tandem-fail"], "qc_disable_tandem_fail", True),
     (["--qc-min-consensus-depth", "40"], "qc_min_consensus_depth", 40.0),
+    (["--primer-mismatches", "1"], "primer_mismatches", 1),
 ]
 
 

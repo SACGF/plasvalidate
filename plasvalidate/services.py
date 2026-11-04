@@ -1231,7 +1231,7 @@ def transfer_run(db: Session, run: models.Run, new_owner: models.User) -> None:
             shutil.move(str(old_root / item), str(new_root / item))
 
     for r in group:
-        for p in (r.raw_path, r.sample_sheet_path,
+        for p in (r.raw_path, r.sample_sheet_path, r.primers_path,
                   settings.user_deliverables_dir(run.owner_id) / f"run{r.id}"):
             if p:
                 move(p)
@@ -1247,6 +1247,7 @@ def transfer_run(db: Session, run: models.Run, new_owner: models.User) -> None:
     lab = run.lab_id if labs.role(db, new_owner.id, run.lab_id) is not None else None
     for r in group:
         r.raw_path, r.sample_sheet_path = swap(r.raw_path), swap(r.sample_sheet_path)
+        r.primers_path = swap(r.primers_path)
         r.owner_id, r.lab_id = new_owner.id, lab
         for s in r.samples:
             if s.job is not None:

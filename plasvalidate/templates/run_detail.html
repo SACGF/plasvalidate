@@ -80,6 +80,25 @@
     {% endif %}
   </div>
   {% for p in ref_problems %}<div class="err" style="margin-top:10px">{{ p }}.</div>{% endfor %}
+  {%- set pi = primers_info(run) %}
+  <div class="primrow" id="primers">
+    <div class="refhd"><b>Primers</b> <span class="hint">optional: find each sample's insert between a pair of primers</span></div>
+    <p class="refnote">
+      {%- if pi.own %}Each sample's insert is found by {{ pi.names|join(', ') or 'these primers' }}: the stretch from one primer to the other, primers included, on either strand.
+      {%- elif pi.set %}Using the primers stored with <b>{{ pi.set }}</b>{% if pi.names %} ({{ pi.names|join(', ') }}){% endif %}. Upload a file to use others for this run.
+      {%- else %}A tab-separated file of name, 5′ primer and 3′ primer (as ordered, 5′ to 3′), no header line, as EPI2ME reads. Each sample then gets its insert as its own FASTA and a row in the run's insert table. It changes no verdict.{% endif %}</p>
+    <div class="refadd">
+      <form method="post" enctype="multipart/form-data" action="/runs/{{ run.id }}/primers">
+        <input type="file" name="primers" accept=".tsv,.txt,text/tab-separated-values,text/plain" required aria-label="Primers file (tab-separated)">
+        <button class="ghost" type="submit">{{ 'Replace primers' if pi.own else 'Upload primers' }}</button>
+      </form>
+      {% if pi.own %}
+      <form method="post" action="/runs/{{ run.id }}/primers/clear">
+        <button class="linkbtn danger" type="submit">Remove these primers</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
 </div>
 
 <div class="card refcard" id="samplesheet">

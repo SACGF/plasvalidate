@@ -100,12 +100,12 @@ def _parse_lines(text: str) -> list[PrimerPair]:
         name, five, three = cells[0], cells[1].upper(), cells[2].upper()
         if not name:
             raise PrimerFileError(f"line {no}: the primer pair has no name")
-        for which, seq in (("5'", five), ("3'", three)):
+        for which, seq, raw in (("5'", five, cells[1]), ("3'", three, cells[2])):
             if not _IUPAC.match(seq):
-                if no == 1 and not pairs:
+                if not pairs:                   # the first pair: most likely a header line
                     raise PrimerFileError(
-                        f"line 1: {seq or 'an empty cell'} is not a DNA sequence; the file has "
-                        "no header line, so line 1 is the first primer pair")
+                        f"line {no}: {raw or 'an empty cell'} is not a DNA sequence; the file "
+                        f"has no header line, so line {no} is the first primer pair")
                 raise PrimerFileError(
                     f"line {no}: the {which} primer of {name} is not a DNA sequence "
                     "(A, C, G, T or IUPAC codes)")

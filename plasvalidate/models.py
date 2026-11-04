@@ -182,6 +182,9 @@ class Run(Base):
     # (Sample.reference_mode). NULL: checked against nothing, as before.
     ref_set_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("reference_set.id"), default=None)
+    # The primer pairs each sample's insert is found by (validation_engine.inserts), uploaded
+    # on the configure screen. NULL: the reference set's stored primers, if it has any.
+    primers_path: Mapped[Optional[str]] = mapped_column(Text, default=None)
     # Once a sample finishes, make its reference validation report too (the closest or the
     # chosen design), so the differences' reading is a click away.
     auto_validate: Mapped[bool] = mapped_column(default=True)

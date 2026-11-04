@@ -205,6 +205,16 @@
       <a class="linkbtn" href="/runs/{{ run.id }}/reference-summary.csv" title="Each sample's reference, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
     </div>
     {%- endif %}
+    {%- if own_page and not configure and not readonly %}
+    {#- samples that are versions of one sequence with no design, lined up (lineups.py) -#}
+    {%- set lo = lineup_options(run) %}{%- set pi = primers_info(run) %}
+    {%- if lo or pi.names %}
+    <div class="lineups" id="lineups-{{ run.id }}">
+      {%- if lo %}<b>Line up:</b> {% for o in lo %}<a href="/runs/{{ run.id }}/lineup?kind={{ o.kind }}&amp;set={{ o.set|urlencode }}" title="The {{ o.n }} samples' versions side by side, where they differ">{{ o.label }}</a>{% endfor %}{% endif %}
+      {%- if pi.names %}<a class="linkbtn" href="/runs/{{ run.id }}/inserts.tsv" title="Where each sample's insert between the primers sits">Inserts (TSV) ↓</a>{% endif %}
+    </div>
+    {%- endif %}
+    {%- endif %}
     {#- the plate map (#15): console.js draws it from the table's rows when Plate is pressed -#}
     <div class="plate" id="plate-{{ run.id }}" hidden></div>
     <div class="tblwrap">
