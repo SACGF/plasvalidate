@@ -472,19 +472,12 @@ workers the `plasvalidate` group from step 1.
   and the pipeline gzips its scratch files once scratch is half full.
 - **Scratch.** `/dev/shm` is RAM (half of it, by default). Budget about 300 MB per barcode
   running at once, or point `PLASVALIDATE_SCRATCH_DIR` at disk on a small-RAM machine.
-- **Workers.** One pipeline worker per core left after the 2 web workers, each running one
-  barcode at a time. Set `PLASVALIDATE_PIPELINE_WORKERS` for fewer. Each worker keeps a Medaka
-  helper with medaka and torch loaded, about 0.6 GB resident when it starts and 0.9 GB once it
-  has polished; budget 1 GB per worker for it, or set `PLASVALIDATE_MEDAKA_HELPER=0`.
-- **A smaller machine.** The unit above is for a large host. Measured on the benchmark, a
-  pipeline worker with its Medaka helper peaks at about 2.3 GB, and a barcode at 0.7-1.0 GB
-  (1.7 GB for the 22 kb repeat plasmid). For 8 cores and 16 GB:
-  `Environment=PLASVALIDATE_PIPELINE_WORKERS=5` (memory, not cores, is the limit),
-  `Environment=PLASVALIDATE_SCRATCH_DIR=/var/lib/plasvalidate/scratch` (scratch on disk, so it
-  doesn't take RAM; create it owned by `plasvalidate`, mode 0750), and `MemoryHigh=13G`,
-  `MemoryMax=14.5G`. Leave Flye's cap alone: the portal gives Flye 16 GB of address space,
-  which is not memory (it reserves 4.6-4.9 GB but uses 0.2-1.1 GB), and a lower cap makes it
-  fail.
+- **Workers.** One pipeline worker per core left after the web workers, each running one
+  barcode at a time, unless memory holds fewer (see [A smaller machine](#a-smaller-machine)
+  below for how the count is chosen). Set `PLASVALIDATE_PIPELINE_WORKERS` to choose it
+  yourself. Each worker keeps a Medaka helper with medaka and torch loaded, about 0.6 GB
+  resident when it starts and 0.9 GB once it has polished; it is counted in the 2.3 GB per
+  worker, or set `PLASVALIDATE_MEDAKA_HELPER=0`.
 - **Job time limit.** A barcode may run for 4 hours before it is stopped
   (`PLASVALIDATE_JOB_TIMEOUT`, seconds). The largest repeat plasmid we have took 3 h 14 min on
   one thread; most barcodes take a minute or two.
@@ -501,6 +494,70 @@ workers the `plasvalidate` group from step 1.
     which can be months: set `MaxRetentionSec=7day` in `/etc/systemd/journald.conf`.
 
   If any of these has to be kept longer, change the privacy page first.
+
+### A smaller machine
+
+**How the worker count is chosen.** `plasvalidate serve` works out the split once, at start,
+and logs it ("PlasValidate - 8 core(s) -> 2 web worker(s) + 5 pipeline worker(s) ...; memory
+15.6 GB (MemTotal) allows 5"). Run `sudo -u plasvalidate plasvalidate plan` to see the same
+split and the reasoning without starting anything.
+
+- **Memory** is the smaller of the machine's memory (`MemTotal`) and the service's hard limit
+  (`MemoryMax=`, read from the cgroup). `MemoryHigh=` is not a limit for this: it slows the
+  service down rather than stopping it. `PLASVALIDATE_MEMORY_GB` overrides what is read.
+- **Web workers:** 1 when memory is under 12 GB, else 2.
+- **Pipeline workers:** one per core left after the web workers, but no more than
+  (memory - 2 GB) / 2.3 GB, rounded down, and at least one. With scratch in RAM (`/dev/shm`,
+  the default) each worker counts 2.6 GB, since its scratch files live in memory too. The 2.3
+  and 2 GB are `PLASVALIDATE_WORKER_MEMORY_GB` and `PLASVALIDATE_RESERVED_MEMORY_GB`.
+- **An explicit count wins.** `PLASVALIDATE_PIPELINE_WORKERS` (or `--pipeline-workers`) is
+  used as given, with a warning in the log when memory holds fewer.
+
+A "16 GB" server reports about 15.6 GB, so it runs 5 pipeline workers, not 6: (15.6 - 2) / 2.6
+= 5.2 with scratch in RAM, and (15.6 - 2) / 2.3 = 5.9 with scratch on disk. Before 1.3.1 it ran
+6 unless the unit set 5. To keep 6, set `PLASVALIDATE_PIPELINE_WORKERS=6`, but only if the
+machine holds 6 at peak without running short of memory.
+
+**8 cores, 16 GB.** In the unit: `Environment=PLASVALIDATE_SCRATCH_DIR=/var/lib/plasvalidate/scratch`
+(scratch on disk, so it doesn't take RAM; create it owned by `plasvalidate`, mode 0750), and
+`MemoryHigh=13G`, `MemoryMax=14.5G`. The planner then runs 2 web and 5 pipeline workers:
+(14.5 - 2) / 2.3 = 5.4. Leave Flye's cap alone: the portal gives Flye 16 GB of address space,
+which is not memory (it reserves 4.6-4.9 GB but uses 0.2-1.1 GB), and a lower cap makes it
+fail.
+
+**4 cores, 8 GB.** In the unit: `Environment=PLASVALIDATE_WEB_WORKERS=1` (the planner chooses
+it anyway; setting it makes the unit say so), pipeline workers left to the planner (2),
+`Environment=PLASVALIDATE_SCRATCH_DIR=/var/lib/plasvalidate/scratch`, `MemoryHigh=6G` and
+`MemoryMax=7G`. Keep the Medaka helper on, leave Flye's cap and the 4-hour job limit as they
+are. A machine this size reports about 7.6 GB: (7.6 - 2) / 2.3 = 2.4, so 2 workers; with
+scratch in `/dev/shm` (7.6 - 2) / 2.6 = 2.2, still 2. A 96-sample flow cell takes well over the
+17 to 20 minutes it takes on the 8-core server: at least 1.1 CPU-hours spread over 2 to 3
+cores, more when Medaka polishes on the CPU.
+
+On the command line the same machine runs `validation-engine -p 2 auto ...` (or `-p 3` if a
+measurement shows 3 fit); see [running-locally.md](running-locally.md#a-small-machine).
+
+**Measuring a small machine.** To check a profile before relying on it:
+
+1. Reference: a 12-worker run of FBC24981 on a large host with `CUDA_VISIBLE_DEVICES=` set, so
+   Medaka polishes on the CPU as it will on the small machine
+   (`scripts/benchmark/run_benchmark.py --flow-cell FBC24981 --workers 12`).
+2. The limited run, with a new, empty annotation cache (`--annotate-cache-dir`):
+   ```bash
+   systemd-run --user --scope --unit=pv-small -p MemoryMax=8G -p MemorySwapMax=0 \
+     -p AllowedCPUs=0-3 env CUDA_VISIBLE_DEVICES= /usr/bin/time -v bash -c \
+     'nproc; python scripts/benchmark/run_benchmark.py --data D --out small4 \
+        --flow-cell FBC24981 --workers 3; g=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); \
+      cat $g/memory.peak $g/memory.events'
+   ```
+   `nproc` must print 4; if the user manager doesn't delegate cpuset, use `taskset -c 0-3`.
+3. The portal profile: `plasvalidate serve --port 8800` in the same scope with its own data
+   directory and Redis database, and FBC24981 submitted from the browser or with
+   `scripts/api_example.py`. Time from the first queued to the last finished sample, and the
+   web worker's memory from `ps`.
+4. Record the wall time, CPU time, `memory.peak`, the `oom_kill` count, each sample's verdict,
+   and the sha256 of every delivered `*.final.fasta` (the sequence only). They must equal the
+   reference run's: parallelism doesn't change a sequence.
 
 ## 8. Checks after deploying
 

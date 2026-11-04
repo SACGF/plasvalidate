@@ -50,7 +50,7 @@ scripted runs. Two console scripts are installed:
 
 | Command | Purpose | Subcommands |
 |---|---|---|
-| `plasvalidate` | the web portal | `serve`, `worker`, `dev`, `initdb`, `createuser`, `delete-user`, `usage`, `unblock-login`, `drain`, `resume`, `uploads` |
+| `plasvalidate` | the web portal | `serve`, `plan`, `worker`, `dev`, `initdb`, `createuser`, `delete-user`, `usage`, `unblock-login`, `drain`, `resume`, `uploads` |
 | `validation-engine` | the pipeline | `auto`, `run-barcode`, `qc`, `export`, `validate`, `benchmark`, plus each stage on its own |
 
 `python -m plasvalidate` and `python -m validation_engine` do the same. Pipeline-wide flags
@@ -170,6 +170,26 @@ naming it and the barcodes that need it. Without it, Medaka downloads a missing 
 time it is needed, and that download has no timeout, so behind a firewall that drops packets a
 run can wait for a long time. Every plasmid map carries its plotting library inside it, so
 opening one contacts no other site.
+
+## A small machine
+
+On a machine with 4 cores and 8 GB of memory, memory sets the limit, not cores. Each barcode
+the pipeline runs at once needs about 2.3 GB at its peak (Medaka with its model loaded, and Flye
+on the harder plasmids), and the system wants about 2 GB besides, so on 8 GB run two or three
+barcodes at a time, not one per core:
+
+```bash
+validation-engine -p 2 auto -i fastq_pass -o results     # -p 3 if your measurement shows 3 fit
+```
+
+`-p` counts barcodes run at once, and each runs its tools on one thread unless a configuration
+says otherwise. Keep scratch on disk rather than in `/dev/shm` when memory is short. The portal
+works this out itself: `plasvalidate plan` prints how `serve` would split the machine (on 4
+cores and 8 GB: 1 web worker and 2 pipeline workers) and why. [deploy.md](deploy.md#a-smaller-machine)
+has the service settings for 4 cores and 8 GB, and how to measure a machine.
+
+A run takes longer on fewer cores, but its results don't change: the same reads give the same
+sequences and verdicts whatever `-p` is.
 
 ## Tests
 
