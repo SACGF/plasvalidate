@@ -358,6 +358,21 @@ def store(cache: AnnotateCache, key: str, out_dir: Path, barcode: str) -> bool:
 
 # -- eviction -----------------------------------------------------------------------------
 
+def remove(cache: AnnotateCache, key: str) -> bool:
+    """Remove the entry *key* now (the portal does when the last sample that used it is
+    deleted). True when there was one. Never raises."""
+    if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key):
+        return False
+    entry = _entry_dir(cache, key)
+    try:
+        if not entry.is_dir():
+            return False
+    except OSError:
+        return False
+    _remove(cache, entry)
+    return not entry.exists()
+
+
 def _remove(cache: AnnotateCache, entry: Path) -> None:
     """Take an entry out of use at once (rename), then delete it."""
     try:

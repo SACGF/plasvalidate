@@ -365,6 +365,17 @@
         {{ retention_policy.anon_results }} without one, after which the run and its deliverables are
         removed automatically. Download anything you want to keep before then. An upload that is never
         submitted is removed within 12 hours.</li>
+      <li><b>With an account you choose for each run</b> how long its results are kept
+        ({{ retention_policy.choices }}{% if retention_policy.keep_until_deleted %}, or until you delete them{% endif %}),
+        under <b>Keep the results</b> on its page or when you configure it, and you can have its raw reads
+        deleted as soon as every sample has finished. <b>Delete raw reads now</b> on the run's page deletes
+        them at once and keeps the results; <b>Delete run</b> deletes everything. Each asks you to confirm on
+        the next page, and for a whole run to type its name. A run without an account can't be deleted
+        from its page: it goes when its time is up.</li>
+      <li><b>Deletions are recorded.</b> What was deleted or changed in your runs, when, and by whom (you, a
+        lab manager, an administrator or the retention clean-up) is listed on your
+        <a href="/account/activity">Activity</a> page for {{ retention_policy.audit_days }} days. The record
+        holds no sequences or file names.</li>
       <li><b>Each run has an upload limit:</b> by default 20 GB and 20,000 files with an account, and 5 GB and
         9,600 files without one. A gzipped file may expand to at most about 20 times its size (nanopore FASTQ
         compresses about 3 to 1), so a FASTQ with the same quality character throughout, made from a FASTA,
@@ -374,8 +385,9 @@
         failed, with the cause. Large tandem-repeat plasmids come closest (see <a href="#limits">Limits</a>).</li>
       {% if retention_policy.annotate_cache_on %}
       <li><b>Annotations are also kept in an annotation cache,</b> so a plasmid that has been annotated before
-        is not annotated again (6 to 9 seconds saved a sample). An entry holds the annotated sequence and goes
-        once it has gone unused for {{ retention_policy.annotate_cache }}; deleting a run does not remove it.
+        is not annotated again (6 to 9 seconds saved a sample). An entry holds the annotated sequence. When a
+        run is deleted, the entries made from its samples go too, unless another run still uses the same
+        sequence; older entries go once unused for {{ retention_policy.annotate_cache }}.
         {% if retention_policy.annotate_cache_per_user %}Each account has its own cache, not shared with anyone
         else.{% else %}The cache is shared by everyone on this server. The same sequence always gives the same
         annotation, so nothing about your plasmid is passed to anyone else, but a sample that annotates

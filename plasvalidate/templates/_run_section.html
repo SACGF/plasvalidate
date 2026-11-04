@@ -90,8 +90,9 @@
     <a class="linkbtn" href="/runs/{{ run.id }}/results.csv" title="Every sample's verdict, reason, size and reference check, as a spreadsheet">Results (CSV) ↓</a>
     {% if not readonly and not own_page %}<a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">open →</a>{% endif %}
     {% if not user or may_manage_run(run, user) %}
+    {#- a submitted run's delete is confirmed by the server (confirm_delete.html); a draft's here -#}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
-          onsubmit="return confirm('Delete this run and all {{ run.samples|length }} sample(s)? This cannot be undone.')">
+          {% if not run.submitted %}onsubmit="return confirm('Delete this run and all {{ run.samples|length }} sample(s)? This cannot be undone.')"{% endif %}>
       <button class="linkbtn danger" type="submit">Delete{% if run.is_archived %} archive{% else %} run{% endif %}</button>
     </form>
     {% endif %}
@@ -152,6 +153,12 @@
       <label class="xswitch"><input type="checkbox" name="auto_validate" value="1" {{ 'checked' if run.auto_validate else '' }}><span class="xtrack" aria-hidden="true"></span>Validation reports<i class="info tip-left" onclick="event.preventDefault()" data-tip="When each sample finishes, also make its validation report against the reference it was checked against: what each difference does, with the alignment base for base. You can always make one later from the sample's Validate link." aria-label="What validation reports are">i</i></label>
       {% endif %}
       <label class="xswitch"><input type="checkbox" name="crosscheck" value="1" checked><span class="xtrack" aria-hidden="true"></span>Cross-check samples<i class="info tip-left" onclick="event.preventDefault()" data-tip="When every sample has finished, the reads each sample's plasmid doesn't explain are matched against the other plasmids in this run. A match is named in that sample's report and on the run page, for example: 31% of the plasmid-length reads match barcode24's plasmid. It never changes a verdict." aria-label="What cross-check does">i</i></label>
+      {%- set keep = retention_choices() %}
+      <label class="tsel" title="How long the results are kept after the last sample finishes">Keep results
+        <select name="keep_results" class="tin" aria-label="Keep the results">
+          {% for v, label in keep %}<option value="{{ 'until' if v == 0 else v }}" {{ 'selected' if (run.keep_results_days is none and '(the default)' in label) or (run.keep_results_days is not none and v == run.keep_results_days) else '' }}>{{ label }}</option>{% endfor %}
+        </select></label>
+      <label class="xswitch"><input type="checkbox" name="reads_asap" value="1" {{ 'checked' if run.keep_reads_hours == 0 else '' }}><span class="xtrack" aria-hidden="true"></span>Delete the reads when done<i class="info tip-left" onclick="event.preventDefault()" data-tip="Delete the raw reads as soon as every sample has finished, instead of keeping them for {{ input_retention(run) }} for re-runs. The results stay. Running a sample again then means uploading its reads again." aria-label="What deleting the reads when done means">i</i></label>
       {% if mail_enabled() %}
       <label class="xswitch"><input type="checkbox" name="notify" value="1"><span class="xtrack" aria-hidden="true"></span>Email me<i class="info tip-left" onclick="event.preventDefault()" data-tip="Email {{ user.email if user else 'you' }} when every sample has finished, and again 3 days before the results are deleted. No sequence is sent." aria-label="What email me does">i</i></label>
       {% endif %}
@@ -159,7 +166,7 @@
       {% else %}
       <span class="sp"></span>
       <button class="ghost" formaction="/runs/{{ run.id }}/requeue" onclick="return confirm('Re-run the selected sample(s)? Their current results are replaced. (Raw reads are kept {{ input_retention(run) }} for this.)')" title="Reset and re-run the selected samples">Requeue</button>
-      <button class="ghost" formaction="/runs/{{ run.id }}/clear" onclick="return confirm('Clear the selected sample(s)? Their results and reports are removed, but the samples stay in the run and can be re-run while the raw reads are kept ({{ input_retention(run) }}).')" title="Clear results but keep the samples (re-runnable while the raw is kept)">Clear selected</button>
+      <button class="ghost" formaction="/runs/{{ run.id }}/clear" title="Clear results but keep the samples (re-runnable while the raw is kept)">Clear selected</button>
       {% endif %}
     </div>
     {% endif %}

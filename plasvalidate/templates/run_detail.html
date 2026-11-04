@@ -175,9 +175,41 @@
 </div>
 {% endif %}
 
-<div class="hint">Results are kept for {{ result_retention(run) }} and raw reads for
-  {{ input_retention(run) }} after the run finishes, then removed. After the raw reads are gone,
-  re-running at a different size or configuration means uploading the reads again.</div>
+{#- how long the run is kept, and its raw reads (1.3.1): the owner chooses, a manager may delete the reads -#}
+<div class="sharebox" id="run-retention">
+  {% if is_owner and not run.is_archived and not retention.anon %}
+  <form method="post" action="/runs/{{ run.id }}/retention" class="retform" style="margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <label for="keep-results" style="margin:0"><b>Keep the results</b></label>
+    <select id="keep-results" name="keep_results" class="tin" style="width:auto">
+      {% for v, label in retention.choices %}<option value="{{ 'until' if v == 0 else v }}" {{ 'selected' if v == retention.current else '' }}>{{ label }}</option>{% endfor %}
+    </select>
+    <button class="ghost" type="submit">Save</button>
+  </form>
+  <p class="hint" style="margin:6px 0 0">Counted from when the last sample finishes. Share links keep working for as
+    long as the results are kept.{% if retention.forever %} They are kept until you delete them.{% elif retention.results_until %} They are now kept until {{ retention.results_until }}.{% endif %}</p>
+  {% else %}
+  <p class="hint" style="margin:0">Results are kept {{ 'until their owner deletes them' if retention.forever else 'for ' ~ result_retention(run) ~ ' after the run finishes' }}{% if retention.results_until %}, until {{ retention.results_until }}{% endif %}.</p>
+  {% endif %}
+  <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+  {% if retention.has_reads %}
+    <span class="hint" style="margin:0">Raw reads are kept {% if run.keep_reads_hours == 0 %}until every sample has finished{% else %}for {{ input_retention(run) }} after the run finishes{% endif %}{% if retention.reads_until %}, until {{ retention.reads_until }}{% endif %}, so a sample can be run again.</span>
+    {% if can_manage and not run.is_archived %}
+    <form method="post" action="/runs/{{ run.id }}/reads/delete" style="margin:0">
+      <button class="linkbtn danger" type="submit" {{ 'disabled' if retention.busy else '' }}
+              title="{{ 'Wait until its samples have finished.' if retention.busy else 'Delete the uploaded reads now; the results stay' }}">Delete raw reads now</button>
+    </form>
+    {% if retention.busy %}<span class="hint" style="margin:0">Wait until its samples have finished.</span>{% endif %}
+    {% endif %}
+  {% elif retention.reads_deleted %}
+    <span class="hint" style="margin:0">The raw reads were deleted on {{ retention.reads_deleted }}. Running a sample again means uploading its reads again.</span>
+  {% elif retention.reads_on_server %}
+    <span class="hint" style="margin:0">The raw reads are a folder on the server, not an upload: PlasValidate never deletes them.</span>
+  {% else %}
+    <span class="hint" style="margin:0">The raw reads have been removed (they are kept {{ input_retention(run) }} after a run). Running a
+      sample again at a different size or configuration means uploading its reads again.</span>
+  {% endif %}
+  </div>
+</div>
 {% endif %}
 {% endblock %}
 

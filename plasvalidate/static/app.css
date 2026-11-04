@@ -934,3 +934,12 @@ select{font-family:inherit}
 .cmpaid summary{cursor:pointer;color:var(--accent)}
 .cmpaid > div{margin-top:3px;color:var(--ink);overflow-wrap:anywhere}
 @media print{.cmpaid{display:block}.cmpaid summary{color:var(--ink)}}
+
+/* 1.3.1: retention on the configure screen, the Settings page, the confirmation page */
+.toolbar .tsel{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px;font-weight:550;color:var(--ink)}
+.toolbar .tsel .tin{width:auto}
+.setrow{margin:0 0 14px}
+.setrow label{margin-bottom:3px}
+.setrow .linkbtn{margin-left:6px}
+.confirmlist summary{cursor:pointer;color:var(--accent);font-size:13px}
+.audittbl td{vertical-align:top}

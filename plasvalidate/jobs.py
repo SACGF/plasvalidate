@@ -1720,6 +1720,22 @@ def _length_range(subtree: Path, barcode: str, length: int | None) -> str | None
     return f"{rng[0]}-{rng[1]}" if rng else None
 
 
+def _annotate_keys(subtree: Path, barcode: str) -> str | None:
+    """The annotation-cache entries this sample's annotation used or made (the annotate step
+    writes ``11_annotate/<barcode>.cache_key``), its size candidates' too, space-separated, so
+    deleting the sample can remove them (services._drop_annotation_entries). None without."""
+    import re
+    keys = []
+    for sub in [subtree] + sorted(subtree.parent.glob(f"{barcode}__size*")):
+        try:
+            key = (sub / "11_annotate" / f"{barcode}.cache_key").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if re.fullmatch(r"[0-9a-f]{64}", key) and key not in keys:
+            keys.append(key)
+    return " ".join(keys) or None
+
+
 def _auto_validate(db, sample: "models.Sample") -> None:
     """Queue the sample's reference validation report once it has finished, against the
     design it was checked against (the closest of the run's set, or the one chosen for it),
@@ -1932,6 +1948,7 @@ def run_sample_job(sample_id: int) -> str:
             _refine_basechanges(eff_subtree, sample.barcode)
         job.reference_result = _reference_result(eff_subtree, sample.barcode)
         job.length_range = _length_range(eff_subtree, sample.barcode, result.length)
+        job.annotate_key = _annotate_keys(subtree, sample.barcode)
         job.deliverables_path = str(deliv)
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()

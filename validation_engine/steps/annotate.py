@@ -47,6 +47,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SUMMARY_FILENAME = "annotation_summary.tsv"
+# Beside the outputs: the annotation-cache key of a cached (or cache-stored) annotation.
+CACHE_KEY_SUFFIX = ".cache_key"
 
 # Options that change what pLannotate writes. They are part of the cache key, so a new one here
 # can never pick up an entry made without it. --cores only changes the speed (1 and 4 give the
@@ -129,6 +131,8 @@ def annotate_barcode(
         for old in out_dir.glob(f"{barcode}*{suffix}"):
             if old.stem == barcode or old.stem.startswith(barcode + "_"):
                 old.unlink(missing_ok=True)
+    key_file = out_dir / f"{barcode}{CACHE_KEY_SUFFIX}"
+    key_file.unlink(missing_ok=True)
 
     options = PLANNOTATE_OPTIONS
     key = annotate_cache.key_for(cache, fasta_path, options) if cache is not None else None
@@ -146,6 +150,13 @@ def annotate_barcode(
     n_features = _count_features(gbk) if gbk else None
     if key is not None and source == "plannotate" and status == "ok":
         annotate_cache.store(cache, key, out_dir, barcode)
+    if key is not None and status == "ok":
+        # which cache entry this annotation is (hit or stored), so the portal can remove the
+        # entry once the last sample that used it is deleted; not a deliverable
+        try:
+            key_file.write_text(key + "\n", encoding="utf-8")
+        except OSError:
+            pass
 
     elapsed = time.perf_counter() - start
     if progress is not None:
