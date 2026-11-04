@@ -176,7 +176,8 @@ def _ensure_columns() -> None:
                  # Social-login identity (nullable): provider name + its stable subject id.
                  # Additive only - existing local accounts get NULLs and are unaffected.
                  ("oauth_provider", "VARCHAR(20)"), ("oauth_sub", "VARCHAR(64)"),
-                 ("session_gen", "INTEGER DEFAULT 0")],    # sign out everywhere
+                 ("session_gen", "INTEGER DEFAULT 0"),     # sign out everywhere
+                 ("api_enabled", "BOOLEAN DEFAULT FALSE")],   # the API, approved (1.3.1)
         "reference_set": [("owner_id", "INTEGER"),
                           ("content_hash", "VARCHAR(64)"),    # reuse of identical sets
                           ("lab_id", "INTEGER")],             # saved to a lab

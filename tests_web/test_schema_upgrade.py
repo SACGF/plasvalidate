@@ -26,10 +26,18 @@ SINCE_1_0_3 = {("run", "ref_set_id"), ("run", "auto_validate"),
                ("job", "length_range")}
 
 
-def _create_without(columns: set) -> None:
-    """Today's tables on the test engine, without *columns*."""
+# Added in 1.3.1: columns, and whole tables.
+SINCE_1_3_0 = {("run", "keep_results_days"), ("run", "keep_reads_hours"),
+               ("run", "reads_deleted_at"), ("job", "annotate_key"), ("user", "api_enabled")}
+TABLES_1_3_1 = {"audit_event", "portal_setting", "api_token"}
+
+
+def _create_without(columns: set, tables: set = frozenset()) -> None:
+    """Today's tables on the test engine, without *columns* (and without *tables*)."""
     md = MetaData()
     for table in models.Base.metadata.sorted_tables:
+        if table.name in tables:
+            continue
         keep = [c.copy() for c in table.columns if (table.name, c.name) not in columns]
         Table(table.name, md, *keep)
     md.create_all(db.engine)
@@ -51,6 +59,23 @@ class SchemaUpgradeTest(PortalTest):
         self.assertEqual(self.db.get(models.Sample, s.id).reference_mode, "closest")
         with db.engine.connect() as conn:
             conn.execute(text("SELECT ref_set_id, auto_validate FROM run")).fetchall()
+
+    def test_a_1_3_0_database_gets_the_1_3_1_columns_and_tables(self):
+        models.Base.metadata.drop_all(db.engine)
+        _create_without(SINCE_1_3_0, TABLES_1_3_1)
+        self.assertFalse(TABLES_1_3_1 & set(inspect(db.engine).get_table_names()))
+        db.init_db()
+        insp = inspect(db.engine)
+        self.assertTrue(TABLES_1_3_1 <= set(insp.get_table_names()))
+        for table, column in SINCE_1_3_0:
+            with self.subTest(column=f"{table}.{column}"):
+                self.assertIn(column, {c["name"] for c in insp.get_columns(table)})
+        run, (s,) = self.make_run(1)
+        self.db.expire_all()
+        r = self.db.get(models.Run, run.id)
+        self.assertEqual((r.keep_results_days, r.keep_reads_hours, r.reads_deleted_at),
+                         (None, None, None))
+        self.assertFalse(r.owner.api_enabled)
 
     def test_a_column_that_couldnt_be_added_stops_the_start(self):
         models.Base.metadata.drop_all(db.engine)

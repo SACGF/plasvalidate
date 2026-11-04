@@ -943,3 +943,5 @@ select{font-family:inherit}
 .setrow .linkbtn{margin-left:6px}
 .confirmlist summary{cursor:pointer;color:var(--accent);font-size:13px}
 .audittbl td{vertical-align:top}
+.newtoken{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:12px;margin:0 0 12px}
+.tokentbl td{vertical-align:middle}

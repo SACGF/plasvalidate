@@ -28,6 +28,11 @@
         to limit how many accounts one address can create (5 a day), and to rate-limit share-link lookups.
         These records expire on their own. For a no-login run, the address is kept with the run's raw reads
         and deleted with them.</li>
+      {% if api_mode() != 'off' %}
+      <li><b>API tokens, if you make one.</b> Its name, a hash of it (never the token itself), what it
+        may do and when it was last used are kept until you revoke it or it expires, and deleted with your
+        account.</li>
+      {% endif %}
       <li><b>An email address for a run, if you ask for mail.</b> If you tick <b>Email me</b> (or give an
         address on the no-login page), that address is kept with the run, used only to tell you when the run
         finishes and when its results are about to be deleted, and deleted with the run. The messages hold no

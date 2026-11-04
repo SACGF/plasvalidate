@@ -38,6 +38,60 @@
   <a class="btn ghost" href="/account/activity">Your activity</a>
 </div>
 
+{% if api %}
+<div class="card" style="max-width:640px" id="api">
+  <h2 style="margin-top:0;font-size:17px">API tokens</h2>
+  <p class="hint" style="margin:0 0 10px">A token lets a script or a LIMS use your account through the
+    PlasValidate API: read your runs' results and, with the submit access, upload and start runs. Treat it like
+    a password. <a href="https://github.com/SACGF/plasvalidate/blob/main/docs/api.md" rel="noopener" target="_blank">How to use the API</a></p>
+  {% if not api.allowed %}
+  <p class="hint" style="margin:0">The API is open to approved accounts on this server. Ask an administrator to
+    turn it on for yours.</p>
+  {% else %}
+  {% if new_token %}
+  <div class="newtoken" role="status">
+    <p style="margin:0 0 6px"><b>Your new token "{{ new_token_name }}" is shown once.</b> Copy it now: it can't be shown again.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input class="mono" id="new-token" value="{{ new_token }}" readonly aria-label="Your new API token" style="flex:1;min-width:min(320px,100%)" onfocus="this.select()">
+      <button class="ghost" type="button" onclick="navigator.clipboard.writeText(document.getElementById('new-token').value); this.textContent='Copied'">Copy</button>
+    </div>
+  </div>
+  {% endif %}
+  {% if api.tokens %}
+  <div class="tblwrap">
+  <table class="tbl tokentbl">
+    <thead><tr><th>Name</th><th>Access</th><th>Made</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+    <tbody>
+    {% for t in api.tokens %}
+      <tr><td>{{ t.name }} <span class="hint mono" style="margin:0">{{ t.prefix }}…</span></td><td>{{ t.access }}</td>
+        <td class="mono">{{ t.made }}</td><td class="mono">{{ t.used }}</td><td class="mono">{{ t.expires }}</td>
+        <td style="text-align:right"><form method="post" action="/account/tokens/{{ t.id }}/revoke" style="margin:0">
+          <button class="linkbtn danger" type="submit">Revoke</button></form></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% if api.tokens|length < api.max %}
+  <form method="post" action="/account/tokens" class="tokenform" style="margin-top:12px">
+    <label>Name <input name="name" maxlength="80" required placeholder="e.g. LIMS on lab-pc-3" autocomplete="off"></label>
+    <div style="display:flex;gap:12px;flex-wrap:wrap">
+      <label style="flex:1;min-width:200px">Access <select name="scopes">
+        {% for v, label in api.scopes.items() %}<option value="{{ v }}">{{ label }}</option>{% endfor %}
+      </select></label>
+      <label style="flex:1;min-width:140px">Expires <select name="expires">
+        {% for v, label in api.expiry %}<option value="{{ v }}" {{ 'selected' if v == '90' else '' }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    </div>
+    <button type="submit">Make a token</button>
+  </form>
+  {% else %}
+  <p class="hint" style="margin:10px 0 0">You have {{ api.max }} tokens, the most an account can have. Revoke one to make another.</p>
+  {% endif %}
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="card" style="max-width:640px" id="sessions">
   <h2 style="margin-top:0;font-size:17px">Sign out everywhere</h2>
   <p class="hint" style="margin:0 0 10px">Signs this account out on every device it is signed in on,

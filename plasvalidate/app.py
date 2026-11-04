@@ -55,6 +55,7 @@ from .db import get_session, init_db
 from . import db as db_mod
 from . import lineups as lineups_mod, primers as primers_mod
 from . import audit, portal_settings          # 1.3.1: retention limits and the audit trail
+from . import api_tokens                      # 1.3.1: the API's personal tokens
 
 log = logging.getLogger("plasvalidate")
 _HERE = Path(__file__).resolve().parent
@@ -319,6 +320,19 @@ def _cross_site(request: Request) -> bool:
     return not _same_origin(request)
 
 
+def _bearer_api_request(scope) -> bool:
+    """A request to the API (/api/v1/...) with an ``Authorization: Bearer`` header: the one
+    kind the cross-site check skips. A browser can't attach that header to a request another
+    site makes without a CORS preflight, and the portal answers none; and the API never reads
+    the session cookie (api_v1.StrippedCookies)."""
+    if not scope.get("path", "").startswith("/api/v1/"):
+        return False
+    for key, value in scope.get("headers", []):
+        if key == b"authorization" and value[:7].lower() == b"bearer ":
+            return True
+    return False
+
+
 class _CrossSiteGuard:
     """Refuse a state-changing request (POST, PUT, PATCH, DELETE) that another site's page
     made the browser send: 403 before any route runs. SameSite=Lax keeps the session cookie
@@ -332,6 +346,7 @@ class _CrossSiteGuard:
 
     async def __call__(self, scope, receive, send):
         if (scope["type"] == "http" and scope["method"] in _UNSAFE_METHODS
+                and not _bearer_api_request(scope)
                 and _cross_site(Request(scope))):
             await JSONResponse({"detail": "cross-site request refused"},
                                status_code=status.HTTP_403_FORBIDDEN)(scope, receive, send)
@@ -430,16 +445,19 @@ _BODY_SLACK = 64 * 1024              # multipart headers and the relpath field a
 _RUN_FILE_PATH = re.compile(r"^/runs/upload/[^/]+/file$")
 _ANON_FILE_PATH = re.compile(r"^/demo/upload/[^/]+/file$")
 _SHEET_PATH = re.compile(r"^/(runs|demo)/upload/[^/]+/sheet$")
+_API_FILE_PATH = re.compile(r"^/api/v1/uploads/[^/]+/files$")
+_API_SHEET_PATH = re.compile(r"^/api/v1/uploads/[^/]+/sample-sheet$")
+_API_DESIGN_PATH = re.compile(r"^/api/v1/uploads/[^/]+/references$")
 
 
 def _body_limit(path: str) -> int:
-    if _RUN_FILE_PATH.match(path):
+    if _RUN_FILE_PATH.match(path) or _API_FILE_PATH.match(path):
         return MAX_RUN_BYTES + _BODY_SLACK
     if _ANON_FILE_PATH.match(path):
         return MAX_ANON_RUN_BYTES + _BODY_SLACK
-    if _SHEET_PATH.match(path):
+    if _SHEET_PATH.match(path) or _API_SHEET_PATH.match(path):
         return _MAX_SHEET_BYTES + _BODY_SLACK
-    if path == "/references":
+    if path == "/references" or _API_DESIGN_PATH.match(path):
         return references_mod.MAX_REF_SET_BYTES + _BODY_SLACK
     return _MAX_FORM_BYTES
 
@@ -566,6 +584,7 @@ def _prune_audit() -> None:
     try:
         with db_mod.SessionLocal() as db:
             audit.prune(db)
+            api_tokens.prune(db)
     except Exception as exc:
         log.warning("audit trail not pruned: %s", exc)
 
@@ -3886,6 +3905,7 @@ def _user_stats(db: Session) -> list[dict]:
     for u in db.scalars(select(models.User).order_by(models.User.email)).all():
         out.append({
             "id": u.id, "email": u.email, "is_superuser": u.is_superuser, "banned": u.banned,
+            "api_enabled": bool(u.api_enabled),
             "last_login": u.last_login, "last_ip": u.last_ip, "created_at": u.created_at,
             "runs": run_counts.get(u.id, 0),
             "samples": sample_counts.get(u.id, 0),
@@ -4810,8 +4830,9 @@ templates.env.globals["retention_choices"] = lambda: services.results_choices()
 
 
 def _account_extra(db: Session, op) -> dict:
-    """What the Account page's 1.3.1 cards need: the Activity card's period."""
-    return {"audit_days": portal_settings.current().audit_days}
+    """What the Account page's 1.3.1 cards need: the Activity card's period, and the API
+    tokens (P1b, below)."""
+    return {"audit_days": portal_settings.current().audit_days, **_api_card(db, op)}
 
 
 @app.get("/account/activity", response_class=HTMLResponse)
@@ -4898,6 +4919,75 @@ async def admin_settings_save(request: Request, op=Depends(auth.require_superuse
     portal_settings.clear_cache()
     log.info("settings changed by %s", op.id)
     return RedirectResponse("/admin/settings?saved=1", status_code=303)
+
+
+# --------------------------------------------------------------------------- #
+# 1.3.1 (P1b): API tokens on the Account page, and a superuser's per-account API switch.
+# The API itself is api_v1.py, mounted at /api/v1 at the end of this file.
+# --------------------------------------------------------------------------- #
+templates.env.globals["api_mode"] = api_tokens.mode
+
+
+def _api_card(db: Session, op) -> dict:
+    """The Account page's "API tokens" card: hidden while the API is off."""
+    mode = api_tokens.mode()
+    if mode == "off":
+        return {"api": None}
+    rows = []
+    for t in api_tokens.active(db, op.id):
+        rows.append({"id": t.id, "name": t.name, "prefix": t.prefix,
+                     "access": api_tokens.SCOPES.get(t.scopes, t.scopes),
+                     "made": t.created_at.strftime("%Y-%m-%d") if t.created_at else "",
+                     "used": t.last_used_at.strftime("%Y-%m-%d %H:%M") if t.last_used_at else "never",
+                     "expires": t.expires_at.strftime("%Y-%m-%d") if t.expires_at else "never"})
+    return {"api": {"mode": mode, "allowed": api_tokens.allowed(op), "tokens": rows,
+                    "scopes": api_tokens.SCOPES, "expiry": api_tokens.expiry_choices(),
+                    "max": api_tokens.max_tokens()}}
+
+
+@app.post("/account/tokens", response_class=HTMLResponse)
+def account_token_make(request: Request, name: str = Form(""), scopes: str = Form("read"),
+                       expires: str = Form("90"), op=Depends(auth.current_user),
+                       db: Session = Depends(get_session)):
+    """Make an API token. The page that answers shows it once; it is never stored or logged.
+    No password is asked again: the session and the cross-site check guard it, and an account
+    that signs in with GitHub has none."""
+    if not _same_origin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-site request refused")
+    if api_tokens.mode() == "off":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    try:
+        row, text = api_tokens.make(db, op, name=name, scopes=scopes, expires=expires)
+    except ValueError as exc:
+        db.rollback()
+        return _account_view(request, op, db, error=str(exc), status_code=400)
+    return _account_view(request, op, db, new_token=text, new_token_name=row.name)
+
+
+@app.post("/account/tokens/{token_id}/revoke")
+def account_token_revoke(token_id: int, op=Depends(auth.current_user),
+                         db: Session = Depends(get_session)):
+    """Revoke one of this account's tokens: it stops working at once."""
+    if not api_tokens.revoke(db, op, token_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return RedirectResponse("/account#api", status_code=303)
+
+
+@app.post("/admin/users/{uid}/api")
+def admin_user_api(uid: int, on: str = Form(""), op=Depends(auth.require_superuser),
+                   db: Session = Depends(get_session)):
+    """Turn the API on or off for one account (PLASVALIDATE_API=approved). Off also revokes
+    its tokens, so a token can't outlive the approval."""
+    u = db.get(models.User, uid)
+    if u is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "user not found")
+    u.api_enabled = bool(on.strip())
+    if not u.api_enabled:
+        api_tokens.forget_user(db, uid)
+    db.commit()
+    log.info("admin %s turned the API %s for account %s", op.id,
+             "on" if u.api_enabled else "off", uid)
+    return RedirectResponse("/logs#users", status_code=303)
 
 
 @app.post("/runs/{run_id}/share/reset")
@@ -7018,3 +7108,13 @@ def public_design_report_data(public_id: str, validation_id: int, request: Reque
         "verdict": v.verdict, "identity": v.identity,
         "reference": v.ref_name,
     })
+
+
+# --------------------------------------------------------------------------- #
+# 1.3.1 (P1b): the API (api_v1.py), its own app at /api/v1, mounted last so its handlers can
+# use everything above. Its OpenAPI schema is its own and needs a token; the portal's own
+# /openapi.json and /docs stay 404. It never sees the session cookie (StrippedCookies).
+# --------------------------------------------------------------------------- #
+from .api_v1 import StrippedCookies as _StrippedCookies, api as _api_v1  # noqa: E402
+
+app.mount("/api/v1", _StrippedCookies(_api_v1))

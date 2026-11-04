@@ -832,6 +832,11 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     qc = subtree / "qc_summary.tsv"
     if qc.exists():
         _export_qc_summary(qc, deliv / "qc_summary.tsv")
+        try:                                   # the same record as JSON (qc_json.py)
+            from . import qc_json
+            qc_json.write(deliv, qc, sample.barcode)
+        except Exception as exc:
+            log.warning("qc.json for %s not written: %s", sample.barcode, exc)
 
     # each primer pair's insert, as a table (the FASTA is the exporter's)
     ins = subtree / "12b_inserts" / "insert_summary.tsv"

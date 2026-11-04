@@ -1209,6 +1209,8 @@ def delete_user(db: Session, user_id: int, *, actor=None) -> dict:
     labs.forget_user(db, user_id)
     shutil.rmtree(settings.user_root(user_id), ignore_errors=True)
     audit.forget_user(db, user_id)
+    from . import api_tokens
+    api_tokens.forget_user(db, user_id)
     audit.record(db, audit.ACCOUNT_DELETED, actor=actor,
                  actor_kind=None if actor is not None else "user", owner_id=None,
                  detail={"runs": counts["runs"]})

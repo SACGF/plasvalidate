@@ -185,6 +185,12 @@
             onclick="return confirm('{{ 'Restore access for this user' if u.banned else 'Suspend this user' }}?{% if not u.banned %} They will be signed out and unable to sign in until restored. Their data is kept.{% endif %}')">
             {{ 'Restore' if u.banned else 'Suspend' }}</button>
         </form>
+        {% if api_mode() == 'approved' %}
+        <form method="post" action="/admin/users/{{ u.id }}/api" style="margin:4px 0 0">
+          <input type="hidden" name="on" value="{{ '' if u.api_enabled else '1' }}">
+          <button class="ghost" type="submit" title="{{ 'Turn the API off for this account (its tokens are revoked)' if u.api_enabled else 'Let this account make API tokens' }}">API: {{ 'on' if u.api_enabled else 'off' }}</button>
+        </form>
+        {% endif %}
         <form method="post" action="/admin/users/{{ u.id }}/delete" style="margin:4px 0 0">
           <button class="ghost danger" type="submit"
             onclick="return confirm('Delete {{ u.email }} and ALL their data (runs, reports, reads, reference sets, configurations)? This cannot be undone.')">Delete</button>

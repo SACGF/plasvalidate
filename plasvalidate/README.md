@@ -34,7 +34,11 @@ by default). On a small host, tune it with the `PLASVALIDATE_WEB_WORKERS` /
 |---|---|
 | `app.py` | FastAPI routes: auth, upload wizard, runs, reports, share links, admin, public `/demo` |
 | `jobs.py` | RQ job definitions; runs the engine per barcode; the watchdog |
-| `services.py` | Run/sample registration, retention and purging |
+| `services.py` | Run/sample registration, retention and purging, deleting raw reads |
+| `portal_settings.py` | Retention limits a superuser changes on `/admin/settings` (env vars are the defaults) |
+| `audit.py` | The deletion records: what was deleted or changed, when, by whom (no emails stored) |
+| `api_tokens.py`, `api_v1.py` | API tokens (hashed, scoped, revocable) and the `/api/v1` app (docs/api.md) |
+| `qc_json.py` | `qc.json`, each sample's QC record as JSON (schema_version 1) |
 | `references.py` | Reference sets and reference-validation job dispatch |
 | `refreport.py` | Renders the reference-validation comparison report |
 | `models.py` | SQLAlchemy models (User, Run, Sample, Job, Configuration, reference sets and design comparisons) |
@@ -42,13 +46,13 @@ by default). On a small host, tune it with the `PLASVALIDATE_WEB_WORKERS` /
 | `auth.py` | Sessions, access control, login and share-link throttling; pluggable backend |
 | `db.py` | Engine/session setup and the additive schema updates |
 | `config.py` | Settings, paths, secrets, quotas |
-| `resources.py` | Core split: web workers vs pipeline workers vs tool threads |
+| `resources.py` | Core and memory split: web workers vs pipeline workers vs tool threads |
 | `reporting.py` | Wraps `plasvalidate/report/generate_report.py` to build the sample report |
 | `report/` | The self-contained HTML report: its sources and build (see [report/README.md](report/README.md)) |
 | `queue_drain.py` | `drain` and `resume`: let running barcodes finish before a redeploy |
 | `redeploy.py` | The Workers page's Redeploy button: leaves a request for the server's systemd unit, reads its status |
 | `errorlog.py` | The admin error log: copies every ERROR record into the database for the Errors page |
-| `cli.py` | `serve`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `drain`, `resume`, `--version` |
+| `cli.py` | `serve`, `plan`, `worker`, `dev`, `initdb`, `createuser`, `unblock-login`, `drain`, `resume`, `--version` |
 | `templates/`, `static/` | Jinja page templates, styles and scripts |
 | `example_data/` | Bundled ONT sample behind **Generate example run** and **Run sample data**, plus the report and deliverables served by the public `/demo` |
 
@@ -92,6 +96,13 @@ service. Postgres is optional (SQLite is the default).
   nothing else: a report link never reaches its sibling samples, and nothing reached
   through a share link can change a run. Owners copy both kinds of link from the run's page
   in the console.
+- **Deleting.** A submitted run's delete, and removing or clearing its samples or deleting its
+  raw reads, is confirmed by the server (a signed 15-minute token, and the run's name typed for
+  a whole run) and recorded in the audit trail (audit.py), which its owner sees on their
+  Activity page. A no-login run is never deleted from its link; it goes when its time is up.
+- **API tokens.** With `PLASVALIDATE_API` on, an account can make tokens for `/api/v1`
+  (api_v1.py). A token is Bearer-only, never reads the session, and never has superuser
+  rights: it sees what its account owns and its labs hold. See SECURITY.md.
 - **GitHub sign-in.** A GitHub sign-in never enters an existing password account.
   Registration doesn't verify email addresses, so matching on email could hand an account
   to whoever holds the GitHub address while someone else still knows its password. When an
