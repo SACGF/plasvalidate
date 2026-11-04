@@ -153,7 +153,8 @@ class DemoMapTest(_Client):
         self.assertEqual(r.headers["content-disposition"],
                          'attachment; filename="barcode01.plasmid_map.html"')
         self.assertTrue(r.headers["content-type"].startswith("text/html"))
-        self.assertIn("cdn.bokeh.org", r.text)              # the same file, unchanged
+        self.assertNotIn("cdn.bokeh.org", r.text)           # BokehJS inside it (1.3.1)
+        self.assertIn("Bokeh", r.text)
 
     def test_every_demo_file_downloads(self):
         for kind, (name, _type) in webapp._DEMO_FILES.items():

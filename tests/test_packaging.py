@@ -191,5 +191,15 @@ class TestDockerfile(unittest.TestCase):
         self.assertIn("/usr/local/bin/plasvalidate-container", (ROOT / "Dockerfile").read_text())
 
 
+class TestShippedHtmlIsOffline(unittest.TestCase):
+    """1.3.1 (C2a): no HTML the package ships loads anything from Bokeh's CDN; the example's
+    plasmid map carries BokehJS inside it."""
+
+    def test_no_shipped_html_names_the_bokeh_cdn(self):
+        hits = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "plasvalidate").rglob("*.html"))
+                if "cdn.bokeh.org" in p.read_text(encoding="utf-8", errors="replace")]
+        self.assertEqual(hits, [])
+
+
 if __name__ == "__main__":
     unittest.main()

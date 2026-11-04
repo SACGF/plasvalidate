@@ -217,7 +217,8 @@ class TestAnnotateBarcode(unittest.TestCase):
         cmd = mock_popen.call_args.args[0]
         self.assertEqual(cmd[0], "plannotate")
         self.assertEqual(cmd[1], "batch")
-        self.assertIn("--html", cmd)
+        self.assertIn("--htmlfull", cmd)          # BokehJS inside the map (1.3.1)
+        self.assertNotIn("--html", cmd)
         self.assertIn("--csv", cmd)
         self.assertEqual(cmd[cmd.index("--input") + 1], str(self.fasta))
         self.assertEqual(cmd[cmd.index("--output") + 1], str(self.out_dir))
