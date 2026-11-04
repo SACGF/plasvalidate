@@ -72,6 +72,9 @@ FLAGS = [
     (["--polish-max-overlap", "500"], "polish_max_overlap", 500),
     (["--medaka-timeout", "300"], "medaka_timeout", 300),
     (["--no-bacteria"], "medaka_bacteria", False),
+    (["--basecaller-model", "dna_r10.4.1_e8.2_400bps_sup@v4.3.0"], "basecaller_model",
+     "dna_r10.4.1_e8.2_400bps_sup@v4.3.0"),
+    (["--offline"], "offline", True),
     (["--medaka-max-depth", "200"], "medaka_max_depth", 200.0),
     (["--refine-min-agreement", "0.8"], "refine_min_agreement", 0.8),
     (["--align-min-mapq", "5"], "align_min_mapq", 5),
@@ -141,6 +144,33 @@ class EverySettingHasAFlagTest(unittest.TestCase):
         for _, field, _ in FLAGS:
             with self.subTest(field=field):
                 self.assertEqual(getattr(cfg, field), getattr(base, field))
+
+
+class MedakaModelGivenTest(unittest.TestCase):
+    """1.3.1 (I3b): --medaka-model was silently ignored under the default --bacteria. Given, it
+    is used: it sets the model and that it was given, which turns the bacterial model and the
+    hac hybrid off for it; not given, the fields are 1.3.0's."""
+
+    def test_given_sets_both(self):
+        cfg = PipelineConfig.from_args(_parse("--medaka-model", "r1041_e82_400bps_sup_v5.0.0"))
+        self.assertEqual(cfg.medaka_model, "r1041_e82_400bps_sup_v5.0.0")
+        self.assertTrue(cfg.medaka_model_explicit)
+        self.assertFalse(cfg.polish_bacteria())
+
+    def test_not_given_is_as_before(self):
+        cfg = PipelineConfig.from_args(_parse())
+        self.assertEqual(cfg, PipelineConfig())
+        self.assertFalse(cfg.medaka_model_explicit)
+        self.assertTrue(cfg.polish_bacteria())
+        self.assertFalse(PipelineConfig.from_args(_parse("--no-bacteria")).polish_bacteria())
+
+    def test_the_offline_environment_flag(self):
+        from unittest import mock
+        import os
+        with mock.patch.dict(os.environ, {"PLASVALIDATE_OFFLINE": "1"}):
+            self.assertTrue(PipelineConfig.from_args(_parse()).offline)
+        with mock.patch.dict(os.environ, {"PLASVALIDATE_OFFLINE": "0"}):
+            self.assertFalse(PipelineConfig.from_args(_parse()).offline)
 
 
 class QcSettingRangesTest(unittest.TestCase):

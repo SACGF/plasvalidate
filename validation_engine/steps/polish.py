@@ -13,7 +13,12 @@ see ``_polish_direct``. That process is a helper kept for every polish of the pi
 A custom
 ``--medaka-cmd`` still goes through that command. Medaka must be on PATH:
 ``conda install -c bioconda medaka``. Matching ``--medaka-model`` to the
-basecaller/chemistry gives the best result; omitted, Medaka uses its default.
+basecaller/chemistry gives the best result. By default the bacterial methylation model polishes
+(hac reads: their own hac model, then the bacterial model, combined strand by strand); a
+``--medaka-model`` given polishes every barcode in their place, in one pass, and
+``--basecaller-model`` names the basecaller for reads whose headers don't
+(medaka_models.basecaller_plan). With ``offline`` a model that isn't installed errors the
+barcode (medaka_models.ModelMissing) instead of Medaka trying to download it.
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..config import HYBRID_PASS_FAILED
+from ..medaka_models import ModelMissing
 from ..fastq import (FASTQ_SUFFIXES, ZLIB_ERRORS, FastqRecord, even_sample, gzip_open,
                      iter_records, open_text, write_record)
 from .assemble import _kill_proc_tree
@@ -49,6 +55,9 @@ from .assemble import _kill_proc_tree
 # the basecaller metadata from the reads' FASTQ headers. Reads whose headers were stripped
 # (many converters do) make it refuse; this is the same model, named explicitly.
 _BACTERIAL_MODEL = "r1041_e82_400bps_bacterial_methylation"
+# What an offline run is, in a missing model's error: "run" on the command line; the portal's
+# worker sets "server" (jobs), which its error help keys on.
+OFFLINE_WHERE = "run"
 # A Medaka SUBSTITUTION is reverted when the reads overwhelmingly say otherwise. Across the
 # 384-barcode benchmark Medaka made 6 substitutions: 3 agreed with the read majority, 1 had
 # too little depth to judge, and 2 contradicted >=90% of >=20 reads - and those 2 were exactly
@@ -1516,8 +1525,14 @@ def polish_barcode(
     max_depth: float = 0.0,
     progress: "BarcodeProgress | None" = None,
     hac_hybrid: bool = False,
+    basecaller: str = "",
+    offline: bool = False,
 ) -> PolishResult:
     """Polish one barcode's draft with Medaka.
+
+    *basecaller* (``--basecaller-model``) picks the model from the basecaller named instead of
+    the reads' headers (medaka_models.basecaller_plan); "" keeps the path from before 1.3.1,
+    line for line. *offline*: a model that isn't installed errors the barcode (ModelMissing).
 
     On any Medaka failure (non-zero exit, no ``consensus.fasta``, or an *empty*
     consensus) this does NOT return an empty success: it delivers the un-polished draft
@@ -1545,16 +1560,27 @@ def polish_barcode(
     # reads, the hac model miscalls some methylated GATC sites (barcode50). Taking the
     # bacterial call at Dam/Dcm sites as well rested on that one design, and without it was
     # worse than the hac model alone. sup reads keep the bacterial model.
-    hac = bacteria and _reads_are_hac(Path(reads_path))
+    plan = None
+    if basecaller:
+        from .. import medaka_models
+        plan = medaka_models.basecaller_plan(basecaller, bacteria,
+                                             medaka_models.catalogue(medaka_cmd))
+        log.info("%s: polishing for the basecaller model given (%s): %s", barcode, basecaller,
+                 plan.label)
+        hac = plan.hybrid
+    else:
+        hac = bacteria and _reads_are_hac(Path(reads_path))
     # the bacterial model's pass reuses this pass's read alignment (see _ALIGNMENT)
     keep = (*_ALIGNMENT, _ALIGN_KEY) if hac and hac_hybrid else ()
     try:
         (output, polished_length, status, trimmed_overlap, note, polisher,
          reads_sampled) = _polish(barcode, Path(draft_path), Path(reads_path), out_dir, work_dir,
-                                  model="auto" if hac else model, threads=threads,
+                                  model=(plan.model if plan else "auto" if hac else model),
+                                  threads=threads,
                                   medaka_cmd=medaka_cmd, max_overlap=max_overlap,
-                                  bacteria=False if hac else bacteria,
-                                  timeout=timeout, max_depth=max_depth)
+                                  bacteria=(False if plan or hac else bacteria),
+                                  timeout=timeout, max_depth=max_depth,
+                                  **({"offline": True} if offline else {}))
     finally:
         # The reads handed to Medaka are transient (the full reads are still where they were).
         # Their names are fixed, so this clears them on every exit path, including an error
@@ -1567,14 +1593,16 @@ def polish_barcode(
         if freed:
             log.debug("%s: freed %.0f MB of Medaka working files", barcode, freed / 1024**2)
     try:
-        if hac:
+        if plan is not None and status == "ok":
+            polisher = plan.label
+        elif hac and plan is None:
             polisher = f"hac model, matched to the reads ({polisher})"
         if hac and hac_hybrid and status == "ok" and output is not None:
             polisher, polished_length, note = _hac_strand_hybrid(
                 barcode, Path(draft_path), Path(reads_path), out_dir, Path(output), polisher,
                 polished_length, note, threads=threads, medaka_cmd=medaka_cmd,
                 max_overlap=max_overlap, timeout=timeout, max_depth=max_depth,
-                alignment=work_dir)
+                alignment=work_dir, **({"offline": True} if offline else {}))
     finally:
         if keep:
             _prune_work_dir(work_dir)        # the alignment, if the second pass did not take it
@@ -1600,7 +1628,7 @@ def _reraise_job_timeout(exc: BaseException) -> None:
 
 def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polisher,
                        polished_length, note, *, threads, medaka_cmd, max_overlap, timeout,
-                       max_depth, alignment=None):
+                       max_depth, alignment=None, offline=False):
     """Polish hac reads with the bacterial model too, and combine the two by
     the full strand rule (steps/strand_hybrid). The combined sequence replaces *output*; the
     bacterial polish is kept in _bacterial/ for provenance. If the second pass fails, the hac
@@ -1623,7 +1651,10 @@ def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polishe
         out_path_b, _, status_b, _, note_b, _, _ = _polish(
             barcode, draft_path, reads_path, out_b, work_b, model=_BACTERIAL_MODEL,
             threads=threads, medaka_cmd=medaka_cmd, max_overlap=max_overlap, bacteria=False,
-            timeout=timeout, max_depth=max_depth, reuse_alignment=alignment)
+            timeout=timeout, max_depth=max_depth, reuse_alignment=alignment,
+            **({"offline": True} if offline else {}))
+    except ModelMissing:
+        raise                         # offline with the model missing: the barcode errors
     except Exception as exc:          # noqa: BLE001 - the hac polish is still delivered
         _reraise_job_timeout(exc)
         return failed(f"{type(exc).__name__}: {exc}")
@@ -1649,9 +1680,28 @@ def _hac_strand_hybrid(barcode, draft_path, reads_path, out_dir, output, polishe
     return (f"{polisher}; {msg}", len(seq), f"{note}; {msg}" if note else msg)
 
 
+def _offline_check(bacteria: bool, model_arg: str | None, reads_path: Path,
+                   medaka_cmd: str) -> None:
+    """Raise ModelMissing when this pass's model isn't installed: the bacterial model under
+    --bacteria (named, if Medaka refuses the reads); the model asked for; else the one Medaka
+    picks from the reads' headers (its default when they name none)."""
+    from .. import medaka_models
+    cat = medaka_models.catalogue(medaka_cmd)
+    if cat is None:
+        return
+    if bacteria:
+        name = cat.bacterial
+    elif model_arg:
+        name = model_arg
+    else:
+        found = medaka_models.reads_models({"reads": Path(reads_path)}).get("reads")
+        name = found or cat.default_consensus
+    medaka_models.check_offline(name, cat, OFFLINE_WHERE)
+
+
 def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, work_dir: Path, *,
             model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth,
-            reuse_alignment=None):
+            reuse_alignment=None, offline=False):
     """Run Medaka on the prepared reads and deliver the polished (or, on failure, the draft)
     sequence. Returns ``(output, polished_length, status, trimmed_overlap, note, polisher,
     reads_sampled)``; the caller removes any transient read files whatever happens here.
@@ -1681,6 +1731,8 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
             env[var] = str(threads)
     deadline = time.monotonic() + timeout if timeout and timeout > 0 else None
     counts = {"sampled": 0, "cut": 0}
+    if offline:                       # before Medaka can try to download it
+        _offline_check(bacteria, model_arg, reads_path, medaka_cmd)
     try:
         done = None
         tools = _direct_tools(medaka_cmd)
@@ -1777,12 +1829,15 @@ def _polish(barcode: str, draft_path: Path, reads_path: Path, out_dir: Path, wor
 
 def _polish_worker(task) -> PolishResult:
     (barcode, draft_path, reads_path, out_dir, model, threads,
-     medaka_cmd, max_overlap, bacteria, timeout, max_depth, hac_hybrid) = task
+     medaka_cmd, max_overlap, bacteria, timeout, max_depth, hac_hybrid, basecaller,
+     offline) = task
     return polish_barcode(
         barcode, draft_path, reads_path, out_dir,
         model=model, threads=threads, medaka_cmd=medaka_cmd,
         max_overlap=max_overlap, bacteria=bacteria, timeout=timeout,
         max_depth=max_depth, progress=None, hac_hybrid=hac_hybrid,
+        **({"basecaller": basecaller} if basecaller else {}),
+        **({"offline": True} if offline else {}),
     )
 
 
@@ -1812,6 +1867,8 @@ def run(
     max_depth: float = 0.0,
     progress: "BarcodeProgress | None" = None,
     hac_hybrid: bool = False,
+    basecaller: str = "",
+    offline: bool = False,
 ) -> list[PolishResult]:
     """Polish every consensus FASTA in *drafts_dir* using reads from *reads_dir*."""
     drafts_dir = Path(drafts_dir)
@@ -1832,18 +1889,21 @@ def run(
 
     tasks = [
         (draft.stem, draft, _find_reads(reads_dir, draft.stem), output_dir,
-         model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth, hac_hybrid)
+         model, threads, medaka_cmd, max_overlap, bacteria, timeout, max_depth, hac_hybrid,
+         basecaller, offline)
         for draft in drafts
     ]
 
     results: list[PolishResult] = []
     if processes == 1:
-        for bc, draft, reads, od, mdl, th, mcmd, mov, bact, tmo, mdep, hyb in tasks:
+        for bc, draft, reads, od, mdl, th, mcmd, mov, bact, tmo, mdep, hyb, bcm, off in tasks:
             results.append(
                 polish_barcode(bc, draft, reads, od, model=mdl, threads=th,
                                medaka_cmd=mcmd, max_overlap=mov, bacteria=bact,
                                timeout=tmo, max_depth=mdep, progress=progress,
-                               hac_hybrid=hyb)
+                               hac_hybrid=hyb,
+                               **({"basecaller": bcm} if bcm else {}),
+                               **({"offline": True} if off else {}))
             )
     else:
         with mp.Pool(processes=processes) as pool:

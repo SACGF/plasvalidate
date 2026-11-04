@@ -43,7 +43,7 @@ setting that differs from its default beside the verdict.
 | Consensus reads per strand (×) | `--refine-strand-x` | 600 | 50 to 1,200 on the portal, 10,000 on the command line |
 | Consensus: reads of any length | `--no-all-reads` | on | on / off |
 | Max consensus coverage, first-reads choice (×) | `--refine-max-coverage` | 1000 | 0 (no cap) or 100 to 100,000 |
-| Medaka model | `--medaka-model` | `r1041_e82_400bps_sup_v5.0.0` (used only with methylation-aware polishing off) | the models installed, or auto |
+| Medaka model | `--medaka-model` | not given: the bacterial methylation model (hac reads: their hac model, then the bacterial model), or `r1041_e82_400bps_sup_v5.0.0` with methylation-aware polishing off. Given on the command line (1.3.1), it polishes every barcode in their place, in one pass, with no hac hybrid; the portal's choice is used only with methylation-aware polishing off | the models installed, or auto |
 | Methylation-aware polishing | `--no-bacteria` | on | on / off |
 | hac reads: also polish with the bacterial model | `--no-hac-hybrid` | on | on / off |
 | Medaka depth limit (×) | `--medaka-max-depth` | 400 (counted on all bases; a limit on plasmid depth at 400x, 800x and 1200x was tested on 48 samples for 1.2 and changed no sequence, only the time) | 50 to 1,000 on the portal; 0 = every read on the command line |
@@ -84,6 +84,8 @@ doesn't take, or assembly details the A/B of every setting found nothing in:
 | `--annotate-cache-gb` | 2 | annotation cache size cap (0 = none) |
 | `--annotate-cache-days` | 0 (keep) | drop cache entries unused this long |
 | `--host-min-coverage` | 0.5 | with `-r`, drop reads whose host alignment covers this share of the read |
+| `--basecaller-model NAME` | read from the headers | the basecaller model the reads came from (a name Medaka knows, such as `dna_r10.4.1_e8.2_400bps_sup@v4.3.0`), for reads whose headers don't name it: sup models the bacterial model suits get the bacterial model; hac ones their own model, then the bacterial model; others (R9, 260 bps) their own model, in one pass |
+| `--offline` | off | stop before the run if a Medaka model the reads need isn't installed (also `PLASVALIDATE_OFFLINE=1`); install them with `validation-engine models fetch` |
 | `--references` | none | the design, as FASTA or GenBank, or a folder of `<barcode>.fasta` designs, to rotate to and compare with |
 | `--reference-match` | `name` | with several designs: `name` takes the one named after the barcode or alias; `closest` the one the plasmid differs from least, so the designs need no naming |
 | `--insert-reference NAME` | none | check the design NAME as an insert (a region of the plasmid) whatever its length; repeat for several |

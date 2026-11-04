@@ -401,30 +401,16 @@ _CHOICE_NEEDS = {"canu": "canu"}
 # Asked in Medaka's own interpreter, as polish asks it to resolve a model (Medaka is a
 # tool of the environment, not a dependency of this package): its model names and the
 # directories it keeps model files in.
-_MEDAKA_CATALOGUE = """
-import json, medaka.options as o
-print(json.dumps([list(o.allowed_models), [str(p) for p in o.model_stores]]))
-"""
-
-
 @functools.lru_cache(maxsize=1)
 def _medaka_catalogue() -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(Medaka's model names, its model stores), or two empty tuples without Medaka."""
-    import shutil
-    import subprocess
-    from validation_engine.steps.polish import _script_python
-    medaka = shutil.which("medaka")
-    python = _script_python(medaka) if medaka else None
-    if not python:
+    from validation_engine import medaka_models
+    cat = medaka_models.catalogue()      # one call in Medaka's Python, shared with the engine
+    if cat is None:
+        if medaka_models.medaka_python():
+            log.warning("could not list Medaka's models; offering only the default")
         return (), ()
-    try:
-        out = subprocess.run([python, "-c", _MEDAKA_CATALOGUE], capture_output=True,
-                             text=True, timeout=60, check=True).stdout
-        names, stores = json.loads(out.strip().splitlines()[-1])
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
-        log.warning("could not list Medaka's models; offering only the default")
-        return (), ()
-    return tuple(names), tuple(stores)
+    return cat.known, cat.stores
 
 
 def installed_medaka_models() -> tuple[str, ...]:

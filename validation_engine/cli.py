@@ -27,7 +27,7 @@ from . import pipeline as pipeline_mod
 from .config import (COMPRESS_CHOICES, GPU_ERRORS, HET_MIN_SITES, HYBRID_PASS_FAILED,
                      QC_SETTING_OFF, QC_SETTING_RANGES,
                      PipelineConfig, _compress_from_args)
-from .fastq import find_barcode_files, is_reads
+from .fastq import barcode_name, find_barcode_files, is_reads
 from .progress import BarcodeProgress
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
@@ -436,10 +436,26 @@ def build_parser() -> argparse.ArgumentParser:
              "combined strand by strand (on by default; sup reads are unaffected).",
     )
     polish_opt.add_argument(
-        "--medaka-model", default=PipelineConfig.medaka_model, metavar="MODEL",
-        help="Medaka model (default: %(default)s, matching "
-             "basecaller dna_r10.4.1_e8.2_400bps_sup@v5.0.0). Change for other "
-             "chemistries, or set to 'auto' to let Medaka choose.",
+        "--medaka-model", default=None, metavar="MODEL",
+        help="Medaka model to polish with: a name Medaka knows, a model file, or 'auto' to let "
+             "Medaka choose from the read headers. Given, it is used for every barcode in place "
+             "of the bacterial methylation model and the hac model, in one pass (no hac "
+             "hybrid). Not given: Medaka's bacterial methylation model (hac reads: their hac "
+             f"model, then the bacterial model), or {PipelineConfig.medaka_model} with "
+             "--no-bacteria.",
+    )
+    polish_opt.add_argument(
+        "--basecaller-model", default=None, metavar="NAME",
+        help="the basecaller model the reads came from (for example "
+             "dna_r10.4.1_e8.2_400bps_sup@v4.3.0), for reads whose headers don't name it or "
+             "name it wrongly. PlasValidate then picks Medaka's model from it and tells hac "
+             "reads from sup by it. It must be a name Medaka knows.",
+    )
+    polish_opt.add_argument(
+        "--offline", action="store_true",
+        help="stop before the run if a Medaka model the reads need isn't installed, instead of "
+             "trying to download it (the same as PLASVALIDATE_OFFLINE=1). Install models with "
+             "'validation-engine models fetch'.",
     )
     polish_opt.add_argument(
         "--medaka-cmd", default=PipelineConfig.medaka_cmd, metavar="CMD",
@@ -1160,6 +1176,31 @@ def build_parser() -> argparse.ArgumentParser:
                      help="output directory (default: <run>/validation)")
     val.set_defaults(func=cmd_validate)
 
+    # --- models: Medaka's models, for an offline site ---------------------
+    models = subparsers.add_parser(
+        "models", help="install or check Medaka's models before an offline run",
+        description="Install or check the Medaka models a run can need, so an offline run "
+                    "(--offline) finds them.")
+    models_sub = models.add_subparsers(dest="models_command", metavar="ACTION")
+    models_sub.required = True
+    for action, text in (
+            ("fetch", "install Medaka's models before an offline run. By default it downloads "
+                      "them into Medaka's model folder, which needs the network. With --from it "
+                      "copies them from DIR instead: a folder of *_model_pt.tar.gz files, such "
+                      "as another install's medaka/data."),
+            ("check", "list the models with installed or missing; exits 1 if any are missing")):
+        sp = models_sub.add_parser(action, help=text.split(". ")[0], description=text)
+        sp.add_argument("--set", dest="model_set", choices=["default", "all"], default="default",
+                        help="default: the bacterial model, PlasValidate's --no-bacteria model, "
+                             "Medaka's default and every hac basecaller's model; all: every "
+                             "consensus model Medaka knows (default: %(default)s)")
+        sp.add_argument("--model", action="append", default=[], metavar="NAME",
+                        help="a model to add to the set (repeat for several)")
+        if action == "fetch":
+            sp.add_argument("--from", dest="source_dir", type=Path, default=None, metavar="DIR",
+                            help="copy the models from DIR instead of downloading them")
+        sp.set_defaults(func=cmd_models)
+
     # --- run-barcode: the per-barcode pipeline (one sample, flat output) --
     run_bc = subparsers.add_parser(
         "run-barcode",
@@ -1535,21 +1576,133 @@ def _print_polish_summary(results, output: Path) -> None:
     print(f"polish_summary.tsv -> {output / 'polish_summary.tsv'}")
 
 
+def _polish_config(args: argparse.Namespace) -> PipelineConfig:
+    """The polish settings of the standalone polish step, as auto reads them (the sentinel
+    --medaka-model, --basecaller-model, --offline), checked."""
+    from dataclasses import replace
+    c = PipelineConfig()
+    c = replace(c, medaka_model=args.medaka_model if args.medaka_model is not None
+                else c.medaka_model,
+                medaka_model_explicit=args.medaka_model is not None,
+                medaka_bacteria=not getattr(args, "no_bacteria", False),
+                basecaller_model=getattr(args, "basecaller_model", None) or "",
+                offline=bool(getattr(args, "offline", False)) or _env_offline())
+    _check_basecaller(c)
+    return c
+
+
+def _env_offline() -> bool:
+    from .config import _env_on
+    return _env_on("PLASVALIDATE_OFFLINE")
+
+
+def _check_basecaller(config: PipelineConfig) -> None:
+    """An unknown --basecaller-model is an error at start, naming the closest known ones; and
+    say when --medaka-model takes over from the bacterial model."""
+    if config.medaka_model_explicit:
+        print(f"--medaka-model {config.medaka_model} given: it polishes every barcode, in place "
+              "of Medaka's bacterial methylation model")
+    if not config.basecaller_model:
+        return
+    from . import medaka_models
+    cat = medaka_models.catalogue(config.medaka_cmd)
+    if cat is None:
+        raise ValueError("--basecaller-model needs Medaka installed, to look the name up")
+    why = medaka_models.unknown_basecaller(cat, config.basecaller_model)
+    if why:
+        raise ValueError(why)
+
+
+def _offline_preflight(args: argparse.Namespace, config: PipelineConfig,
+                       barcodes: list) -> None:
+    """With --offline, stop before -o is made when a Medaka model the reads need isn't
+    installed, naming it and the barcodes that need it. *barcodes* are ``(barcode, reads)``:
+    the raw folders when starting at concat, else each subtree's 03_trim reads."""
+    from . import medaka_models
+    if not config.offline:
+        return
+    cat = medaka_models.catalogue(config.medaka_cmd)
+    if cat is None:
+        raise ValueError("--offline: Medaka's models can't be listed (is Medaka installed?)")
+    model_arg = config.medaka_model if (config.medaka_model_explicit
+                                        or not config.polish_bacteria()) else None
+    if model_arg and ("/" in model_arg or model_arg.endswith(medaka_models.MODEL_SUFFIX)) \
+            and not Path(model_arg).is_file():
+        raise ValueError(f"--medaka-model {model_arg}: no such model file")
+    samples = {bc: Path(src) for bc, src in barcodes}
+    needs = medaka_models.models_for_reads(
+        samples, bacteria=config.polish_bacteria(), model_arg=model_arg,
+        basecaller=config.basecaller_model,
+        hac_hybrid=config.polish_hac_hybrid and not config.medaka_model_explicit, cat=cat)
+    gone = medaka_models.missing(needs, cat)
+    if not gone:
+        return
+    lines = []
+    for name, bcs in sorted(gone.items()):
+        listed = bcs[0] if len(bcs) == 1 else (
+            f"{bcs[0]} and {bcs[1]}" if len(bcs) == 2 else
+            f"{bcs[0]}, {bcs[1]} and {len(bcs) - 2} more")
+        lines.append(f"  {name}  ({listed})")
+    n = len(gone)
+    raise ValueError(
+        f"--offline: {n} Medaka model{'s' if n != 1 else ''} the reads need "
+        f"{'are' if n != 1 else 'is'}n't installed, and an offline run can't download "
+        f"{'them' if n != 1 else 'it'}:\n" + "\n".join(lines) + "\n"
+        f"Install {'them' if n != 1 else 'it'} where there is a network with "
+        "'validation-engine models fetch --model NAME', or copy "
+        f"{'them' if n != 1 else 'it'} with 'validation-engine models fetch --from DIR'.")
+
+
+def cmd_models(args: argparse.Namespace) -> int:
+    """validation-engine models fetch|check."""
+    from . import medaka_models
+    cat = medaka_models.catalogue()
+    if cat is None:
+        print("error: Medaka is not installed here, so its models can't be listed",
+              file=sys.stderr)
+        return 1
+    names = list(dict.fromkeys(medaka_models.model_set(cat, args.model_set) + args.model))
+    if args.models_command == "check":
+        gone = 0
+        for name in names:
+            where = medaka_models.installed(cat, name)
+            if where is None:
+                gone += 1
+                print(f"missing    {name}")
+            else:
+                print(f"installed  {name}  {where}")
+        print(f"{len(names) - gone} of {len(names)} installed")
+        return 1 if gone else 0
+    results = medaka_models.fetch(names, cat, source_dir=getattr(args, "source_dir", None))
+    for r in results:
+        print(f"{r.outcome:<10} {r.name}  {r.detail}")
+    failed = [r for r in results if r.outcome == "failed"]
+    print(f"{len(results) - len(failed)} of {len(results)} installed")
+    return 1 if failed else 0
+
+
 def cmd_polish(args: argparse.Namespace) -> int:
     progress = None if args.no_progress else BarcodeProgress(
         verb_ing="Polishing", verb_ed="Polished"
     )
+    config = _polish_config(args)
+    if config.offline:
+        _offline_preflight(args, config, [(barcode_name(r), r) for r in
+                                          sorted(Path(args.reads).glob("*")) if is_reads(r)])
     results = polish_step.run(
         args.input, args.reads, args.output,
         processes=args.processes,
-        model=args.medaka_model,
+        model=config.medaka_model,
         threads=args.threads,
         medaka_cmd=args.medaka_cmd,
         max_overlap=args.polish_max_overlap,
-        bacteria=not getattr(args, "no_bacteria", False),
+        bacteria=config.polish_bacteria(),
         timeout=args.medaka_timeout,
         max_depth=args.medaka_max_depth,
         progress=progress,
+        **({"basecaller": config.basecaller_model}
+           if config.basecaller_model and not config.medaka_model_explicit else {}),
+        **({"offline": True} if config.offline else {}),
     )
     _print_polish_summary(results, args.output)
     # a failed polish, or a lost pass of the hac strand hybrid, is a failed run (as in auto)
@@ -1925,6 +2078,9 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
         raise FileNotFoundError(f"cannot start at '{args.start}': {out} does not exist")
     sheet = _sheet_for_run(args.sample_sheet, [args.barcode], out, single=True)
     designs = _sheet_designs(sheet, [args.barcode], args)
+    _check_basecaller(config)
+    _offline_preflight(args, config, [(args.barcode, raw_dir if args.start == "concat"
+                                       else out / "03_trim")])
 
     out.mkdir(parents=True, exist_ok=True)
     # Start marker so a live report can time the stages.
@@ -2168,6 +2324,10 @@ def cmd_auto(args: argparse.Namespace) -> int:
     sheet = _sheet_for_run(args.sample_sheet, [bc for bc, _ in barcodes], out)
     designs = _sheet_designs(sheet, [bc for bc, _ in barcodes], args)
     any_references = args.references is not None or bool(designs)
+    _check_basecaller(config)
+    _offline_preflight(args, config, [(bc, raw if args.start == "concat"
+                                       else out / "barcodes" / bc / "03_trim")
+                                      for bc, raw in barcodes])
     out.mkdir(parents=True, exist_ok=True)
     approx = samplesheet_mod.read_approx_sizes(sheet) if sheet else {}
     aliases = _sheet_aliases(sheet)

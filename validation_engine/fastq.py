@@ -165,6 +165,34 @@ def is_reads(path: Path) -> bool:
     return is_fastq(path) or is_bam(path)
 
 
+def peek_reads(source: Path, n: int = 100) -> list[str]:
+    """The header lines of the first *n* reads: of *source* itself when it is a read file, else
+    of the first read chunk in a barcode folder in sorted order (as concat joins them). A BAM
+    is read through bam.peek_fastq. [] when there are none, or they can't be read."""
+    source = Path(source)
+    if source.is_dir():
+        chunks = sorted(p for p in source.iterdir() if p.is_file() and is_reads(p))
+        if not chunks:
+            return []
+        source = chunks[0]
+    if not source.is_file():
+        return []
+    if is_bam(source):
+        from .bam import peek_fastq
+        return peek_fastq(source, n)
+    heads: list[str] = []
+    try:
+        with open_text(source) as fh:
+            for i, line in enumerate(fh):
+                if i % 4 == 0:
+                    if len(heads) >= n:
+                        break
+                    heads.append(line.rstrip("\n"))
+    except (OSError, EOFError, ValueError, *ZLIB_ERRORS):
+        return heads
+    return heads
+
+
 def barcode_name(path: Path) -> str:
     """Barcode name from a per-barcode read file's path (strips the FASTQ or BAM suffix, any
     case)."""

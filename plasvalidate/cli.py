@@ -234,6 +234,26 @@ def cmd_dev(args) -> int:
     return 0
 
 
+def _log_offline_models() -> None:
+    """An offline worker says at start which of Medaka's default models are installed (as
+    ``validation-engine models check --set default``)."""
+    import logging
+    from validation_engine import medaka_models
+    log = logging.getLogger("plasvalidate.worker")
+    cat = medaka_models.catalogue()
+    if cat is None:
+        log.warning("offline: Medaka's models can't be listed (is Medaka installed?)")
+        return
+    names = medaka_models.model_set(cat, "default")
+    gone = [n for n in names if medaka_models.installed(cat, n) is None]
+    if gone:
+        log.warning("offline: %d of %d default Medaka models aren't installed (samples whose "
+                    "reads need one will error): %s; install them with 'validation-engine "
+                    "models fetch'", len(gone), len(names), ", ".join(gone))
+    else:
+        log.info("offline: all %d default Medaka models are installed", len(names))
+
+
 def cmd_worker(args) -> int:
     # Run an RQ worker via the API (there's no `python -m rq` entry point in RQ 2.x).
     import redis
@@ -252,6 +272,8 @@ def cmd_worker(args) -> int:
 
     from . import errorlog
     errorlog.install("worker")          # ERRORs to the admin error log (/admin/errors)
+    if settings.offline:
+        _log_offline_models()
 
     # Use the SAME resolved URL as the web tier (respects REDIS_URL, defaults to the
     # 127.0.0.1 loopback) - don't keep a second hardcoded "localhost" default here.
