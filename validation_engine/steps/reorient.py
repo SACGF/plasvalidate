@@ -465,17 +465,55 @@ print(json.dumps({"results": out}))
 def _plannotate_origins(seqs: list[str]) -> list[dict] | None:
     """pLannotate's origin rotation for each sequence, run in its own process: a list of
     ``{"seq", "ori", "found"}`` (or ``{"error"}``) per sequence, or None when pLannotate is
-    not installed or the call fails."""
-    import json
+    not installed or the call fails. In this process's pLannotate helper unless that is
+    switched off (plannotate_helper)."""
     import os
     import sys
     import tempfile
 
-    from .assemble import _kill_proc_tree
+    from .. import plannotate_helper
 
     # its own temporary folder, removed whatever happens: pLannotate leaves its scratch
     # behind when it is killed
     tmp = tempfile.mkdtemp(prefix="pv-origin-")
+    if plannotate_helper.enabled():
+        # the pipeline process's pLannotate helper: the same search without importing
+        # pLannotate again for it (plannotate_helper)
+        try:
+            payload = plannotate_helper.origins(sys.executable, seqs, _ROTATE_TIMEOUT,
+                                                dict(os.environ, TMPDIR=tmp))
+        except plannotate_helper.HelperTimeout:
+            log.warning("origin rotation unavailable (timed out after %d seconds); using the "
+                        "sequence-based frame", _ROTATE_TIMEOUT)
+            return None
+        except OSError as exc:
+            log.warning("origin rotation unavailable (%s); using the sequence-based frame", exc)
+            return None
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        if payload is None:
+            log.warning("origin rotation unavailable (the pLannotate helper ended); using the "
+                        "sequence-based frame")
+            return None
+    else:
+        payload = _origins_process(seqs, tmp)
+        if payload is None:
+            return None
+    if "error" in payload:
+        log.warning("origin rotation unavailable (%s); using the sequence-based frame",
+                    payload["error"])
+        return None
+    return payload.get("results")
+
+
+def _origins_process(seqs: list[str], tmp: str) -> dict | None:
+    """The origin search in a process of its own, in temp folder *tmp* (removed here)."""
+    import json
+    import os
+    import sys
+
+    from .assemble import _kill_proc_tree
+
     try:
         proc = subprocess.Popen([sys.executable, "-c", _ORIGIN_SCRIPT], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -496,11 +534,7 @@ def _plannotate_origins(seqs: list[str]) -> list[dict] | None:
         return None
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    if "error" in payload:
-        log.warning("origin rotation unavailable (%s); using the sequence-based frame",
-                    payload["error"])
-        return None
-    return payload.get("results")
+    return payload
 
 
 def _least_rotation(s: str) -> int:
