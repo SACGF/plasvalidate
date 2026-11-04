@@ -72,8 +72,11 @@ override the first four.
 | `PLASVALIDATE_MAX_REF_SET_MB` | 32 | Text per reference set, in MB, and the size of the upload request that carries it. A set also holds at most 100 sequences, as a no-login design does. |
 | `PLASVALIDATE_MAX_REF_SETS` | 100 | Reference sets one account may keep. |
 
-**Retention**, counted from when a run's last sample finishes. The privacy page and the guide
-quote these same settings.
+**Retention**, counted from when a run's last sample finishes. A superuser can change each of
+these on the Settings page (Workers, then Settings: `/admin/settings`) without a restart; these
+variables are the defaults until changed there, and "Reset to the default" goes back to them.
+Saving a shorter time first says how many runs and raw reads the next clean-up would delete.
+The privacy page and the guide quote the values in force.
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -81,6 +84,13 @@ quote these same settings.
 | `PLASVALIDATE_INPUT_RETENTION_HOURS` | 168 | Signed-in raw reads, kept for re-runs, in hours. |
 | `PLASVALIDATE_ANON_RETENTION_DAYS` | 7 | No-login results, in days. |
 | `PLASVALIDATE_ANON_INPUT_RETENTION_HOURS` | 24 | No-login raw reads, in hours. |
+| `PLASVALIDATE_RETENTION_CHOICES` | `7,30,90` | What an owner may choose for a run's results ("Keep the results" on its page), in days. The results default is always one of them. A choice no longer offered falls to the longest one offered. |
+| `PLASVALIDATE_RETENTION_KEEP_UNTIL_DELETED` | off | 1 also offers "Until I delete them". For a server inside your own organisation; leave it off on a public one. The storage quota still applies. |
+| `PLASVALIDATE_AUDIT_DAYS` | 365 | How long the deletion records (`/admin/audit`, and each account's Activity page) are kept, in days. They name the run, the accounts by id, and how many samples; no sequences, file names or addresses. |
+
+An owner can also have a run's raw reads deleted as soon as every sample has finished, or
+delete them at once (**Delete raw reads now**); a server folder registered in place is never
+deleted. A no-login run can't be deleted from its link: it goes when its time is up.
 
 **Sign-in and share links**
 
@@ -109,8 +119,22 @@ annotation, so a shared entry tells no one anything about another user's plasmid
 through timing: an annotation that comes back in a fraction of a second shows that someone has
 annotated that exact sequence on this server before. `PLASVALIDATE_ANNOTATE_CACHE_PER_USER=1`
 keys the cache by owner as well, which closes that at the cost of no hits between users. An
-entry holds the annotated sequence, so deleting a run does not remove it; it goes once unused
-for `PLASVALIDATE_ANNOTATE_CACHE_DAYS`. The guide and the privacy statement say so.
+entry holds the annotated sequence. Since 1.3.1 each sample records which entry it used, so
+deleting a run (or removing or clearing samples) removes its entries too, unless another sample
+in the database still uses the same one; entries from older runs, and any others, go once
+unused for `PLASVALIDATE_ANNOTATE_CACHE_DAYS`. The guide and the privacy statement say so.
+
+**API** (docs/api.md). Off unless turned on.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `PLASVALIDATE_API` | `off` | `off`: no API, and no tokens on the Account page. `approved`: accounts a superuser turns it on for (the "API" switch in the Workers page's user table). `all`: every account. |
+| `PLASVALIDATE_API_RATE_PER_MIN` | 120 | Requests a minute per token; past it, 429 with `Retry-After`. |
+| `PLASVALIDATE_API_UPLOAD_RATE_PER_MIN` | 1200 | Upload files a minute per token, counted apart from other requests. |
+| `PLASVALIDATE_API_MAX_TOKENS` | 10 | Tokens one account may have. |
+| `PLASVALIDATE_API_MAX_OPEN_UPLOADS` | 5 | Uploads an account may have open (started, not submitted) over the API. |
+| `PLASVALIDATE_API_TOKEN_MAX_DAYS` | 365 | The longest a token may last; 0 also offers "Never". |
+| `PLASVALIDATE_API_BAD_TOKEN_MAX` | 50 | Failed tokens per client (an IPv4 address or an IPv6 /64) in 15 minutes, then 429. |
 
 A cached map is about 1.4 MB, since each map carries BokehJS inside it, so the default 2 GB
 cache holds about 1,400 plasmids (it held over 15,000 before 1.3.1).
