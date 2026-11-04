@@ -542,7 +542,9 @@ it anyway; setting it makes the unit say so), pipeline workers left to the plann
 are. A machine this size reports about 7.6 GB: (7.6 - 2) / 2.3 = 2.4, so 2 workers; with
 scratch in `/dev/shm` (7.6 - 2) / 2.6 = 2.2, still 2. A 96-sample flow cell takes well over the
 17 to 20 minutes it takes on the 8-core server: at least 1.1 CPU-hours spread over 2 to 3
-cores, more when Medaka polishes on the CPU.
+cores, more when Medaka polishes on the CPU. Measured for 1.3.1 (FBC24981, 4 CPUs,
+`MemoryMax=8G`, no swap, no GPU, 3 workers on the command line): 14.8 minutes, 0.72 CPU-hours,
+no process killed for memory, and the same 96 sequences as a 12-worker run.
 
 On the command line the same machine runs `validation-engine -p 2 auto ...` (or `-p 3` if a
 measurement shows 3 fit); see [running-locally.md](running-locally.md#a-small-machine).
