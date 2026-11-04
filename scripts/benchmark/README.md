@@ -39,7 +39,7 @@ flow cell and preset it runs
         --threads 1 --no-progress --flye-max-gb 16
 
 with the engine's defaults for `default`. `fast` adds `--preset fast`, the engine's Fast
-preset (1.3.1): fewer reads behind the consensus, the polish and the read checks, three
+preset (1.3.1): fewer reads behind the consensus and the read checks, three
 subsamples first, pLannotate's fast mode, and no minority-clone test or second-plasmid assembly.
 `thorough_legacy` adds `--min-coverage-frac 0.8`, the default as published up to 1.0, and
 `fast_legacy` adds `--subsamples 3 --max-subsamples 3 --min-coverage-frac 0.8`, the old fast
