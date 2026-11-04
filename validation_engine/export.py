@@ -17,6 +17,7 @@ and, when the sample was checked against a reference:
   <alias>.differences.tsv    each difference from that design, on the plasmid
   <alias>.consequences.tsv   what each difference does: codon, amino acid, HGVS, the reads
 
+and, with --primers, <alias>.insert.fasta: the insert between the primers, primers included;
 and always, when the run recorded it:
 
   <alias>.provenance.json    what produced it: versions and settings (schema_version 1)
@@ -159,6 +160,20 @@ def titled_genbank(text: str, name: str, definition: str, comment: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def insert_fasta_named(text: str, barcode: str, stem: str) -> str:
+    """An insert FASTA (12b_inserts) with each record's ID, the barcode or ``barcode.set...``,
+    named after the sample instead."""
+    out = []
+    for line in text.splitlines():
+        if line.startswith(">"):
+            rid, _, rest = line[1:].partition(" ")
+            if rid == barcode or rid.startswith(barcode + "."):
+                rid = stem + rid[len(barcode):]
+            line = f">{rid} {rest}".rstrip()
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
 def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
                    *, stem: str | None = None, verdict: str | None = None) -> ExportResult:
     # The barcode is a directory name from the uploaded run, so sanitise it too: a deliverable
@@ -211,6 +226,14 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
         if src.exists():
             shutil.copyfile(src, out_dir / dst_name)
             files.append(dst_name)
+
+    # the insert between the primers (--primers), its IDs named after the sample as EPI2ME's
+    ins_src = run_dir / "12b_inserts" / f"{barcode}.insert.fasta"
+    if ins_src.is_file():
+        (out_dir / f"{stem}.insert.fasta").write_text(
+            insert_fasta_named(ins_src.read_text(encoding="utf-8"), barcode, stem),
+            encoding="utf-8")
+        files.append(f"{stem}.insert.fasta")
 
     # what each of those differences does (the validation report's table, in a spreadsheet)
     if f"{stem}.differences.tsv" in files:

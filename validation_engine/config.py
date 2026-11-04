@@ -423,6 +423,9 @@ class PipelineConfig:
     # profile barcodes, rotated to their origin of replication, the second pass changed not a
     # single base, and it would cost a whole Medaka pass per barcode. Opt in with --repolish.
     repolish: bool = False
+    # -- inserts (--primers): most mismatches allowed in each primer's match, as EPI2ME's
+    # primer_mismatch. A label only, so it is in no QC setting and not in qc_config.json.
+    primer_mismatches: int = 2
 
     # -- annotate (pLannotate) cache ----------------------------------------
     # Copy a sequence's annotation from a cache when the same pLannotate, databases and options

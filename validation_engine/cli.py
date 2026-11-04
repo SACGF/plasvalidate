@@ -240,6 +240,16 @@ def _qc_setting(key: str):
     return parse
 
 
+def _primer_mismatches(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if not 0 <= n <= 6:
+        raise argparse.ArgumentTypeError("must be 0 to 6")
+    return n
+
+
 def _het_min_sites(text: str) -> int:
     """--het-min-variable: a whole number no lower than the check can use, up to its range."""
     try:
@@ -830,6 +840,24 @@ def build_parser() -> argparse.ArgumentParser:
              "concatemer, or a duplicated molecule); the sample WARNs that the check was off.",
     )
 
+    # the insert between a pair of primers (validation_engine.inserts), a label only
+    inserts_opt = argparse.ArgumentParser(add_help=False)
+    inserts_opt.add_argument(
+        "--primers", type=Path, default=None, metavar="FILE",
+        help="primer pairs to find the insert by: a tab-separated file of name, 5' primer and "
+             "3' primer (each as ordered, 5' to 3'), no header, as EPI2ME wf-clone-validation "
+             "reads. Each pair is looked for on both strands of the circular final sequence. "
+             "The stretch from one primer to the other, primers included, is written as "
+             "<alias>.insert.fasta, and where it sits goes in inserts.tsv. A label only: no "
+             "verdict changes.",
+    )
+    inserts_opt.add_argument(
+        "--primer-mismatches", type=_primer_mismatches, default=PipelineConfig.primer_mismatches,
+        metavar="N",
+        help="most mismatches allowed in each primer's match. Insertions and deletions are not "
+             "allowed (default: %(default)s, as EPI2ME).",
+    )
+
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # --- Step 1: concat ---------------------------------------------------
@@ -1207,7 +1235,7 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
                  reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt,
-                 qc_opt],
+                 qc_opt, inserts_opt],
         help="run the whole pipeline for ONE named barcode into a flat output dir",
         description="Run every stage for a single barcode, isolated and "
                     "single-threaded (external-tool threads via --threads). This is "
@@ -1243,7 +1271,7 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
                  reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt,
-                 qc_opt],
+                 qc_opt, inserts_opt],
         help="run the whole pipeline on a run folder",
         description="Run every stage for every barcode: concat -> filter (with -r) -> trim -> "
                     "predict -> subsample, assemble, deconcat and reconcile (the adaptive "
@@ -1280,6 +1308,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="don't look for where a second plasmid comes from among the run's other plasmids "
              "(on by default; needs the mixed-clone check). It only labels, and changes no "
              "verdict.",
+    )
+    auto.add_argument(
+        "--line-up-plasmids", action="store_true",
+        help="line up the delivered plasmids that have no design but are within 2%% of each "
+             "other, and list where they differ (lineup/ and run_lineup.tsv). A label only. "
+             "With --primers the inserts are lined up anyway.",
     )
     auto.set_defaults(func=cmd_auto)
 
@@ -2051,6 +2085,30 @@ def cmd_filter(args: argparse.Namespace) -> int:
     return 0
 
 
+RUN_INSERTS = "inserts.tsv"
+
+
+def _check_primers(args: argparse.Namespace) -> None:
+    """Read --primers before anything runs, so a bad file fails at once with its line."""
+    primers = getattr(args, "primers", None)
+    if primers is not None:
+        from .inserts import read_primers
+        read_primers(primers)               # PrimerFileError is a ValueError: main prints it
+
+
+def _write_run_inserts(out: Path, primers: Path | None) -> Path | None:
+    """<out>/inserts.tsv: every sample's insert rows (12b_inserts/insert_summary.tsv). One left
+    by an earlier run with --primers goes when this run has none."""
+    import shutil
+    dest = out / RUN_INSERTS
+    src = out / pipeline_mod._DIRS["inserts"] / "insert_summary.tsv"
+    if primers is None or not src.is_file():
+        dest.unlink(missing_ok=True)
+        return None
+    shutil.copyfile(src, dest)
+    return dest
+
+
 def cmd_run_barcode(args: argparse.Namespace) -> int:
     """Run the whole pipeline for one barcode into a flat -o (the per-barcode API).
 
@@ -2076,6 +2134,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
         raw_dir = cand
     elif not out.is_dir():
         raise FileNotFoundError(f"cannot start at '{args.start}': {out} does not exist")
+    _check_primers(args)
     sheet = _sheet_for_run(args.sample_sheet, [args.barcode], out, single=True)
     designs = _sheet_designs(sheet, [args.barcode], args)
     _check_basecaller(config)
@@ -2096,7 +2155,9 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
         alias=_sheet_aliases(sheet).get(args.barcode),
         reference_name=_sheet_references(sheet).get(args.barcode),
         role=(samplesheet_mod.read_roles(sheet) if sheet else {}).get(args.barcode, ""),
+        primers=getattr(args, "primers", None),
     )
+    _write_run_inserts(out, getattr(args, "primers", None))
     if res.status == "error":
         print(f"error: {res.error}", file=sys.stderr)
         return 1
@@ -2313,6 +2374,21 @@ def _crosscheck(out: Path, *, enabled: bool) -> None:
              else "no sample carries another sample's plasmid (2% or more)"))
 
 
+def _lineups(out: Path, *, inserts: bool, plasmids: bool) -> None:
+    """The run's line-ups (validation_engine.lineup), after QC: the inserts with --primers,
+    the plasmids without a design with --line-up-plasmids. Nothing runs without either."""
+    if not (inserts or plasmids):
+        return
+    from . import lineup as lineup_mod
+    print("\n== line-ups ==")
+    try:
+        written = lineup_mod.run(out, inserts=inserts, plasmids=plasmids)
+    except Exception as exc:                 # a label: never fail the finished run on it
+        print(f"warning: the line-ups were not made: {exc}")
+        return
+    print(lineup_mod.say(written, out))
+
+
 def cmd_auto(args: argparse.Namespace) -> int:
     start = time.perf_counter()
     out = args.output
@@ -2321,6 +2397,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     # Find the barcodes and check the sample sheet against them BEFORE creating -o, so a
     # mistyped run folder or a sheet that matches nothing fails without leaving a folder.
     barcodes = _auto_barcodes(args, out)
+    _check_primers(args)
     sheet = _sheet_for_run(args.sample_sheet, [bc for bc, _ in barcodes], out)
     designs = _sheet_designs(sheet, [bc for bc, _ in barcodes], args)
     any_references = args.references is not None or bool(designs)
@@ -2341,14 +2418,15 @@ def cmd_auto(args: argparse.Namespace) -> int:
 
     # One task per barcode:
     # (barcode, raw_dir, subtree, config, host, refs, approx, start, alias, sheet reference,
-    #  sheet role)
+    #  sheet role, and with --primers the primers file)
+    primers = getattr(args, "primers", None)
     tasks = [
         (
             bc, raw, out / "barcodes" / bc, _design_config(config, designs.get(bc)),
             args.host_reference, designs[bc].path if bc in designs else args.references,
             approx.get(bc), args.start,
             aliases.get(bc), sheet_refs.get(bc), roles.get(bc, ""),
-        )
+        ) + ((primers,) if primers is not None else ())
         for bc, raw in barcodes
     ]
     # Largest input first (longest-processing-time first): the pool hands tasks out in order,
@@ -2388,6 +2466,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
     # Collect the isolated subtrees into the canonical top-level layout.
     print("\n== publish ==")
     pipeline_mod.publish(out)
+    if _write_run_inserts(out, primers) is not None:
+        print(f"inserts -> {out / RUN_INSERTS}")
     if any_references:
         _report_reference_problems(out)
     _crosscheck(out, enabled=config.het_enabled and not args.no_crosscheck)
@@ -2410,6 +2490,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
         from .reference_validation import write_summary
         if write_summary(out, out / "reference_summary.tsv", [bc for bc, _ in barcodes], aliases):
             print(f"reference summary -> {out / 'reference_summary.tsv'}")
+    _lineups(out, inserts=primers is not None,
+             plasmids=bool(getattr(args, "line_up_plasmids", False)))
 
     print(f"\nDone. Outputs in {out}/  (total runtime {_format_duration(time.perf_counter() - start)})")
     # a sample delivered un-polished, or missing a polish pass, is a failed run too, said at
