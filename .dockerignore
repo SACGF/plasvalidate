@@ -1,0 +1,20 @@
+# Only what the Dockerfile copies is sent to the build: the package, its metadata and notices,
+# the lock file and the container's entry script. Everything else (reads, run outputs,
+# environments, the git history, tests) stays out of the build context.
+*
+!pyproject.toml
+!MANIFEST.in
+!README.md
+!LICENSE
+!THIRD-PARTY-NOTICES.md
+!CHANGELOG.md
+!environment.yml
+!environment.lock.yml
+!scripts/lock_constraints.py
+!validation_engine/
+!plasvalidate/
+!packaging/docker/
+
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info

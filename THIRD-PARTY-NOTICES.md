@@ -78,6 +78,13 @@ Because these run as separate processes rather than linked libraries, their lice
 propagate to PlasValidate's own source. That changes if the project is ever redistributed as
 a bundled environment or container image, so review each tool's licence before doing so.
 
+The repository's `Dockerfile` builds such an image (see `docs/container.md`, which lists what
+needs deciding before one is published). The image holds copies of the tools above and, unless
+it is built with `PLANNOTATE_DB=none`, pLannotate's databases. It carries this file and
+`LICENSE` in `/opt/conda/share/plasvalidate/`, each conda package's own licence files in
+`/opt/conda/share/plasvalidate/third-party-licences/`, and the list of packages with their
+download URLs in `/opt/conda/share/plasvalidate/conda-explicit.txt`.
+
 ## Bundled example data
 
 `plasvalidate/example_data/` holds data from `barcode01` (`sup` basecalls) of Oxford Nanopore
