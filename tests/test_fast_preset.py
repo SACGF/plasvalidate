@@ -99,6 +99,12 @@ class CommandLineTest(unittest.TestCase):
                          ("fast", 5, True, True, False, "on", 2000.0))
         self.assertEqual(cfg.refine_strand_x, 300.0)      # the rest is still Fast's
 
+    def test_fast_keeps_defaults_disk_rule(self):
+        # Plain intermediates always cost about 21 GB a 96-sample flow cell; "auto" is plain
+        # only while the disk is under half full, gzip above, as Default.
+        self.assertNotIn("compress", preset_values("fast"))
+        self.assertEqual(preset_config("fast").compress, "auto")
+
     def test_the_preset_is_refused_unless_known(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.parse_args(["auto", "r", "-o", "o", "--preset", "quick"])

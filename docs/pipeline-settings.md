@@ -85,7 +85,6 @@ wins over the preset's value. Fast sets:
 | pLannotate fast mode (`--annotate-fast`) | off | on |
 | Minority-clone test (`--no-coseg`) | on | off |
 | Second plasmid's own assembly (`--no-second-plasmid`) | on | off |
-| Intermediate reads (`--compress`, command line only) | auto | off |
 
 It keeps every check that decides whether the sequence is right (assembly, circularity and the
 reads across the seam, size, depth, agreement, most reads disagreeing, the comparison with a
