@@ -27,10 +27,10 @@ Bioconda recipe. Neither is published yet.
   pins it to 2.9.1, the version the tests ran with, and takes its CPU build, which is several
   GB smaller than the CUDA one. A GPU build is a build argument away (see
   [A GPU](#a-gpu)).
-- Medaka's models for the portal's defaults: `r1041_e82_400bps_bacterial_methylation`,
-  `r1041_e82_400bps_sup_v5.0.0` and `r1041_e82_400bps_hac_v5.0.0` (as in
-  [deploy.md](deploy.md), step 3). Reads from another basecaller model fetch theirs the first
-  time, which needs the network.
+- Medaka's nine R10.4.1 models: `r1041_e82_400bps_bacterial_methylation`, the hac models
+  v4.3.0, v5.0.0, v5.2.0 and v6.0.0, the sup models v5.0.0 and v5.2.0, and the v5.0.0
+  variant models (18 MB). Reads from another basecaller model fetch theirs the first time,
+  which needs the network.
 - pLannotate's databases, unless the image is built without them (see below).
 - `LICENSE`, `THIRD-PARTY-NOTICES.md`, `CHANGELOG.md` and the lock file in
   `/opt/conda/share/plasvalidate/`, every conda package's own licence files in
@@ -60,10 +60,29 @@ models). Only the files the Dockerfile copies are sent to the build (`.dockerign
 | `CUDA_VERSION` | `12.9` | With `cuda`: the CUDA version the solver may assume the host's driver supports. |
 | `PLANNOTATE_DB` | `bake` | `none` leaves pLannotate's databases out of the image. |
 | `PLANNOTATE_DATABASE_SHA256` | unset | The sha256 the database archive must have. |
-| `MEDAKA_MODELS` | the three above | The Medaka models put in the image, space-separated; empty for none. |
-| `MICROMAMBA_IMAGE` | `mambaorg/micromamba:2.3.3` | The base image. Pin it by digest once pulled (`mambaorg/micromamba:2.3.3@sha256:...`). |
+| `MEDAKA_MODELS` | the nine above | The Medaka models put in the image, space-separated; empty for none. |
+| `MICROMAMBA_IMAGE` | `mambaorg/micromamba:2.3.3` | The base image. A release pins it by digest, from `packaging/docker/base-image.txt`. |
+| `ASSETS` | `download` | `local` installs Medaka's models and pLannotate's databases from the `plv_vendor` build context instead of downloading them (see below). |
+| `VERSION` | empty | The release, recorded as the image's `org.opencontainers.image.version` label; the self-test checks `validation-engine --version` against it. |
 
 For example, `docker build --build-arg PLANNOTATE_DB=none -t plasvalidate:1.3.0-nodb .`
+
+**Building without the GitHub hosts (`local` mode).** A release image takes Medaka's models and
+pLannotate's databases from a folder instead of downloading them. Fill the folder from an
+environment that has them; every file is checked against `packaging/docker/assets.sha256`
+(and the databases against pLannotate's own manifest), and the build checks them again before
+installing anything, in a step with no network:
+
+```bash
+python packaging/docker/vendor_assets.py --env <conda env prefix> --out <vendor folder>
+docker build --build-arg ASSETS=local --build-arg VERSION=1.3.1 \
+    --build-arg MICROMAMBA_IMAGE="$(cat packaging/docker/base-image.txt)" \
+    --build-context plv_vendor=<vendor folder> -t plasvalidate:1.3.1 .
+```
+
+The Dockerfile has no `# syntax=` line, which would fetch a frontend image from Docker Hub:
+Docker's own frontend (Docker 29.6 here) takes `RUN --mount`, `RUN --network` and
+`COPY --chmod`. Not yet confirmed by a build.
 
 ### pLannotate's databases: in the image, or in a volume
 
@@ -210,6 +229,46 @@ published, these need a decision (none is made here):
   their sources' own terms (Swiss-Prot, Rfam, FPbase and SnapGene's feature set; see
   pLannotate's documentation). pLannotate publishes the bundle itself, but its terms for passing
   it on have not been checked. The `PLANNOTATE_DB=none` build ships none of them.
+
+## Publishing an image
+
+The release checklist for the image, on the lab workstation, after the release is tagged.
+`packaging/docker/release_image.sh VERSION` prints these steps; with `--run` it runs them.
+None of it may run until the licence questions above are settled and the network is approved:
+the base image comes from Docker Hub (`registry-1.docker.io`, `auth.docker.io`,
+`production.cloudflare.docker.com`, once), the tools from `conda.anaconda.org`, `pypi.org` and
+`files.pythonhosted.org`, and the push goes to `ghcr.io` with a token that has
+`write:packages`.
+
+1. **Pin the base image.** After the approved pull, record its digest in
+   `packaging/docker/base-image.txt` (`docker inspect --format '{{index .RepoDigests 0}}'
+   mambaorg/micromamba:2.3.3`). The release script refuses to build while it says
+   `UNRECORDED`.
+2. **Vendor the assets** (`vendor_assets.py`, above). It exits 1 on any file that doesn't
+   match `assets.sha256`.
+3. **Build** `plasvalidate:VERSION` (CPU) and `plasvalidate:VERSION-cuda12.9` (GPU, with
+   `--build-arg TORCH_VARIANT=cuda --build-arg CUDA_VERSION=12.9`), both in `local` mode.
+4. **Self-test** each with no network: `scripts/onsite_smoke.sh plasvalidate:VERSION`
+   ([on-site.md](on-site.md#4-the-self-test)). Required: a failure stops the release.
+5. **The regression panel**, conda on the CPU first, then the same in the image with
+   `--network none`, expecting no `CHANGED` line; the GPU image against the `gpu` rows.
+6. **FBC24981 on the default preset**, conda on the CPU and in the image: the 96 delivered
+   sequences' sha256 equal, `qc_summary.tsv` identical, and `score_design.py` on both.
+7. **The SIF:** `singularity build plasvalidate_VERSION.sif docker-daemon://plasvalidate:VERSION`,
+   its sha256, and the self-test under `singularity run --containall`.
+8. **Look inside:** the licence files are there, `docker history`, the size, and no
+   `repo.anaconda.com` in `conda-explicit.txt` (the build checks this too).
+9. **Push** both images to `ghcr.io/sacgf/plasvalidate` and the SIF to
+   `oras://ghcr.io/sacgf/plasvalidate-sif:VERSION`. Check each push by the digest it reports,
+   not by pulling.
+10. **Record** the digests and the SIF's sha256 here and in the CHANGELOG. The CI job
+    `.github/workflows/container-smoke.yml` then runs the self-test on the pushed digest (it is
+    switched off until the first image exists: set the repository variable `CONTAINER_SMOKE`
+    to `on`).
+
+| Release | CPU image | GPU image | SIF sha256 |
+|---|---|---|---|
+| none yet | | | |
 
 ## The Bioconda recipe
 
