@@ -13,7 +13,8 @@ It exits 1 if anything changed, naming the sample and what changed.
         [--only example] [--record]
 
 Groups whose reads aren't given are skipped (and said so); the bundled ``example`` group
-needs nothing. ``--record`` writes what this run gave into golden.tsv instead of comparing:
+needs nothing, nor does ``example_aligned``, the same reads aligned to their design and
+coordinate-sorted, as an aligned BAM. ``--record`` writes what this run gave into golden.tsv instead of comparing:
 do that only in a commit that says why the results changed. Golden values are kept per Medaka
 backend (``cpu`` or ``gpu``), which can differ by a base; ``--cpu`` hides the GPU. Run it
 before tagging a release and before a redeploy (scripts/redeploy.sh, with
@@ -52,7 +53,7 @@ def read_golden(path: Path = GOLDEN) -> dict[tuple, dict]:
 
 def source(group: str, data: Path | None, elp: Path | None) -> Path | None:
     """The folder of barcodeNN folders a group's reads are in, or None if not given."""
-    if group == "example":
+    if group in ("example", "example_aligned"):
         return EXAMPLE
     if group == "elp":
         return elp
@@ -68,6 +69,12 @@ def stage(group: str, barcodes: list[str], src: Path, work: Path) -> Path:
     inp.mkdir(parents=True, exist_ok=True)
     for bc in barcodes:
         link = inp / bc
+        if group == "example_aligned":         # the bundled reads as an aligned BAM (1.3.1)
+            link.mkdir(exist_ok=True)
+            bam = link / f"{bc}.aligned.bam"
+            if not bam.exists():
+                align_example(src, bc, bam)
+            continue
         if group == "example":                 # the bundled set is files, not folders
             link.mkdir(exist_ok=True)
             for f in sorted(src.glob(f"{bc}*.fastq*")):
@@ -78,6 +85,19 @@ def stage(group: str, barcodes: list[str], src: Path, work: Path) -> Path:
         if not link.exists():
             link.symlink_to(src / bc, target_is_directory=True)
     return inp
+
+
+def align_example(src: Path, bc: str, out: Path) -> None:
+    """The bundled reads aligned to their design with minimap2 (read tags kept, soft clips on
+    primary records, hard clips on supplementary ones, its defaults) and coordinate-sorted:
+    what a lab's aligned BAM looks like."""
+    env = tool_env()
+    reads = sorted(src.glob(f"{bc}*.fastq*"))
+    design = src / f"{bc}.design.fasta"
+    aln = subprocess.run(["minimap2", "-ax", "map-ont", "-y", str(design), *map(str, reads)],
+                         capture_output=True, check=True, env=env).stdout
+    subprocess.run(["samtools", "sort", "-o", str(out), "-"], input=aln, capture_output=True,
+                   check=True, env=env)
 
 
 def backend() -> str:

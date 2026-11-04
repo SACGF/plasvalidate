@@ -27,8 +27,8 @@ class PanelTest(unittest.TestCase):
         panel = rr.read_panel()
         self.assertGreaterEqual(len(panel), 14)
         groups = {r["group"] for r in panel}
-        self.assertEqual(groups, {"example", "sup_FBC24981", "sup_FBC27848", "hac_FBC24981",
-                                  "elp"})
+        self.assertEqual(groups, {"example", "example_aligned", "sup_FBC24981",
+                                  "sup_FBC27848", "hac_FBC24981", "elp"})
         self.assertTrue(all(r["why"] for r in panel))
         self.assertEqual(len({(r["group"], r["barcode"]) for r in panel}), len(panel))
 
@@ -48,6 +48,8 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(rr.source("elp", data, elp), elp)
         self.assertIsNone(rr.source("sup_FBC24981", None, None))
         self.assertTrue((rr.source("example", None, None) / "barcode01.sample.fastq.gz").is_file())
+        self.assertEqual(rr.source("example_aligned", None, None),
+                         rr.source("example", None, None))
 
 
 class CompareTest(unittest.TestCase):

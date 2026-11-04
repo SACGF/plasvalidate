@@ -1,12 +1,14 @@
 # The regression panel: what each sample is there to catch. Columns: group, barcode, why.
 # Groups and where their reads come from (run_regression.py):
 #   example         the bundled read set (plasvalidate/example_data/sample), needs nothing else
+#   example_aligned the same reads aligned to their design (minimap2) and sorted, made here
 #   sup_FBC24981    plasmid_2025.04, --data <root>/basecalls/sup/FBC24981
 #   sup_FBC27848    plasmid_2025.04, --data <root>/basecalls/sup/FBC27848
 #   hac_FBC24981    plasmid_2025.04, --data <root>/basecalls/hac/FBC24981
 #   elp             the held-out ELP set (PRJNA1372713), --elp <folder of barcodeNN>
 group	barcode	why
 example	barcode01	the bundled sample: a clean PASS, and the scheduled CI job's check
+example_aligned	barcode01	the bundled reads as a BAM aligned to their design (1.3.1): an aligned BAM is read
 sup_FBC24981	barcode01	a clean PASS
 sup_FBC24981	barcode05	the 7,221 bp family (designs 5-26), a PASS
 sup_FBC24981	barcode02	the clone differs from its design (PASS without a reference)
