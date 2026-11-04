@@ -240,6 +240,9 @@ def _rest_of_line(readline) -> int:
 def iter_records(path: Path, *, too_long: "list[int] | None" = None) -> Iterator[FastqRecord]:
     """Yield :class:`FastqRecord` objects from a FASTQ file.
 
+    Inside :func:`shared_reads` for the file's folder, the file is parsed once and later
+    calls yield the same records from memory (see there).
+
     Raises :class:`FastqFormatError` (a ``ValueError``) on a truncated final record or an
     obviously malformed header/separator line, so problems surface loudly rather than
     silently corrupting downstream steps.
@@ -250,6 +253,27 @@ def iter_records(path: Path, *, too_long: "list[int] | None" = None) -> Iterator
     Its read length is appended to *too_long* when given, for the caller to report;
     otherwise a warning gives their number once the file has been read.
     """
+    shared = _shared_load(path)
+    if shared is not None:
+        records, long_lengths = shared
+        yield from records
+        _report_too_long(path, long_lengths, too_long)
+        return
+    yield from _read_records(path, too_long)
+
+
+def _report_too_long(path: Path, lengths: list[int], too_long: "list[int] | None") -> None:
+    """What :func:`_read_records` does with the over-long reads it passed over: their lengths
+    to *too_long* when given, else a warning with their number."""
+    if too_long is not None:
+        too_long.extend(lengths)
+    elif lengths:
+        log.warning("%s: skipped %d read(s) longer than %s bases (PLASVALIDATE_MAX_READ_BASES)",
+                    path, len(lengths), f"{MAX_READ_BASES:,}")
+
+
+def _read_records(path: Path, too_long: "list[int] | None") -> Iterator[FastqRecord]:
+    """:func:`iter_records` from the file itself."""
     cap = MAX_READ_BASES + 1        # a longer line fills a read of cap without its newline
     skipped = 0
     with open_text(path, "rt") as fh:
@@ -309,6 +333,113 @@ def iter_records(path: Path, *, too_long: "list[int] | None" = None) -> Iterator
     if skipped and too_long is None:
         log.warning("%s: skipped %d read(s) longer than %s bases (PLASVALIDATE_MAX_READ_BASES)",
                     path, skipped, f"{cap - 1:,}")
+
+
+# --- One parse of a sample's reads for all its stages -----------------------------------------
+# After trim, a sample's stages read its trimmed reads about ten times over (the draws, refine,
+# polish, the support pileup, the mixed-clone and structural checks, each in one or more passes,
+# and the second plasmid twice), gunzipping and parsing the file each time: 4-7 CPU-s a sample.
+# Inside shared_reads(folder), the first iter_records of a read file in that folder parses it
+# whole and keeps the records; every later one, until the block ends, yields those same records,
+# in the file's order, with the same over-long reads passed over. A file is kept only while it
+# is unchanged on disk (its size, modification time and inode), and only up to
+# SHARED_READS_MAX_BASES (about 2 bytes of memory a base, so about 300 MB at most); a bigger
+# one, or one that can't be read whole, is read from disk each time, as it was before.
+SHARED_READS_MAX_BASES = 150_000_000
+
+
+class _SharedFile:
+    """One read file's parsed records, or why there are none."""
+
+    __slots__ = ("stamp", "records", "too_long", "ordered", "unshared")
+
+    def __init__(self, stamp):
+        self.stamp = stamp
+        self.records: list[FastqRecord] | None = None
+        self.too_long: list[int] = []
+        self.ordered: list[FastqRecord] | None = None    # hash order, without qualities
+        self.unshared = False           # too big, or unreadable: read from disk instead
+
+
+_SHARED_DIRS: dict[str, dict[str, _SharedFile]] = {}
+
+
+def _stamp(path: Path):
+    st = os.stat(path)
+    return st.st_size, st.st_mtime_ns, st.st_ino
+
+
+class shared_reads:
+    """``with shared_reads(folder):`` every read file in *folder* is parsed once, by the first
+    :func:`iter_records` of it, and served from memory after that (see above). Nested blocks
+    for other folders are independent; the records are dropped when the block ends."""
+
+    def __init__(self, folder: Path):
+        self.key = os.path.abspath(folder)
+        self.previous = None
+
+    def __enter__(self):
+        self.previous = _SHARED_DIRS.get(self.key)
+        _SHARED_DIRS[self.key] = {}
+        return self
+
+    def __exit__(self, *exc):
+        if self.previous is None:
+            _SHARED_DIRS.pop(self.key, None)
+        else:
+            _SHARED_DIRS[self.key] = self.previous
+        return False
+
+
+def _shared_file(path: Path) -> "_SharedFile | None":
+    """The shared entry for *path*, loaded, or None when it is read from disk."""
+    if not _SHARED_DIRS:
+        return None
+    path = os.path.abspath(path)
+    files = _SHARED_DIRS.get(os.path.dirname(path))
+    if files is None:
+        return None
+    try:
+        stamp = _stamp(Path(path))
+    except OSError:
+        return None
+    entry = files.get(path)
+    if entry is None or entry.stamp != stamp:
+        entry = files[path] = _SharedFile(stamp)
+    if entry.unshared:
+        return None
+    if entry.records is None:
+        known = read_totals(Path(path))
+        if known is not None and known[1] > SHARED_READS_MAX_BASES:
+            entry.unshared = True
+            return None
+        records: list[FastqRecord] = []
+        bases = 0
+        try:
+            for rec in _read_records(Path(path), entry.too_long):
+                records.append(rec)
+                bases += len(rec.seq)
+                if bases > SHARED_READS_MAX_BASES:
+                    raise OverflowError
+        except Exception:               # noqa: BLE001 - read from disk, which raises as before
+            entry.unshared = True
+            entry.too_long = []
+            return None
+        entry.records = records
+    return entry
+
+
+def shared_records(path: Path) -> "list[FastqRecord] | None":
+    """Every record of *path* in file order, from memory inside :func:`shared_reads` (do not
+    change the list), or None when the file is read from disk."""
+    entry = _shared_file(path)
+    return None if entry is None else entry.records
+
+
+def _shared_load(path: Path):
+    """``(records, over-long read lengths)`` of *path* from memory, or None."""
+    entry = _shared_file(path)
+    return None if entry is None else (entry.records, entry.too_long)
 
 
 def write_record(fh: IO[str], record: FastqRecord) -> None:
@@ -381,7 +512,18 @@ def hash_ordered_reads(reads_path: Path, L: int, max_depth: float):
     batch, not the run. The first batch holds about twice the bases the cap needs, enough
     when most of the bases are plasmid; each further batch is twice as wide as the last, up to
     WALK_BATCH_BASES. A run that is half host DNA takes two passes. The stop is the caller's:
-    the totals only size the batches, so they can't change which reads are met."""
+    the totals only size the batches, so they can't change which reads are met.
+
+    Inside :func:`shared_reads` the reads are sorted once, in memory, by the same key the
+    batches sort by, so they come in the same order."""
+    entry = _shared_file(reads_path)
+    if entry is not None:
+        if entry.ordered is None:
+            entry.ordered = [FastqRecord(header, seq, "+", "") for _, header, seq in
+                             sorted((read_hash(rec), rec.header, rec.seq)
+                                    for rec in entry.records)]
+        yield from entry.ordered
+        return
     _, total_bases = totals(reads_path)
     total_bases = max(total_bases, 1)
     need = max_depth * L if max_depth and max_depth > 0 and L > 0 else total_bases
