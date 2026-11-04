@@ -150,6 +150,7 @@ cache holds about 1,400 plasmids (it held over 15,000 before 1.3.1).
 | `PLASVALIDATE_MEDAKA_WRAPPER` | off | 1 runs Medaka through `medaka_consensus` instead of calling its steps directly. |
 | `PLASVALIDATE_MEDAKA_HELPER` | on | 0 starts Medaka's Python afresh for every polish instead of keeping one helper per worker (saves its ~0.9 GB, costs ~2.5 CPU-s per polish). |
 | `PLASVALIDATE_MEDAKA_HELPER_REQUESTS` | 50 | Polishes a Medaka helper runs before it is restarted. |
+| `PLASVALIDATE_PLANNOTATE_HELPER` | on | 0 starts pLannotate afresh for every origin search and annotation instead of keeping one helper per worker (saves its ~0.1 GB, costs ~1 CPU-s per call, two per sample). |
 | `PLASVALIDATE_MAX_READ_BASES` | 1000000 | Longest read the pipeline loads, in bases; a longer one is skipped and counted in the log. A plasmid read, concatemers included, is far shorter. |
 
 Each pipeline worker sets `PLASVALIDATE_MEDAKA_HELPER_SOCKET` for its own jobs, to reach its

@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import annotate_cache
+from .. import annotate_cache, plannotate_helper
 from .assemble import _kill_proc_tree
 
 ANNOTATE_TIMEOUT = 300.0          # first attempt, seconds
@@ -187,7 +187,26 @@ def _run_plannotate(barcode: str, fasta_path: Path, out_dir: Path, options, thre
     if caps[0] > 0:
         caps.append(_env_seconds("PLASVALIDATE_ANNOTATE_RETRY_TIMEOUT", ANNOTATE_RETRY_TIMEOUT))
     status = "failed"
+    # the pipeline process's pLannotate helper, when PATH's plannotate is pLannotate's own
+    # script: the same run without importing pLannotate again (plannotate_helper)
+    script = plannotate_helper.console_script() if plannotate_helper.enabled() else None
     for attempt, timeout in enumerate(caps, start=1):
+        if script is not None:
+            try:
+                returncode, stdout = plannotate_helper.run_script(
+                    script[0], script[1], cmd[1:], timeout if timeout > 0 else None)
+            except plannotate_helper.HelperTimeout:
+                log.warning("%s: pLannotate exceeded the %.0fs timeout (attempt %d of %d); "
+                            "killed%s", barcode, timeout, attempt, len(caps),
+                            "; trying once more" if attempt < len(caps)
+                            else " and treating as unannotated (the pipeline continues)")
+                continue
+            if returncode != 0:
+                log.warning("%s: pLannotate failed (exit %d): %s", barcode, returncode,
+                            _error_line(stdout))
+            else:
+                status = "ok"
+            break
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True)

@@ -23,3 +23,6 @@ tempfile.tempdir = SESSION_TMP
 for _var in ("TMPDIR", "TEMP", "TMP"):
     os.environ[_var] = SESSION_TMP
 atexit.register(shutil.rmtree, SESSION_TMP, True)
+# pLannotate as a process per call: the tests fake that process (subprocess.Popen) to stand in
+# for pLannotate. tests/test_plannotate_helper.py turns the helper on for its own tests.
+os.environ.setdefault("PLASVALIDATE_PLANNOTATE_HELPER", "0")
