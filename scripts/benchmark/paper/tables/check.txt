@@ -1,0 +1,195 @@
+MATCH          	sup.pv.exact	manuscript v5, Abstract and Results: '372'	worked out: '372'	(372 of 376 scorable samples)
+MATCH          	sup.pv.exact.pct	manuscript v5, Results: '98.9%'	worked out: '98.9%'
+MATCH          	sup.pv.exact.per_fc	bench_ms RESULTS_TABLE, exact matches: '93/93/93/93'	worked out: '93/93/93/93'
+MATCH          	sup.pv.exact.all384	bench_ms MANUSCRIPT_NUMBERS, sup: '372/384'	worked out: '372/384'	(timed r2/r3/r4 372/384 each (79cec33); the same count at 1.0.2)
+MATCH          	sup.pv.misses	manuscript v5, Results: 'barcode51 (4 samples)'	worked out: 'barcode51 (4 samples)'	(the four samples that did not match were barcode 51 on each flow cell)
+MATCH          	sup.pv.misses.all384	bench_ms MANUSCRIPT_NUMBERS, sup: 'barcode02, barcode19, barcode51 (12 samples)'	worked out: 'barcode02, barcode19, barcode51 (12 samples)'	(the 12 PV misses = barcode02/19/51 on all 4 FCs)
+MATCH          	sup.pv.misses.verdicts	manuscript v5, Results: 'WARN 4'	worked out: 'WARN 4'	(all four differing assemblies received a WARN)
+MATCH          	sup.epi2me_rerun.exact	manuscript v5, Abstract and Results: '348'	worked out: '348'
+MATCH          	sup.epi2me_rerun.exact.pct	manuscript v5, Results: '92.6%'	worked out: '92.6%'
+MATCH          	sup.epi2me_rerun.exact.per_fc	bench_ms MANUSCRIPT_NUMBERS, sup: '85/86/89/88'	worked out: '85/86/89/88'
+MATCH          	sup.epi2me_rerun.exact.per_fc	bench_ms RESULTS_TABLE, exact matches: '85/86/89/88'	worked out: '85/86/89/88'
+MATCH          	sup.pv_vs_epi2me_rerun.both	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Canu rerun: '348'	worked out: '348'
+MATCH          	sup.pv_vs_epi2me_rerun.a_only	manuscript v5, Results: '24'	worked out: '24'	(PlasValidate matched 24 more)
+MATCH          	sup.pv_vs_epi2me_rerun.b_only	manuscript v5, Results: '0'	worked out: '0'	(PlasValidate matched every sample EPI2ME reconstructed correctly)
+MATCH          	sup.pv_vs_epi2me_rerun.neither.all	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Canu rerun: '12'	worked out: '12'	(both wrong 12)
+MATCH          	sup.pv_vs_epi2me_rerun.a_only.clones	manuscript v5, Results: '10'	worked out: '10'	(24 more, from 10 clones)
+MATCH          	sup.pv_vs_epi2me_rerun.clones_a_better	manuscript v5, Results: '10'	worked out: '10'
+MATCH          	sup.pv_vs_epi2me_rerun.clones_b_better	manuscript v5, Results: '0'	worked out: '0'
+MATCH          	sup.pv_vs_epi2me_rerun.sign_p	manuscript v5, Results: '0.002'	worked out: '0.002'
+MATCH          	sup.epi2me_published.exact	manuscript v5, Results: '345'	worked out: '345'
+MATCH          	sup.epi2me_published.exact.per_fc	bench_final2 MANUSCRIPT_NUMBERS, accuracy: '86/88/87/84'	worked out: '86/88/87/84'	(published outputs)
+MATCH          	sup.pv_vs_epi2me_published.both	bench_final2 MANUSCRIPT_NUMBERS, per clone: '345'	worked out: '345'
+MATCH          	sup.pv_vs_epi2me_published.a_only	bench_final2 MANUSCRIPT_NUMBERS, per clone: '27'	worked out: '27'
+MATCH          	sup.pv_vs_epi2me_published.b_only	bench_final2 MANUSCRIPT_NUMBERS, per clone: '0'	worked out: '0'
+MATCH          	ms79.sup_default_r1.epi2me_published	bench_ms MANUSCRIPT_NUMBERS, sup: '345/384'	worked out: '345/384'	(EPI2ME published outputs)
+NOT WORKED OUT 	sup.epi2me_flye.exact.all4	manuscript v5, Results: '292'	worked out: None	(292 (77.7%); FBC24981's run (24 Sep) was not kept)
+MATCH          	sup.epi2me_flye.exact.per_fc	bench_ms MANUSCRIPT_NUMBERS, sup: '74/78/72'	worked out: '74/78/72'	(292/384 (68/74/78/72): the three flow cells kept)
+MATCH          	sup.pv_vs_epi2me_flye.both	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Flye rerun (3 FCs): '224'	worked out: '224'
+MATCH          	sup.pv_vs_epi2me_flye.a_only	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Flye rerun (3 FCs): '55'	worked out: '55'
+MATCH          	sup.pv_vs_epi2me_flye.b_only	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Flye rerun (3 FCs): '0'	worked out: '0'
+MATCH          	sup.pv_vs_epi2me_flye.neither.all	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Flye rerun (3 FCs): '9'	worked out: '9'	(both wrong 9)
+MATCH          	sup.autocycler.exact	manuscript v5, Results: '348'	worked out: '348'
+MATCH          	sup.autocycler.exact.pct	manuscript v5, Results: '92.6%'	worked out: '92.6%'
+MATCH          	sup.autocycler.exact.per_fc	bench_ms RESULTS_TABLE, exact matches: '85/87/88/88'	worked out: '85/87/88/88'
+MATCH          	sup.pv_vs_autocycler.a_only	bench_ms RESULTS_TABLE, update 15 Oct: '24'	worked out: '24'	(PlasValidate only 24)
+MATCH          	sup.pv_vs_autocycler.b_only	bench_ms RESULTS_TABLE, update 15 Oct: '0'	worked out: '0'	(Autocycler only 0)
+MATCH          	sup.pv_vs_autocycler.clones_a_better	manuscript v5, Results: '10'	worked out: '10'
+MATCH          	sup.pv_vs_autocycler.clones_b_better	manuscript v5, Results: '0'	worked out: '0'
+MATCH          	sup.pv_vs_autocycler.sign_p	manuscript v5, Results: '0.002'	worked out: '0.002'
+MATCH          	sup.autocycler_vs_epi2me_rerun.a_only	bench_ms RESULTS_TABLE, update 15 Oct: '7'	worked out: '7'	(against EPI2ME: 7 each)
+MATCH          	sup.autocycler_vs_epi2me_rerun.b_only	bench_ms RESULTS_TABLE, update 15 Oct: '7'	worked out: '7'
+MATCH          	sup.autocycler_vs_epi2me_rerun.clones_a_better	bench_ms RESULTS_TABLE, update 15 Oct: '4'	worked out: '4'	(per clone 4 each)
+MATCH          	sup.autocycler_vs_epi2me_rerun.clones_b_better	bench_ms RESULTS_TABLE, update 15 Oct: '4'	worked out: '4'
+MATCH          	sup.plascat051.exact	manuscript v5, Results: '224'	worked out: '224'
+MATCH          	sup.plascat051.exact.pct	manuscript v5, Results: '59.6%'	worked out: '59.6%'
+MATCH          	sup.plascat051.exact.per_fc	bench_ms RESULTS_TABLE, exact matches: '58/57/58/51'	worked out: '58/57/58/51'
+MATCH          	sup.pv_vs_plascat051.a_only	bench_ms RESULTS_TABLE, final: '148'	worked out: '148'	(PlasValidate only 148)
+MATCH          	sup.pv_vs_plascat051.b_only	bench_ms RESULTS_TABLE, final: '0'	worked out: '0'	(PlasCAT only 0)
+MATCH          	sup.pv_vs_plascat051.clones_a_better	bench_ms RESULTS_TABLE, final: '76'	worked out: '76'
+MATCH          	sup.pv_vs_plascat051.clones_b_better	bench_ms RESULTS_TABLE, final: '0'	worked out: '0'
+MATCH          	sup.plascat048.exact	manuscript v5, Results: '0'	worked out: '0'	(in none with Unicycler 0.4.8)
+MATCH          	sup.plascat048.exact.per_fc	bench_ms RESULTS_TABLE, exact matches: '0/0/0/0'	worked out: '0/0/0/0'
+MATCH          	sup.sizes.identical	manuscript v5, Results: '384/384'	worked out: '384/384'	(given the same expected sizes, byte-identical sequences (release engine))
+MATCH          	sup.sizes.exact	bench_final2 MANUSCRIPT_NUMBERS, accuracy: '372'	worked out: '372'
+MATCH          	ms79.sup_sizes.pv	bench_ms MANUSCRIPT_NUMBERS, sup: '371/384'	worked out: '371/384'	(79cec33: given sizes 371 (FBC27848 barcode34 +33 bp))
+MATCH          	sup.flye_first.exact	manuscript v5, Results: '371/384'	worked out: '371/384'	(measured on the release candidate)
+MATCH          	sup.flye_first.changed	bench_ms MANUSCRIPT_NUMBERS, sup: 'FBC27737 barcode17'	worked out: 'FBC27737 barcode17'	(FBC27737 barcode17, known mixture)
+MATCH          	sup.flye_first.changed.verdicts	manuscript v5, Results: 'FAIL 1'	worked out: 'FAIL 1'	(the one sample that changed was classified FAIL)
+MATCH          	ms79.sup_flye_first.pv	bench_ms MANUSCRIPT_NUMBERS, sup: '371/384'	worked out: '371/384'	(79cec33 run)
+MATCH          	ms79.sup_default_r2.pv	bench_ms MANUSCRIPT_NUMBERS, sup: '372/384'	worked out: '372/384'
+MATCH          	ms79.sup_default_r3.pv	bench_ms MANUSCRIPT_NUMBERS, sup: '372/384'	worked out: '372/384'
+MATCH          	ms79.sup_default_r4.pv	bench_ms MANUSCRIPT_NUMBERS, sup: '372/384'	worked out: '372/384'
+MATCH          	ms79.sup_default_r1.pv	bench_ms MANUSCRIPT_NUMBERS, sup: '372/384'	worked out: '372/384'	(r1: same 372, time invalid)
+MATCH          	ms79.sup_default.walls	bench_ms MANUSCRIPT_NUMBERS, sup: '1,557 / 1,557 / 1,556'	worked out: '1,557 / 1,557 / 1,556'
+MATCH          	ms79.sup_default.wall_mean	bench_ms MANUSCRIPT_NUMBERS, sup: '25.9 min'	worked out: '25.9 min'
+MATCH          	hac.pv.exact	manuscript v5, Abstract and Results: '353'	worked out: '353'
+MATCH          	hac.pv.exact.pct	manuscript v5, Results: '93.9%'	worked out: '93.9%'
+MATCH          	hac.pv.exact.per_fc	bench_final2 MANUSCRIPT_NUMBERS, accuracy: '89/88/88/88'	worked out: '89/88/88/88'
+MATCH          	hac.epi2me_published.exact	manuscript v5, Abstract and Results: '332'	worked out: '332'
+MATCH          	hac.epi2me_published.exact.pct	manuscript v5, Results: '88.3%'	worked out: '88.3%'
+MATCH          	hac.epi2me_published.exact.per_fc	bench_final2 MANUSCRIPT_NUMBERS, accuracy: '82/84/83/83'	worked out: '82/84/83/83'
+MATCH          	hac.pv_vs_epi2me_published.a_only	manuscript v5, Results: '27'	worked out: '27'
+MATCH          	hac.pv_vs_epi2me_published.b_only	manuscript v5, Results: '6'	worked out: '6'	(EPI2ME six that PlasValidate did not)
+MATCH          	hac.pv_vs_epi2me_published.both	bench_final2 MANUSCRIPT_NUMBERS, per clone: '326'	worked out: '326'
+MATCH          	hac.pv_vs_epi2me_published.neither	bench_final2 MANUSCRIPT_NUMBERS, per clone: '17'	worked out: '17'
+MATCH          	hac.pv_vs_epi2me_published.clones_a_better	manuscript v5, Results: '16'	worked out: '16'
+MATCH          	hac.pv_vs_epi2me_published.clones_b_better	manuscript v5, Results: '4'	worked out: '4'
+MATCH          	hac.pv_vs_epi2me_published.sign_p	manuscript v5, Results: '0.012'	worked out: '0.012'
+MATCH          	hac.sizes.identical	bench_final2 MANUSCRIPT_NUMBERS, accuracy: '384/384'	worked out: '384/384'	(hac, expected sizes given: byte-identical)
+MATCH          	ms79.hac_default.pv	bench_ms MANUSCRIPT_NUMBERS, hac: '343/384'	worked out: '343/384'	(79cec33)
+MATCH          	ms79.hac_default.epi2me_published	bench_ms MANUSCRIPT_NUMBERS, hac: '332/384'	worked out: '332/384'
+NOT WORKED OUT 	ms79.hac.both	bench_ms MANUSCRIPT_NUMBERS, hac: '322'	worked out: None	(79cec33 hac outputs not kept)
+NOT WORKED OUT 	ms79.hac.a_only	bench_ms MANUSCRIPT_NUMBERS, hac: '21'	worked out: None	(79cec33 hac outputs not kept)
+NOT WORKED OUT 	ms79.hac.b_only	bench_ms MANUSCRIPT_NUMBERS, hac: '10'	worked out: None	(79cec33 hac outputs not kept)
+NOT WORKED OUT 	ms79.hac.bacterial_model	bench_ms MANUSCRIPT_NUMBERS, hac: '339'	worked out: None	(the bacterial-model-only hac run is not among the roots)
+NOT WORKED OUT 	holdout.rule.selection	manuscript v5, Results: '+6/−0 of 180'	worked out: None	(the HAC polishing rule's selection half: needs the single-model runs)
+NOT WORKED OUT 	holdout.rule.heldout	manuscript v5, Results: '+3/−0 of 204'	worked out: None	(the HAC polishing rule's held-out half: needs the single-model runs)
+MATCH          	holdout.exact	manuscript v5, Results: '193/200'	worked out: '193/200'
+MATCH          	holdout.differs.verdicts	manuscript v5, Results: 'WARN 7'	worked out: 'WARN 7'	(all seven that differed received a WARN)
+MATCH          	holdout.differs.why	manuscript v5, Results: 'homopolymer length 7'	worked out: 'homopolymer length 7'	(for homopolymer lengths)
+MATCH          	speed.pv.wall_mean	manuscript v5, Results: '21.6 min'	worked out: '21.6 min'
+MATCH          	speed.pv.wall_mean	bench_ms RESULTS_TABLE, time: '21.6 min'	worked out: '21.6 min'
+MATCH          	speed.pv.wall_mean_s	bench_ms RESULTS_TABLE, speed headline: '1,297 s'	worked out: '1,297 s'
+MATCH          	speed.pv.wall_range	manuscript v5, Results: '1,294–1,299 s'	worked out: '1,294–1,299 s'
+MATCH          	speed.pv.per_fc_range	manuscript v5, Results: '4.8–5.9 min'	worked out: '4.8–5.9 min'
+MATCH          	speed.pv.per_fc	bench_ms RESULTS_TABLE, time: '5.9 min, 5.9 min, 4.9 min, 4.8 min'	worked out: '5.9 min, 5.9 min, 4.9 min, 4.8 min'
+MATCH          	speed.pv.per_fc_cpu_h	bench_ms RESULTS_TABLE, time: '1.0, 0.9, 0.8, 0.8'	worked out: '1.0, 0.9, 0.8, 0.8'
+MATCH          	speed.pv.cpu_h	manuscript v5, Results: '3.6'	worked out: '3.6'
+MATCH          	speed.pv.cpu_h	bench_ms RESULTS_TABLE, time: '3.6'	worked out: '3.6'
+MATCH          	speed.epi2me.wall	manuscript v5, Results: '5.6 h'	worked out: '5.6 h'
+MATCH          	speed.epi2me.wall	bench_ms RESULTS_TABLE, time: '5.6 h'	worked out: '5.6 h'
+DIFFERS        	speed.epi2me.wall	bench_ms MANUSCRIPT_NUMBERS, sup: '5.5 h'	worked out: '5.6 h'	(84+83+83+83 min = 5.5 h)
+MATCH          	speed.epi2me.wall_s	bench_ms RESULTS_TABLE, speed headline: '20,049'	worked out: '20,049'
+MATCH          	speed.epi2me.per_fc	bench_ms RESULTS_TABLE, time: '84/83/83/84'	worked out: '84/83/83/84'
+DIFFERS        	speed.epi2me.per_fc	bench_ms MANUSCRIPT_NUMBERS, sup: '84/83/83/83'	worked out: '84/83/83/84'
+DIFFERS        	speed.epi2me.per_fc_cpu_h	bench_ms RESULTS_TABLE, time: '4.2, 4.2, 4.1, 4.2'	worked out: '4.2, 4.1, 4.1, 4.2'
+MATCH          	speed.epi2me.cpu_h	manuscript v5, Results: '16.7'	worked out: '16.7'
+MATCH          	speed.epi2me.cpu_h	bench_ms RESULTS_TABLE, time: '16.7'	worked out: '16.7'
+MATCH          	speed.ratio.wall	bench_ms RESULTS_TABLE, speed headline: '15.5'	worked out: '15.5'	(the manuscript words it as about 15 times)
+MATCH          	speed.ratio.cpu	bench_ms RESULTS_TABLE, speed headline: '4.6'	worked out: '4.6'	(the manuscript words it as about a fifth of the CPU)
+DIFFERS        	speed.epi2me_flye.per_fc	bench_ms MANUSCRIPT_NUMBERS, sup: '95/112/96'	worked out: '95/113/96'	(90+95+112+96 min: the three flow cells kept)
+MATCH          	speed.autocycler.wall	manuscript v5, Results: '16.3 h'	worked out: '16.3 h'
+MATCH          	speed.autocycler.wall	bench_ms RESULTS_TABLE, time: '16.3 h'	worked out: '16.3 h'
+MATCH          	speed.autocycler.wall_2dp	bench_ms RESULTS_TABLE, final: '16.26 h'	worked out: '16.26 h'
+MATCH          	speed.autocycler.per_fc_h1	bench_ms RESULTS_TABLE, time: '3.1 h, 4.9 h, 5.3 h, 2.9 h'	worked out: '3.1 h, 4.9 h, 5.3 h, 2.9 h'
+MATCH          	speed.autocycler.replay_per_fc_h	bench_ms RESULTS_TABLE, final: '3.13, 4.90, 5.29, 2.94'	worked out: '3.13, 4.90, 5.29, 2.94'
+MATCH          	speed.autocycler.replay_check	bench_ms RESULTS_TABLE, final: 'within 1 s'	worked out: 'within 1 s'
+MATCH          	speed.autocycler.measured	bench_ms RESULTS_TABLE, final: '19.78 h'	worked out: '19.78 h'	(measured with the freezes)
+MATCH          	speed.autocycler.cpu_h	manuscript v5, Results: '64.1'	worked out: '64.1'
+MATCH          	speed.autocycler.cpu_h	bench_ms RESULTS_TABLE, final: '64.1'	worked out: '64.1'	(64.1 h over 384 samples)
+MATCH          	speed.autocycler.cpu_h_376	bench_ms RESULTS_TABLE, final: '62.6'	worked out: '62.6'	(62.6 h over the 376 scored)
+MATCH          	speed.autocycler.per_fc_cpu_h	bench_ms RESULTS_TABLE, time: '14.6, 18.7, 19.5, 11.3'	worked out: '14.6, 18.7, 19.5, 11.3'
+MATCH          	speed.plascat051.wall	manuscript v5, Results: '2.7 h'	worked out: '2.7 h'
+MATCH          	speed.plascat051.wall	bench_ms RESULTS_TABLE, time: '2.7 h'	worked out: '2.7 h'
+MATCH          	speed.plascat051.cpu_h	manuscript v5, Results: '12.7'	worked out: '12.7'
+MATCH          	speed.plascat051.cpu_h	bench_ms RESULTS_TABLE, time: '12.7'	worked out: '12.7'
+MATCH          	speed.plascat051.per_fc	bench_ms RESULTS_TABLE, time: '41/41/40/39'	worked out: '41/41/40/39'
+MATCH          	speed.plascat051.per_fc_cpu_h	bench_ms RESULTS_TABLE, time: '3.2, 3.2, 3.2, 3.1'	worked out: '3.2, 3.2, 3.2, 3.1'
+MATCH          	speed.plascat048.wall	bench_ms RESULTS_TABLE, time: '2.5 h'	worked out: '2.5 h'
+MATCH          	speed.plascat048.cpu_h	bench_ms RESULTS_TABLE, time: '11.0'	worked out: '11.0'
+MATCH          	speed.plascat048.per_fc	bench_ms RESULTS_TABLE, time: '38/37/37/36'	worked out: '38/37/37/36'
+MATCH          	speed.plascat048.per_fc_cpu_h	bench_ms RESULTS_TABLE, time: '2.8, 2.7, 2.8, 2.7'	worked out: '2.8, 2.7, 2.8, 2.7'
+MATCH          	final2.speed.sup_walls	bench_final2 MANUSCRIPT_NUMBERS, speed: '1,247 / 1,243 / 1,247'	worked out: '1,247 / 1,243 / 1,247'	(warm annotation cache)
+MATCH          	final2.speed.hac_wall	manuscript v5, Results: '20.7 min'	worked out: '20.7 min'	(the earlier warm-cache hac run took 20.7 min)
+MATCH          	persample.first_report	manuscript v5, Results: '20 s'	worked out: '20 s'	(about 20 s, warm cache)
+MATCH          	persample.median	manuscript v5, Results: '29 s'	worked out: '29 s'
+MATCH          	persample.range	manuscript v5, Results: '11–93 s'	worked out: '11–93 s'
+MATCH          	persample.flow_cell	manuscript v5, Results: '4.5 min'	worked out: '4.5 min'
+MATCH          	det.sup.cold_runs_identical	manuscript v5, Results: '384/384'	worked out: '384/384'	(byte-identical sequences for all 384 samples across the three timed runs)
+MATCH          	det.sup.final2_runs_identical	bench_final2 MANUSCRIPT_NUMBERS, speed: '384/384'	worked out: '384/384'	(byte-identical to each other)
+MATCH          	det.sup.across_fc	manuscript v5, Results: '96/96'	worked out: '96/96'	(all 96 designs byte-identical across the four flow cells, sup)
+MATCH          	det.hac.across_fc	manuscript v5, Results: '85/96'	worked out: '85/96'
+MATCH          	mix.second_plasmid.share	manuscript v5, Results: '31–53%'	worked out: '31–53%'	(barcodes 11 and 17)
+MATCH          	mix.second_plasmid.verdicts	manuscript v5, Results: 'FAIL 8'	worked out: 'FAIL 8'	(both received a FAIL on all four flow cells)
+MATCH          	mix.crosscheck.barcode17_barcode24	manuscript v5, Results: '30–33%'	worked out: '30–33%'
+DIFFERS        	mix.crosscheck.barcode11_barcode21	manuscript v5, Results: '32–33%'	worked out: '31–33%'
+MATCH          	mix.crosscheck.barcode11_barcode09	manuscript v5, Results: '17–19%'	worked out: '17–19%'
+MATCH          	mix.minority_deletion.share	manuscript v5, Results: '28–30%'	worked out: '28–30%'	(barcodes 30 and 69)
+MATCH          	mix.minority_deletion.verdicts	manuscript v5, Results: 'WARN 8'	worked out: 'WARN 8'
+MATCH          	mix.barcode51.verdicts	manuscript v5, Results: 'WARN 4'	worked out: 'WARN 4'	(WARN on all four flow cells)
+MATCH          	mix.barcode68.verdicts	manuscript v5, Results: 'PASS 4'	worked out: 'PASS 4'	(passed QC)
+MATCH          	mix.poorly_aligned	manuscript v5, Results: '6% (1–50%)'	worked out: '6% (1–50%)'
+MATCH          	mix.ecoli	manuscript v5, Results: '1.4% (0–20%)'	worked out: '1.4% (0–20%)'
+MATCH          	qc.sup.exact.pass_warn_fail	manuscript v5, Table 2: '338/26/8'	worked out: '338/26/8'
+MATCH          	qc.sup.differs.pass_warn_fail	manuscript v5, Table 2: '0/4/0'	worked out: '0/4/0'
+MATCH          	qc.hac.exact.pass_warn_fail	manuscript v5, Table 2: '300/46/7'	worked out: '300/46/7'
+MATCH          	qc.hac.differs.pass_warn_fail	manuscript v5, Table 2: '0/22/1'	worked out: '0/22/1'
+MATCH          	qc.sup.differs.pass	manuscript v5, Abstract and Results: '0'	worked out: '0'	(no assembly that differed from the design received a PASS)
+MATCH          	qc.hac.differs.pass	manuscript v5, Results: '0'	worked out: '0'
+MATCH          	qc.sup.exact.flagged	manuscript v5, Results: '34 of 372 (9%)'	worked out: '34 of 372 (9%)'
+MATCH          	qc.sup.exact.flagged.why	manuscript v5, Results: '16 mixture or minority variant, 18 homopolymer length, 0 other'	worked out: '16 mixture or minority variant, 18 homopolymer length, 0 other'
+MATCH          	qc.sup.exact.flagged.mixture_barcodes	manuscript v5, Results: 'barcode11, barcode17, barcode30, barcode69'	worked out: 'barcode11, barcode17, barcode30, barcode69'
+MATCH          	qc.hac.exact.flagged	manuscript v5, Results: '53 of 353 (15%)'	worked out: '53 of 353 (15%)'
+MATCH          	stages.draft	manuscript v5, Methods: '342'	worked out: '342'	(took exact matches from 342)
+MATCH          	stages.refine	manuscript v5, Methods: '355'	worked out: '355'	(to 355)
+MATCH          	lowdepth.100x.exact	manuscript v5, Discussion (vii): '369/384'	worked out: '369/384'
+MATCH          	lowdepth.100x.differs.pass	manuscript v5, Discussion (vii): '0'	worked out: '0'	(the 15 that differed warned or failed)
+MATCH          	lowdepth.100x.exact.verdicts	bench_final2 MANUSCRIPT_NUMBERS, low coverage: 'FAIL 8, WARN 361'	worked out: 'FAIL 8, WARN 361'
+MATCH          	lowdepth.100x.differs.verdicts	bench_final2 MANUSCRIPT_NUMBERS, low coverage: 'FAIL 3, WARN 12'	worked out: 'FAIL 3, WARN 12'
+MATCH          	lowdepth.50x.exact	manuscript v5, Discussion (vii): '365/384'	worked out: '365/384'
+MATCH          	lowdepth.50x.fail	manuscript v5, Discussion (vii): '384/384'	worked out: '384/384'	(every sample FAILed)
+MATCH          	lowdepth.30x.exact	manuscript v5, Discussion (vii): '361/384'	worked out: '361/384'
+MATCH          	lowdepth.30x.fail	manuscript v5, Discussion (vii): '384/384'	worked out: '384/384'	(every sample FAILed)
+MATCH          	ms79.tier_x100.pv	bench_ms MANUSCRIPT_NUMBERS, low coverage: '368/384'	worked out: '368/384'	(79cec33)
+MATCH          	ms79.tier_x50.pv	bench_ms MANUSCRIPT_NUMBERS, low coverage: '364/384'	worked out: '364/384'	(79cec33)
+MATCH          	ms79.tier_x30.pv	bench_ms MANUSCRIPT_NUMBERS, low coverage: '362/384'	worked out: '362/384'	(79cec33)
+NOT WORKED OUT 	ms79.tier_x100.differs.verdicts	bench_ms MANUSCRIPT_NUMBERS, low coverage: 'FAIL 4, WARN 12'	worked out: None	(79cec33 tier outputs not kept)
+NOT WORKED OUT 	ms79.tier_x50.differs.verdicts	bench_ms MANUSCRIPT_NUMBERS, low coverage: 'FAIL 20'	worked out: None	(79cec33 tier outputs not kept)
+NOT WORKED OUT 	ms79.tier_x30.differs.verdicts	bench_ms MANUSCRIPT_NUMBERS, low coverage: 'FAIL 22'	worked out: None	(79cec33 tier outputs not kept)
+MATCH          	p12.pv.wall	manuscript v5, Results: '93 min'	worked out: '93 min'
+MATCH          	p12.pv.exact	manuscript v5, Results: 'yes'	worked out: 'yes'
+MATCH          	p12.pv.length	manuscript v5, Results: '22,256 bp'	worked out: '22,256 bp'
+MATCH          	p12.pv.verdict	manuscript v5, Results: 'WARN'	worked out: 'WARN'
+MATCH          	p12.epi2me.wall	manuscript v5, Results: '8.1 h'	worked out: '8.1 h'
+MATCH          	p12.epi2me.length	manuscript v5, Results: '21,954 bp'	worked out: '21,954 bp'
+MATCH          	p12.epi2me.short_by	manuscript v5, Results: '302 bp'	worked out: '302 bp'
+DIFFERS        	p12.epi2me.other_differences	manuscript v5, Results: '20'	worked out: '12'	(with 20 further differences)
+MATCH          	p12.epi2me.status	manuscript v5, Results: 'Completed successfully'	worked out: 'Completed successfully'
+MATCH          	p12.autocycler	manuscript v5, Results: 'no assembly'	worked out: 'no assembly'
+MATCH          	p12.autocycler.wall	bench_ms RESULTS_TABLE, update 15 Oct: '27 min'	worked out: '27 min'
+MATCH          	p12.plascat	manuscript v5, Results: 'no assembly'	worked out: 'no assembly'
+NOT WORKED OUT 	lod.table3	manuscript v5, Results and Table 3: '4,410 runs'	worked out: None	(limits of detection: scorer not in the repository)
+NOT WORKED OUT 	elp.exact	manuscript v5, Results: '5 of 8'	worked out: None	(ELP plasmids: scorer not in the repository)
+
+175 match, 6 differ, 12 not worked out (of 193 quoted numbers)

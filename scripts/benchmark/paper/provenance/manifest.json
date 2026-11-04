@@ -1,0 +1,589 @@
+{
+ "what": "Provenance of the benchmark numbers in the PlasValidate paper (scripts/benchmark/paper/README.md)",
+ "roots": {
+  "data": "Oxford Nanopore's plasmid_2025.04 dataset (reads, sample sheet, designs, EPI2ME's published outputs)",
+  "ms": "the manuscript benchmark: EPI2ME reruns, PlasValidate 1.0.2 cold-cache runs, Autocycler, PlasCAT, and the console logs of the 79cec33 runs",
+  "final2": "the release-engine runs (PlasValidate 1.0.0): sup x3, hac, sizes given, low depth, p12",
+  "rel": "the release-candidate runs: Flye first and its reads-only pair",
+  "epi2me_p12": "EPI2ME's run on the ELP plasmid p12 (out/, done_first_run.txt, done.txt)",
+  "elp_designs": "the ELP designs (p12.fasta)",
+  "tables": "paper_numbers.py's own tables"
+ },
+ "elp": {
+  "name": "Elastin-like polypeptide (ELP) plasmids from another laboratory",
+  "bioproject": "PRJNA1372713",
+  "p12": {
+   "run": "SRR36298783",
+   "design_length_bp": 22256
+  }
+ },
+ "dataset": {
+  "name": "Oxford Nanopore Technologies open dataset plasmid_2025.04",
+  "url": "https://epi2me.nanoporetech.com/plasmid_2025.04/",
+  "what": "the same 96 plasmid clones on four flow cells, Rapid Barcoding Kit SQK-RBK114-96, R10.4.1, basecalled with the sup and hac models; Oxford Nanopore's sample sheet, designs (full_reference) and EPI2ME wf-clone-validation outputs",
+  "flow_cells": {
+   "FBC24981": {
+    "run_ids": [
+     "ce156b78d924b8568aa7640fdd6e276c55da8547"
+    ],
+    "kit": [
+     "SQK-RBK114-96"
+    ],
+    "basecalls": {
+     "hac": {
+      "basecaller_model": "dna_r10.4.1_e8.2_400bps_hac@v5.0.0",
+      "barcodes": 96
+     },
+     "sup": {
+      "basecaller_model": "dna_r10.4.1_e8.2_400bps_sup@v5.0.0",
+      "barcodes": 96
+     }
+    }
+   },
+   "FBC27737": {
+    "run_ids": [
+     "7806bb1f849ba84b001e7557ceca30c229c7617f"
+    ],
+    "kit": [
+     "SQK-RBK114-96"
+    ],
+    "basecalls": {
+     "hac": {
+      "basecaller_model": "dna_r10.4.1_e8.2_400bps_hac@v5.0.0",
+      "barcodes": 96
+     },
+     "sup": {
+      "basecaller_model": "dna_r10.4.1_e8.2_400bps_sup@v5.0.0",
+      "barcodes": 96
+     }
+    }
+   },
+   "FBC27807": {
+    "run_ids": [
+     "509007b77d8f2908dad310c35bcd63a94170a786"
+    ],
+    "kit": [
+     "SQK-RBK114-96"
+    ],
+    "basecalls": {
+     "hac": {
+      "basecaller_model": "dna_r10.4.1_e8.2_400bps_hac@v5.0.0",
+      "barcodes": 96
+     },
+     "sup": {
+      "basecaller_model": "dna_r10.4.1_e8.2_400bps_sup@v5.0.0",
+      "barcodes": 96
+     }
+    }
+   },
+   "FBC27848": {
+    "run_ids": [
+     "fb58c531f46a6f1970720cd0c98d9a3c123b7b0e"
+    ],
+    "kit": [
+     "SQK-RBK114-96"
+    ],
+    "basecalls": {
+     "hac": {
+      "basecaller_model": "dna_r10.4.1_e8.2_400bps_hac@v5.0.0",
+      "barcodes": 96
+     },
+     "sup": {
+      "basecaller_model": "dna_r10.4.1_e8.2_400bps_sup@v5.0.0",
+      "barcodes": 96
+     }
+    }
+   }
+  },
+  "designs": 96
+ },
+ "plasvalidate_runs": {
+  "ms/cold_r1": {
+   "engine_commit": "e2b233d",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.2",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "ms/cold_r2": {
+   "engine_commit": "e2b233d",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.2",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "ms/cold_r3": {
+   "engine_commit": "e2b233d",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.2",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "final2/sup_r1": {
+   "engine_commit": "995edd2",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.0",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "final2/sup_r2": {
+   "engine_commit": "995edd2",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.0",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "final2/sup_r3": {
+   "engine_commit": "995edd2",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.0",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "final2/hac": {
+   "engine_commit": "995edd2",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.0",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "final2/sup_sizes": {
+   "engine_commit": "995edd2",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.0",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "final2/hac_sizes": {
+   "engine_commit": "995edd2",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.0",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "final2/tier_x100": {
+   "engine_commit": "995edd2",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.0",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "final2/tier_x50": {
+   "engine_commit": "995edd2",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.0",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "final2/tier_x30": {
+   "engine_commit": "995edd2",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.0.0",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
+  },
+  "rel/sup_default_r4": {
+   "engine_commit": "12fe868",
+   "samples_with_provenance": 0,
+   "provenance": []
+  },
+  "rel/sup_flye_first": {
+   "engine_commit": "12fe868",
+   "samples_with_provenance": 0,
+   "provenance": []
+  }
+ },
+ "epi2me_runs": {
+  "ms/epi2me/default_flye/FBC27737": {
+   "nextflow": "24.10.5",
+   "revision": "b3bf4ee47f",
+   "workflow": "v1.8.4-gb3bf4ee",
+   "containers": [
+    "canu:ontresearch/canu:sha50e56c57b7dfcc28ea176895c6ad98b43c607df2",
+    "medaka:ontresearch/medaka:shacf8338462607b17b1d68dbce212cb93daea50bad",
+    "plannotate:ontresearch/plannotate:shae4901fb4353581a26049f564d279edd81fe38805",
+    "wf_common:ontresearch/wf-common:shafdd79f8e4a6faad77513c36f623693977b92b08e",
+    "wfplasmid:ontresearch/wf-clone-validation:sha0ebc91d22c0ea5183272af8bf2b96ca51e88ad5d"
+   ]
+  },
+  "ms/epi2me/default_flye/FBC27807": {
+   "nextflow": "24.10.5",
+   "revision": "b3bf4ee47f",
+   "workflow": "v1.8.4-gb3bf4ee",
+   "containers": [
+    "canu:ontresearch/canu:sha50e56c57b7dfcc28ea176895c6ad98b43c607df2",
+    "medaka:ontresearch/medaka:shacf8338462607b17b1d68dbce212cb93daea50bad",
+    "plannotate:ontresearch/plannotate:shae4901fb4353581a26049f564d279edd81fe38805",
+    "wf_common:ontresearch/wf-common:shafdd79f8e4a6faad77513c36f623693977b92b08e",
+    "wfplasmid:ontresearch/wf-clone-validation:sha0ebc91d22c0ea5183272af8bf2b96ca51e88ad5d"
+   ]
+  },
+  "ms/epi2me/default_flye/FBC27848": {
+   "nextflow": "24.10.5",
+   "revision": "b3bf4ee47f",
+   "workflow": "v1.8.4-gb3bf4ee",
+   "containers": [
+    "canu:ontresearch/canu:sha50e56c57b7dfcc28ea176895c6ad98b43c607df2",
+    "medaka:ontresearch/medaka:shacf8338462607b17b1d68dbce212cb93daea50bad",
+    "plannotate:ontresearch/plannotate:shae4901fb4353581a26049f564d279edd81fe38805",
+    "wf_common:ontresearch/wf-common:shafdd79f8e4a6faad77513c36f623693977b92b08e",
+    "wfplasmid:ontresearch/wf-clone-validation:sha0ebc91d22c0ea5183272af8bf2b96ca51e88ad5d"
+   ]
+  },
+  "ms/epi2me/published/FBC24981": {
+   "nextflow": "24.10.5",
+   "revision": "b3bf4ee47f",
+   "workflow": "v1.8.4-gb3bf4ee",
+   "containers": [
+    "canu:ontresearch/canu:sha50e56c57b7dfcc28ea176895c6ad98b43c607df2",
+    "medaka:ontresearch/medaka:shacf8338462607b17b1d68dbce212cb93daea50bad",
+    "plannotate:ontresearch/plannotate:shae4901fb4353581a26049f564d279edd81fe38805",
+    "wf_common:ontresearch/wf-common:shafdd79f8e4a6faad77513c36f623693977b92b08e",
+    "wfplasmid:ontresearch/wf-clone-validation:sha0ebc91d22c0ea5183272af8bf2b96ca51e88ad5d"
+   ]
+  },
+  "ms/epi2me/published/FBC27737": {
+   "nextflow": "24.10.5",
+   "revision": "b3bf4ee47f",
+   "workflow": "v1.8.4-gb3bf4ee",
+   "containers": [
+    "canu:ontresearch/canu:sha50e56c57b7dfcc28ea176895c6ad98b43c607df2",
+    "medaka:ontresearch/medaka:shacf8338462607b17b1d68dbce212cb93daea50bad",
+    "plannotate:ontresearch/plannotate:shae4901fb4353581a26049f564d279edd81fe38805",
+    "wf_common:ontresearch/wf-common:shafdd79f8e4a6faad77513c36f623693977b92b08e",
+    "wfplasmid:ontresearch/wf-clone-validation:sha0ebc91d22c0ea5183272af8bf2b96ca51e88ad5d"
+   ]
+  },
+  "ms/epi2me/published/FBC27807": {
+   "nextflow": "24.10.5",
+   "revision": "b3bf4ee47f",
+   "workflow": "v1.8.4-gb3bf4ee",
+   "containers": [
+    "canu:ontresearch/canu:sha50e56c57b7dfcc28ea176895c6ad98b43c607df2",
+    "medaka:ontresearch/medaka:shacf8338462607b17b1d68dbce212cb93daea50bad",
+    "plannotate:ontresearch/plannotate:shae4901fb4353581a26049f564d279edd81fe38805",
+    "wf_common:ontresearch/wf-common:shafdd79f8e4a6faad77513c36f623693977b92b08e",
+    "wfplasmid:ontresearch/wf-clone-validation:sha0ebc91d22c0ea5183272af8bf2b96ca51e88ad5d"
+   ]
+  },
+  "ms/epi2me/published/FBC27848": {
+   "nextflow": "24.10.5",
+   "revision": "b3bf4ee47f",
+   "workflow": "v1.8.4-gb3bf4ee",
+   "containers": [
+    "canu:ontresearch/canu:sha50e56c57b7dfcc28ea176895c6ad98b43c607df2",
+    "medaka:ontresearch/medaka:shacf8338462607b17b1d68dbce212cb93daea50bad",
+    "plannotate:ontresearch/plannotate:shae4901fb4353581a26049f564d279edd81fe38805",
+    "wf_common:ontresearch/wf-common:shafdd79f8e4a6faad77513c36f623693977b92b08e",
+    "wfplasmid:ontresearch/wf-clone-validation:sha0ebc91d22c0ea5183272af8bf2b96ca51e88ad5d"
+   ]
+  }
+ },
+ "unicycler": {
+  "ms/plascat": [
+   "v0.4.8"
+  ],
+  "ms/plascat_u051": [
+   "v0.5.1"
+  ]
+ },
+ "commits": {
+  "e2b233d": "PlasValidate 1.0.2, the same tree as tag v1.0.2 (ms/cold_r1..r3)",
+  "995edd2": "the release engine before the history was reworded; bf85aba in the public history, the same code but for three comments; PlasValidate 1.0.0 (final2)",
+  "79cec33": "the release candidate of 26 Sep; 2de9cd3 in the public history (ms console logs)",
+  "12fe868": "the release candidate of 1-2 Oct (rel/sup_default_r4 and rel/sup_flye_first)"
+ },
+ "tools_stated": {
+  "Autocycler": {
+   "version": "0.6.3",
+   "with": {
+    "Canu": "2.3",
+    "Flye": "2.9.6",
+    "miniasm": "0.3",
+    "Minipolish": "0.2.1",
+    "Raven": "1.8.3"
+   },
+   "evidence": "the conda environment the runs used (conda-meta), checked 4 Nov 2026"
+  },
+  "PlasCAT pipeline": {
+   "version": "denovo_plasmid_assembly.py recovered from the Software Heritage archive",
+   "with": {
+    "Filtlong": "0.2.1",
+    "rasusa": "0.7.1"
+   },
+   "evidence": "the two conda environments the runs used (conda-meta), checked 4 Nov 2026; Unicycler's version is read from its own log"
+  }
+ },
+ "commands": {
+  "PlasValidate (final2/sup_r1..r3, final2/hac, rel/sup_default_r4)": "python scripts/benchmark/run_benchmark.py --data <data> --out <run> --preset default --workers 12 [--basecalls hac]; for each flow cell it runs: python -m validation_engine -p 12 auto <data>/basecalls/<sup|hac>/<flow cell> -o <run>/out_<flow cell>_default --threads 1 --no-progress --flye-max-gb 16",
+  "PlasValidate cold-cache timing (ms/cold_r1..r3)": "the same, plus -- --annotate-cache-dir <an empty folder per run>",
+  "PlasValidate sizes given (final2/sup_sizes, final2/hac_sizes)": "the same with --workers 16 -- --sample-sheet <the sample sheet with approx_size>",
+  "PlasValidate Flye first (rel/sup_flye_first)": "the same with --workers 16 --assembler flye --fallback-assembler miniasm",
+  "PlasValidate low depth (final2/tier_x*)": "the same with --workers 16 and --data <the dataset thinned to about 100x, 50x or 30x>",
+  "PlasValidate p12 (final2/p12_4threads)": "python -m validation_engine -p 1 auto <p12 reads> -o p12_4threads --threads 4 --no-progress",
+  "EPI2ME published configuration (ms/epi2me/published)": "NXF_VER=24.10.5 nextflow run epi2me-labs/wf-clone-validation --fastq <data>/basecalls/sup/<flow cell> --sample_sheet <sheet with approx_size> --out_dir out -c <12-CPU config> --assembly_tool canu --primers <data>/analysis/inputs/m13_primers.tsv",
+  "EPI2ME default Flye (ms/epi2me/default_flye)": "the same without --assembly_tool and --primers",
+  "EPI2ME p12 (epi2me_p12)": "the published configuration with --override_basecaller_cfg dna_r10.4.1_e8.2_400bps_sup@v4.3.0 -c <4-CPU config> -resume",
+  "Autocycler (ms/autocycler)": "per sample, 2 samples at a time on 12 cores, 6 threads each, under /usr/bin/time -v: autocycler subsample --genome_size <approx_size>; autocycler helper <canu|flye|miniasm|raven> on 4 subsamples; autocycler compress, cluster, trim and resolve per QC-pass cluster, combine. A Flye run silent for 10 min, or a Canu, miniasm or Raven step past 15 min, was stopped.",
+  "PlasCAT pipeline (ms/plascat, ms/plascat_u051)": "per sample on 12 cores under /usr/bin/time -v: python denovo_plasmid_assembly.py -l <reads> -a <alias> -d asm -s <approx_size> -c 1000 -v, which runs filtlong --max_length 20000 --keep_percent 80, rasusa -c 1000 -g <size>b and unicycler -l <reads> --keep 0 --no_rotate",
+  "Scoring": "validation_engine.benchmark.exact_match (scripts/benchmark/score_design.py, and paper_numbers.py here)"
+ },
+ "files": {
+  "table": "files.tsv",
+  "sha256": "9ccfecf25e99564461b677569e53dd5974afe07ba45fab49dffd2885f0bb0e5b",
+  "counts": {
+   "data: input": 98,
+   "data: output feeding a number": 768,
+   "data: reads": 776,
+   "elp_designs: output feeding a number": 1,
+   "epi2me_p12: output feeding a number": 4,
+   "final2: output feeding a number": 4936,
+   "ms: output feeding a number": 3409,
+   "rel: output feeding a number": 776,
+   "tables: paper_numbers.py result": 3
+  }
+ },
+ "notes": [
+  "EPI2ME default Flye: no outputs for FBC24981, so its four-flow-cell total cannot be worked out from the files"
+ ]
+}

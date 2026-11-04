@@ -1,7 +1,9 @@
 # Benchmark scripts
 
 These produce the accuracy and runtime numbers quoted in the README,
-[docs/accuracy.md](../../docs/accuracy.md) and the CHANGELOG.
+[docs/accuracy.md](../../docs/accuracy.md) and the CHANGELOG. The paper's numbers, worked out
+from these runs' outputs and checked against the manuscript, and the provenance manifest behind
+them, are in [paper/](paper/README.md).
 
 ## Data
 
