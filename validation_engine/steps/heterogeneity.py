@@ -268,73 +268,71 @@ def _coherent_count(foreign: list[str], p: HetParams) -> int:
     return n
 
 
-def _pileup(consensus: str, reads_path: Path, p: HetParams):
-    """One alignment pass over the reads against the DOUBLED consensus, so reads running across
-    the origin keep their depth there. Returns ``(counts, reads, explained, informative,
-    foreign_sample, foreign_seen)``: per-position base counts and per-read mismatch sets for
-    phasing (each read capped at one pass of the circle), and the counts behind the
-    second-species share, and the unexplained plasmid-length reads kept for the run-level
-    source check."""
-    import mappy  # lazy - worker env only
+class HetPass:
+    """The mixed-clone check's walk over the reads, one read at a time: :meth:`feed` takes
+    each read in hash order with its hits on the DOUBLED consensus (``aligner.map`` of the
+    upper-cased read; one map call, both strands) until it returns True, the check's depth
+    cap reached. The support pileup walks the same reads in the same order against the same
+    doubled sequence, so it maps each read once for both (support.pileup_barcode's
+    ``passes``); :func:`_pileup` walks them on its own."""
 
-    from ._align import pick_best
+    cs = False                  # the check reads no cs tag
+    finished = False            # set by the walk once the pass has had all its reads
 
-    L = len(consensus)
-    aligner = mappy.Aligner(seq=consensus + consensus, preset="map-ont")
-    if not aligner:
-        return [], [], 0, 0, [], 0, [], 0, 0, [], [], [], 0, []
-    buf = mappy.ThreadBuffer()
-    counts = [Counter() for _ in range(L)]
-    strand_counts = [[Counter(), Counter()] for _ in range(L)]
-    reads: list = []
-    strands: list = []           # each pileup read's strand (0 forward, 1 reverse), for coseg
-    explained = informative = foreign_seen = 0
-    seen = nonplasmid = 0
-    foreign: list[str] = []
-    unexplained: list[str] = []
-    nonplasmid_reads: list[str] = []
-    small: list[str] = []
-    small_seen = 0
-    covered_bp = 0
-    cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
-    # reads met in hash order, so the same reads in any file order give the same answer,
-    # first-N samples included (FBC24981 barcode68's WARN came and went with the file order;
-    # FBC27737 barcode26's second-plasmid share was 6-58%). The pass stops on the plasmid
-    # bases aligned, not a share of all the bases: half the bases from host DNA gave it half
-    # the plasmid depth.
-    for rec in hash_ordered_reads(reads_path, L, p.max_coverage):
-        q0 = rec.seq.upper()
+    def __init__(self, consensus: str, p: HetParams):
+        self.consensus, self.p = consensus, p
+        L = self.L = len(consensus)
+        self.counts = [Counter() for _ in range(L)]
+        self.strand_counts = [[Counter(), Counter()] for _ in range(L)]
+        self.reads: list = []
+        self.strands: list = []      # each pileup read's strand (0 forward, 1 reverse), for coseg
+        self.explained = self.informative = self.foreign_seen = 0
+        self.seen = self.nonplasmid = 0
+        self.foreign: list[str] = []
+        self.unexplained: list[str] = []
+        self.nonplasmid_reads: list[str] = []
+        self.small: list[str] = []
+        self.small_seen = 0
+        self.covered_bp = 0
+        self.cap_bp = p.max_coverage * L if (p.max_coverage and p.max_coverage > 0) else None
+        self.done = False
+
+    def feed(self, q0: str, hits: list) -> bool:
+        """Count one read; True once the check has all the reads it takes."""
+        from ._align import pick_best
+
+        p, L, consensus = self.p, self.L, self.consensus
+        counts, strand_counts = self.counts, self.strand_counts
         qlen = len(q0) or 1
-        hits = list(aligner.map(q0, buf=buf))
-        seen += 1
+        self.seen += 1
         # a read of any length that barely aligns to the plasmid is not this plasmid
         if max((h.q_en - h.q_st for h in hits), default=0) < p.foreign_max_span * qlen:
-            nonplasmid += 1
-            if len(nonplasmid_reads) < p.nonplasmid_sample:
-                nonplasmid_reads.append(q0)
+            self.nonplasmid += 1
+            if len(self.nonplasmid_reads) < p.nonplasmid_sample:
+                self.nonplasmid_reads.append(q0)
             # too short to be informative, long enough for the overlap test: a smaller plasmid?
             if p.coherent_overlap <= qlen < p.informative_frac * L:
-                small_seen += 1
-                if len(small) < p.small_sample:
-                    small.append(q0)
+                self.small_seen += 1
+                if len(self.small) < p.small_sample:
+                    self.small.append(q0)
 
         if qlen >= p.informative_frac * L:
-            informative += 1
+            self.informative += 1
             longest = max(hits, key=lambda h: h.q_en - h.q_st, default=None)
             span = (longest.q_en - longest.q_st) if longest is not None else 0
             if (longest is not None and span >= p.explained_span * min(qlen, L)
                     and longest.mlen / max(1, longest.blen) >= p.explained_identity):
-                explained += 1
+                self.explained += 1
             else:
-                if len(unexplained) < p.unexplained_sample:
-                    unexplained.append(q0)
+                if len(self.unexplained) < p.unexplained_sample:
+                    self.unexplained.append(q0)
                 if span < p.foreign_max_span * qlen:
-                    foreign_seen += 1
-                    if len(foreign) < p.foreign_sample:
-                        foreign.append(q0)
+                    self.foreign_seen += 1
+                    if len(self.foreign) < p.foreign_sample:
+                        self.foreign.append(q0)
 
-        # one map() call (both strands); a reverse hit returns the reverse-complemented query
-        # so its bases are walked in the aligned orientation.
+        # a reverse hit returns the reverse-complemented query so its bases are walked in the
+        # aligned orientation.
         picked = pick_best(hits, q0, qlen, min_mapq=p.min_mapq,
                            min_identity=p.min_identity, min_read_frac=p.min_read_frac)
         if picked is not None:
@@ -362,13 +360,46 @@ def _pileup(consensus: str, reads_path: Path, p: HetParams):
                 elif op in (2, 3):                       # D/N
                     r += length
             st = r_start % L
-            reads.append((st, st + min(r - r_start, L), mm))
-            strands.append(si)
-            covered_bp += best.q_en - best.q_st
-        if cap_bp is not None and covered_bp >= cap_bp:
+            self.reads.append((st, st + min(r - r_start, L), mm))
+            self.strands.append(si)
+            self.covered_bp += best.q_en - best.q_st
+        if self.cap_bp is not None and self.covered_bp >= self.cap_bp:
+            self.done = True
+        return self.done
+
+    def result(self) -> tuple:
+        """What :func:`_pileup` returns."""
+        return (self.counts, self.reads, self.explained, self.informative, self.foreign,
+                self.foreign_seen, self.strand_counts, self.seen, self.nonplasmid,
+                self.unexplained, self.nonplasmid_reads, self.small, self.small_seen,
+                self.strands)
+
+
+def _pileup(consensus: str, reads_path: Path, p: HetParams):
+    """One alignment pass over the reads against the DOUBLED consensus, so reads running across
+    the origin keep their depth there. Returns ``(counts, reads, explained, informative,
+    foreign_sample, foreign_seen)``: per-position base counts and per-read mismatch sets for
+    phasing (each read capped at one pass of the circle), and the counts behind the
+    second-species share, and the unexplained plasmid-length reads kept for the run-level
+    source check."""
+    import mappy  # lazy - worker env only
+
+    L = len(consensus)
+    aligner = mappy.Aligner(seq=consensus + consensus, preset="map-ont")
+    if not aligner:
+        return [], [], 0, 0, [], 0, [], 0, 0, [], [], [], 0, []
+    buf = mappy.ThreadBuffer()
+    walk = HetPass(consensus, p)
+    # reads met in hash order, so the same reads in any file order give the same answer,
+    # first-N samples included (FBC24981 barcode68's WARN came and went with the file order;
+    # FBC27737 barcode26's second-plasmid share was 6-58%). The pass stops on the plasmid
+    # bases aligned, not a share of all the bases: half the bases from host DNA gave it half
+    # the plasmid depth.
+    for rec in hash_ordered_reads(reads_path, L, p.max_coverage):
+        q0 = rec.seq.upper()
+        if walk.feed(q0, list(aligner.map(q0, buf=buf))):
             break
-    return (counts, reads, explained, informative, foreign, foreign_seen, strand_counts,
-            seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen, strands)
+    return walk.result()
 
 
 @lru_cache(maxsize=2)
@@ -404,11 +435,14 @@ def _ecoli_reads(sample: list[str], total: int, p: HetParams) -> int | None:
 
 
 def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: Path,
-                    p: HetParams | None = None, n_peaks: int = 1) -> HetResult:
+                    p: HetParams | None = None, n_peaks: int = 1,
+                    walked: "HetPass | None" = None) -> HetResult:
     """One alignment pass over the reads vs the FINAL consensus (doubled, so reads across the
     origin count there): build per-position base counts + per-read mismatch sets and classify,
     then measure the share of plasmid reads that come from a molecule this sequence does not
-    explain (see the module docstring)."""
+    explain (see the module docstring). *walked* is that pass already made, alongside the
+    support pileup's (:class:`HetPass`); it is used when it was made on this sequence with
+    these settings."""
     p = p or HetParams()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -417,9 +451,13 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     if L == 0:
         return HetResult(barcode, status="no_seq")
 
+    if (walked is not None and walked.finished and walked.consensus == consensus
+            and walked.p == p):
+        pileup = walked.result()
+    else:
+        pileup = _pileup(consensus, Path(reads_path), p)
     (counts, reads, explained, informative, foreign, foreign_seen, strand_counts,
-     seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen, strands) = _pileup(
-        consensus, Path(reads_path), p)
+     seen, nonplasmid, unexplained, nonplasmid_reads, small, small_seen, strands) = pileup
     crosscheck.write_sample(out_dir, barcode, unexplained,
                             unexplained=informative - explained, informative=informative)
     res = classify(barcode, consensus, counts, reads, p, n_peaks=n_peaks,
@@ -473,8 +511,10 @@ def write_summary(path: Path, results: list[HetResult]) -> None:
 
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *, params: HetParams | None = None,
-        peaks_by_bc: dict[str, int] | None = None) -> list[HetResult]:
-    """Heterogeneity verdict for every final FASTA in *final_dir* against *reads_dir*."""
+        peaks_by_bc: dict[str, int] | None = None,
+        walked: "dict[str, HetPass] | None" = None) -> list[HetResult]:
+    """Heterogeneity verdict for every final FASTA in *final_dir* against *reads_dir*.
+    *walked* holds, by barcode, passes the support pileup has already made (see HetPass)."""
     final_dir, reads_dir, output_dir = Path(final_dir), Path(reads_dir), Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     reads_by_bc = dict(find_barcode_files(reads_dir))
@@ -488,6 +528,7 @@ def run(final_dir: Path, reads_dir: Path, output_dir: Path, *, params: HetParams
             results.append(HetResult(bc, verdict="undetermined", status="no_reads"))
             continue
         results.append(analyze_barcode(bc, fa, reads, output_dir, params,
-                                       n_peaks=peaks_by_bc.get(bc, 1)))
+                                       n_peaks=peaks_by_bc.get(bc, 1),
+                                       walked=(walked or {}).get(bc)))
     write_summary(output_dir / SUMMARY_FILENAME, results)
     return results
