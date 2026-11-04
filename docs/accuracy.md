@@ -158,14 +158,17 @@ in about 20 seconds, a sample took a median of 29 seconds (11-93 s), and all 96 
 - **Without a design**, a sample whose reads all agree passes even if its sequence differs
   from the published design, as barcode02 does. Only supplying the design reports the
   difference.
-- **Minorities have a floor.** Measured in 4,410 runs on mixtures of real SUP and HAC reads of
-  three plasmids of 2.7 to 7.2 kb at 100x to 2,000x (15 runs per setting, 5 for the plasmid
-  sharing the backbone), a minority under these shares of the molecules can pass: an
-  unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a one-base
-  second version 22-30%, a 10 bp deletion 30% (50% on SUP at 100x), a mixed clone 22-25%
-  (from 5% it gets a minority-clone WARN: 36 of 36 runs at 5%, 5 of 35 at 2%, no clean
-  control and no benchmark sample flagged), a 500 bp deletion 25-40% and a 1.3 kb insertion 20%. A second version near 20% of the reads
-  sits on the line, as barcode68 shows.
+- **Minorities have a floor.** A second plasmid in fewer than about 15-30% of the molecules,
+  or a second version of this plasmid in fewer than about 5-50%, may not be detected (measured
+  on mixtures of real nanopore reads at 100x to 2,000x). Measured on 1.3.0 in 5,130 runs on
+  mixtures of real SUP and HAC reads of three plasmids of 2.7 to 7.2 kb (15 runs per setting,
+  5 for the plasmid sharing the backbone), a minority under these shares of the molecules can
+  pass: an unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a
+  one-base second version 22-30%, a 10 bp deletion 30% (50% on SUP at 100x), a mixed clone
+  5-10% from 500x and 22% at 100x (the minority-clone WARN: 59 of 60 runs at 5% from 500x,
+  6 of 60 at 2%, no clean control flagged), a 500 bp deletion 20-30% and a 1.3 kb insertion
+  15-20%. Most are WARNs: the FAIL alone starts higher (the table below). A second version near
+  20% of the reads sits on the line, as barcode68 shows.
 - **Small plasmids.** On plasmids under about 4 kb, a deletion of about 0.6 to 1.3 kb or an
   insertion of about 0.8 kb carried by a minority of the molecules can be missed: an 800 bp
   deletion in 30% of a 3 kb plasmid was found 0 of 3 times.
@@ -183,6 +186,25 @@ in about 20 seconds, a sample took a median of 29 seconds (11-93 s), and all 96 
 - **Large tandem repeats are slow.** p12 took 93 minutes on 4 CPU threads and 3 h 14 min on
   one, close to the server's 4-hour limit per sample. The same reads always give the same
   sequence and verdict.
+
+Limits of detection (LoD95: the lowest share of the molecules flagged in 15 of 15 runs there
+and at every higher share), the range over SUP and HAC reads at 100x, 500x and 2,000x. 995edd2
+is the engine behind the paper's Table 3; 1.3.0 is the same 4,410 runs, the same reads, on
+1.3.0, with 720 more for a mixed clone and a one-base change at 0.5-5%. ">50%" means not at
+every share up to 50%.
+
+| Minority | 995edd2, WARN or FAIL | 1.3.0, WARN or FAIL | 1.3.0, FAIL |
+|---|---|---|---|
+| Second plasmid, unrelated | 15-20% | 15-20% | 15-30% |
+| Second plasmid sharing 74% (backbone) | 15-30% | 15-30% | 20-30% |
+| One-base second version | 22-30% | 22-30% | >50% |
+| 10 bp deletion | 30-50% | 30-50% | >50% |
+| Mixed clone (three changes together) | 22-25% | 5-22% | >50% |
+| 500 bp deletion | 25-40% | 20-30% | 30-40% |
+| 1.3 kb insertion | 20% | 15-20% | 20-30% |
+
+Every cell, the false flags in the clean controls and the runs through the command line are in
+[scripts/benchmark/lod/tables/13b0885/LOD.md](../scripts/benchmark/lod/tables/13b0885/LOD.md).
 
 The full list, with the evidence for each, is in the [CHANGELOG](../CHANGELOG.md).
 
@@ -206,6 +228,22 @@ counts (neither tool matches their published designs). `--preset thorough_legacy
 Sequencing data for this comparison is published by Oxford Nanopore at
 <https://epi2me.nanoporetech.com/plasmid_2025.04/>. Raw reads, EPI2ME outputs and benchmark
 results are not distributed with this repository.
+
+The limits of detection are reproduced from the repository too
+([scripts/benchmark/lod/](../scripts/benchmark/lod/README.md)): each engine's results are
+committed, and the scorer gives the tables above from them exactly.
+
+## Changing a threshold
+
+The thresholds behind the verdicts and the limits above are listed, with their values, in
+[scripts/benchmark/lod/thresholds.tsv](../scripts/benchmark/lod/thresholds.tsv), and a test
+checks the code against it. A change to any of them needs, in one commit:
+
+1. **A hold-out.** Tune on part of the data and test once on the rest: on two clones and test
+   on the third, on seeds 0-4 and test on 5-9, or on two flow cells and test on the other two.
+   Then the full-depth 384, with every verdict that changed listed.
+2. **A CHANGELOG entry** with the reason and the numbers.
+3. **Its row in `thresholds.tsv`** changed, naming that release.
 
 ## Related tools
 

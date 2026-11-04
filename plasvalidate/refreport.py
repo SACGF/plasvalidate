@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from html import escape
 
+from validation_engine.limits import lod_sentence
+
 # Every file a validation writes beside its report (jobs._bake_validation), by suffix on its
 # id: the purges delete them all, and only those a validation listed are ever served.
 VALIDATION_SUFFIXES = (".html", ".differences.csv", ".vcf", ".gbk", ".design.gbk")
@@ -609,6 +611,7 @@ from the run's own pileup of reads on the delivered plasmid; features are pLanno
 annotation of it; the codon, amino acid and frame effects are read from the plasmid's own
 gene. Nanopore reads miscount long homopolymers and can miscall a base in a methylation site,
 so a difference marked read-error prone needs Sanger before acting on it.
+{escape(lod_sentence())}
 {("PlasValidate " + version + ".") if version else ""}</div>
 <div class="ruo">For research use only.</div>
 </div></div></body></html>"""

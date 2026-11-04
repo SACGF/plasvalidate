@@ -500,6 +500,10 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
                      "made and checked without a design. To compare it base by base, pass one "
                      "with --references on the command line, or, in the portal, compare it with "
                      "a design from the sample's run page.")
+    if assembly_ran:                      # the measured floor for minorities (K2)
+        from validation_engine.limits import lod_sentence
+        parts.append(lod_sentence(
+            mixture_checks=(cfg.get("qc_settings") or {}).get("het_enabled", True)))
 
     prov = provenance or {}
     version = prov.get("plasvalidate")
