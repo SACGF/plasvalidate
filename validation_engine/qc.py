@@ -37,6 +37,11 @@ EXPECTED_IDENTITY = 99.0     # percent identity to the reference
 DEFAULT_MEDAKA_MODEL = "r1041_e82_400bps_bacterial_methylation"   # polish._BACTERIAL_MODEL
 DEFAULT_MIN_CONSENSUS_DEPTH = 60.0   # the default target coverage (config.target_coverage)
 MIN_COVERAGE_WARN = 30.0     # warn below this achieved fold-coverage
+# From this share of the default floor (the target coverage) up, a sample whose only failure
+# is the consensus depth, and whose sequence matches the supplied design exactly with every
+# other check passed, WARNs ("LOW DEPTH, sequence likely right") instead of FAILing (1.3.1 K1,
+# tuned and tested on the remade depth tiers, scripts/benchmark/README.md "Low depth").
+LOW_DEPTH_WARN_FRAC = 0.25
 # Read diversity: the DISTINCT coverage across all subsamples must exceed the per-
 # subsample depth by at least this factor. If not, the subsamples reused the same reads
 # (correlated, not independent replicates) — the per-subsample "60x" is misleading.
@@ -735,13 +740,15 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
     # us adequate depth. So we fail on consensus depth < target, not on the aligned fraction
     # (e.g. 4 of 30 window reads aligning is only ~4x, well under target -> FAIL for depth).
     floor = t.consensus_depth_floor()
+    depth_fail = None
     if (record.consensus_depth is not None and floor
             and record.reads_in_window and record.reads_in_window > 0):
         if record.consensus_depth < floor[0]:
-            fail.append(
+            depth_fail = (
                 f"read-anchored consensus depth {record.consensus_depth:.0f}x is below the "
                 f"{floor[0]:.0f}x {floor[1]}; too few reads aligned to support "
                 f"the consensus")
+            fail.append(depth_fail)
 
     # Read-anchored consensus agreement: FAIL when fewer than the required fraction of
     # covered columns clear the per-column agreement floor — i.e. the reads don't broadly
@@ -957,6 +964,21 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
         differences=record.ref_described or None)
     fail += ref_fail
     warn += ref_warn
+
+    # LOW DEPTH, sequence likely right: below the default floor, but the sequence is the
+    # supplied design base for base and nothing else is wrong. Without a design, or with any
+    # difference from it, or with an explicit --min-consensus-depth, it stays a FAIL.
+    if (depth_fail and fail == [depth_fail] and floor and floor[1] == "target coverage"
+            and record.consensus_depth >= LOW_DEPTH_WARN_FRAC * floor[0]
+            and record.ref_status in ("ok", "identical") and not record.ref_variants
+            and not record.ref_described
+            and all(w.startswith(("low depth ", "low read diversity:")) for w in warn)):
+        fail.remove(depth_fail)
+        warn.insert(0, f"LOW DEPTH, sequence likely right: read-anchored consensus depth "
+                       f"{record.consensus_depth:.0f}x is below the {floor[0]:.0f}x target "
+                       f"coverage, but the sequence matches the supplied design exactly and "
+                       f"every other check passed; a second version or plasmid is harder to "
+                       f"see at this depth")
 
     record.failures = fail
     record.warnings = warn

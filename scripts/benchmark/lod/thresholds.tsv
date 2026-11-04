@@ -20,3 +20,4 @@ structural_min_fraction	validation_engine.config:PipelineConfig.structural_min_f
 CONFIDENT_FRACTION	validation_engine.steps.structural:CONFIDENT_FRACTION	0.2	from this share on both strands a structural variant FAILs, below it WARNs	1.0.0
 DEFAULT_MIN_CONSENSUS_DEPTH	validation_engine.qc:DEFAULT_MIN_CONSENSUS_DEPTH	60.0	the consensus-depth FAIL floor when no target coverage is set	1.0.0
 MIN_COVERAGE_WARN	validation_engine.qc:MIN_COVERAGE_WARN	30.0	the low-depth WARN floor when no target coverage is set	1.0.0
+LOW_DEPTH_WARN_FRAC	validation_engine.qc:LOW_DEPTH_WARN_FRAC	0.25	from this share of the default floor up, a depth-only FAIL whose sequence matches the supplied design exactly WARNs instead	1.3.1

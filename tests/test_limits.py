@@ -43,13 +43,20 @@ class LimitsTest(unittest.TestCase):
                          score_lod.lod_range(rows, score_lod.SECOND_PLASMID_KINDS))
         self.assertEqual(limits.SECOND_VERSION_LOD,
                          score_lod.lod_range(rows, score_lod.SECOND_VERSION_KINDS))
+        self.assertEqual(limits.STATED_SECOND_VERSION_LOD,
+                         score_lod.lod_range(rows, limits.STATED_KINDS))
+        self.assertEqual(set(limits.STATED_KINDS) | {"mixed3"},
+                         set(score_lod.SECOND_VERSION_KINDS))
+        self.assertEqual(limits.ONE_BASE_LOD, score_lod.lod_range(rows, ("snp",)))
 
     def test_the_sentence(self):
         s = limits.lod_sentence()
         lo, hi = limits.SECOND_PLASMID_LOD
         self.assertIn(f"A second plasmid in fewer than about {lo}-{hi}% of the molecules", s)
-        lo, hi = limits.SECOND_VERSION_LOD
+        lo, hi = limits.STATED_SECOND_VERSION_LOD
         self.assertIn(f"a second version of this plasmid in fewer than about {lo}-{hi}%", s)
+        lo, hi = limits.ONE_BASE_LOD
+        self.assertIn(f"a single-base difference needs about {lo}-{hi}%", s)
         self.assertIn("may not be detected", s)
         self.assertIn("real nanopore reads at 100x to 2,000x", s)
         self.assertNotIn("—", s)

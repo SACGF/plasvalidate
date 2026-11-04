@@ -1,7 +1,7 @@
-# Low depth on 1.3.0: the remade tiers, and the LOW DEPTH WARN for sign-off
+# Low depth on 1.3.0: the remade tiers, and the LOW DEPTH WARN (1.3.1)
 
-**Status: step 1 done; step 2 (the qc.py change) not applied, awaiting the director's
-sign-off.** Measured 4 Nov 2026 on PlasValidate 1.3.0 (13b0885), Medaka on the CPU.
+**Status: both steps done. The director signed off step 2 on 5 Nov 2026 as proposed (the
+change, 0.25, the reason text); it shipped in 1.3.1.** Measured 4 Nov 2026 on PlasValidate 1.3.0 (13b0885), Medaka on the CPU.
 
 ## What was run
 
@@ -150,7 +150,7 @@ all 64 tier runs:
 The existing QC, reference and threshold tests pass with the change applied, and its own
 tests (below) pass.
 
-## Step 2, for sign-off: the proposed change
+## Step 2: the change (signed off, in 1.3.1)
 
 `qc_low_depth.diff` here (`git apply scripts/benchmark/low_depth/qc_low_depth.diff`) adds:
 

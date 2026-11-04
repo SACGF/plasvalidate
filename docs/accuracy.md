@@ -159,8 +159,9 @@ in about 20 seconds, a sample took a median of 29 seconds (11-93 s), and all 96 
   from the published design, as barcode02 does. Only supplying the design reports the
   difference.
 - **Minorities have a floor.** A second plasmid in fewer than about 15-30% of the molecules,
-  or a second version of this plasmid in fewer than about 5-50%, may not be detected (measured
-  on mixtures of real nanopore reads at 100x to 2,000x). Measured on 1.3.0 in 5,130 runs on
+  or a second version of this plasmid in fewer than about 15-50%, may not be detected; a
+  single-base difference needs about 22-30% (measured on mixtures of real nanopore reads at
+  100x to 2,000x). Measured on 1.3.0 in 5,130 runs on
   mixtures of real SUP and HAC reads of three plasmids of 2.7 to 7.2 kb (15 runs per setting,
   5 for the plasmid sharing the backbone), a minority under these shares of the molecules can
   pass: an unrelated second plasmid 15-20%, a second plasmid sharing the backbone 15-30%, a

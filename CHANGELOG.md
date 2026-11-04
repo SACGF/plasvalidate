@@ -1,5 +1,203 @@
 # Changelog
 
+## 1.3.1
+
+- **The Fast preset.** `--preset fast` on `auto` and `run-barcode`, and a built-in, read-only **Fast**
+  configuration offered to everyone after Default in each configuration picker on the portal. Fast draws 3
+  subsamples first (more when they disagree), builds the consensus from 300x per strand rather than 600x,
+  runs the base-support viewer and the read checks to 1,000x rather than 2,000x, runs pLannotate in its own
+  fast mode (no SwissProt or Rfam names, so Cas9, luciferase or groEL go unnamed). It skips two checks, the
+  minority-clone test (a WARN only) and the second plasmid's own assembly (labels only), and says so
+  everywhere: the report header names the preset, the checklist shows each as a grey "not run (Fast)" row
+  not counted among the checks ("15 / 15 QC checks · 2 not run (Fast)"), the note beside the verdict says
+  so, the run page marks the sample FAST with the skipped checks in its tip, and `qc_config.json`,
+  `provenance.json` and `qc.json` name the preset and what it did not run. `qc_summary.tsv` gains `preset`
+  and `not_run` columns for a preset run only, so a Default run's files are as before. A skipped check is
+  never a verdict reason: a Fast PASS stays a PASS, but is not a Default one. Everything else is Default's:
+  Medaka at 400x (at 200x one benchmark clone, FBC27848 barcode18, came out with 10 C where the reads and
+  the design have 9), the hac strand hybrid, the structural and seam checks, the mixed-clone FAIL and the
+  cross-check. On 480 benchmark samples (four sup flow cells and one hac) Fast delivered the same sequence
+  as Default for every one, so 461 of 480 matched the design either way, and on a quiet machine took about
+  38% less time and 42% less CPU (FBC24981, 12 workers, CPU only: 195 s against 313 s, 1,979 against 3,391
+  CPU-s, the means of two runs each). 5 verdicts moved, all borderline read shares at the halved read-check
+  depth: 4 PASS to WARN (an uncertain homopolymer, or a possible second version in 20% of the reads) and 1
+  WARN to PASS (a run of 6 G with 38% of reads showing 5 against 54% showing 6); no FAIL changed. Barcodes
+  11 and 17 lose their "the reads this sequence leaves assemble into a 7,222 bp plasmid" label and keep
+  their mixed-clone FAIL. Any flag given still wins; `--coseg`, `--second-plasmid` and `--no-annotate-fast`
+  turn Fast's choices back. **A sample sheet naming "Fast" now gets Fast:** since 1.0.0 it meant Default. A
+  user's own edited or used copy of the old seeded Fast stays "Fast (legacy)", as before. `run_benchmark.py`
+  has a `fast` preset.
+- **The same results with less CPU.** Five changes that leave every delivered file byte-identical (the HTML
+  maps aside, whose element ids are random in every run) take 18% off the CPU and 25% off the time of a
+  96-sample flow cell (FBC24981, 12 workers, CPU only, on a quiet machine: 313 s and 3,391 CPU-s against
+  1.3.0's 417 s and 4,122 CPU-s). Each sample's trimmed reads are parsed once and held for all its stages
+  (the draws, refine, polish, support, the read checks and the second plasmid read them once, not about ten
+  times), up to 150 M bases; a bigger or changed file is read from disk as before. pLannotate starts once
+  per pipeline worker, not twice per sample (`PLASVALIDATE_PLANNOTATE_HELPER=0` goes back to a process per
+  call; a `plannotate` on the path that is a wrapper still runs as its own process). Each read is mapped
+  once for the support pileup, the mixed-clone check and the structural check. Past the 600x cap,
+  unexplained reads are mapped to E. coli first, and to the plasmid only when they are E. coli. Barcodes
+  start longest plasmid first, then by input size: replayed on FBC24981's measured times with 12 workers the
+  run ends at 339 s rather than 384 s, and barcode17, a 7 kb mixture 94th of 96 by size, starts at 93 s
+  rather than 300 s. Holding the reads raises a pipeline worker's peak memory from about 385 to 600 MB.
+- **The insert, from a primer pair (`--primers`).** EPI2ME's primers file (name, 5′ primer, 3′ primer; no
+  header line, and a line 1 that isn't a pair is refused, naming the cell) is searched on both strands of
+  the circular sequence, IUPAC codes allowed, up to `--primer-mismatches` (2, as EPI2ME) per primer. Only
+  the shortest products count, so a pair binding twice gives two inserts, not four. A new `12b_inserts`
+  stage writes `<alias>.insert.fasta` (5′ primer first, primers included, as EPI2ME) and `inserts.tsv`; with
+  an insert design the table says where its reference lies. The report gains an **Insert** section after the
+  alignment: where the insert sits (a strip split across base 1), its length, strand, mismatches and insert
+  reference, or why none was found, and Methods says how it was found. It changes no verdict. Run on
+  EPI2ME's own sequences the search gives EPI2ME's insert FASTA in 95 of 95 samples;
+  `scripts/benchmark/compare_epi2me_inserts.py` makes that check, and the regression panel's `m13_FBC24981`
+  group reruns the panel's reads with ONT's M13 pair and must give the same sequences, verdicts and reasons.
+  On the portal a **Primers** row on the run's configure screen checks the file and keeps it with the run
+  (the reference set's stored primers otherwise); the insert downloads per sample and the run's table as
+  `/runs/<id>/inserts.tsv`, and a transfer moves the primers with the run.
+- **Line-ups.** A run's inserts, or with `--line-up-plasmids` its plasmids with no design, are grouped into
+  families within 2% of each other and lined up with abPOA, with where each member differs from the frame:
+  the consensus for three or more, the better-verdict member of two. Insertions and deletions sit where a
+  VCF would place them; circular plasmids are rotated and turned onto one strand first; a family of over 200
+  is not lined up. `lineup/<kind>_<set>_<n>.msa.fasta` and `run_lineup.tsv` hold them. The run page offers
+  each line-up of two or more at `/runs/<id>/lineup`, which reads on a phone, with FASTA and TSV downloads.
+  A label only.
+- **A dot plot, in a new Details section.** The report's new **Details** section holds folds; the first is a
+  dot plot of the sequence against itself (exact 16-mers on both strands, segments of 30 bp or more, at most
+  400) with the longest repeats listed beneath. It opens by itself for a repeat array or an inverted repeat
+  of 50 bp or more, and says why. It draws only: no QC check. The demo report is rebuilt with it.
+- **Maps that work offline.** pLannotate now runs with `--htmlfull`, so each plasmid map carries BokehJS
+  inside it and opening one contacts no other site (no output names `cdn.bokeh.org`). A map is about 1.3 MB
+  rather than 74 KB (361 KB zipped), so the default 2 GB annotation cache holds about 1,400 plasmids (over
+  15,000 before). The option is in the cache key, so each sequence is annotated afresh once. The privacy
+  page and THIRD-PARTY-NOTICES.md say so.
+- **Medaka models for offline sites.** `validation-engine models fetch [--set default|all] [--model] [--from
+  DIR]` and `models check` (the new `validation_engine/medaka_models.py`) read Medaka's own tables: the
+  default set is 14 models (the bacterial model, the `--no-bacteria` model, Medaka's default and every hac
+  basecaller's model). A download has a 60 s socket timeout (Medaka's own has none, so a firewall that drops
+  packets could hang a run), a copied file must open as a Medaka model, and a failure gives its reason on
+  one line. `--offline` (or `PLASVALIDATE_OFFLINE=1`) on `auto`, `run-barcode` and `polish` stops before
+  `-o` is made, naming each missing model and the barcodes that need it; a resumed run or a portal job
+  errors the barcode with the model's name and how to fetch it, rather than failing its polish. The portal
+  passes `PLASVALIDATE_OFFLINE` to each job and its worker logs any missing default model at start.
+- **`--basecaller-model`, and a `--medaka-model` that is used.** `--medaka-model` given now polishes every
+  barcode with that model, with no hac hybrid; under `--bacteria` it was silently ignored.
+  `--basecaller-model NAME` names the reads' basecaller when their headers don't: a sup model the bacterial
+  model suits gets it, a hac one its own model then the bacterial pass, others their own model; an unknown
+  name lists the closest, and QC's "headers don't name the model" WARN goes. With neither flag, polish gets
+  1.3.0's arguments.
+- **An EPI2ME sample sheet's design columns (command line).** `full_reference` and `insert_reference` name
+  each barcode's design, found as written, beside the sheet, or as the longest trailing part of an EPI2ME
+  container path (`/wf-clone-validation/...`) beside the sheet. `full_reference` replaces `--references` for
+  that barcode, and the run says so; `insert_reference` alone checks its records as inserts; with both,
+  `full_reference` wins, with a warning. **A path that can't be found now stops the run** before `-o` is
+  made, listing each; `--ignore-sheet-references` runs as 1.3.0 did. `regions_bedfile`, `cut_site` and
+  `host_reference` are named as not read. The portal's configure screen names the design columns as not used
+  there and the three it doesn't read.
+- **Aligned BAM.** An aligned BAM is read through its primary and unmapped records (`samtools fastq -F
+  0x900`, reverse-strand reads turned back); one whose primary records are hard-clipped is refused with
+  their count. The portal checks the first 10,000 primary records at upload. The regression panel's new
+  `example_aligned` group gives the bundled reads, aligned and sorted, the same sequence (sha256), length
+  and PASS as the same reads as FASTQ. It can't be promised byte-identical: the subsample draw and Medaka's
+  depth sample follow file order. An unaligned BAM is read as before.
+- **Read-support quality, and `<alias>.final.fastq`.** A quality per base from PlasValidate's own pileup on
+  the delivered sequence, Q = -10 log10((other bases + deletions + insertions after the base + 1) / (depth +
+  2)), clamped to 0-60. The report shows its mean (taken over error probabilities) as "Read-support quality"
+  after Read quality, with what it is and is not on hover. Export writes `<alias>.final.fastq` beside the
+  FASTA with those qualities when the support step used reads.
+- **`<alias>.provenance.json` with every sample.** Schema 1 holds the barcode and every setting except the
+  annotation cache's path, the owner and `medaka_cmd` (a model file by name only), including 1.3.1's
+  `basecaller_model`, `medaka_model_explicit`, `offline`, the primers file when given, and the preset. It is
+  in both zips, kept for a sample with no assembly or one that errored, and listed in the report;
+  docs/architecture.md documents its keys and versioning rule.
+- **A WARN above 30 kb.** A sample whose length (else its expected or predicted size) is over 30,000 bp
+  warns "31,500 bp is larger than any plasmid PlasValidate has been tested on (up to 22,256 bp); its checks
+  rely on reads that span the whole plasmid, which are fewer at this size", in the report's Other warnings
+  row. The upload and guide pages, the README and docs/accuracy.md say so. Canu runs on ARM: "not on ARM" is
+  gone from its help.
+- **Workers planned by memory as well as cores.** The pipeline worker count is now at most (memory - 2 GB) /
+  2.3 GB (2.6 GB with scratch in RAM), at least one, where memory is the smaller of MemTotal and the
+  service's `MemoryMax`; under 12 GB there is one web worker. **A "16 GB" server, which reports about 15.6
+  GB, now runs 5 pipeline workers, not 6;** `PLASVALIDATE_PIPELINE_WORKERS=6` keeps 6, with a warning in the
+  log. `PLASVALIDATE_MEMORY_GB`, `PLASVALIDATE_WORKER_MEMORY_GB` and `PLASVALIDATE_RESERVED_MEMORY_GB`
+  override the figures. `plasvalidate plan` prints the split and why without starting anything; the Workers
+  page shows the memory and how many workers it holds. docs/deploy.md has an 8-core, 16 GB and a 4-core, 8
+  GB profile and how to measure one.
+- **Retention, confirmed deletes and deletion records.** Each run's owner chooses **Keep the results** (7,
+  30 or 90 days; "Until I delete them" only where the server allows it, off by default), can have the raw
+  reads deleted when every sample is done, or press **Delete raw reads now**. The server confirms every
+  delete of a run, sample, archived run or raw reads with a signed 15-minute token bound to the account, the
+  session, the action and what is deleted; a whole run needs its name typed. Drafts are not asked about. A
+  no-login run is never deleted from its link: it goes when its time is up. Each delete is recorded (what,
+  when, whose run, by whom, as account ids; no sequences, file names or addresses), kept 365 days and
+  deleted with the account; drafts are not recorded. Owners see theirs on the Account's **Activity** page,
+  superusers all of them at `/admin/audit`; a superuser sets the retention limits at `/admin/settings`, with
+  a preview of what a shorter limit would delete. Deleting a run or its samples now removes their annotation
+  cache entries unless another sample still uses them (the annotate step records its cache key from 1.3.1,
+  so runs deleted before this can't be cleaned up this way). The privacy and guide pages describe it from
+  the limits in force; docs/configuration.md and deploy.md step 7 cover the settings and backups. The
+  records and token tables fit a phone.
+- **API tokens and `/api/v1`, off unless turned on.** `PLASVALIDATE_API` is `off` by default; `approved`
+  turns it on for the accounts a superuser switches on, `all` for everyone. Personal tokens on the Account
+  page are shown once and stored as a hash, read or read and submit, expiring, revocable at once, at most 10
+  an account. Only a Bearer header is accepted, never the cookie or a token in the URL; a token never has
+  superuser rights, and others' runs are 404. Requests and uploads are limited per token (429 with
+  Retry-After). The API makes a run, uploads its reads, sets its sheet and designs, submits, follows and
+  cancels it, and reads runs, samples and their files, `provenance.json` included; it deletes nothing. Each
+  sample's deliverables now include `qc.json` (the QC record, `schema_version` 1) beside `qc_summary.tsv`.
+  [docs/api.md](docs/api.md) and `scripts/api_example.py` show it in use; SECURITY.md now covers 1.3.x (it
+  said 1.0.x) with the access and API model.
+- **The limits of detection in every report.** The report's Methods, and the validation report's, carry one
+  sentence once a sequence is assembled: "A second plasmid in fewer than about 15-30% of the molecules, or a
+  second version of this plasmid in fewer than about 15-50%, may not be detected; a single-base difference
+  needs about 22-30% (measured on mixtures of real nanopore reads at 100x to 2,000x)." With the mixture
+  checks off it says that no minority was looked for. The ranges, from `validation_engine/limits.py`, are
+  1.3.0's LoD95s; a test holds them to the scored table. The stated second-version range leaves out the
+  mixed clone (three changes together), which is seen from 5-10% at 500x or more, so that no one reads 5% as
+  the limit for a single change. The harness behind them is now in the repository (`scripts/benchmark/lod/`,
+  every seed kept): it reproduces the paper's Table 3 cell for cell from the 4,410 archived runs, and reran
+  them on 1.3.0 (13b0885) with 720 more runs at 0.5-5%. The limits match the paper's except a mixed clone
+  (5-10% from 500x, by the minority-clone check), the 500 bp deletion (20-30%) and the 1.3 kb insertion
+  (15-20%); no clean control got a minority-clone WARN and no wrong sequence passed. `thresholds.tsv` lists
+  the QC thresholds behind the limits, checked against the code; docs/accuracy.md gives the numbers beside
+  the paper's and what changing a threshold needs.
+- **Depth tiers made reproducibly.** `scripts/benchmark/thin_reads.py` remakes the depth tiers from
+  sha256-keyed reads, nested, with reads over 4 times the plasmid's size not counted towards the depth and a
+  manifest that `--check` rebuilds against; `score_tiers.py` scores exact sequences per tier, arm and flow
+  cell and how each wrong one was caught, reading each barcode's depth floor where `auto` writes it. The
+  1.3.0 results are in `scripts/benchmark/low_depth/RESULTS.md`.
+- **LOW DEPTH, sequence likely right: a WARN, not a FAIL.** Below the 60x target coverage, a sample whose
+  only failure is the consensus depth, at 0.25 of the target or more (15x), and whose sequence matches the
+  supplied design exactly, with no other warning but low depth or low read diversity, now WARNs "LOW DEPTH,
+  sequence likely right: read-anchored consensus depth 52x is below the 60x target coverage, but the
+  sequence matches the supplied design exactly and every other check passed; a second version or plasmid is
+  harder to see at this depth" instead of FAILing. It never applies without a design, with any difference
+  from it, with a design checked as a region, with `--min-consensus-depth` given, or with any other warning
+  (a possible second version or plasmid, an uncertain homopolymer, a size over 30 kb). On the four benchmark
+  flow cells thinned to 100x down to 15x, tuned on two and tested once on the other two, it turned 745 of
+  the test flow cells' 878 exact-but-FAIL samples amber (77% at 24x to 88% at 60x) and none of their 55
+  wrong sequences (none of 123 with the tuning flow cells: under 2.4% at 95% confidence); nothing changes at
+  full depth, at 100x or without a design. Without the design it would have turned 26 wrong sequences amber,
+  among them two clones one base short, so it needs one. The evidence is in
+  `scripts/benchmark/low_depth/RESULTS.md`; the threshold is `LOW_DEPTH_WARN_FRAC` in `thresholds.tsv`.
+- **Container images built offline, not yet published (#18).** The `Dockerfile` has a local build mode that
+  installs Medaka's models and pLannotate's databases from a vendored folder checked against
+  `packaging/docker/assets.sha256` with no network, puts Medaka's default model set in the image through
+  `models fetch` (`MEDAKA_SET` default, all or none), and refuses anything from Anaconda's channels.
+  `vendor_assets.py` fills and checks the vendored folder, and refuses while any model's hash is pending (8
+  of the 14 have not been fetched yet); `release_image.sh` prints the CPU and CUDA builds, self-tests, the
+  Singularity image and the pushes, and runs them only with `--run`. Nothing has been pulled, built or
+  pushed: publishing waits on the licence questions in docs/container.md and network approval.
+- **An on-site install page and a self-test.** [docs/on-site.md](docs/on-site.md) covers what is supported,
+  what a site needs, getting the image across an air gap, running with the network off, retention, backups
+  and updating. `selftest` in the image (or `scripts/onsite_smoke.sh` from the host, under Docker with no
+  network or from a Singularity image) runs the bundled sample offline and checks PASS, 6,361 bp, the golden
+  sha256, at least one feature, no Medaka model downloaded and the version; with `--portal` also
+  `/health/ready`. It has passed on a host with the conda environment, not yet inside an image; its CI job
+  is switched off until an image exists.
+- **Stage times kept in order after the reads are deleted.** Deleting a run's reads after it finished moved
+  the first stage's time past every later one, so the report showed those stages at 0 s and, for a run
+  without its start marker, a negative total elapsed.
+
 ## 1.3.0
 
 - **Primers and a digest for each difference (#14).** In the report's differences table a line under each
