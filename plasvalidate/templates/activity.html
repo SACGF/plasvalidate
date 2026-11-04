@@ -43,7 +43,7 @@
 </table>
 </div>
 {% if pages > 1 %}
-{% set q = ('&account=' ~ (account|urlencode) ~ '&action=' ~ action) if admin else '' %}
+{% set q = query if admin else '' %}
 <nav class="pager" aria-label="Pages">
   {% if page > 1 %}<a class="btn ghost" href="?page={{ page - 1 }}{{ q }}">← Newer</a>{% endif %}
   <span class="hint">Page {{ page }} of {{ pages }} · {{ total }} records</span>

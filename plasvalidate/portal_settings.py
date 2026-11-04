@@ -101,6 +101,8 @@ def clear_cache() -> None:
 def parse(key: str, raw) -> object:
     """*raw* (a form value or a stored one) as the setting *key* holds it; ValueError, in
     words for the Settings page, when it is out of range."""
+    if isinstance(raw, (tuple, list)):                # an already-parsed choices value
+        raw = ",".join(str(v) for v in raw)
     text = str(raw if raw is not None else "").strip()
     if key in ("results_days", "anon_results_days", "audit_days"):
         lo, hi = DAYS_RANGE

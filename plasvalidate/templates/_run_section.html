@@ -92,7 +92,7 @@
     {% if not user or may_manage_run(run, user) %}
     {#- a submitted run's delete is confirmed by the server (confirm_delete.html); a draft's here -#}
     <form method="post" action="/runs/{{ run.id }}/delete" style="display:inline;margin:0"
-          {% if not run.submitted %}onsubmit="return confirm('Delete this run and all {{ run.samples|length }} sample(s)? This cannot be undone.')"{% endif %}>
+          {% if not run.submitted and not run.is_archived %}onsubmit="return confirm('Delete this run and all {{ run.samples|length }} sample(s)? This cannot be undone.')"{% endif %}>
       <button class="linkbtn danger" type="submit">Delete{% if run.is_archived %} archive{% else %} run{% endif %}</button>
     </form>
     {% endif %}
