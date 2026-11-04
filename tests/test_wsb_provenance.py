@@ -78,6 +78,9 @@ class TestProvenanceFile(unittest.TestCase):
         self.assertEqual(set(settings), names - set(pipeline.PROVENANCE_PRIVATE))
         for private in ("annotate_cache_dir", "annotate_cache_scope", "medaka_cmd"):
             self.assertNotIn(private, settings)
+        # schema 1 holds 1.3.1's own settings from the start
+        self.assertEqual((settings["basecaller_model"], settings["medaka_model_explicit"],
+                          settings["offline"]), ("", False, False))
 
     def test_no_server_path_or_owner_is_written(self):
         cfg = pipeline.PipelineConfig(annotate_cache_dir="/srv/pv/data/annotate-cache",
