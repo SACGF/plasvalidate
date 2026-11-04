@@ -23,6 +23,7 @@ Design contract (built for Celery, CLI for now):
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import importlib.metadata
 import importlib.util
@@ -43,7 +44,7 @@ from . import reference_match
 from .samplesheet import ROLE_NEGATIVE
 from . import timing
 from .config import COMPRESS_CHOICES, HET_MIN_SITES, QC_SETTINGS, PipelineConfig
-from .fastq import barcode_name, is_fastq
+from .fastq import barcode_name, is_fastq, shared_reads
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
 from .steps import concat as concat_step
@@ -468,7 +469,7 @@ def run_barcode(
     rec = timing.Recorder()   # fine-grained step timings -> <subtree>/_timings.json
 
     try:
-        with timing.use(rec):
+        with timing.use(rec), contextlib.ExitStack() as held:
             concat_out = d("concat") / f"{barcode}{ext}"
 
             def salvage_concat() -> None:
@@ -555,6 +556,11 @@ def run_barcode(
             if config.free_consumed_reads and active("trim"):
                 for stage in ("concat", "filter"):
                     _free_stage_reads(d(stage), barcode)
+
+            # From here on every stage reads the trimmed reads: they are parsed once, by the
+            # first stage to read them, and kept in memory until this barcode is done
+            # (fastq.shared_reads), instead of each stage gunzipping and parsing them again.
+            held.enter_context(shared_reads(d("trim")))
 
             # -- a blank well: count its reads and keep the long ones; no assembly ---
             control = role == ROLE_NEGATIVE
