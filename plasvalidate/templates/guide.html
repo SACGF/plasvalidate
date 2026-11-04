@@ -313,6 +313,10 @@
       <li><b>Checks switched off (WARN).</b> The configuration turned off the mixed-clone, structural or
         tandem-repeat check, so the sample was not tested for a second plasmid or a mixed clone, for a structural
         variant or circularity by the reads, or for a concatemer. The verdict says which checks were off.</li>
+      <li><b>Not run (Fast).</b> The Fast configuration skips the minority-clone test and the second plasmid's
+        own assembly. Its report lists them as <i>not run (Fast)</i> in grey and doesn't count them among the
+        checks, and the run page marks the sample <b>FAST</b>, so a Fast PASS can't be read as a Default one.
+        These rows never change the verdict.</li>
       <li><b>Too few reads to check (WARN).</b> When too few reads aligned for the mixed-clone or structural
         check to judge, or too few span the positions that vary, the report says which check could not be made
         instead of passing it.</li>
@@ -400,7 +404,11 @@
   <h2 class="gh"><span class="gnum">6</span> Configurations</h2>
   <div class="card">
     <p style="margin:0">A <b>configuration</b> bundles the pipeline and QC settings you want to reuse.
-      Everyone gets the built-in <b>Default</b> (read-only); create your own under
+      Everyone gets two built-in, read-only configurations: <b>Default</b>, and <b>Fast</b>, which is quicker and
+      less thorough (it skips the minority-clone test and the second plasmid's own assembly, names fewer
+      features, and builds the consensus, the polish and the read checks from about half the reads; the
+      Configs page lists each setting it changes). Name either in a sample sheet's <span class="mono">config</span>
+      column. Create your own under
       <a href="/configurations">Configs</a> to tune assembly (including the <b>primary and fallback
       assemblers</b> and <b>methylation-aware polishing</b>), the QC thresholds, or which report sections to
       include, then assign it to samples on the configure screen.</p>

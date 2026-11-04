@@ -27,6 +27,8 @@ function pill(r) {
   // Explain a WARN/FAIL at a glance: hover the pill for the reason (e.g. un-polished draft).
   // MIX: the sample's reads include another sample's plasmid from this run (the cross-check)
   var xc = r.second_plasmid ? '<span class="mixflag" title="' + escAttr(r.mix_tip || r.second_plasmid) + '">MIX</span>' : '';
+  // FAST: made with the Fast preset; the tip names the checks it did not run
+  if (r.preset_note) xc += '<span class="fastflag" title="' + escAttr(r.preset_note) + '">' + escAttr((r.preset || '').toUpperCase()) + '</span>';
   // SAME: another sample of the run delivered the same plasmid
   // (a link to their comparison, #38)
   if (r.same_as) {

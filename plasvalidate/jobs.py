@@ -1954,6 +1954,8 @@ def run_sample_job(sample_id: int) -> str:
         job.reference_result = _reference_result(eff_subtree, sample.barcode)
         job.length_range = _length_range(eff_subtree, sample.barcode, result.length)
         job.annotate_key = _annotate_keys(subtree, sample.barcode)
+        # the run page names a preset other than the default, and the checks it did not run
+        job.preset = config.preset if config.preset != "default" else None
         job.deliverables_path = str(deliv)
         job.finished_at = models.dt.datetime.now(models.dt.timezone.utc)
         db.commit()

@@ -24,15 +24,18 @@ from . import models
 
 log = logging.getLogger("plasvalidate")
 
-# The one built-in configuration: the engine's hardcoded PipelineConfig, shown as a read-only
-# non-row. The Fast/Thorough A/B found no setting worth a second one. "Fast", its name before
-# release (and the old 3-subsample preset's before that), is reserved too and resolves to it,
-# so an older sample sheet naming it still works and nothing else can be mistaken for it.
+# The built-in configurations. Default is the engine's hardcoded PipelineConfig, shown as a
+# read-only non-row: a sample with no configuration runs it. Fast (1.3.1) is the engine's Fast
+# preset (validation_engine.config.PRESETS): a row owned by no one, marked ``builtin``, offered
+# to every user, read-only, and always run with the engine's values whatever the row holds.
+# Before 1.3.1 the name "Fast" resolved to Default; a sample sheet naming it now gets Fast.
+# Both names are reserved, so nothing else can be mistaken for them.
 DEFAULT_NAME = "Default"
-RESERVED_NAMES = {DEFAULT_NAME.lower(), "fast"}
+BUILTIN_CONFIGS = {"fast": "Fast"}          # engine preset key -> name on the portal
+RESERVED_NAMES = {DEFAULT_NAME.lower(), *BUILTIN_CONFIGS}
 
-# Built-in starting points seeded for each user (editable and deletable like any other
-# configuration). None: the default is the only built-in.
+# Starting points seeded for each user (editable and deletable like any other configuration).
+# None: the built-ins above are not copies.
 BUILTIN_PRESETS: dict[str, tuple[dict, str]] = {}
 
 # Presets the portal used to seed and no longer offers: name -> the overrides it was seeded
@@ -533,7 +536,8 @@ def merge_pipeline_config(config: "models.Configuration | None", *, threads: int
     kw: dict = {"threads": threads, **PORTAL_DEFAULTS}
     if config is not None:
         valid = _pipeline_field_names()
-        for k, v in overrides_of(config).items():
+        stored = builtin_overrides(config) if config.builtin else overrides_of(config)
+        for k, v in stored.items():
             if k in valid and v is not None:
                 kw[k] = v
     # A Medaka model saved before the form offered only the installed ones runs the default:
@@ -590,6 +594,89 @@ def resolve_approx_size(sample: "models.Sample", config: "models.Configuration |
 # --------------------------------------------------------------------------- #
 # CRUD
 # --------------------------------------------------------------------------- #
+def builtin_overrides(config: "models.Configuration") -> dict:
+    """A built-in configuration's settings: always the engine preset's, never the row's (the
+    row only names it), so each release runs its own Fast."""
+    from validation_engine.config import preset_values
+    try:
+        return preset_values(config.builtin)
+    except ValueError:                   # a built-in this release doesn't know: the default
+        return {}
+
+
+def builtin_settings(key: str) -> dict:
+    """The settings built-in *key* changes from the default, as the configuration page shows
+    them (the engine preset less ``preset`` itself and what the portal sets server-wide)."""
+    from validation_engine.config import preset_values
+    return {k: v for k, v in preset_values(key).items() if k not in ("preset", "compress")}
+
+
+def builtin_config(db: Session, key: str = "fast") -> "models.Configuration":
+    """The built-in configuration *key* (an engine preset), made on first use."""
+    row = db.query(models.Configuration).filter(models.Configuration.builtin == key).first()
+    if row is not None:
+        return row
+    row = models.Configuration(owner_id=None, lab_id=None, name=BUILTIN_CONFIGS[key],
+                               builtin=key, settings_json=json.dumps(builtin_settings(key)))
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:               # another worker made it at the same moment
+        db.rollback()
+        row = db.query(models.Configuration).filter(models.Configuration.builtin == key).one()
+    return row
+
+
+# How the configuration page names the settings a built-in changes that it doesn't offer one by
+# one (they have no field of their own), and how it shows their values.
+_BUILTIN_ONLY_LABELS = {
+    "support_check_depth": "Read-check depth (×)",
+    "annotate_fast": "Annotation: pLannotate fast mode",
+    "het_coseg": "Minority-clone test",
+    "second_plasmid": "Second plasmid's own assembly",
+}
+
+
+def builtin_notes(key: str) -> dict:
+    """What the configuration page says about built-in *key*: what it gives up, the checks it
+    doesn't run, and each setting it changes as (label, the default's value, its value)."""
+    from validation_engine.config import PRESET_GIVES_UP, PRESET_NOT_RUN, PipelineConfig
+    base = PipelineConfig()
+
+    def shown(x, f):
+        if isinstance(x, bool):
+            return "On" if x else "Off"
+        if isinstance(x, (int, float)):
+            return _num(x)
+        return f.label_of(x) if f is not None else str(x)
+
+    changes = []
+    for k, v in builtin_settings(key).items():
+        f = FIELDS_BY_KEY.get(k)
+        label = f.label if f is not None else _BUILTIN_ONLY_LABELS.get(k, k)
+        changes.append((label, shown(getattr(base, k), f), shown(v, f)))
+    return {"gives_up": PRESET_GIVES_UP.get(key, ""),
+            "not_run": [words for _k, words in PRESET_NOT_RUN.get(key, ())],
+            "changes": changes}
+
+
+def builtin_configs(db: Session) -> list["models.Configuration"]:
+    """Every built-in configuration (Fast), in the order offered after Default."""
+    return [builtin_config(db, key) for key in BUILTIN_CONFIGS]
+
+
+def preset_note(preset: "str | None") -> str:
+    """What the run page says about a sample run with a preset other than the default: its
+    name and the checks it did not run, or "" for the default."""
+    from validation_engine.config import PRESET_LABELS, PRESET_NOT_RUN
+    if not preset or preset == "default":
+        return ""
+    name = PRESET_LABELS.get(preset, preset)
+    checks = [words for _key, words in PRESET_NOT_RUN.get(preset, ())]
+    return (f"Run with the {name} preset, quicker and less thorough than Default"
+            + (f". Not run ({name}): " + ", ".join(checks) if checks else "") + ".")
+
+
 def get_default(db: Session) -> "models.Configuration | None":
     """There is no editable default any more - the default is the engine's hardcoded
     ``PipelineConfig`` (see :func:`engine_defaults`), applied to any sample without an
@@ -606,6 +693,8 @@ def owns_config(db: Session, config_id: "int | None", user: "models.User", *,
         return False
     from . import labs
     cfg = db.get(models.Configuration, config_id)
+    if cfg is not None and cfg.builtin:              # every user's to use, no one's to change
+        return user is not None and not manage
     return cfg is not None and labs.may(db, user, cfg.owner_id, cfg.lab_id, manage=manage)
 
 
@@ -655,7 +744,7 @@ def list_configs(db: Session, owner_id: "int | None" = None,
     for a superuser. The built-in default is NOT a row - it's rendered separately as
     read-only."""
     from sqlalchemy import or_
-    q = db.query(models.Configuration)
+    q = db.query(models.Configuration).filter(models.Configuration.builtin.is_(None))
     if not all_users:
         mine = models.Configuration.owner_id == owner_id
         q = q.filter(or_(mine, models.Configuration.lab_id.in_(list(lab_ids))) if lab_ids
@@ -665,8 +754,11 @@ def list_configs(db: Session, owner_id: "int | None" = None,
 
 def get_by_name(db: Session, name: str, owner_id: "int | None" = None) -> "models.Configuration | None":
     """Look up one of *owner_id*'s configurations by name (case-insensitive), for sample-sheet
-    imports. 'default'/'' resolves to None → the built-in engine default."""
+    imports. 'default'/'' resolves to None → the built-in engine default, and 'fast' to the
+    built-in Fast (it meant the default before 1.3.1)."""
     name = (name or "").strip()
+    if name.lower() in BUILTIN_CONFIGS:
+        return builtin_config(db, name.lower())
     if not name or name.lower() in RESERVED_NAMES:
         return None
     from sqlalchemy import func
@@ -698,9 +790,12 @@ def engine_defaults() -> dict:
 
 
 def ensure_default() -> None:
-    """No-op. The default configuration is the engine's hardcoded ``PipelineConfig`` - not
-    a DB row - so there is nothing to seed. Kept so ``init_db`` can call it unconditionally."""
-    return None
+    """Make the built-in configurations' rows (Fast) if they are missing. The default itself
+    is the engine's hardcoded ``PipelineConfig``, not a row, so there is nothing to seed for
+    it. ``init_db`` calls this on every start."""
+    from .db import SessionLocal
+    with SessionLocal() as db:
+        builtin_configs(db)
 
 
 def default_prefill(db: Session) -> tuple[dict, "int | None"]:
@@ -744,6 +839,8 @@ def update_config(db: Session, config_id: int, *, name: str | None, overrides: d
     cfg = db.get(models.Configuration, config_id)
     if cfg is None:
         raise ValueError("Configuration not found.")
+    if cfg.builtin:
+        raise ValueError(f"{cfg.name} is a built-in configuration and can't be changed.")
     if name:
         nm = name.strip()
         if nm.lower() in RESERVED_NAMES:
@@ -777,6 +874,8 @@ def delete_config(db: Session, config_id: int) -> None:
         return
     if cfg.is_default:
         raise ValueError("The default configuration can't be deleted.")
+    if cfg.builtin:
+        raise ValueError(f"{cfg.name} is a built-in configuration and can't be deleted.")
     # detach any samples using it (they fall back to the default)
     for s in list(cfg.samples):
         s.configuration_id = None

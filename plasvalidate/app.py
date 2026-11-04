@@ -731,6 +731,10 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
                       if (positions and job and job.status == models.JOB_QUEUED) else None),
         "verdict": job.verdict if job else None,
         "reason": job.verdict_reason if job else None,   # WARN/FAIL explanation for the pill tooltip
+        # a sample run with the Fast preset: its name and the checks it did not run (1.3.1)
+        "preset": (job.preset or "") if job and job.status == models.JOB_DONE else "",
+        "preset_note": (configs_mod.preset_note(job.preset)
+                        if job and job.status == models.JOB_DONE else ""),
         "length": job.length if job else None,
         "length_range": job.length_range if job else None,
         # read-anchored consensus base changes (for the run-average of the 3 stats)
@@ -4076,11 +4080,12 @@ def _clients_for(db: Session, op) -> list:
 
 
 def _configs_for(db: Session, op) -> list:
-    """This user's configurations and their labs', seeding any built-in presets on first sight
-    and retiring the ones the portal no longer offers."""
+    """The built-in configurations (Fast), then this user's configurations and their labs',
+    seeding any starting presets on first sight and retiring the ones the portal no longer
+    offers. Default is offered on its own, as no configuration."""
     configs_mod.ensure_builtin_configs(db, op.id)
-    return configs_mod.list_configs(db, op.id, all_users=op.is_superuser,
-                                    lab_ids=list(labs_mod.memberships(db, op.id)))
+    return configs_mod.builtin_configs(db) + configs_mod.list_configs(
+        db, op.id, all_users=op.is_superuser, lab_ids=list(labs_mod.memberships(db, op.id)))
 
 
 def _upload_reference_problem(run: models.Run) -> list[str]:
@@ -4827,6 +4832,8 @@ def _page_count(total: int) -> int:
 
 # the configure screen's "Keep results" choices
 templates.env.globals["retention_choices"] = lambda: services.results_choices()
+# a sample run with the Fast preset says so on the run page, with the checks it did not run
+templates.env.globals["preset_note"] = configs_mod.preset_note
 
 
 def _account_extra(db: Session, op) -> dict:
@@ -5433,6 +5440,14 @@ def _configs_view(request: Request, op, db: Session, *, selected=None, is_new: b
          "available_choices": configs_mod.available_choices, "help_text": configs_mod.help_text,
          # the built-in default is rendered read-only from the engine's hardcoded values
          "default_values": configs_mod.engine_defaults(), "default_name": configs_mod.DEFAULT_NAME,
+         # a built-in (Fast) is read-only too: its values over the default's, what it changes,
+         # and what it gives up
+         "builtin_values": ({**configs_mod.engine_defaults(),
+                             **configs_mod.builtin_settings(selected.builtin)}
+                            if selected is not None and selected.builtin else {}),
+         "builtin_changed": (configs_mod.builtin_settings(selected.builtin)
+                             if selected is not None and selected.builtin else {}),
+         "builtin_notes": configs_mod.builtin_notes,
          "selected": selected, "is_new": is_new, "show_default": (not is_new and selected is None),
          # labs.py: a lab's configuration is its managers' and owner's to change
          "can_edit": selected is None or configs_mod.owns_config(db, selected.id, op, manage=True),
@@ -5497,6 +5512,8 @@ def configuration_lab_route(config_id: int, lab_id: str = Form(""), return_to: s
     if not configs_mod.owns_config(db, config_id, op):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "configuration not found")
     cfg = db.get(models.Configuration, config_id)
+    if cfg.builtin:                               # the built-in Fast is everyone's
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "a built-in configuration has no lab")
     _owner_only(op, cfg.owner_id)
     cfg.lab_id = _lab_form_value(db, op, lab_id)
     db.commit()
@@ -6693,6 +6710,8 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             "approx_size": s.approx_size,
             "elapsed": round(elapsed) if elapsed is not None else None,
             "reason": (j.verdict_reason or "") if j and done else "",
+            "preset": (j.preset or "") if j and done else "",
+            "preset_note": configs_mod.preset_note(j.preset) if j and done else "",
             "queue_pos": (positions.get(j.rq_id)
                           if (positions and j and st == models.JOB_QUEUED) else None),
             "error": jobs.public_error(j.error) if j and st == models.JOB_ERROR else None,

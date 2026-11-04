@@ -251,6 +251,10 @@ class Configuration(Base):
     lab_id: Mapped[Optional[int]] = mapped_column(ForeignKey("lab.id"), default=None)   # labs.py
     name: Mapped[str] = mapped_column(String(120))
     is_default: Mapped[bool] = mapped_column(default=False)   # unused now (the default is built-in)
+    # A built-in configuration the portal keeps (1.3.1): the engine preset's key ("fast"),
+    # owned by no one and read-only, its settings always the engine's (configs.py). NULL for a
+    # user's own.
+    builtin: Mapped[Optional[str]] = mapped_column(String(20), default=None)
     settings_json: Mapped[str] = mapped_column(Text, default="{}")
     default_approx_size: Mapped[Optional[int]] = mapped_column(default=None)
     notes: Mapped[Optional[str]] = mapped_column(Text, default=None)
@@ -329,6 +333,9 @@ class Job(Base):
     # annotate_cache keys, space-separated: one per size candidate), so deleting the sample
     # can drop them unless another sample still uses the same sequence. NULL before 1.3.1.
     annotate_key: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    # The engine preset it ran with when not the default ("fast", 1.3.1), so the run page can
+    # say a check was not run; NULL for the default.
+    preset: Mapped[Optional[str]] = mapped_column(String(20), default=None)
     stage: Mapped[Optional[str]] = mapped_column(String(40), default=None)     # furthest stage while running
     worker: Mapped[Optional[str]] = mapped_column(String(100), default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)   # RQ job id (for cancel)

@@ -13,6 +13,7 @@
 {%- elif st == 'error' -%}<button type="button" class="pl fail err-pill" aria-haspopup="dialog" title="click for the error" data-err="{{ shown_error(job.error, user) or '' }}">Error ⓘ</button>
 {%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}"{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} title="{{ job.verdict_reason }}"{% endif %}>{{ job.verdict or 'Done' }}{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} ⓘ<span class="vh">: {{ job.verdict_reason }}</span>{% endif %}</span>
 {%- if second_plasmid(job.sample) -%}<span class="mixflag" title="{{ mix_tip(job.sample) }}">MIX</span>{%- endif -%}
+{%- if job.preset and preset_note(job.preset) -%}<span class="fastflag" title="{{ preset_note(job.preset) }}">{{ job.preset|upper }}</span>{%- endif -%}
 {%- if same_as(job.sample) -%}{%- set sl = same_link(job.sample) -%}{%- set stip = same_as(job.sample)[:1]|upper ~ same_as(job.sample)[1:] -%}
 {%- if sl -%}<a href="{{ sl }}" class="sameflag" title="{{ stip }}. Click to compare them.">SAME</a>{%- else -%}<span class="sameflag" title="{{ stip }}">SAME</span>{%- endif -%}{%- endif -%}
 {%- set bk = best_clone(job.sample) -%}{%- if bk -%}<a class="bestflag" href="{{ bk.url }}" title="{{ bk.tip }}" aria-label="Best clone of {{ bk.design }}">★</a>{%- endif -%}

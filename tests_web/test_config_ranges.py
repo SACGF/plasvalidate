@@ -113,10 +113,13 @@ class RangeTest(PortalTest):
                          "Target coverage (×): must be 0 or between 20 and 10,000.")
 
     def test_the_check_ranges_are_the_engines(self):
-        from validation_engine.config import QC_SETTING_RANGES, QC_SETTINGS
+        from validation_engine.config import CLI_ONLY_SETTINGS, QC_SETTING_RANGES, QC_SETTINGS
         numeric = [k for k in QC_SETTINGS if k in self.f and self.f[k].kind in ("int", "float")]
-        self.assertEqual(sorted(numeric), sorted(QC_SETTING_RANGES))
-        for key, (lo, hi) in QC_SETTING_RANGES.items():
+        # a range for a setting the page doesn't offer (the Fast preset's read-check depth)
+        # holds the command line only
+        offered = {k: r for k, r in QC_SETTING_RANGES.items() if k not in CLI_ONLY_SETTINGS}
+        self.assertEqual(sorted(numeric), sorted(offered))
+        for key, (lo, hi) in offered.items():
             plo, phi = configs.value_range(self.f[key])
             self.assertTrue(lo <= plo <= phi <= hi, (key, (plo, phi), (lo, hi)))
 

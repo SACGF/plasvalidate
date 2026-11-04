@@ -84,10 +84,11 @@ def init_db() -> None:
     _ensure_index("sample", "run_id")           # was a full table scan on every run.samples
     _ensure_index("ref_validation", "sample_id")
     _ensure_index("run", "lab_id")              # a lab member's console
-    from . import configs
-    configs.ensure_default()
+    _ensure_unique_index("configuration", "builtin")   # one row per built-in (1.3.1)
     _ensure_anon_owner()
     verify_schema()
+    from . import configs
+    configs.ensure_default()            # after the check: it reads configuration.builtin
 
 
 class SchemaError(RuntimeError):
@@ -163,7 +164,8 @@ def _ensure_columns() -> None:
                 ("refine_deleted_bp", "INTEGER"), ("queued_at", ts),
                 ("reference_result", "TEXT"),      # the check against the run's references
                 ("length_range", "VARCHAR(40)"),   # sizes allowing for miscounted long runs
-                ("annotate_key", "TEXT")],         # its annotation-cache entries (1.3.1)
+                ("annotate_key", "TEXT"),          # its annotation-cache entries (1.3.1)
+                ("preset", "VARCHAR(20)")],        # the engine preset it ran with (1.3.1)
         "sample": [("configuration_id", "INTEGER"),
                    ("public_id", "VARCHAR(64)"),    # per-report share token (backfilled + uniqued below)
                    ("crosscheck", "TEXT"),          # the run-level second-plasmid source labels
@@ -181,7 +183,8 @@ def _ensure_columns() -> None:
         "reference_set": [("owner_id", "INTEGER"),
                           ("content_hash", "VARCHAR(64)"),    # reuse of identical sets
                           ("lab_id", "INTEGER")],             # saved to a lab
-        "configuration": [("owner_id", "INTEGER"), ("lab_id", "INTEGER")],
+        "configuration": [("owner_id", "INTEGER"), ("lab_id", "INTEGER"),
+                          ("builtin", "VARCHAR(20)")],          # the built-in Fast (1.3.1)
         "run": [
             ("token", "VARCHAR(32)"),
             ("public_id", "VARCHAR(64)"),   # unguessable share token (backfilled + uniqued below)
