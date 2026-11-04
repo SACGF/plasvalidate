@@ -61,6 +61,7 @@ class TestProvenanceFile(unittest.TestCase):
             "schema_version": 1,
             "plasvalidate": validation_engine.__version__,
             "barcode": "barcode07",
+            "preset": "default",
             "python": platform.python_version(),
             "tools": {"minimap2": "2.31-r1302"},
             "intermediates": "plain",

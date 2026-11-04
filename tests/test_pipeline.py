@@ -213,6 +213,8 @@ class TestWriteQcConfig(_TmpCase):
                 "qc_disable_tandem_fail",
                 "qc_min_consensus_depth",
                 "qc_settings",
+                "preset",       # 1.3.1: the preset, and the checks it didn't run
+                "not_run",
                 "report_read_qc",
                 "report_assembly",
                 "report_annotation",
