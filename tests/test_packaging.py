@@ -10,9 +10,12 @@ Run:  python -m unittest tests.test_packaging -v
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
+import io
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -199,6 +202,126 @@ class TestShippedHtmlIsOffline(unittest.TestCase):
         hits = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "plasvalidate").rglob("*.html"))
                 if "cdn.bokeh.org" in p.read_text(encoding="utf-8", errors="replace")]
         self.assertEqual(hits, [])
+
+
+class TestReleaseImage(unittest.TestCase):
+    """The `local` build mode, the base image pin, the self-test's place in the image and the
+    publishing scripts (1.3.1 C1, D2). Nothing is built or pushed here."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        sys.path.insert(0, str(ROOT / "packaging" / "docker"))
+        import vendor_assets
+        cls.va = vendor_assets
+
+    def _arg(self, name: str) -> str:
+        m = re.search(rf'^ARG {name}=(?:"([^"]*)"|(\S*))$', self.dockerfile, re.M)
+        self.assertIsNotNone(m, name)
+        return m.group(1) if m.group(1) is not None else m.group(2)
+
+    def test_no_frontend_image_is_pulled(self):
+        self.assertNotRegex(self.dockerfile, r"(?m)^# *syntax=")
+
+    def test_the_base_image_pin(self):
+        tag = self._arg("MICROMAMBA_IMAGE")
+        pin = (ROOT / "packaging" / "docker" / "base-image.txt").read_text().strip()
+        self.assertEqual(len(pin.splitlines()), 1)
+        self.assertTrue(pin.startswith(tag + "@sha256:"), pin)
+        self.assertRegex(pin, r"@sha256:([0-9a-f]{64}|UNRECORDED)$")
+
+    def test_the_vendor_stage_and_its_offline_mount(self):
+        self.assertIn("FROM scratch AS plv_vendor", self.dockerfile)
+        self.assertEqual(self._arg("ASSETS"), "download")
+        self.assertIn("RUN --network=none --mount=type=bind,from=plv_vendor,target=/vendor",
+                      self.dockerfile)
+        self.assertIn("sha256sum --strict -c /tmp/assets.sha256", self.dockerfile)
+        self.assertIn("COPY packaging/docker/assets.sha256 /tmp/assets.sha256", self.dockerfile)
+        self.assertIn("_validate_database_manifest", self.dockerfile)
+        self.assertIn('org.opencontainers.image.version="${VERSION}"', self.dockerfile)
+        self.assertIn("PLASVALIDATE_IMAGE_VERSION=${VERSION}", self.dockerfile)
+        self.assertIn("! grep -q repo.anaconda.com", self.dockerfile)
+
+    def test_assets_cover_the_models_and_the_databases(self):
+        assets = self.va.read_assets()
+        for digest in assets.values():
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        models = self._arg("MEDAKA_MODELS").split()
+        self.assertEqual(len(models), 9)
+        self.assertEqual({f"medaka/{m}_model_pt.tar.gz" for m in models},
+                         {k for k in assets if k.startswith("medaka/")})
+        try:
+            from plannotate._package_data import REQUIRED_DATABASE_FILES
+        except ImportError:
+            REQUIRED_DATABASE_FILES = None
+        dbs = {k[len("plannotate/"):] for k in assets if k.startswith("plannotate/")}
+        self.assertEqual(len(dbs), 21)
+        self.assertIn("database-manifest.json", dbs)
+        if REQUIRED_DATABASE_FILES is not None:
+            self.assertEqual(dbs, set(REQUIRED_DATABASE_FILES))
+
+    def test_vendor_assets_copies_and_checks(self):
+        import hashlib
+        import json
+        import tempfile
+        tmp = Path(tempfile.mkdtemp(prefix="pv-vendor-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        sp = tmp / "env" / "lib" / "python3.10" / "site-packages"
+        files = {"medaka/m1_model_pt.tar.gz": b"model one",
+                 "plannotate/BLAST_dbs/snapgene.nhr": b"blast"}
+        manifest = {"files": {"BLAST_dbs/snapgene.nhr":
+                              {"sha256": hashlib.sha256(b"blast").hexdigest()}}}
+        files["plannotate/database-manifest.json"] = json.dumps(manifest).encode()
+        for rel, data in files.items():
+            top, rest = rel.split("/", 1)
+            f = sp / top / "data" / rest
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(data)
+        sums = tmp / "assets.sha256"
+        sums.write_text("# test\n" + "".join(f"{hashlib.sha256(d).hexdigest()}  {r}\n"
+                                              for r, d in files.items()))
+        out = tmp / "vendor"
+        args = ["--env", str(tmp / "env"), "--out", str(out), "--assets", str(sums)]
+        quiet = (contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()))
+        with quiet[0], quiet[1]:
+            self.assertEqual(self.va.main(args), 0)
+            self.assertEqual((out / "medaka" / "m1_model_pt.tar.gz").read_bytes(), b"model one")
+            (out / "plannotate" / "BLAST_dbs" / "snapgene.nhr").write_bytes(b"changed")
+            self.assertEqual(self.va.main(["--out", str(out), "--assets", str(sums),
+                                           "--check"]), 1)
+            (sp / "medaka" / "data" / "m1_model_pt.tar.gz").unlink()
+            self.assertEqual(self.va.main(args), 1)
+
+    def test_entry_script_runs_the_selftest(self):
+        self.assertIn('if [ "${1:-}" = "selftest" ]', ENTRY.read_text(encoding="utf-8"))
+        self.assertIn("exec plasvalidate-selftest", ENTRY.read_text(encoding="utf-8"))
+        self.assertIn("COPY --chmod=0755 packaging/docker/selftest.py "
+                      "/usr/local/bin/plasvalidate-selftest", self.dockerfile)
+        for script in ("packaging/docker/selftest.py", "packaging/docker/release_image.sh",
+                       "packaging/docker/vendor_assets.py", "scripts/onsite_smoke.sh"):
+            with self.subTest(script=script):
+                self.assertTrue(os.stat(ROOT / script).st_mode & 0o111)
+
+    def test_the_release_script_refuses_an_unpinned_base(self):
+        import subprocess
+        pin = (ROOT / "packaging" / "docker" / "base-image.txt").read_text()
+        r = subprocess.run(["bash", str(ROOT / "packaging" / "docker" / "release_image.sh"),
+                            "1.3.1", "--run", "--step", "check"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1 if "UNRECORDED" in pin else 0, r.stderr)
+        dry = subprocess.run(["bash", str(ROOT / "packaging" / "docker" / "release_image.sh"),
+                              "1.3.1"], capture_output=True, text=True,
+                             env=dict(os.environ, PV_ENV="/env"))
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn("+ docker push ghcr.io/sacgf/plasvalidate:1.3.1", dry.stdout)
+        self.assertIn("oras://ghcr.io/sacgf/plasvalidate-sif:1.3.1", dry.stdout)
+        self.assertIn("printed only", dry.stdout)
+
+    def test_the_ci_job_waits_for_an_image(self):
+        text = (ROOT / ".github" / "workflows" / "container-smoke.yml").read_text()
+        self.assertIn("packages: read", text)
+        self.assertIn("if: vars.CONTAINER_SMOKE == 'on'", text)
+        self.assertNotRegex(text, r"(?m)^  push:")         # no tag trigger until enabled
+        self.assertIn("scripts/onsite_smoke.sh", text)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ It exits 1 if anything changed, naming the sample and what changed.
 
     python scripts/regression/run_regression.py --out /tmp/pv_regression \\
         [--data <plasmid_2025.04 root>] [--elp <ELP barcode folders>] [--threads 8]
-        [--only example] [--record]
+        [--only example] [--record] [--golden PATH] [--installed]
 
 Groups whose reads aren't given are skipped (and said so); the bundled ``example`` group
 needs nothing, nor does ``example_aligned``, the same reads aligned to their design and
@@ -18,7 +18,9 @@ coordinate-sorted, as an aligned BAM. ``--record`` writes what this run gave int
 do that only in a commit that says why the results changed. Golden values are kept per Medaka
 backend (``cpu`` or ``gpu``), which can differ by a base; ``--cpu`` hides the GPU. Run it
 before tagging a release and before a redeploy (scripts/redeploy.sh, with
-PLASVALIDATE_REGRESSION_DATA set).
+PLASVALIDATE_REGRESSION_DATA set). ``--golden PATH`` reads (or with ``--record`` writes) another
+golden file, and ``--installed`` runs the installed package instead of this checkout's, as in
+the container image (docs/container.md, "Publishing an image").
 """
 
 from __future__ import annotations
@@ -119,8 +121,10 @@ def backend() -> str:
         return "cpu"
 
 
-def results(group: str, run_dir: Path, barcodes: list[str], be: str) -> list[dict]:
-    sys.path.insert(0, str(REPO))
+def results(group: str, run_dir: Path, barcodes: list[str], be: str,
+            installed: bool = False) -> list[dict]:
+    if not installed:
+        sys.path.insert(0, str(REPO))
     from validation_engine.export import _final_fasta
     qc = {}
     with open(run_dir / "qc_summary.tsv", newline="") as fh:
@@ -186,6 +190,10 @@ def main(argv=None) -> int:
     ap.add_argument("--threads", type=int, default=8, help="parallel barcodes (default 8)")
     ap.add_argument("--cpu", action="store_true", help="hide the GPU from Medaka")
     ap.add_argument("--record", action="store_true", help="write golden.tsv instead of comparing")
+    ap.add_argument("--golden", type=Path, default=GOLDEN,
+                    help="the golden file to compare with or --record into (default: golden.tsv)")
+    ap.add_argument("--installed", action="store_true",
+                    help="run the installed validation_engine, not this checkout's")
     ap.add_argument("--sequence-only", action="store_true",
                     help="compare the delivered sequences only, not verdicts or reasons (CI, "
                          "which has no pLannotate database, so annotates nothing)")
@@ -215,12 +223,12 @@ def main(argv=None) -> int:
         print(f"[{group}] {' '.join(cmd)}", flush=True)
         log = args.out / f"{group}.log"
         with open(log, "w") as fh:
-            rc = subprocess.run(cmd, cwd=REPO, stdout=fh, stderr=subprocess.STDOUT,
-                                env=tool_env()).returncode
+            rc = subprocess.run(cmd, cwd=args.out if args.installed else REPO, stdout=fh,
+                                stderr=subprocess.STDOUT, env=tool_env()).returncode
         if rc != 0:
             print(f"[{group}] the run failed (exit {rc}); see {log}")
             return 2
-        got += results(group, run_dir, barcodes, be)
+        got += results(group, run_dir, barcodes, be, installed=args.installed)
     if skipped:
         print("not run (no reads given): " + ", ".join(skipped))
     if not got:
@@ -228,10 +236,10 @@ def main(argv=None) -> int:
         return 2
     if args.record:
         got = [r for r in got if r["group"] not in SAME_AS]     # they have no rows of their own
-        write_golden(got)
-        print(f"recorded {len(got)} sample(s) ({be}) in {GOLDEN}")
+        write_golden(got, args.golden)
+        print(f"recorded {len(got)} sample(s) ({be}) in {args.golden}")
         return 0
-    changes = compare(got, read_golden(), keys=("length", "sha256") if args.sequence_only
+    changes = compare(got, read_golden(args.golden), keys=("length", "sha256") if args.sequence_only
                       else ("verdict", "length", "sha256", "reasons"))
     for line in changes:
         print("CHANGED " + line)
