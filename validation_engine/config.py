@@ -597,7 +597,6 @@ PRESETS: dict[str, dict[str, Any]] = {
         "annotate_fast": True,          # pLannotate --fast: no SwissProt or Rfam names
         "het_coseg": False,             # the minority-clone test (a WARN only)
         "second_plasmid": False,        # the second plasmid's own assembly (labels only)
-        "compress": "off",              # plain read copies (the portal sets this server-wide)
     },
 }
 PRESET_LABELS = {"default": "Default", "fast": "Fast"}
