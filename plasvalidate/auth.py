@@ -486,3 +486,144 @@ def resolve_sample_public(db: Session, public_id: str) -> "models.Sample":
     if sample is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
     return sample
+
+
+# --------------------------------------------------------------------------- #
+# API tokens (1.3.1, P1b): Bearer authentication for /api/v1 only
+#
+# ``bearer_actor`` reads ``Authorization: Bearer pv_...`` and nothing else: never the session
+# cookie, never a token in the URL. The token's sha256 is looked up and compared in constant
+# time (api_tokens.lookup). It resolves to an ``ApiActor``: the account's id and email, the
+# token's scopes, and ``is_superuser=False`` always, so ``owns_run``/``labs.may`` give an
+# owner's and lab members' access only. Failed lookups count per client (an IPv4 address or an
+# IPv6 /64), 50 per 15 minutes, like the sign-in throttle; each token has its own request rate,
+# and a separate one for upload files. Like the other limits these fail open when Redis is down.
+# --------------------------------------------------------------------------- #
+from dataclasses import dataclass  # noqa: E402
+
+API_BAD_MAX = int(os.environ.get("PLASVALIDATE_API_BAD_TOKEN_MAX", "50"))
+API_BAD_WINDOW_SECONDS = 15 * 60
+_API_PREFIX = "pv:api:"
+
+
+@dataclass(frozen=True)
+class ApiActor:
+    """Who an API request acts as. Never a superuser."""
+
+    id: int
+    email: str
+    scopes: frozenset
+    token_id: int
+    is_superuser: bool = False
+    banned: bool = False
+
+    def can(self, scope: str) -> bool:
+        return scope in self.scopes
+
+
+class ApiRateLimited(HTTPException):
+    """429 with Retry-After and a body naming the limit."""
+
+    def __init__(self, detail: str, retry_after: int):
+        retry_after = max(1, int(retry_after))
+        super().__init__(status.HTTP_429_TOO_MANY_REQUESTS,
+                         {"detail": detail, "retry_after": retry_after},
+                         headers={"Retry-After": str(retry_after)})
+
+
+def _api_unauthorised(detail: str = "invalid or expired token") -> HTTPException:
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail,
+                         headers={"WWW-Authenticate": "Bearer"})
+
+
+def _ttl(key: str, window: int) -> int:
+    try:
+        t = _login_redis.ttl(key)
+    except Exception:
+        return window
+    return t if isinstance(t, int) and t > 0 else window
+
+
+def _api_bad_blocked(client: str) -> int | None:
+    """Seconds left when *client* has spent its failed-token allowance, else None."""
+    key = f"{_API_PREFIX}bad:{client}"
+    try:
+        v = _login_redis.get(key)
+    except Exception:
+        return None
+    try:
+        if v is not None and int(v) >= API_BAD_MAX:
+            return _ttl(key, API_BAD_WINDOW_SECONDS)
+    except (ValueError, TypeError):
+        return None
+    return None
+
+
+def _api_bad(client: str) -> None:
+    try:
+        _incr_within_window(f"{_API_PREFIX}bad:{client}", API_BAD_WINDOW_SECONDS)
+    except Exception:
+        pass
+
+
+def _api_rate(token_id: int, *, upload: bool) -> None:
+    """Count one request against the token's limit; 429 past it. Fails open."""
+    from . import api_tokens
+    kind, limit = ("up", api_tokens.upload_rate_per_min()) if upload else (
+        "tok", api_tokens.rate_per_min())
+    key = f"{_API_PREFIX}{kind}:{token_id}"
+    try:
+        n = _incr_within_window(key, 60)
+    except Exception:
+        return
+    if n > limit:
+        what = "upload files" if upload else "requests"
+        raise ApiRateLimited(f"rate limit: {limit} {what} a minute for this token",
+                             _ttl(key, 60))
+
+
+def bearer_actor(request: Request, db: Session = Depends(get_session)) -> ApiActor:
+    """FastAPI dependency for /api/v1: the account a Bearer token acts as, or 401/403/429."""
+    from . import api_tokens
+    if api_tokens.mode() == "off":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    if settings.session_https_only and request.url.scheme != "https":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "use HTTPS")
+    if any(k.lower() in ("token", "access_token", "api_key", "key")
+           for k in request.query_params.keys()):
+        raise _api_unauthorised("send the token in an Authorization: Bearer header, never in "
+                                "the URL")
+    from .app import _anon_client_key, _client_ip      # the same client key as the other limits
+    client = _anon_client_key(_client_ip(request))
+    wait = _api_bad_blocked(client)
+    if wait is not None:
+        raise ApiRateLimited("too many failed tokens from this address", wait)
+    scheme, _, value = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not value.strip():
+        raise _api_unauthorised("an Authorization: Bearer token is required")
+    row = api_tokens.lookup(db, value.strip())
+    if row is None:
+        _api_bad(client)
+        raise _api_unauthorised()
+    user = db.get(models.User, row.user_id)
+    if user is None:
+        _api_bad(client)
+        raise _api_unauthorised()
+    if user.banned:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "account suspended")
+    if not api_tokens.allowed(user):
+        raise _api_unauthorised()
+    _api_rate(row.id, upload=request.url.path.rstrip("/").endswith("/files"))
+    api_tokens.touch(db, row)
+    return ApiActor(id=user.id, email=user.email, scopes=frozenset(row.scopes.split(",")),
+                    token_id=row.id)
+
+
+def require_scope(scope: str):
+    """A dependency: the token must carry *scope* (403 otherwise)."""
+    def check(actor: ApiActor = Depends(bearer_actor)) -> ApiActor:
+        if not actor.can(scope):
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                f"this token can't {scope}: make one with that access")
+        return actor
+    return check

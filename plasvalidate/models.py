@@ -104,6 +104,8 @@ class User(Base):
     last_login: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
     last_ip: Mapped[Optional[str]] = mapped_column(String(64), default=None)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # A superuser turned the API on for this account (PLASVALIDATE_API=approved; api_tokens.py)
+    api_enabled: Mapped[bool] = mapped_column(default=False)
 
 
 LAB_MEMBER = "member"      # sees the lab's runs, validates, exports, requeues; uses its designs
@@ -549,6 +551,26 @@ class AuditEvent(Base):
     sample_count: Mapped[Optional[int]] = mapped_column(default=None)
     n_bytes: Mapped[Optional[int]] = mapped_column(BigInteger, default=None)
     detail: Mapped[Optional[str]] = mapped_column(Text, default=None)   # small JSON: numbers, keys
+
+
+class ApiToken(Base):
+    """A personal API token (api_tokens.py, 1.3.1 P1b). Only its sha256 is kept: the token is
+    shown once, when it is made. ``scopes`` is "read" or "read,submit". Deleted when revoked,
+    when it expires (the clean-up) and with the account. A token never carries superuser
+    rights."""
+
+    __tablename__ = "api_token"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    prefix: Mapped[str] = mapped_column(String(12))
+    scopes: Mapped[str] = mapped_column(String(40), default="read")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    last_used_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
+    expires_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
+    revoked_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), default=None)
 
 
 class PortalSetting(Base):
