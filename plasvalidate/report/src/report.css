@@ -343,3 +343,26 @@
   .dl-rc a{color:var(--accent-ink);font-weight:600;text-decoration:none}.dl-rc a:hover{text-decoration:underline}
   .dl-rc span{color:var(--muted);font-size:11.5px;margin-left:6px}
   @media(max-width:600px){.dfaid .aidq{display:block}}
+  /* the insert between the primers (--primers) */
+  .insbox+.insbox{margin-top:22px}
+  .inssay{font-size:13px;margin:0 0 10px;color:var(--ink)}
+  .insbox .row .v .golink{color:var(--accent-ink);text-decoration:underline;text-decoration-color:#0b6e6455}
+  /* Details: folds that say more about the sequence */
+  .folds details.fold{border:1px solid var(--line);border-radius:10px;padding:0 14px}
+  .folds details.fold+details.fold{margin-top:10px}
+  .fold summary{cursor:pointer;padding:12px 0;font-size:13px;font-weight:600;color:var(--accent-ink)}
+  .fold .fold-why{display:block;font-weight:400;color:var(--muted);font-size:12px;margin:2px 0 0 16px}
+  .dpwrap{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start;padding:4px 0 6px}
+  .dotsvg{width:100%;max-width:360px;height:auto;flex:0 1 360px}
+  .dotsvg .dp-dir{stroke:#0B6E64;stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linecap:round}
+  .dotsvg .dp-inv{stroke:#B7791F;stroke-width:1.6;stroke-dasharray:4 2;vector-effect:non-scaling-stroke}
+  .dotsvg .dp-band{fill:#7A4FB0;opacity:.09}
+  .dplist{flex:1 1 260px;min-width:0;font-size:12.5px;line-height:1.55}
+  .dplist ol{margin:0;padding-left:20px}.dplist li{margin:0 0 4px}
+  .dplist .golink{color:var(--accent-ink);font-weight:600}
+  .dp-more{color:var(--muted);margin:4px 0 0}
+  .dp-key{display:flex;flex-wrap:wrap;gap:14px;font-size:11px;color:var(--muted);margin-top:10px}
+  .dp-key i{display:inline-block;width:14px;height:0;border-top:2px solid #0B6E64;margin-right:5px;vertical-align:3px}
+  .dp-key .dp-k-inv{border-top:2px dashed #B7791F}
+  .dp-key .dp-k-band{height:10px;border:none;background:#7A4FB0;opacity:.25;vertical-align:-1px}
+  .dp-cap{font-size:11.5px;color:var(--muted);margin:8px 0 14px;line-height:1.5}
