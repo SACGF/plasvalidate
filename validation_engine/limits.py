@@ -23,6 +23,11 @@ SECOND_PLASMID_LOD = (15, 30)    # percent of the molecules: (best, worst) LoD95
 # 5% is a mixed clone (three changes together) at 500x or more, which the minority-clone check
 # sees; 50% is a 10 bp deletion on sup reads at 100x. A one-base change needs 22-30%.
 SECOND_VERSION_LOD = (5, 50)
+# What the sentence states (director, 5 Nov 2026): the second-version range without the mixed
+# clone, whose 5% would read as if a one-base change were seen there, and the one-base range.
+STATED_KINDS = ("snp", "del10", "sv500", "ins1k")
+STATED_SECOND_VERSION_LOD = (15, 50)
+ONE_BASE_LOD = (22, 30)
 DEPTHS = "100x to 2,000x"
 
 
@@ -38,5 +43,6 @@ def lod_sentence(mixture_checks: bool = True) -> str:
                 "no second plasmid or second version of this plasmid was looked for.")
     return (f"A second plasmid in fewer than about {_range(SECOND_PLASMID_LOD)} of the "
             f"molecules, or a second version of this plasmid in fewer than about "
-            f"{_range(SECOND_VERSION_LOD)}, may not be detected (measured on mixtures of real "
+            f"{_range(STATED_SECOND_VERSION_LOD)}, may not be detected; a single-base "
+            f"difference needs about {_range(ONE_BASE_LOD)} (measured on mixtures of real "
             f"nanopore reads at {DEPTHS}).")

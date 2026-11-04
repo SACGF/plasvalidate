@@ -87,7 +87,7 @@ still point at another copy of the code:
 
 ```bash
 /opt/conda/envs/plasvalidate/bin/plasvalidate --version
-#   plasvalidate 1.3.0  (the release you installed)
+#   plasvalidate 1.3.1  (the release you installed)
 /opt/conda/envs/plasvalidate/bin/python -c "import plasvalidate; print(plasvalidate.__file__)"
 #   /opt/plasvalidate/plasvalidate/__init__.py
 ```
@@ -576,7 +576,7 @@ measurement shows 3 fit); see [running-locally.md](running-locally.md#a-small-ma
 ```bash
 curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://plasvalidate.com/    # 301 https://plasvalidate.com/
 curl -s -o /dev/null -w '%{http_code}\n' https://plasvalidate.com/                  # 200 (the landing page)
-curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.3.0"}
+curl -s https://plasvalidate.com/health                                             # {"status":"ok","version":"1.3.1"}
 curl -s http://127.0.0.1:8000/health/ready                                          # on the host: "status":"ok", and "warnings":[] in its details
 curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' https://plasvalidate.com/demo | grep -i '^content-encoding'   # gzip
 curl -s https://plasvalidate.com/demo | grep -c 'id="anon-paused"'                   # 0: no-login uploads are open
