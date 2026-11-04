@@ -133,7 +133,8 @@ class PagesTest(_Audit):
         page = a.get("/admin/audit").text
         self.assertIn("Run deleted", page)
         self.assertIn(self.owner.email, page)
-        self.assertNotIn("Run deleted", a.get("/admin/audit?action=reads_deleted").text)
+        self.assertNotIn("Plate 7", a.get("/admin/audit?action=reads_deleted").text)
+        self.assertIn("Plate 7", a.get("/admin/audit?action=run_deleted").text)
         self.assertNotIn("Plate 7", a.get("/admin/audit?account=nobody@t.test").text)
         self.assertIn("Plate 7", a.get(f"/admin/audit?account={self.owner.email}").text)
 

@@ -1303,7 +1303,7 @@ def delete_run(db: Session, run_id: int, *, actor=None, audited: bool = False,
     if run is None:
         return False
     keys = _annotate_keys(run.samples)
-    if audited and run.submitted:
+    if audited and (run.submitted or run.is_archived):
         audit.record(db, action, actor=actor, run=run, samples=len(run.samples))
     for s in run.samples:
         _stop_sample_job(s.job)                                 # kill a RUNNING horse before rmtree

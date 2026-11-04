@@ -1,9 +1,6 @@
 {% extends "base.html" %}
 {#- The server's confirmation of a delete (app._confirmed): nothing is deleted until this page's
     form comes back with its token (and, for a whole run, the run's name typed again). -#}
-{% set what = {'run': 'Delete this run?', 'samples': 'Remove ' ~ n ~ ' sample' ~ ('' if n == 1 else 's') ~ ' from this run?',
-               'clear': 'Clear the results of ' ~ n ~ ' sample' ~ ('' if n == 1 else 's') ~ '?',
-               'reads': 'Delete the raw reads now?'}[action] %}
 {% block title %}{{ what }} · PlasValidate{% endblock %}
 {% block content %}
 <div class="head"><h1>{{ what }}</h1></div>

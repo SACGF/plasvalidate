@@ -4664,8 +4664,13 @@ def _confirm_page(request: Request, op, action: str, run: models.Run, ids, *, re
             models.RefValidation.sample_id.in_([s.id for s in scope]))) or 0
     owner = run.owner if (run.owner_id != op.id) else None
     raw = services.raw_reads_bytes(run) if action in ("reads", "clear", "run") else None
+    n = len(scope)
+    plural = "" if n == 1 else "s"
+    what = {"run": "Delete this run?", "samples": f"Remove {n} sample{plural} from this run?",
+            "clear": f"Clear the results of {n} sample{plural}?",
+            "reads": "Delete the raw reads now?"}[action]
     return templates.TemplateResponse(request, "confirm_delete.html", {
-        "user": op, "action": action, "run": run, "samples": chosen, "n": len(scope),
+        "what": what, "user": op, "action": action, "run": run, "samples": chosen, "n": len(scope),
         "reports": reports, "validations": n_val,
         "reads": _fmt_bytes(raw) if raw else None,
         "results_until": _date(_run_expiry_iso(run)),
@@ -4682,7 +4687,7 @@ def _confirmed(request: Request, op, action: str, run: models.Run, ids, *, confi
                typed: str | None = None, return_to: str = ""):
     """None when the delete may go ahead; otherwise the response to send instead (the
     confirmation page, or back to the run when nothing was chosen)."""
-    if not run.submitted:
+    if not run.submitted and not run.is_archived:
         return None                        # a draft: nothing made from it yet
     if action in ("clear", "samples") and not ids:
         return RedirectResponse(_safe_next(return_to, f"/runs/{run.id}"), status_code=303)
@@ -4831,10 +4836,12 @@ def admin_audit(request: Request, page: int = 1, account: str = "", action: str 
     if account:
         uid = db.scalar(select(models.User.id).where(models.User.email == account)) or -1
     events, total = audit.for_admin(db, account_id=uid, action=action or None, page=page)
+    from urllib.parse import urlencode
     return templates.TemplateResponse(request, "activity.html", {
         "user": op, "rows": audit.describe(db, events, op, admin_view=True), "page": page,
         "pages": _page_count(total), "total": total, "admin": True,
-        "account": account, "action": action, "actions": audit.LABELS})
+        "account": account, "action": action, "actions": audit.LABELS,
+        "query": "&" + urlencode({"account": account, "action": action})})
 
 
 def _settings_view(request: Request, op, db: Session, *, values: dict | None = None,
