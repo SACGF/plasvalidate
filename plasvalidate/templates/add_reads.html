@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{#- More reads for one finished sample (#19): a second flow cell, or a top-up. They go into
+    the sample's own folder beside its first reads, and the sample runs again on all of them. -#}
+{% block title %}Add reads to {{ s.alias or s.barcode }} · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Add reads to <span class="mono">{{ s.alias or s.barcode }}</span></h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">← {{ run.name }}</a>
+</div>
+<div class="card">
+  <p style="margin:0 0 10px">The reads you add here join this sample's
+    ({{ s.barcode }}), and it runs again on all of them: for example the same library from a
+    second flow cell, or a top-up run when the first gave too few reads.</p>
+  {% if n_files %}
+  <p class="hint" style="margin:0 0 14px">It has {{ n_files }} read file{{ '' if n_files == 1 else 's' }}
+    now ({{ '%.1f'|format(n_bytes / 1e6) }} MB). Its current results are replaced when it runs again.</p>
+  {% else %}
+  <p class="hint" style="margin:0 0 14px">Its first reads were already removed (raw reads are kept
+    {{ input_retention(run) }} after a run), so it will run on the reads you add here only.</p>
+  {% endif %}
+  <div class="up-drop" id="add-drop">
+    <div><b>FASTQ or BAM files</b> <span class="hint">(drag them here, or choose them)</span></div>
+    <input id="add-files" type="file" multiple accept=".fastq,.fq,.gz,.bam" aria-label="Choose FASTQ or BAM files to add">
+    <div class="hint" style="margin-top:8px">or a folder:</div>
+    <input id="add-folder" type="file" webkitdirectory directory multiple aria-label="Or choose a folder of reads">
+    <div id="add-summary" class="up-stat" style="margin-top:8px" aria-live="polite">No files chosen.</div>
+  </div>
+  <div id="add-err" class="err" role="alert" style="display:none"></div>
+  <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <button type="button" id="add-go" disabled>Add and run again</button>
+    <span id="add-status" class="hint" role="status" style="margin:0"></span>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script src="/static/dropfiles.js?v={{ asset_v }}"></script>
+<script>
+(function () {
+  var LIMITS = {{ limits | tojson }}, BATCH = {{ batch | tojson }}, SID = {{ s.id }};
+  var files = [], seen = {};
+  var summary = document.getElementById('add-summary'), go = document.getElementById('add-go');
+  var errEl = document.getElementById('add-err'), statusEl = document.getElementById('add-status');
+  var guard = pvUploadGuard();
+  function pathOf(f) { return f.pvPath || f.webkitRelativePath || f.name; }
+  function showErr(m) { errEl.textContent = m; errEl.style.display = 'block'; }
+  // every pick or drop adds to what is chosen (reads may sit in several folders); a file
+  // already chosen is not added twice
+  function add(list) {
+    var r = pvReadsToSend(list, pathOf);
+    r.send.forEach(function (f) {
+      var k = pathOf(f) + '|' + f.size + '|' + f.lastModified;
+      if (!seen[k]) { seen[k] = 1; files.push(f); }
+    });
+    var bytes = files.reduce(function (a, f) { return a + f.size; }, 0);
+    summary.textContent = files.length ? files.length + ' file(s) · ' + pvFmtBytes(bytes) +
+      (r.skipped.unclassified ? ' · unclassified reads left out' : '') : 'No FASTQ or BAM files in that selection.';
+    errEl.style.display = 'none';
+    var problem = bytes > LIMITS.quota ? 'This is ' + pvFmtBytes(bytes) + ', more than the ' +
+      pvFmtBytes(LIMITS.quota) + ' left in your storage.' : (files.length > LIMITS.files ?
+      'This is more files than one upload can hold; join them into one first.' : '');
+    if (problem) showErr(problem);
+    go.disabled = !files.length || !!problem;
+  }
+  ['add-files', 'add-folder'].forEach(function (id) {
+    var el = document.getElementById(id);
+    el.addEventListener('change', function () { add(Array.prototype.slice.call(el.files)); el.value = ''; });
+  });
+  pvDropZone(document.getElementById('add-drop'), add);
+  // two files of the same name (one from each flow cell) are both kept
+  var used = {};
+  function sendName(f) {
+    var n = f.name, k = n.toLowerCase(), i = 1;
+    while (used[k] && used[k] !== f) { i++; n = f.name.replace(/^([^.]*)/, '$1_' + i); k = n.toLowerCase(); }
+    used[k] = f;
+    return n;
+  }
+  go.addEventListener('click', function () {
+    go.disabled = true; guard.start();
+    var i = 0, ctl = new AbortController();
+    (function next() {
+      if (i === files.length) {
+        statusEl.textContent = 'Starting the run again…';
+        fetch('/samples/' + SID + '/add-reads/done', { method: 'POST' })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            guard.stop();
+            if (d.ok) { location.href = d.url; return; }
+            showErr(d.error || 'The sample could not be run again.'); go.disabled = false;
+          }, function () { guard.stop(); showErr('The sample could not be run again.'); go.disabled = false; });
+        return;
+      }
+      var f = files[i], name = sendName(f);
+      statusEl.textContent = 'Uploading ' + (i + 1) + ' of ' + files.length + ': ' + name;
+      pvSendFile('/samples/' + SID + '/add-reads/file?batch=' + BATCH, function () {
+        var fd = new FormData();
+        fd.append('relpath', name);
+        fd.append('file', f, name);
+        return fd;
+      }, name, function (nm, n) {
+        statusEl.textContent = 'Connection dropped on ' + nm + '; trying again (' + n + ' of 5)…';
+      }, ctl.signal).then(function () { i++; next(); }, function (e) {
+        guard.stop();
+        showErr((e && e.message) || 'The upload stopped.'); go.disabled = false;
+      });
+    })();
+  });
+})();
+</script>
+{% endblock %}

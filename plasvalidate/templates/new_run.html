@@ -18,11 +18,13 @@
 
   <div class="up-drop" id="up-drop">
     <div><b>fastq_pass folder</b> <span class="hint">(drag it here, or choose it)</span></div>
-    <input id="fastq-folder" type="file" webkitdirectory directory multiple>
+    <input id="fastq-folder" type="file" webkitdirectory directory multiple aria-label="Choose the fastq_pass folder">
     <div class="hint" style="margin-top:8px">or choose FASTQ or BAM files: files
       whose names carry a barcode, as MinKNOW names them, go to that barcode; the rest are one sample.</div>
-    <input id="fastq-files" type="file" multiple>
+    <input id="fastq-files" type="file" multiple aria-label="Or choose FASTQ or BAM files">
     <div id="up-summary" class="up-stat" style="margin-top:8px" aria-live="polite">No folder selected.</div>
+    <div class="hint" style="margin-top:4px">Reads in more than one folder (or from two flow cells)? Choose or drop
+      each in turn: they add up. <a href="#" id="up-clear" style="display:none">Start the selection again</a></div>
     <div class="up-list" id="up-list" style="display:none"></div>
   </div>
 
@@ -87,7 +89,7 @@
 <details class="card" style="max-width:640px;margin-top:16px">
   <summary style="cursor:pointer;font-weight:600">Advanced: register from a server path (admin)</summary>
   <p class="hint" style="margin:8px 0 16px">When the <code>fastq_pass</code> already lives on this machine (no upload needed).</p>
-  {% if error %}<div class="err">{{ error }}</div>{% endif %}
+  {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
   <form method="post" action="/runs">
     <label>Run name <input name="name" placeholder="optional"></label>
     <label>fastq_pass path <input name="raw_path" class="mono" placeholder="/data/uploads/&lt;run&gt;/fastq_pass" required></label>
@@ -129,12 +131,40 @@
   // where a file sits in what was chosen: the folder picker's webkitRelativePath, or the
   // path dropfiles.js records for a dragged folder
   function pathOf(f) { return f.pvPath || f.webkitRelativePath || f.name; }
-  function onPicked(input) { onFiles(Array.prototype.slice.call(input.files)); }
+  // each folder or set of files chosen (or dropped) adds to the reads to send, so one run can
+  // take reads split across folders, or two flow cells of the same barcodes (#19). A file
+  // already chosen isn't added again; two that would land on the same name in one barcode
+  // are both kept, the later one renamed.
+  var seen = {}, names = {}, picks = 0;
+  function onPicked(input) { onFiles(Array.prototype.slice.call(input.files)); input.value = ''; }
   function onFiles(files) {
-    var r = pvReadsToSend(files, pathOf);
-    chosen = r.send; unclassified = r.skipped.unclassified;
+    var r = pvReadsToSend(files, pathOf), added = 0;
+    picks++;
+    r.send.forEach(function (f) {
+      var key = pathOf(f) + '|' + f.size + '|' + f.lastModified;
+      if (seen[key]) return;
+      seen[key] = 1;
+      var nk = f.pvBarcode + '/' + f.name.toLowerCase();
+      if (names[nk]) {
+        var i = 2, n;
+        do { n = f.name.replace(/^([^.]*)/, '$1_' + i++); } while (names[f.pvBarcode + '/' + n.toLowerCase()]);
+        f.pvSendName = n; nk = f.pvBarcode + '/' + n.toLowerCase();
+        f.pvRel = 'more' + picks + '/' + pathOf(f);    // its own path, so a resume tells them apart
+      }
+      names[nk] = 1;
+      chosen.push(f); added++;
+    });
+    unclassified += r.skipped.unclassified;
+    document.getElementById('up-clear').style.display = chosen.length ? '' : 'none';
     preflight();
   }
+  document.getElementById('up-clear').addEventListener('click', function (e) {
+    e.preventDefault();
+    chosen = []; seen = {}; names = {}; unclassified = 0; picks = 0;
+    this.style.display = 'none';
+    preflight();
+    summary.textContent = 'No folder selected.';
+  });
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
   // What will be sent, against the limits, before a byte moves: a folder over a limit was
   // refused only part-way through, and barcodes the sheet doesn't list were sent and then
@@ -209,10 +239,10 @@
   function uploadOne(token, file, signal) {
     return pvSendFile('/runs/upload/' + token + '/file', function () {
       var fd = new FormData();
-      fd.append('relpath', pathOf(file));
-      fd.append('file', file, file.name);
+      fd.append('relpath', file.pvRel || pathOf(file));
+      fd.append('file', file, file.pvSendName || file.name);
       return fd;
-    }, pathOf(file), function (name, n) {
+    }, file.pvRel || pathOf(file), function (name, n) {
       statusEl.textContent = 'Connection dropped on ' + name + '; trying again (' + n + ' of 5)…';
     }, signal);
   }
@@ -265,7 +295,7 @@
   // the files the server already holds, whole: same path and size
   function stillToSend(files, held) {
     return files.filter(function (f) {
-      var p = pathOf(f).replace(/\\/g, '/');
+      var p = (f.pvRel || pathOf(f)).replace(/\\/g, '/');
       return !(p in held) || (held[p] !== null && held[p] !== f.size);
     });
   }

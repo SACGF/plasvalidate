@@ -39,14 +39,14 @@
       </svg>
     </section>
 
-    <section class="signin">
+    <main class="signin">
       <div class="signin-card">
         <h2>Create your free account</h2>
         <p class="signin-sub">Enter your details to get started.</p>
-        {% if error %}<div class="err">{{ error }}</div>{% endif %}
+        {% if error %}<div class="err" role="alert" id="form-err">{{ error }}</div>{% endif %}
         <form method="post" action="/register">
           <label>Work email
-            <input name="email" type="email" autocomplete="email" value="{{ email or '' }}" required autofocus>
+            <input name="email" type="email" autocomplete="email" value="{{ email or '' }}" required{% if error %} aria-describedby="form-err"{% else %} autofocus{% endif %}>
           </label>
           <label>Password
             <input name="password" type="password" autocomplete="new-password" minlength="8" required>
@@ -69,7 +69,7 @@
         <div class="auth-foot"><a href="/demo">See an example report</a> - no account needed</div>
         <div class="auth-foot"><a href="/guide">User guide</a> · <a href="/contact">Contact</a></div>
       </div>
-    </section>
+    </main>
   </div>
 </body>
 </html>

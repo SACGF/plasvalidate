@@ -4,7 +4,7 @@
 // to regenerate it. The /*__BOOT__*/ sentinel (kept verbatim by the build)
 // is where generate_report.py injects the render({...}) / live-poll bootstrap.
 (function(){
-  var C={cds:'#0B6E64',prom:'#B7791F',ori:'#7A4FB0',rna:'#C0392B',bind:'#2A7DAE',misc:'#7C8A87'};
+  var C={cds:'#0B6E64',prom:'#A16B1B',ori:'#7A4FB0',rna:'#C0392B',bind:'#2A7DAE',misc:'#6C7976'};
   var FONT='system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
   function tkey(t){t=(t||'').toLowerCase();
     if(t.indexOf('cds')>=0)return'cds'; if(t.indexOf('promoter')>=0)return'prom';
@@ -36,9 +36,12 @@
   var CHK='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#1E8A5A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke="#1E8A5A22" stroke-width="2"/><path d="M8 12l2.5 2.5L16 9"/></svg>';
   var CROSS='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#C0392B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke="#C0392B22" stroke-width="2"/><path d="M15 9l-6 6M9 9l6 6"/></svg>';
   var WARNIC='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#B7791F" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.9 3.6 1.9 19a1.3 1.3 0 0 0 1.1 2h18a1.3 1.3 0 0 0 1.1-2L13.1 3.6a1.3 1.3 0 0 0-2.2 0z" stroke="#B7791F22" stroke-width="2"/><path d="M12 9.5v4.2M12 17.3h.01"/></svg>';
+  // an icon that says what it shows to a screen reader, or one beside words that say it
+  function icLabel(svg,label){return svg.replace('<svg ','<svg role="img" aria-label="'+label+'" ');}
+  function icHide(svg){return svg.replace('<svg ','<svg aria-hidden="true" focusable="false" ');}
   // 3-state check icon: green tick (pass) · amber triangle (warn) · red cross (fail).
   // Accepts the string state or a legacy boolean.
-  function ckIcon(s){return (s===true||s==='pass')?CHK:(s==='warn'?WARNIC:CROSS);}
+  function ckIcon(s){return (s===true||s==='pass')?icLabel(CHK,'Pass'):(s==='warn'?icLabel(WARNIC,'Warning'):icLabel(CROSS,'Fail'));}
 
   function sec(num,title,hint,body){
     return '<section><div class="sec-h"><span class="n">'+num+'</span><h2>'+title+'</h2>'+
@@ -72,20 +75,22 @@
       if(b1>b0)s+='<rect x="'+b0.toFixed(1)+'" y="'+padT+'" width="'+(b1-b0).toFixed(1)+'" height="'+(HT-padB-padT)+'" fill="#0B6E64" opacity="0.09"/>';}
     // bars
     H.forEach(function(d){if(d[0]<xmin||d[0]>xmax||d[1]<=0)return;var y=yy(d[1]);
-      s+='<rect x="'+xx(d[0]).toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+(HT-padB-y).toFixed(1)+'" fill="'+(d[1]===maxC?'#0B6E64':'#93C1BA')+'"/>';});
+      s+='<rect x="'+xx(d[0]).toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+(HT-padB-y).toFixed(1)+'" fill="'+(d[1]===maxC?'#0B6E64':'#5B9F95')+'"/>';});
     // predicted-size marker
     if(reads.predicted&&reads.predicted>=xmin&&reads.predicted<=xmax){var mx=xx(reads.predicted);
       s+='<line x1="'+mx.toFixed(1)+'" y1="'+(padT-2)+'" x2="'+mx.toFixed(1)+'" y2="'+(HT-padB)+'" stroke="#7A4FB0" stroke-width="2.2" stroke-dasharray="5 3"/>';}
     // expected-size marker (operator approx_size)
     if(reads.expected&&reads.expected>=xmin&&reads.expected<=xmax){var ex=xx(reads.expected);
-      s+='<line x1="'+ex.toFixed(1)+'" y1="'+(padT-2)+'" x2="'+ex.toFixed(1)+'" y2="'+(HT-padB)+'" stroke="#B7791F" stroke-width="2.2"/>';}
+      s+='<line x1="'+ex.toFixed(1)+'" y1="'+(padT-2)+'" x2="'+ex.toFixed(1)+'" y2="'+(HT-padB)+'" stroke="#A16B1B" stroke-width="2.2"/>';}
     // x ticks
     var step=span<=2500?500:span<=9000?1000:span<=22000?2000:5000,t0=Math.ceil(xmin/step)*step;
     for(var v=t0;v<=xmax;v+=step){s+='<text x="'+xx(v).toFixed(1)+'" y="'+(HT-6)+'" class="axis" text-anchor="middle">'+(v>=1000?(v/1000)+'k':v)+'</text>';}
     s+='<line x1="'+padL+'" y1="'+(HT-padB)+'" x2="'+(W-padR)+'" y2="'+(HT-padB)+'" stroke="#C7D6D2" stroke-width="1"/>';
     var capL=zoom?('Full-length window · '+n(band?ctot:tot)+' reads'):('Read-length distribution · '+n(tot)+' reads');
     return '<div class="chart"><div class="cap"><span>'+capL+'</span><span>bin 100&nbsp;bp</span></div>'+
-      '<svg viewBox="0 0 520 200">'+s+'</svg><div class="legend">'+
+      '<svg viewBox="0 0 520 200" role="img" aria-label="'+esc('Histogram: '+capL.replace(/ · /g,', ')+' in 100 bp bins'+
+        (reads.predicted?', predicted size '+n(reads.predicted)+' bp':'')+(reads.expected?', expected size '+n(reads.expected)+' bp':'')+
+        (band?', full-length window '+n(band[0])+' to '+n(band[1])+' bp':''))+'">'+s+'</svg><div class="legend">'+
       '<span><i style="background:var(--accent)"></i> read counts</span>'+
       (reads.predicted?'<span><i style="background:var(--ori)"></i> predicted ('+n(reads.predicted)+'&nbsp;bp)</span>':'')+
       (reads.expected?'<span><i style="background:var(--prom)"></i> expected ('+n(reads.expected)+'&nbsp;bp)</span>':'')+
@@ -103,7 +108,7 @@
       var A=pt(r,a1),B=pt(r,a2),lg=(a2-a1)>Math.PI?1:0;
       return '<path id="'+id+'" class="farc" d="M'+A[0].toFixed(1)+' '+A[1].toFixed(1)+' A'+r+' '+r+' 0 '+lg+' 1 '+B[0].toFixed(1)+' '+B[1].toFixed(1)+'" fill="none" stroke="'+col+'" stroke-width="'+w+'"/>';}
     var s='<circle cx="200" cy="200" r="132" fill="none" stroke="#E4ECEA" stroke-width="13"/>'+
-      '<path id="sv-window-arc" fill="none" stroke="#12201E" stroke-opacity="0.17" stroke-width="15" stroke-linecap="butt"/>'+
+      '<path id="sv-window-arc" fill="none" stroke="#12201E" stroke-opacity="0.55" stroke-width="15" stroke-linecap="butt"/>'+
       '<path id="sv-hit-mark" fill="none" stroke="#0B6E64" stroke-width="2.4" stroke-linecap="round"/>';
     for(var p=0;p<L;p+=Math.max(500,Math.round(L/6/500)*500)){var a=ang(p),o=pt(140,a),i=pt(124,a),lp=pt(150,a);
       s+='<line x1="'+o[0].toFixed(1)+'" y1="'+o[1].toFixed(1)+'" x2="'+i[0].toFixed(1)+'" y2="'+i[1].toFixed(1)+'" stroke="#C7D6D2" stroke-width="1"/>';
@@ -139,7 +144,10 @@
     s+='<text x="200" y="194" text-anchor="middle" font-size="15" font-weight="650" fill="#12201E">'+n(L)+' bp</text>';
     s+='<text x="200" y="213" text-anchor="middle" font-size="10.5" fill="#5C6E6B" letter-spacing="0.05em">CIRCULAR</text>';
     var pad=Math.max(-bx0,bx1-400);                    // symmetric, so the circle stays centred
-    return '<svg class="pmap" viewBox="'+(-pad).toFixed(0)+' 0 '+(400+2*pad).toFixed(0)+' 400">'+s+'</svg>';
+    var nf=F.filter(function(f){return f.s!=null;}).length;
+    var mlab='Plasmid map: '+n(L)+' bp circular, '+nf+' feature'+(nf===1?'':'s')+' (listed in the table below)'+
+      (D&&D.verification&&D.verification.has_reference?', '+vfd.length+' difference'+(vfd.length===1?'':'s')+' from the reference':'');
+    return '<svg class="pmap" viewBox="'+(-pad).toFixed(0)+' 0 '+(400+2*pad).toFixed(0)+' 400" role="img" aria-label="'+esc(mlab)+'">'+s+'</svg>';
   }
 
   function ftable(m){
@@ -149,10 +157,13 @@
     F.forEach(function(f){var c=C[tkey(f.t)];
       var bp=(f.bp!=null?n(f.bp)+'&nbsp;bp':(f.s!=null&&f.e!=null?n(Math.abs(f.e-f.s)+1)+'&nbsp;bp':'-'));
       var ml=(p2(f.ml)!=null?p2(f.ml)+'%':'-');
-      var desc=f.desc?'<div class="fdesc">'+esc(f.desc)+'</div>':'';
+      var desc=f.desc?'<div class="fdesc" id="fdesc-'+f._i+'">'+esc(f.desc)+'</div>':'';
       // pLannotate's start is 0-based and its end exclusive (lacZα 5,050-5,094 is 44 bp)
       var flen=(f.e>=f.s)?Math.max(1,f.e-f.s):(m.length-f.s+f.e);
-      r+='<tr id="frow-'+f._i+'" onmouseover="hl('+f._i+',1)" onmouseout="hl('+f._i+',0)" onclick="pvGoto('+f.s+','+flen+')" title="Show its reads"><td class="fname"><span class="swatch" style="background:'+c+'"></span>'+esc(f.n)+desc+'</td>'+
+      // the name is a button, so the row can be reached and used from the keyboard too
+      var go='pvGoto('+f.s+','+flen+')';
+      r+='<tr id="frow-'+f._i+'" onmouseover="hl('+f._i+',1)" onmouseout="hl('+f._i+',0)" onclick="'+go+'" title="Show its reads"><td class="fname">'+
+        '<button type="button" class="golink" id="fgo-'+f._i+'" onclick="event.stopPropagation();'+go+'" onfocus="hl('+f._i+',1)" onblur="hl('+f._i+',0)"><span class="swatch" style="background:'+c+'"></span>'+esc(f.n)+'</button>'+desc+'</td>'+
         '<td style="color:var(--muted)">'+esc(f.t)+'</td>'+
         '<td style="text-align:right"><span class="strand">'+(f.str>0?'▸':'◂')+'</span> '+n(f.s)+'–'+n(f.e)+'</td>'+
         '<td style="text-align:right">'+bp+'</td>'+
@@ -178,7 +189,7 @@
     var dp=T.map(function(t){return [xx(t[0]),yd(t[1])];});
     if(dp.length){var dd='M'+dp[0][0].toFixed(1)+' '+dp[0][1].toFixed(1)+' ';
       dp.forEach(function(p){dd+='L'+p[0].toFixed(1)+' '+p[1].toFixed(1)+' ';});
-      s+='<path d="'+dd+'" fill="none" stroke="#93C1BA" stroke-width="1" opacity="0.8"/>';
+      s+='<path d="'+dd+'" fill="none" stroke="#5B9F95" stroke-width="1" opacity="0.8"/>';
       s+='<text x="'+(W-padR)+'" y="'+(padT+3)+'" class="axis" text-anchor="end">'+n(maxD)+'&nbsp;reads</text>';}
     // agreement (main) - how many reads agree with the consensus base, as a fraction
     var pts=[]; T.forEach(function(t){if(t[2]!=null)pts.push([xx(t[0]),ya(t[2])]);});
@@ -192,22 +203,26 @@
       s+='<path d="'+dl+'" fill="none" stroke="#0B6E64" stroke-width="1.4"/>';
     }
     T.forEach(function(t){if(t[2]!=null&&t[2]<0.7)s+='<circle cx="'+xx(t[0]).toFixed(1)+'" cy="'+ya(t[2]).toFixed(1)+'" r="2.3" fill="#C0392B"/>';});
-    var gy=ya(0.7); s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="#B7791F" stroke-width="1.1" stroke-dasharray="5 3"/>';
+    var gy=ya(0.7); s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="#A16B1B" stroke-width="1.1" stroke-dasharray="5 3"/>';
     var step=L<=3000?500:L<=9000?1000:2000;
     for(var v=0;v<=L;v+=step){s+='<text x="'+xx(v).toFixed(1)+'" y="'+(H-6)+'" class="axis" text-anchor="middle">'+(v>=1000?(v/1000)+'k':v)+'</text>';}
     s+='<line x1="'+padL+'" y1="'+(H-padB)+'" x2="'+(W-padR)+'" y2="'+(H-padB)+'" stroke="#C7D6D2" stroke-width="1"/>';
     return '<div class="chart"><div class="cap"><span>Per-base agreement of '+n(rf.reads_used)+' reads with the consensus</span><span>mean '+(rf.mean_agreement!=null?(rf.mean_agreement*100).toFixed(1)+'%':'-')+'</span></div>'+
-      '<svg viewBox="0 0 520 180">'+s+'</svg><div class="legend">'+
+      '<svg viewBox="0 0 520 180" role="img" aria-label="'+esc('Chart: per-base agreement of '+n(rf.reads_used)+' reads with the consensus, mean '+
+        (rf.mean_agreement!=null?(rf.mean_agreement*100).toFixed(1)+'%':'-')+
+        (rf.min_agreement!=null?', lowest '+(rf.min_agreement*100).toFixed(1)+'%':'')+', '+
+        (function(){var k=T.filter(function(t){return t[2]!=null&&t[2]<0.7;}).length;return k?n(k)+' plotted point'+(k===1?'':'s')+' below the 70% floor':'none below the 70% floor';})())+'">'+s+'</svg><div class="legend">'+
       '<span><i style="background:var(--accent)"></i> reads agreeing (%)</span>'+
-      '<span><i style="background:#93C1BA"></i> read depth</span>'+
+      '<span><i style="background:#5B9F95"></i> read depth</span>'+
       '<span><i style="background:var(--prom)"></i> 70% floor</span>'+
       '<span><i style="background:var(--fail)"></i> low-support base</span></div></div>';
   }
 
   /* ---------- base-support viewer (pileup vs the final sequence) ---------- */
-  function svCol(ch){return {A:'#2E9B4E',C:'#2A7DAE',G:'#141414',T:'#C0392B'}[ch]||'#7C8A87';}
+  function svCol(ch){return {A:'#288543',C:'#246C97',G:'#141414',T:'#C0392B'}[ch]||'#6C7976';}
   var SV_DETAIL=420;                                    // widest span (bp) that still shows peaks+letters
   var SV_DEFAULT=50;                                    // span (bp) shown on load / reset
+  var SV_HINT='<span class="sv-inspect-hint">Click a base, or use the arrow keys in the read support, to see its per-read A/C/G/T counts.</span>';
   function svSmooth(pts,f){                              // Catmull-Rom → Bézier: passes through
     if(!pts.length)return '';                           // every point, just rounds the joins (f
     if(pts.length<3)return 'M'+pts.map(function(p){return p[0].toFixed(1)+' '+p[1].toFixed(1);}).join(' L');
@@ -235,20 +250,22 @@
       (info?'<span class="sv-info">'+info+'</span>':'')+
       '<span class="sv-pos" id="sv-pos"></span><span class="sv-sp"></span>'+
       '<form class="sv-find" onsubmit="pvFind(this.q.value);return false" role="search"><input name="q" id="sv-q" placeholder="Go to a position or sequence" aria-label="Go to a position or a sequence" autocomplete="off" spellcheck="false" oninput="pvFindLive(this.value)" onkeydown="if(event.key===\'Escape\'){this.value=\'\';pvFind(\'\');}">'+
-      '<button type="button" id="sv-prev" title="Previous match" disabled onclick="pvFind(document.getElementById(\'sv-q\').value,-1)">&lsaquo;</button><button type="button" id="sv-next" title="Next match" disabled onclick="pvFind(document.getElementById(\'sv-q\').value,1)">&rsaquo;</button></form>'+
-      '<span class="sv-qinfo" id="sv-qinfo"></span>'+
-      '<button type="button" title="Zoom out" onclick="svZoom(0.5)">&minus;</button>'+
-      '<button type="button" title="Zoom in" onclick="svZoom(2)">+</button>'+
+      '<button type="button" id="sv-prev" title="Previous match" aria-label="Previous match" disabled onclick="pvFind(document.getElementById(\'sv-q\').value,-1)">&lsaquo;</button><button type="button" id="sv-next" title="Next match" aria-label="Next match" disabled onclick="pvFind(document.getElementById(\'sv-q\').value,1)">&rsaquo;</button></form>'+
+      '<span class="sv-qinfo" id="sv-qinfo" role="status" aria-live="polite"></span>'+
+      '<button type="button" title="Zoom out" aria-label="Zoom out" onclick="svZoom(0.5)">&minus;</button>'+
+      '<button type="button" title="Zoom in" aria-label="Zoom in" onclick="svZoom(2)">+</button>'+
       '<button type="button" onclick="svReset()">Reset</button></div>'+
       note+
-      '<svg id="sv-svg" viewBox="0 0 900 200" preserveAspectRatio="xMidYMid meet"></svg>'+
-      '<div class="sv-inspect" id="sv-inspect"><span class="sv-inspect-hint">Click a base to see its per-read A/C/G/T counts.</span></div>'+
+      '<svg id="sv-svg" viewBox="0 0 900 200" preserveAspectRatio="xMidYMid meet" tabindex="0" role="application" '+
+        'aria-roledescription="read support viewer" aria-describedby="sv-pos" aria-label="Read support. Left and Right arrows move one base, '+
+        'Shift with an arrow pans, + and - zoom, Home and End jump to the ends."></svg>'+
+      '<div class="sv-inspect" id="sv-inspect" aria-live="polite" aria-atomic="true">'+SV_HINT+'</div>'+
       '<div class="sv-legend"><span><i style="background:'+svCol('A')+'"></i>A</span>'+
       '<span><i style="background:'+svCol('C')+'"></i>C</span><span><i style="background:'+svCol('G')+'"></i>G</span>'+
       '<span><i style="background:'+svCol('T')+'"></i>T</span>'+
       '<span><i class="sv-md-i"></i>Medaka&#8209;corrected base</span>'+
-      (refTrack(D)?'<span><i style="background:#9AA8A5"></i>reference: <i class="sv-refdiff-i"></i>its base where it differs, <i class="sv-refgap-i"></i>a base only one of the two has (- in the other)</span>':'')+
-      '<span class="sv-hint">click a base · scroll to zoom · drag to pan</span></div></div>';
+      (refTrack(D)?'<span><i style="background:#687975"></i>reference: <i class="sv-refdiff-i"></i>its base where it differs, <i class="sv-refgap-i"></i>a base only one of the two has (- in the other)</span>':'')+
+      '<span class="sv-hint">click a base · scroll to zoom · drag to pan · arrow keys move, + and - zoom</span></div></div>';
   }
   // The reference, base by base against the plasmid, for the read support's grey line: the
   // stretch it was compared over, its base at each substitution, the plasmid bases an
@@ -273,6 +290,37 @@
     s=Math.max(0,Math.min(st.L-ns,s)); st.win=[s,s+ns]; window.svDraw();
   }
   window.svZoom=function(f){var st=window.__sv;if(st)svZoomAt(f,(st.win[0]+st.win[1])/2);};
+  function svCalm(){return !!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);}
+  // One base on from cur ([q,k]: base q, or with k the k-th of the reference's bases missing
+  // after it, which have columns of their own when zoomed in), d=1 to the right, -1 to the left.
+  function svStep(st,cur,d){
+    var R=st.ref,detail=(st.win[1]-st.win[0])<=SV_DETAIL,q=cur[0],k=cur[1];
+    function gap(i){return (detail&&R&&R.del[i]!=null)?(R.del[i]||'?').length:0;}
+    if(d>0){var nk=k==null?0:k+1;if(nk<gap(q))return [q,nk];return q+1<st.L?[q+1,null]:cur;}
+    if(k!=null)return k>0?[q,k-1]:[q,null];
+    if(q<1)return cur;
+    var m=gap(q-1);return [q-1,m?m-1:null];
+  }
+  // The read support from the keyboard: Left and Right move the cursor a base (the view
+  // follows it), Shift with an arrow pans a tenth of the view, + and - zoom around the cursor,
+  // Home and End go to the first and last base. The cursor's counts show below, as a click's.
+  function svKey(ev){
+    var st=window.__sv,k=ev.key; if(!st||ev.altKey||ev.ctrlKey||ev.metaKey)return;
+    var span=st.win[1]-st.win[0],cur=st.cur||[st.win[0],null];
+    function clampS(v){return Math.max(0,Math.min(st.L-span,v));}
+    if(k==='ArrowRight'||k==='ArrowLeft'){var d=k==='ArrowRight'?1:-1;
+      if(ev.shiftKey){var s2=clampS(st.win[0]+d*Math.max(1,Math.round(span/10)));st.win=[s2,s2+span];
+        if(cur[0]<s2||cur[0]>=s2+span)cur=[Math.max(s2,Math.min(s2+span-1,cur[0])),null];}
+      else if(st.cur)cur=svStep(st,cur,d);}                 // the first press shows the first base in view
+    else if(k==='Home')cur=[0,null];
+    else if(k==='End')cur=[st.L-1,null];
+    else if(k==='+'||k==='='||k==='-'||k==='_'){st.cur=cur;svZoomAt((k==='-'||k==='_')?0.5:2,cur[0]+0.5);span=st.win[1]-st.win[0];}
+    else return;
+    ev.preventDefault();
+    st.cur=cur;
+    if(cur[0]<st.win[0]||cur[0]>=st.win[1]){var s3=clampS(cur[0]<st.win[0]?cur[0]:cur[0]-span+1);st.win=[s3,s3+span];}
+    window.svDraw();window.svInspectAt(cur[0],cur[1]);
+  }
   window.svReset=function(){var st=window.__sv;if(st){st.win=[0,Math.min(st.L,SV_DEFAULT)];window.svDraw();}};
   window.svArc=function(s,e,L){                       // darken the current window on the map ring
     var el=document.getElementById('sv-window-arc'); if(!el)return;
@@ -355,7 +403,7 @@
           if(refCovers(RT,qr)){
             if(RT.gap[qr])refBase(xx(qr+0.5),'-','#fff','sv-refgap');
             else if(RT.sub[qr])refBase(xx(qr+0.5),RT.sub[qr],'#fff','sv-refdiff');
-            else refBase(xx(qr+0.5),SEQ[qr],'#9AA8A5','');}
+            else refBase(xx(qr+0.5),SEQ[qr],'#687975','');}
           if(RT.del[qr]!=null){var db=RT.del[qr]||'?',dd=RT.deld[qr]||{},c0=CI[qr]+1;
             for(var kr=0;kr<db.length;kr++)refBase(xc(c0+kr+0.5),db.charAt(kr),'#fff','sv-refdel');
             var tip=(RT.del[qr]||'Bases')+' in the reference, missing here after base '+n(qr+1)+
@@ -383,7 +431,7 @@
         var runA=-1;
         for(var qo=s;qo<=e;qo++){var inR=qo<e&&refCovers(RT,qo);
           if(inR&&runA<0)runA=qo;
-          if(!inR&&runA>=0){o+='<line x1="'+xx(runA).toFixed(1)+'" y1="'+refY+'" x2="'+xx(qo).toFixed(1)+'" y2="'+refY+'" stroke="#9AA8A5" stroke-width="3" stroke-linecap="round"/>';runA=-1;}}
+          if(!inR&&runA>=0){o+='<line x1="'+xx(runA).toFixed(1)+'" y1="'+refY+'" x2="'+xx(qo).toFixed(1)+'" y2="'+refY+'" stroke="#687975" stroke-width="3" stroke-linecap="round"/>';runA=-1;}}
         [['sub','#C0392B'],['gap','#B7791F'],['del','#B7791F']].forEach(function(kc){
           Object.keys(RT[kc[0]]).forEach(function(k){var q=+k;if(q<s||q>=e)return;var xk=xx(q+0.5);
             o+='<line x1="'+xk.toFixed(1)+'" y1="'+(refY-5)+'" x2="'+xk.toFixed(1)+'" y2="'+(refY+5)+'" stroke="'+kc[1]+'" stroke-width="2"/>';});});}
@@ -398,13 +446,20 @@
     var mapL=st.mapL||L, sc=mapL?L/mapL:1;
     function svFeat(lo,hi,col,nm){var a1=Math.max(s,lo*sc),a2=Math.min(e,hi*sc);if(a2<=a1)return;
       var x1=xx(a1),x2=xx(a2);
-      o+='<rect x="'+x1.toFixed(1)+'" y="'+ft0+'" width="'+Math.max(1,x2-x1).toFixed(1)+'" height="'+(ft1-ft0)+'" rx="3" fill="'+col+'" opacity="0.85"/>';
+      o+='<rect x="'+x1.toFixed(1)+'" y="'+ft0+'" width="'+Math.max(1,x2-x1).toFixed(1)+'" height="'+(ft1-ft0)+'" rx="3" fill="'+col+'"/>';
       if(x2-x1>44)o+='<text x="'+((x1+x2)/2).toFixed(1)+'" y="'+((ft0+ft1)/2+3).toFixed(1)+'" text-anchor="middle" font-size="9.5" font-family="'+FONT.replace(/"/g,"'")+'" fill="#fff">'+esc(nm)+'</text>';}
     (st.feats||[]).forEach(function(f){if(f.s==null||f.e==null)return;var col=C[tkey(f.t)];
       if(f.e>=f.s){svFeat(f.s,f.e,col,f.n);}else{svFeat(f.s,mapL,col,f.n);svFeat(0,f.e,col,f.n);}});
     // the bases a search, a difference or the map moved the viewer to
     if(st.hl&&st.hl[1]>s&&st.hl[0]<e){var h0=xx(Math.max(s,st.hl[0])),h1=xe(Math.min(e,st.hl[1]));
       o='<rect class="sv-hl" x="'+h0.toFixed(1)+'" y="'+(rulerY+3)+'" width="'+Math.max(2,h1-h0).toFixed(1)+'" height="'+(ft0-rulerY-4)+'" rx="2"/>'+o;}
+    // the base the arrow keys (or a click) are on, the one whose counts are shown
+    var cu=st.cur;
+    if(cu&&cu[0]>=s&&cu[0]<e){var cx0,cx1;
+      if(COLS&&cu[1]!=null&&RT&&RT.del[cu[0]]!=null){cx0=xc(CI[cu[0]]+1+cu[1]);cx1=xc(CI[cu[0]]+2+cu[1]);}
+      else{cx0=xx(cu[0]);cx1=xe(cu[0]+1);}
+      var cw1=Math.max(2,cx1-cx0),cm=(cx0+cx1)/2;
+      o+='<rect class="sv-cur" x="'+(cm-cw1/2).toFixed(1)+'" y="'+(rulerY+2)+'" width="'+cw1.toFixed(1)+'" height="'+(ft1-rulerY-1)+'" rx="2"/>';}
     svg.innerHTML=o;
     var hm=document.getElementById('sv-hit-mark');
     if(hm){if(st.hl){var a=(((st.hl[0]+st.hl[1])/2)/L)*2*Math.PI-Math.PI/2,r0=112,r1=150;
@@ -414,19 +469,29 @@
     if(pe)pe.textContent=(span>=L?'whole plasmid · '+n(L)+' bp':n(s+1)+'–'+n(e)+' bp');
     window.svArc(s,e,L);
   };
-  window.svInspect=function(clientX){                 // click a base -> its per-read A/C/G/T counts
-    var st=window.__sv,svg=document.getElementById('sv-svg'),box=document.getElementById('sv-inspect');
-    if(!st||!svg||!box)return;
+  // click a base -> its per-read A/C/G/T counts (the base under the pointer, by column when
+  // zoomed in, where a deletion's columns are the reference's bases after base q)
+  window.svInspect=function(clientX){
+    var st=window.__sv,svg=document.getElementById('sv-svg');
+    if(!st||!svg)return;
     var r=svg.getBoundingClientRect(),padL=46,padR=14,pw=900-padL-padR,span=st.win[1]-st.win[0];
-    var xsvg=((clientX-r.left)/r.width)*900,q=Math.floor(st.win[0]+((xsvg-padL)/pw)*span);
+    var xsvg=((clientX-r.left)/r.width)*900,q=Math.floor(st.win[0]+((xsvg-padL)/pw)*span),k=null;
     if(st.cols){var c=Math.floor(((xsvg-padL)/pw)*st.cols.length),col=st.cols[c];  // zoomed in: by column
-      q=col?col[0]:-1;
-      if(col&&col.length>1){var R0=st.ref,dd=R0.deld[q]||{};                // a deletion's column
-        box.innerHTML='<b>After position '+n(q+1)+'</b> · the reference has <b>'+esc(R0.del[q]||'bases')+'</b> here, missing from this plasmid'+
-          (dd.plasmid_share!=null?' · '+(dd.depth!=null?'<b>'+n(dd.depth)+'</b> reads: ':'')+(dd.plasmid_share*100).toFixed(1)+'% as here, '+
-            (dd.reference_share!=null?(dd.reference_share*100).toFixed(1)+'%':'-')+' as the reference':'');
-        return;}}
-    if(q<0||q>=st.L){box.innerHTML='<span class="sv-inspect-hint">Click a base to see its per-read A/C/G/T counts.</span>';return;}
+      q=col?col[0]:-1;if(col&&col.length>1)k=col[1];}
+    if(q>=0&&q<st.L){st.cur=[q,k];window.svDraw();}
+    window.svInspectAt(q,k);
+  };
+  // the counts at base q (0-based), or with k the k-th of the reference's bases missing after
+  // it; anything outside the plasmid puts the hint back
+  window.svInspectAt=function(q,k){
+    var st=window.__sv,box=document.getElementById('sv-inspect');
+    if(!st||!box)return;
+    if(q==null||q<0||q>=st.L){box.innerHTML=SV_HINT;return;}
+    if(k!=null&&st.ref&&st.ref.del[q]!=null){var R0=st.ref,dd=R0.deld[q]||{};   // a deletion's column
+      box.innerHTML='<b>After position '+n(q+1)+'</b> · the reference has <b>'+esc(R0.del[q]||'bases')+'</b> here, missing from this plasmid'+
+        (dd.plasmid_share!=null?' · '+(dd.depth!=null?'<b>'+n(dd.depth)+'</b> reads: ':'')+(dd.plasmid_share*100).toFixed(1)+'% as here, '+
+          (dd.reference_share!=null?(dd.reference_share*100).toFixed(1)+'%':'-')+' as the reference':'');
+      return;}
     var dep=st.dep[q]||0,b=st.seq[q];
     function pct(v){return dep?' <span class="sv-pct">('+(100*v/dep).toFixed(1)+'%)</span>':'';}
     function cell(ch){var v=st[ch.toLowerCase()][q]||0;return '<span class="sv-b" style="color:'+svCol(ch)+'"><b>'+ch+'</b> '+n(v)+pct(v)+'</span>';}
@@ -450,6 +515,7 @@
                  feats:(D.map&&D.map.features)||[],win:win,
                  // a live report re-renders as the run goes: keep what was found and shown
                  hl:same?prev.hl:null,hits:same?prev.hits:null,hitq:same?prev.hitq:null,hiti:same?prev.hiti:-1,
+                 cur:same?prev.cur:null,
                  ref:refTrack(D)};
     var svg=document.getElementById('sv-svg'); if(!svg)return;
     var drag=false,lastX=0,downX=0,moved=false;
@@ -461,6 +527,7 @@
       var s2=Math.max(0,Math.min(st.L-span,Math.round(st.win[0]+dbp)));st.win=[s2,s2+span];window.svDraw();};
     svg.onpointerup=function(ev){if(drag&&!moved)window.svInspect(ev.clientX);drag=false;};
     svg.onpointercancel=function(){drag=false;};
+    svg.onkeydown=svKey;
     // a click on the map moves the read support to that point of the circle
     var pm=document.querySelector('.pmap');
     if(pm&&pm.getScreenCTM){pm.classList.add('pmap-go');
@@ -471,6 +538,7 @@
         var mapL=(D.map&&D.map.length)||sup.length;
         window.pvGoto(Math.floor(a/(2*Math.PI)*mapL*(sup.length/mapL)),1);};}
     window.svDraw();
+    if(window.__sv.cur)window.svInspectAt(window.__sv.cur[0],window.__sv.cur[1]);   // a re-render keeps them
   };
 
   /* ---------- no reference: say so, and what a PASS means ---------- */
@@ -497,9 +565,9 @@
     return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div>'+
       '<div class="v">No reference given</div>'+
       '<div class="rs-how">A PASS means the reads support this sequence, not that it is your design.</div>'+
-      '<div class="rs-how">To check it, add designs when you set up a run, or compare it to one afterwards (Compare to a design, or Validate on the run page).</div></div>'+
+      '<div class="rs-how">To check it, add designs when you set up a run, or check it against one afterwards (Validate against a design).</div></div>'+
       nilCell('Identity')+nilCell('Differences')+nilCell('Size vs reference')+nilCell('Reference check')+
-      (onl&&V.state==='compare'&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Compare to a design <span>check it base for base against your sequence</span></a></div>':'')+
+      (onl&&V.state==='compare'&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Validate against a design <span>check it base for base against your sequence</span></a></div>':'')+
       '</div>';
   }
 
@@ -578,7 +646,31 @@
         '<line x1="'+x.toFixed(1)+'" y1="12" x2="'+x.toFixed(1)+'" y2="34" stroke="'+col+'" stroke-width="2"/>'+
         '<circle cx="'+x.toFixed(1)+'" cy="10" r="3.6" fill="'+col+'"/></g>';});
     o+='<text x="'+(x0-6)+'" y="27" class="axis" text-anchor="end">1</text><text x="'+x1+'" y="44" class="axis" text-anchor="end">'+n(L)+' bp</text>';
-    return '<svg class="alstrip" viewBox="0 0 '+W+' '+H+'">'+o+'</svg>';
+    var nd=(diffs||[]).filter(function(d){return d.plasmid_pos;}).length;
+    var alab='Alignment overview: '+n(L)+' bp plasmid'+(span&&span.length===2?', compared with the reference from base '+n(span[0])+' to '+n(span[1]):'')+
+      ', '+(nd?nd+' difference'+(nd===1?'':'s')+' (listed in the table below)':'no differences');
+    return '<svg class="alstrip" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(alab)+'">'+o+'</svg>';
+  }
+  // Under each difference, a line that opens: primers either side of it (5'->3', Tm, where
+  // on the plasmid, the product) and the enzymes that cut one version there and not the
+  // other, with each version's fragments (validation_engine.confirm).
+  function aidRow(d){
+    var a=d.confirm;if(!a)return '';
+    var p=a.primers,en=a.enzymes||[],sum,body='';
+    if(!a.worked_out){sum=esc(a.primers_text);}
+    else{
+      sum=(p?esc(a.primers_text):'No primer pair')+' · '+(en.length?'Enzymes: '+en.map(function(e){return esc(e.name);}).join(', '):'No enzyme in the table');
+      var pr=function(lbl,q,a1,a2){return '<div class="aidl"><span class="aidk">'+lbl+'</span><span class="aidq">5′-'+esc(q.seq)+'-3′</span> <span class="aidm">'+q.tm.toFixed(1)+' °C · '+q.length+' nt · bases '+n(a1)+' to '+n(a2)+'</span></div>';};
+      body=p?(pr('Forward',p.forward,p.forward.from,p.forward.to)+pr('Reverse',p.reverse,p.reverse.to,p.reverse.from)):'<div class="aidl">'+esc(a.primers_text)+'</div>';
+      body+=en.length?en.map(function(e){return '<div class="aidl"><span class="aidk">'+esc(e.name)+'</span>'+esc(e.text.slice(e.name.length+1))+' <span class="aidm">('+esc(e.site)+')</span></div>';}).join(''):'<div class="aidl">'+esc(a.enzymes_text)+'</div>';
+    }
+    return '<tr class="dfaid"><td colspan="5"><details><summary>'+sum+'</summary>'+body+'</details></td></tr>';
+  }
+  function aidNote(diffs){
+    var withAid=diffs.filter(function(d){return d.confirm;}).length;
+    if(!withAid)return '';
+    return '<p class="aidnote">Primers and enzymes are worked out on this plasmid; the design\'s version is this plasmid with the design\'s bases at that difference.'+
+      (withAid<diffs.length?' Worked out for '+n(withAid)+' of the '+n(diffs.length)+' differences.':'')+'</p>';
   }
   function alignSection(D){
     var vf=D.verification||{},R=D.reference||{};
@@ -598,15 +690,15 @@
     if(nvar&&region)sub+=' The reference covers '+covTxt+'.';
     if(vf.extra_plasmid){var pc=Math.round((vf.plasmid_covered||0)*100);head='The reference covers only '+pc+'% of the plasmid';
       sub='The rest of the plasmid is not in it. If the reference is part of the design, mark it as an insert (or supply the insert alone) or give the full design; if it is the full design, the plasmid carries extra sequence.'+(nvar?' The differences inside it are listed below.':'');}
-    var tone=ok?'var(--pass)':((nvar||!covOk)?'var(--fail)':'var(--warn)');
+    var tone=ok?'var(--pass-ink)':((nvar||!covOk)?'var(--fail)':'var(--warn)');
     var L=(D.map&&D.map.length)||(D.support&&D.support.length)||(D.glance&&D.glance.length)||0;
     var tbl=diffs.length?('<div style="overflow-x:auto;margin-top:18px"><table class="ftbl dftbl"><thead><tr><th style="text-align:right">Base</th><th>Change</th><th style="text-align:right">Reads</th><th>Where</th><th>What the reads suggest</th></tr></thead><tbody>'+
       diffs.map(function(d){
         var reads=d.plasmid_share!=null?(share(d.plasmid_share)+' as here<br>'+share(d.reference_share)+' as the reference'):'-';
         var where=d.feature?esc(d.feature)+(d.frame?' ('+esc(d.frame)+')':''):'-';
-        var go=d.plasmid_pos?' class="dfrow" tabindex="0" title="Show the reads at base '+n(d.plasmid_pos)+'" onclick="pvGoto('+(d.plasmid_pos-1)+',1)" onkeydown="if(event.key===\'Enter\')pvGoto('+(d.plasmid_pos-1)+',1)"':'';
-        return '<tr'+go+'><td style="text-align:right">'+n(d.plasmid_pos)+'</td><td>'+esc(d.change)+'</td><td style="text-align:right">'+reads+'</td><td>'+where+'</td><td>'+esc(d.reading||'')+'</td></tr>';
-      }).join('')+'</tbody></table></div>'):'';
+        var go=d.plasmid_pos?' class="dfrow" tabindex="0" title="Show the reads at base '+n(d.plasmid_pos)+'" onclick="pvGoto('+(d.plasmid_pos-1)+',1)" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();pvGoto('+(d.plasmid_pos-1)+',1);}"':'';
+        return '<tr'+go+'><td style="text-align:right">'+n(d.plasmid_pos)+'</td><td>'+esc(d.change)+'</td><td style="text-align:right">'+reads+'</td><td>'+where+'</td><td>'+esc(d.reading||'')+'</td></tr>'+aidRow(d);
+      }).join('')+'</tbody></table></div>'+aidNote(diffs)):'';
     return alignStrip(L,R.plasmid_span,diffs)+
       '<div class="alleg"><span><i class="al-cov-i"></i>compared with the reference</span><span><i style="background:var(--fail)"></i>substitution</span><span><i style="background:var(--warn)"></i>insertion or deletion</span></div>'+
       '<div class="grid2"><div class="rows">'+
@@ -623,14 +715,15 @@
   function hpTable(D){
     var H=D.homopolymer_runs||[];if(!H.length)return '';
     var withRef=H.some(function(h){return h.reference!=null;});
-    var rows=H.map(function(h){
+    var rows=H.map(function(h,hi){
       // most reads showing another length than the sequence's is the hac miscount to look at
       var off=h.mode!=null&&h.mode!==h.length;
       var reads=h.mode==null?'-':((off?'<b class="hp-no">':'')+h.mode+' '+esc(h.base)+(off?'</b>':'')+' in '+Math.round((h.mode_share||0)*100)+'%'+
         (h.lo!=null&&h.hi!=null&&h.lo!==h.hi?' <span class="hp-rng">('+h.lo+'–'+h.hi+')</span>':''));
       var back=h.backed==null?'<span class="hp-few">too few reads</span>':(h.backed?'<span class="hp-ok">yes</span>':'<span class="hp-no">uncertain</span>');
       var ref=withRef?('<td style="text-align:right">'+(h.reference==null?'-':(h.reference+' '+esc(h.base)+(h.reference!==h.length?' <span class="hp-no">differs</span>':'')))+'</td>'):'';
-      return '<tr onclick="pvGoto('+(h.start-1)+','+h.length+')" title="Show its reads"><td style="text-align:right">'+n(h.start)+
+      var go='pvGoto('+(h.start-1)+','+h.length+')';
+      return '<tr onclick="'+go+'" title="Show its reads"><td style="text-align:right"><button type="button" class="golink" id="hpgo-'+hi+'" onclick="event.stopPropagation();'+go+'">'+n(h.start)+'</button>'+
         (h.across_origin?' <span class="hp-few">across base 1</span>':'')+'</td>'+
         '<td style="text-align:right"><b>'+h.length+' '+esc(h.base)+'</b></td><td style="text-align:right">'+reads+'</td>'+ref+'<td>'+back+'</td></tr>';
     }).join('');
@@ -653,7 +746,7 @@
     st.win=[s,s+span]; st.hl=[p,Math.min(st.L,p+len)]; window.svDraw();
     var box=document.getElementById('sv-svg');
     if(box&&box.getBoundingClientRect){var r=box.getBoundingClientRect();
-      if(r.top<0||r.bottom>(window.innerHeight||800))box.scrollIntoView({behavior:'smooth',block:'center'});}
+      if(r.top<0||r.bottom>(window.innerHeight||800))box.scrollIntoView({behavior:svCalm()?'auto':'smooth',block:'center'});}
   };
   // A position (1-based; commas allowed) or a sequence of any length, as it is shown: the
   // plasmid's sequence on the strand drawn (no reverse complement, which would find GGGG for
@@ -669,7 +762,8 @@
     var num=q.replace(/[,\s]/g,'');
     if(/^\d+$/.test(num)){var p=parseInt(num,10);
       if(p<1||p>st.L){say('positions run 1 to '+n(st.L));return;}
-      st.hits=null;st.hitq=null;window.pvGoto(p-1,1);say('base '+n(p));return;}
+      st.hits=null;st.hitq=null;window.pvGoto(p-1,1);st.cur=[p-1,null];window.svDraw();window.svInspectAt(p-1);
+      say('base '+n(p));return;}
     var seq=q.toUpperCase().replace(/\s/g,'');
     if(!/^[ACGTN]+$/.test(seq)){st.hits=null;st.hitq=null;say('a position, or bases (A, C, G, T)');return;}
     if(!st.hits||st.hitq!==seq){
@@ -716,9 +810,19 @@
       if(!svLastIn||!(e.ctrlKey||e.metaKey)||e.altKey||String(e.key).toLowerCase()!=='f')return;
       var box=document.getElementById('sv-q'); if(!box)return;
       e.preventDefault();box.focus();box.select();});}
+  // printed, each difference's primers and enzymes show open
+  if(!window.__pvAidPrint){window.__pvAidPrint=true;
+    window.addEventListener('beforeprint',function(){
+      [].forEach.call(document.querySelectorAll('.dfaid details'),function(x){x.open=true;});});}
 
   /* ---------- main render ---------- */
   window.render=function(D){
+    // a live report polls every 1.5 s: the same data again leaves the page (and the focus,
+    // the selection and a screen reader's place) as it is
+    var sheet=document.getElementById('sheet'),key=null;
+    try{key=JSON.stringify([D,window.PV_VALIDATION||null,window.PV_CROSSCHECK||null]);}catch(_){}
+    if(key!==null&&key===window.__pvKey&&sheet.firstChild)return;
+    window.__pvKey=key;
     var s=D.sample||{}, html='';
     var errored=!!D.error, terminal=errored||!!D._done;
     // A step's section shows a spinner while the run is still going; but once the run has
@@ -726,7 +830,7 @@
     // say so plainly instead of spinning on data that will never arrive.
     function waiting(spinLabel,stepName){
       if(!terminal)return spin(spinLabel);
-      return '<div class="stepfail">'+CROSS+'<div><div class="t">'+esc(stepName||'This step')+' did not complete</div>'+
+      return '<div class="stepfail">'+icHide(CROSS)+'<div><div class="t">'+esc(stepName||'This step')+' did not complete</div>'+
         '<div class="d">'+(errored?'The run stopped before this step produced results - see the error above.'
           :'The run finished without producing this step’s output - see the QC checklist for why.')+'</div></div></div>';
     }
@@ -744,10 +848,10 @@
     var msRun=!!D.multisize_running && !D._done;
     if(msRun){ chip='<span class="chip run"><span class="sp"></span>Processing</span>'; }
     else if(D.error){
-      chip='<span class="chip fail"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>Error</span>';}
+      chip='<span class="chip fail"><svg class="glyph" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>Error</span>';}
     else if(v.ready){var cls=v.status==='PASS'?'':(v.status==='WARN'?'warn':'fail');
       var gl=v.status==='PASS'?'<path d="M20 6 9 17l-5-5"/>':(v.status==='WARN'?'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>':'<circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/>');
-      chip='<span class="chip '+cls+'"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+gl+'</svg>'+v.status+'</span>';}
+      chip='<span class="chip '+cls+'"><svg class="glyph" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+gl+'</svg>'+v.status+'</span>';}
     else chip='<span class="chip run"><span class="sp"></span>Processing</span>';
     var errBanner=(D.error&&!msRun)?('<div class="errbanner"><b>Pipeline error - the run stopped before finishing.</b> The sections below show how far it got.<pre>'+esc(D.error)+'</pre></div>'):'';
     var nchk=(D.checks&&D.checks.items)?D.checks.items.length:0;
@@ -869,7 +973,7 @@
         var chg='<div class="candsub">'+n(c.ins||0)+' ins · '+n(c.subs||0)+' sub · '+n(c.dels||0)+' del</div>';
         var ag=(c.agreement!=null?(c.agreement*100).toFixed(1)+'%':'-');
         var topo=(c.circular?'circular':'linear');
-        if(c.tandem>=2)topo+=' · <span style="color:var(--warn);font-weight:600">tandem '+c.tandem+'×</span>';
+        if(c.tandem>=2)topo+=' · <span style="color:var(--warn-ink);font-weight:600">tandem '+c.tandem+'×</span>';
         return '<tr'+(c.chosen?' class="chosen"':'')+'><td>'+lbl+(c.chosen?' ✓':'')+sub+chg+'</td>'+
           '<td>'+topo+'</td>'+
           '<td class="num">'+ag+'</td><td class="num">'+n(c.features)+'</td></tr>';
@@ -906,14 +1010,24 @@
       var eta=(D.eta!=null)?' <span class="etaline">· ETA <b id="pv-eta">'+dur(D.eta)+'</b> left</span>':'';
       // Step-timing waterfall (profiling) - offered as an icon once the run is done.
       var wf=(D.timeline&&D._done)?buildWaterfall(D.timeline):'';
-      var wfBtn=wf?'<button type="button" class="wf-toggle" title="Step timing profile" onclick="pvToggleWaterfall()"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="1" y="2" width="9" height="2.4" rx="1"/><rect x="3" y="6.8" width="12" height="2.4" rx="1"/><rect x="1" y="11.6" width="6" height="2.4" rx="1"/></svg></button>':'';
-      var tot=(D.elapsed!=null)?'<div class="steptotal"><span>Total elapsed'+eta+'</span><span class="steptotal-r">'+wfBtn+'<b id="pv-elapsed">'+dur(D.elapsed)+'</b></span></div>':'';
-      html+='<div class="steps"><h3>Pipeline progress</h3><div class="stepgrid">'+st+'</div>'+tot+
-        (wf?'<div class="waterfall" id="pv-waterfall" style="display:none">'+wf+'</div>':'')+'</div>';}
+      var wfOpen=!!(wf&&window.__pvWfOpen);
+      var wfBtn=wf?'<button type="button" class="wf-toggle" title="Step timing profile" aria-label="Step timing profile" aria-expanded="'+wfOpen+'" aria-controls="pv-waterfall" onclick="pvToggleWaterfall(this)"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="1" y="2" width="9" height="2.4" rx="1"/><rect x="3" y="6.8" width="12" height="2.4" rx="1"/><rect x="1" y="11.6" width="6" height="2.4" rx="1"/></svg></button>':'';
+      var wfDiv=wf?'<div class="waterfall" id="pv-waterfall"'+(wfOpen?'':' hidden')+'>'+wf+'</div>':'';
+      if(D._done&&!errored){
+        // finished: one line, the total, with the steps folded under the heading
+        var sOpen=!!window.__pvStepsOpen;
+        html+='<div class="steps fin"><div class="steptop"><h2><button type="button" class="steps-tog" aria-expanded="'+sOpen+'" aria-controls="pv-steps" onclick="pvToggleSteps(this)">'+
+          'Pipeline progress <span class="steps-n">'+D.progress.length+' steps</span></button></h2>'+
+          (D.elapsed!=null?'<span class="steptotal-r"><span>Total elapsed</span>'+wfBtn+'<b id="pv-elapsed">'+dur(D.elapsed)+'</b></span>':'')+'</div>'+
+          '<div class="stepgrid" id="pv-steps"'+(sOpen?'':' hidden')+'>'+st+'</div>'+wfDiv+'</div>';
+      } else {
+        var tot=(D.elapsed!=null)?'<div class="steptotal"><span>Total elapsed'+eta+'</span><span class="steptotal-r">'+wfBtn+'<b id="pv-elapsed">'+dur(D.elapsed)+'</b></span></div>':'';
+        html+='<div class="steps"><h2>Pipeline progress</h2><div class="stepgrid">'+st+'</div>'+tot+wfDiv+'</div>';
+      }}
     // meta
     var vd=D.verdict||{};
     var vtxt=vd.ready?(vd.status||'-'):'In progress';
-    var vcol=vd.status==='PASS'?'#1E8A5A':vd.status==='WARN'?'#B7791F':vd.status==='FAIL'?'#C0392B':'#5C6E6B';
+    var vcol=vd.status==='PASS'?'#1B7B50':vd.status==='WARN'?'#8A5A00':vd.status==='FAIL'?'#C0392B':'#5C6E6B';
     html+='<div class="meta">'+
       '<div class="cell"><div class="k">Sample</div><div class="v">'+esc(s.alias||s.barcode||'-')+'</div></div>'+
       '<div class="cell"><div class="k">Barcode</div><div class="v">'+esc(s.barcode||'-')+'</div></div>'+
@@ -974,7 +1088,7 @@
         row('Coverage used / subsample',ss.cov_used!=null?ss.cov_used.toFixed(0)+'×':'-',
           'The fold-depth each independent subsample is downsampled to (the assembly target).')+
         (function(){var d=ss.cov_distinct,u=ss.cov_used;var lo=(d!=null&&u!=null&&d<2*u);
-          return row('Distinct coverage (all subsamples)',d!=null?('<span style="'+(lo?'color:var(--warn);font-weight:600':'')+'">'+d.toFixed(0)+'×'+(lo?' - reads reused':'')+'</span>'+(ss.unique_reads!=null?' <span style="color:var(--muted)">('+n(ss.unique_reads)+' distinct reads)</span>':'')):'-',
+          return row('Distinct coverage (all subsamples)',d!=null?('<span style="'+(lo?'color:var(--warn-ink);font-weight:600':'')+'">'+d.toFixed(0)+'×'+(lo?' - reads reused':'')+'</span>'+(ss.unique_reads!=null?' <span style="color:var(--muted)">('+n(ss.unique_reads)+' distinct reads)</span>':'')):'-',
             'Depth of the UNION of reads across all subsamples - the honest independent-support ceiling. If it barely exceeds the per-subsample figure, the subsamples reused the same reads.');})()+
         row('Subsamples',(ss.subsamples||'-')+' × '+(ss.coverage?ss.coverage.toFixed(0):'-')+'× (independent draws, overlapping)')+
         row('Reads per subsample',esc(ss.reads_per_sub||'-'))+
@@ -984,7 +1098,7 @@
     if(SEC.assembly) secs.push(['Assembly &amp; consensus',a.method||'replicate assemblies · reconciled to a consensus', a.ready?
       ('<div class="grid2"><div class="rows">'+
         row('Assembler',esc(D.assembler||'-'))+row('Length agreement',esc(a.agreement_text||a.agreement||'-'))+
-        row('Consensus polishing',(D.polish&&D.polish.failed)?('<span style="color:var(--warn);font-weight:600">failed: un-polished draft delivered</span>'+(D.polish.note?' ('+esc(D.polish.note)+')':'')):('Medaka · '+esc((D.polish&&D.polish.model)||'r1041 sup v5')+((D.polish&&D.polish.reads_sampled)?' · '+(+D.polish.reads_sampled).toLocaleString()+'-read sample':'')))+
+        row('Consensus polishing',(D.polish&&D.polish.failed)?('<span style="color:var(--warn-ink);font-weight:600">failed: un-polished draft delivered</span>'+(D.polish.note?' ('+esc(D.polish.note)+')':'')):('Medaka · '+esc((D.polish&&D.polish.model)||'r1041 sup v5')+((D.polish&&D.polish.reads_sampled)?' · '+(+D.polish.reads_sampled).toLocaleString()+'-read sample':'')))+
         row('Terminal overlap trimmed',(a.trimmed||0)+' bp')+
         row('Final topology',a.circular?'<span class="pill g">circular</span>':'<span class="pill">linear</span>')+
       '</div><div><div class="stat" style="border:none;padding:0;background:none"><div class="lab" style="margin-bottom:8px">Per-subsample assemblies</div><div class="subs">'+
@@ -996,7 +1110,7 @@
     var rf=D.refinement||{};
     var grew=(rf.draft_length!=null&&rf.length!=null)?(rf.length-rf.draft_length):null;
     var lenStr=(rf.draft_length!=null?n(rf.draft_length):'-')+' → '+(rf.length!=null?n(rf.length):'-')+' bp'+
-      (grew!=null&&grew!==0?' <span style="color:'+(grew>0?'var(--accent-ink)':'var(--warn)')+'">('+(grew>0?'grew '+n(grew):'shrank '+n(-grew))+' bp)</span>':'');
+      (grew!=null&&grew!==0?' <span style="color:'+(grew>0?'var(--accent-ink)':'var(--warn-ink)')+'">('+(grew>0?'grew '+n(grew):'shrank '+n(-grew))+' bp)</span>':'');
     // which reads refine realigned, from the run's own settings (older runs didn't record them)
     var P=D.params||{};
     var rfReads=(P.refine_selection==='v3'&&P.refine_strand_x)?
@@ -1086,10 +1200,30 @@
     }
 
     html+='<div class="ruo">For research use only.</div>';
-    document.getElementById('sheet').innerHTML=html;
+    // what had the focus, and the search typed, come back after the page is rebuilt
+    var ae=document.activeElement,fid=(ae&&ae.id&&sheet.contains(ae))?ae.id:null,
+        sq=document.getElementById('sv-q'),qv=sq?sq.value:'',qs=sq?[sq.selectionStart,sq.selectionEnd]:null,
+        qi=document.getElementById('sv-qinfo'),qit=qi?qi.textContent:'';
+    sheet.innerHTML=html;
 
     // Wire up the base-support viewer (zoom/pan + the map's window arc) once the DOM is in.
     if(window.svInit)window.svInit(D);
+    sq=document.getElementById('sv-q');
+    if(sq&&qv){sq.value=qv;var qi2=document.getElementById('sv-qinfo');if(qi2)qi2.textContent=qit;
+      var many=!!(window.__sv&&window.__sv.hits&&window.__sv.hits.length>1);
+      ['sv-prev','sv-next'].forEach(function(id){var b=document.getElementById(id);if(b)b.disabled=!many;});}
+    if(fid){var fe=document.getElementById(fid);
+      if(fe&&fe.focus){try{fe.focus({preventScroll:true});}catch(_){fe.focus();}
+        if(fe===sq&&qs)try{sq.setSelectionRange(qs[0],qs[1]);}catch(_){}}}
+    // the tab's title names the sample and its verdict
+    var vword=msRun?'In progress':(D.error?'Error':(v.ready?(v.status||'-'):'In progress'));
+    document.title=(s.alias||s.barcode||'Sample')+' · '+vword+' · Plasmid validation report';
+    // a screen reader hears the live report move on: the step it is on, then the verdict
+    var stEl=document.getElementById('pv-status'),act=(D.progress||[]).filter(function(p){return !p.done;})[0];
+    var said=msRun?'Validating several sizes':(D.error?'The run stopped with an error':(v.ready?'Verdict: '+(v.status||'-'):
+      (act?'Step: '+act.label:'In progress')));
+    if(stEl&&window.__pvSaid!=null&&said!==window.__pvSaid)stEl.textContent=(s.alias||s.barcode||'')+': '+said;
+    window.__pvSaid=said;
     // a saved report's FASTA downloads, made in the browser from the sequence it holds
     document.querySelectorAll('[data-fasta]').forEach(function(a){
       a.onclick=function(ev){ev.preventDefault();
@@ -1109,7 +1243,9 @@
     document.querySelectorAll('.ftbl .fdesc').forEach(function(el){
       if(el.scrollHeight<=el.clientHeight+2)return;
       var b=document.createElement('button');b.type='button';b.className='fmore';b.textContent='view more';
-      b.onclick=function(){var ex=el.classList.toggle('expanded');b.textContent=ex?'view less':'view more';};
+      b.setAttribute('aria-expanded','false');if(el.id)b.setAttribute('aria-controls',el.id);
+      b.onclick=function(ev){ev.stopPropagation();var ex=el.classList.toggle('expanded');
+        b.textContent=ex?'view less':'view more';b.setAttribute('aria-expanded',String(ex));};
       el.parentNode.insertBefore(b,el.nextSibling);
     });
 
@@ -1137,9 +1273,17 @@
 
   // hover a feature table row -> spotlight its arc+label, dim the rest so
   // overlapping labels become readable
-  window.pvToggleWaterfall=function(){
+  window.pvToggleWaterfall=function(b){
     var w=document.getElementById('pv-waterfall'); if(!w)return;
-    w.style.display=(!w.style.display||w.style.display==='none')?'block':'none';
+    b=b||document.querySelector('[aria-controls="pv-waterfall"]');
+    w.hidden=!w.hidden; window.__pvWfOpen=!w.hidden;
+    if(b)b.setAttribute('aria-expanded',String(!w.hidden));
+  };
+  // a finished run's steps, folded under its total
+  window.pvToggleSteps=function(b){
+    var g=document.getElementById('pv-steps'); if(!g||!b)return;
+    g.hidden=!g.hidden; window.__pvStepsOpen=!g.hidden;
+    b.setAttribute('aria-expanded',String(!g.hidden));
   };
 
   // Tandem re-run: set the monomer size + re-queue this sample (portal only).
@@ -1157,6 +1301,19 @@
     var l=document.getElementById('flbl-'+i); if(l){l.style.opacity=on?'1':'';l.setAttribute('font-weight',on?'700':'500');l.setAttribute('fill',on?'#0B6E64':'#20302E');}
     var r=document.getElementById('frow-'+i); if(r)r.style.background=on?'var(--accent-soft)':'';
   };
+
+  // #pos=1234 (or #pos=1234,3 for three bases) opens the read support there: the Compare
+  // page links each difference to it (#39). reporting.HASH_GOTO_JS adds the same to reports
+  // baked before this was.
+  window.pvHashGoto=function(){
+    var m=/(?:^#|&)pos=(\d+)(?:,(\d+))?/.exec(location.hash||'');if(!m)return;
+    var tries=0;(function go(){
+      if(window.__sv&&window.svDraw){window.pvGoto(parseInt(m[1],10)-1,parseInt(m[2]||'1',10));return;}
+      if(++tries<50)setTimeout(go,200);})();
+  };
+  window.addEventListener('hashchange',window.pvHashGoto);
+  if(document.readyState==='complete')setTimeout(window.pvHashGoto,0);
+  else window.addEventListener('load',window.pvHashGoto);
 
   /*__BOOT__*/
 })();

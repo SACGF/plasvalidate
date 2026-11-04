@@ -55,7 +55,7 @@
   {% endif %}
   <div class="refadd">
     <form method="post" enctype="multipart/form-data" action="/runs/{{ run.id }}/references/upload">
-      <input type="file" name="designs" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" required>
+      <input type="file" name="designs" multiple accept=".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.genbank,.gbff,.txt" required aria-label="Design files (FASTA or GenBank)">
       {% if run.ref_set %}
       <button class="ghost" type="submit" formaction="/runs/{{ run.id }}/references/add"
               title="Add these designs to {{ run.ref_set.name }}">Add to this set</button>
@@ -65,7 +65,7 @@
     {% set others = ref_sets|rejectattr('id', 'equalto', run.ref_set_id)|list %}
     {% if others %}
     <form method="post" action="/runs/{{ run.id }}/references/use">
-      <select name="set_id" class="tin" required>
+      <select name="set_id" class="tin" required aria-label="Saved reference set">
         <option value="">Use a saved set…</option>
         {% for rs in others %}<option value="{{ rs.id }}">{{ rs.name }} ({{ rs.references|length }})</option>{% endfor %}
       </select>
@@ -89,7 +89,7 @@
     client, configuration and reference. <a href="/samplesheet/example">Example ↓</a></p>
   <div class="refadd">
     <form method="post" enctype="multipart/form-data" action="/runs/{{ run.id }}/samplesheet">
-      <input type="file" name="sheet" accept=".csv,text/csv" required>
+      <input type="file" name="sheet" accept=".csv,text/csv" required aria-label="Sample sheet (CSV)">
       <button class="ghost" type="submit">Replace sample sheet</button>
     </form>
   </div>
@@ -100,7 +100,7 @@
   {% for c in clients %}<option value="{{ c.name }}">{% endfor %}
 </datalist>
 
-{{ run_section(run, clients, request, configs, proc[run.id], configure=configure, expires=(expiry.get(run.id) if not configure else None), input_expires=(input_expiry.get(run.id) if not configure else None)) }}
+{{ run_section(run, clients, request, configs, proc[run.id], configure=configure, expires=(expiry.get(run.id) if not configure else None), input_expires=(input_expiry.get(run.id) if not configure else None), own_page=True) }}
 
 {% if not configure %}
 {% if can_manage %}
@@ -149,7 +149,7 @@
   <form method="post" action="/runs/{{ run.id }}/transfer" style="margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"
         onsubmit="return confirm('Give this run to ' + this.email.value + '? It becomes theirs: its files move to their account and count against their storage.')">
     <b>Transfer this run</b>
-    <input type="email" name="email" required placeholder="their account's email" style="width:auto;min-width:240px">
+    <input type="email" name="email" required placeholder="their account's email" aria-label="Email of the account to transfer to" style="width:auto;min-width:min(240px,100%)">
     <button class="ghost" type="submit">Transfer</button>
     <span class="hint">to another account, e.g. the scientist whose clones these are. It stays in its lab only if they are a member.</span>
   </form>

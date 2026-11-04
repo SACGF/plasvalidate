@@ -25,6 +25,9 @@ the whole workflow on bundled Oxford Nanopore data without uploading anything.
 instead of `environment.yml` to reproduce them. `pip install -e .` without `[web]` installs
 the pipeline alone, for the command line.
 
+Without a conda environment, [container.md](container.md) builds a container image with the
+tools and pLannotate's databases, and has a Bioconda recipe.
+
 ## Redis
 
 Redis is required for the job queue. `plasvalidate serve` starts a private one if none is
@@ -113,7 +116,10 @@ python -m plasvalidate.report.generate_report --run <output folder> --barcode ba
 `export` writes `<alias>.final.fasta`, `<alias>.annotations.gbk`, `<alias>.annotations.csv`
 and `<alias>.plasmid_map.html` to `<output folder>/export/`, and with `--references` the design
 each sample was checked against (`<alias>.design.fasta`) and each difference from it
-(`<alias>.differences.tsv`).
+(`<alias>.differences.tsv`). Each row of that table gives a primer pair either side of the
+difference (`forward_primer`, `reverse_primer`, 5' to 3', their Tm and `product_bp`) and in
+`digest` the enzymes whose site the difference makes or breaks, with both versions' fragments;
+`primers` says the pair in words, or why there is none.
 
 ## Tests
 

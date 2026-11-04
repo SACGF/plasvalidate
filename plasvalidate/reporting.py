@@ -56,6 +56,26 @@ def with_crosscheck(html: str, crosscheck: str | None) -> str:
     return script + html
 
 
+# report.js's pvHashGoto, for a report baked before it had one (#39): #pos=1234 opens the
+# read support at base 1,234 once the report has drawn it.
+HASH_GOTO_JS = (
+    "<script>(function(){if(window.pvHashGoto)return;window.pvHashGoto=function(){"
+    "var m=/(?:^#|&)pos=(\\d+)(?:,(\\d+))?/.exec(location.hash||'');if(!m)return;var t=0;"
+    "(function go(){if(window.__sv&&window.svDraw&&window.pvGoto){window.pvGoto(parseInt(m[1],10)-1,"
+    "parseInt(m[2]||'1',10));return;}if(++t<50)setTimeout(go,200);})();};"
+    "window.addEventListener('hashchange',window.pvHashGoto);"
+    "window.addEventListener('load',window.pvHashGoto);})();</script>")
+
+
+def with_goto(html: str) -> str:
+    """A served report that opens at ``#pos=`` (HASH_GOTO_JS), when its own script can't."""
+    if "pvHashGoto" in html:
+        return html
+    if "</body>" in html:
+        return html.replace("</body>", HASH_GOTO_JS + "</body>", 1)
+    return html + HASH_GOTO_JS
+
+
 def as_bundle(html: str) -> str:
     """Mark a report going into an export beside its deliverables: opened from the unpacked
     folder, it links to them (window.PV_BUNDLE)."""

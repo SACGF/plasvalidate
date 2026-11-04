@@ -63,7 +63,7 @@ class PagesUseItTest(PortalTest):
         html = (PKG / "templates" / "new_run.html").read_text(encoding="utf-8")
         self.assertIn('<script src="/static/dropfiles.js?v=', html)
         self.assertIn("pvDropZone(document.getElementById('up-drop'), onFiles)", html)
-        self.assertIn("fd.append('relpath', pathOf(file))", html)
+        self.assertIn("fd.append('relpath', file.pvRel || pathOf(file))", html)
         self.assertIn("f.pvPath || f.webkitRelativePath || f.name", html)
 
     def test_the_no_login_upload_takes_a_drop_too(self):

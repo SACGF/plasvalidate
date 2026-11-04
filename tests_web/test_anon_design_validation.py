@@ -343,7 +343,7 @@ class TestExampleDesign(_Anon):
     def test_the_demo_page_offers_it(self):
         page = self.client.get("/demo").text
         self.assertIn('href="/demo/design"', page)
-        self.assertIn("Compare to a design", page)
+        self.assertIn("Validate against a design", page)
 
 
 if __name__ == "__main__":

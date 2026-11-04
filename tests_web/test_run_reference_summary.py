@@ -72,7 +72,7 @@ class BatchSummaryTest(_Run):
         by_bc = {r[0]: r for r in rows[1:]}
         self.assertEqual(by_bc["barcode01"][2:8], ["pA", "closest of 3", "100.000", "0", "0", "0"])
         self.assertEqual(by_bc["barcode02"][1], "'=HYPERLINK(1)")     # never a formula
-        self.assertEqual(by_bc["barcode02"][13:], ["FAIL", ""])
+        self.assertEqual(by_bc["barcode02"][14:], ["FAIL", ""])
         self.assertEqual(by_bc["barcode03"][4:6], ["", ""])          # didn't align: no identity
         self.assertEqual(by_bc["barcode04"][2], "")                  # still running
 
@@ -132,19 +132,39 @@ class DifferencesInWordsTest(_Run):
         rows = {r["barcode"]: r for r in self.client.get("/api/jobs").json()["rows"]}
         self.assertEqual(rows["barcode02"]["ref"]["differences"][0], "MYB nonsense Tyr10*")
 
-    def test_the_deliverables_keep_three_in_the_row(self):
+    def test_both_csvs_carry_the_words(self):
+        """#35: the words in a column, so a 96-sample run can be filtered in a spreadsheet."""
+        for url, col in ((f"/runs/{self.run_.id}/reference-summary.csv", "what_differs"),
+                         (f"/runs/{self.run_.id}/results.csv", "what_differs")):
+            rows = list(csv.DictReader(io.StringIO(self.client.get(url).text)))
+            by_bc = {r["barcode"]: r for r in rows}
+            self.assertEqual(by_bc["barcode02"][col],
+                             "MYB nonsense Tyr10*; +A at 4,175 in a run of 25 A")
+            self.assertEqual(by_bc["barcode01"][col], "")
+
+    def test_the_words_are_never_a_formula(self):
+        s2 = self.samples[1]
+        s2.job.reference_result = json.dumps({**json.loads(s2.job.reference_result),
+                                              "differences": ["-3 bp at 1,200"]})
+        self.db.commit()
+        rows = list(csv.DictReader(io.StringIO(services.reference_summary_csv(self.run_))))
+        self.assertEqual(rows[1]["what_differs"], "'-3 bp at 1,200")
+
+    def test_the_deliverables_keep_two_in_the_row(self):
         page = self.client.get(f"/runs/{self.run_.id}").text
         s = self.samples[0]
         row = page[page.index(f'id="deliv-{s.id}"'):]
         row = row[:row.index("</td>")]
         before_menu = row[:row.index('<details class="dlmore">')]
-        for word in ("Report", "FASTA", "GBK"):
+        for word in ("Report", "FASTA"):
             self.assertIn(f">{word}</a>", before_menu)
         menu = row[row.index('<span class="dlmenu">'):]
-        for word in ("Export (zip)", "Validate against a design", "Copy link"):
+        for word in ("GenBank (GBK)", "Export (zip)", "Validate against a design", "Copy link"):
             self.assertIn(f">{word}</a>", menu)
         self.assertNotIn("rk-clock", row)          # the results' time left is the run's
         self.assertIn(f'id="rclock-{self.run_.id}"', page)
+        self.assertIn(f'id="rinclk-{self.run_.id}"', page)  # and the raw reads', once too
+        self.assertNotIn('id="inpclk-', page)
 
 
 class ValidationLinkTest(_Run):

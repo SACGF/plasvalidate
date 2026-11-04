@@ -28,7 +28,7 @@
 {% macro config_detail(cfg, ov, approx) %}
   <form method="post" action="{{ ('/configurations/' ~ cfg.id) if cfg else '/configurations' }}" class="card cfgcard">
     <div class="cfghead">
-      <input name="name" value="{{ cfg.name if cfg else '' }}" class="cfgname" placeholder="e.g. 7kbp-plasmids" required>
+      <input name="name" value="{{ cfg.name if cfg else '' }}" class="cfgname" placeholder="e.g. 7kbp-plasmids" aria-label="Configuration name" required>
       <span class="sp"></span>
       {% if cfg and not can_edit %}<span class="hint">{{ cfg.lab.name if cfg.lab else 'Another account' }}'s: only its managers and owner can change it</span>{% else %}
       <button type="submit">{{ 'Save changes' if cfg else 'Create' }}</button>

@@ -177,7 +177,7 @@ class WindowAndSummaryTest(unittest.TestCase):
                          "1 breaks a protein (GFP frameshift at codon 21); 1 sits in a "
                          "regulatory element (lac promoter); 1 is silent (GFP Val11=). 1 sits "
                          "where nanopore reads often go wrong (a homopolymer or a methylation "
-                         "site): confirm by Sanger before acting on it.")
+                         "site), so the reads may not settle it.")
 
 
 class IupacTest(unittest.TestCase):

@@ -2,7 +2,7 @@
 {% block title %}Account · PlasValidate{% endblock %}
 {% block content %}
 <div class="head"><h1>Account</h1></div>
-{% if error %}<div class="err">{{ error }}</div>{% endif %}
+{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
 {% if notice %}<div class="card" role="status"><p class="hint" style="margin:0">{{ notice }}</p></div>{% endif %}
 
 <div class="card" style="max-width:640px">

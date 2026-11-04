@@ -3,6 +3,9 @@
   --muted:#5C6E6B; --line:#DBE6E3; --bg:#F5F8F7;
   --pass:#1E8A5A; --pass-soft:#E7F3EC; --warn:#B7791F; --warn-soft:#F7EEDD;
   --fail:#C0392B; --fail-soft:#F7E7E4;
+  /* text versions of pass and warn (4.5:1 on their tints and on white; the fills keep the
+     brighter ones), and a form control's edge (3:1 on white) */
+  --pass-ink:#1B7B50; --warn-ink:#8A5A00; --control:#7F8E8B;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);
@@ -18,13 +21,14 @@ a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .brand .dot{width:10px;height:10px;border-radius:3px;background:#fff;box-shadow:0 0 0 3px #ffffff33}
 .topnav .sp{flex:1}
 .topnav .navsp{width:1px;height:20px;background:#ffffff33;margin:0 8px}
-.topnav .who{font-size:12.5px;color:#ffffffcf;display:inline-flex;align-items:center;gap:7px}
+.topnav .who{font-size:12.5px;color:#fff;display:inline-flex;align-items:center;gap:7px;
+  white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
 .adminbadge{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;
   background:#ffffff26;padding:2px 7px;border-radius:999px}
 .banbadge{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;
   color:var(--fail);background:var(--fail-soft);padding:2px 7px;border-radius:999px}
 .banned-row{opacity:.55}
-.nav-link{color:#fff;font-size:13px;opacity:.92;padding:6px 11px;border-radius:8px;line-height:1;
+.nav-link{color:#fff;font-size:13px;opacity:1;padding:6px 11px;border-radius:8px;line-height:1;
   transition:background-color .14s ease,opacity .14s ease}
 .nav-link:hover{opacity:1;background:#ffffff1f;text-decoration:none}
 .nav-link.signout{opacity:.85}.nav-link.signout:hover{background:#ffffff26;opacity:1}
@@ -36,12 +40,30 @@ a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 
 .head{display:flex;align-items:center;gap:14px;margin-bottom:18px}
 .head h1{font-size:22px;margin:0;letter-spacing:-.01em}.head .sp{flex:1}
+.head .nav-link{white-space:nowrap}
 h1{font-size:22px;letter-spacing:-.01em}
 
 label{display:block;font-size:13px;color:var(--muted);margin-bottom:14px}
-input,textarea{width:100%;margin-top:5px;padding:10px 12px;border:1px solid var(--line);
+input,textarea{width:100%;margin-top:5px;padding:10px 12px;border:1px solid var(--control);
   border-radius:9px;font-size:14px;font-family:inherit}
-input:focus,textarea:focus{outline:2px solid var(--soft);border-color:var(--accent)}
+input:focus,textarea:focus{border-color:var(--accent)}
+/* a focus ring that shows on every control, a checkbox too (the old tint was 1.2:1) */
+input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible,
+.thsort:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* every select drawn alike (the per-row and toolbar ones refine this) */
+select{font:inherit;font-size:13px;color:var(--ink);background-color:#fff;border:1px solid var(--control);
+  border-radius:8px;padding:6px 28px 6px 10px;appearance:none;-webkit-appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235C6E6B' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 9px center;background-size:11px}
+.linkbtn{white-space:nowrap}
+/* read by a screen reader, not shown */
+.vh{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+  clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* links inside running text are underlined, not told apart by colour alone */
+p a,.hint a,.refnote a,.cfgbanner a,.sharebox a,.guide a,.auth-foot a{text-decoration:underline;text-underline-offset:2px}
+.card + .card{margin-top:14px}
+button.danger:not(.linkbtn):not(.ghost){background:var(--fail)}
+button.danger:not(.linkbtn):not(.ghost):hover{background:#9E2E22}
 code,.mono{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
 
 .btn,button{display:inline-block;padding:10px 18px;border:none;border-radius:9px;
@@ -103,10 +125,21 @@ input[type=file]::file-selector-button:hover{background:var(--soft);color:var(--
 .tbl{width:100%;border-collapse:collapse;font-size:13.5px}
 .tbl th{text-align:left;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;
   color:var(--muted);font-weight:600;padding:9px 10px;border-bottom:1px solid #C7D6D2;white-space:nowrap}
-.tbl td{padding:11px 10px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.tbl td{padding:10px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+/* the run table: long names wrap rather than push Deliverables off the page; and if it is
+   still too wide it scrolls in its own box */
+.tblwrap{overflow-x:auto}
+.runtbl td.al{max-width:230px;overflow-wrap:anywhere}
+.runtbl td.c-status{white-space:nowrap}
+.runtbl td.al{min-width:150px}
+/* what polishing changed: small, and wrapping, so it doesn't widen the column */
+.runtbl td.c-size .sub{white-space:normal;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:120px;margin-left:auto;line-height:1.3}
+/* a sortable header's words, a button for the keyboard, drawn as the header */
+.thsort{all:unset;cursor:pointer}
+.thsort:hover{color:var(--accent)}
 .tbl tr:last-child td{border-bottom:none}
 .tbl th.sortable{cursor:pointer;user-select:none}.tbl th.sortable:hover{color:var(--accent)}
-.tbl th.sortable::after{content:"⇅";opacity:.35;margin-left:5px;font-size:10px}
+.tbl th.sortable::after{content:"⇅";color:var(--control);margin-left:5px;font-size:10px}
 .tbl th.sortasc::after{content:"↑";opacity:1;color:var(--accent)}
 .tbl th.sortdesc::after{content:"↓";opacity:1;color:var(--accent)}
 .tbl tr.on{cursor:pointer}.tbl tr.on:hover td{background:var(--soft)}
@@ -119,12 +152,12 @@ select.rowcfg,.toolbar select,.refadd select{
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235C6E6B' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   background-repeat:no-repeat;background-position:right 9px center;background-size:11px;padding-right:28px}
 select.rowcfg{
-  margin:0;min-width:120px;max-width:180px;padding:6px 28px 6px 11px;
+  margin:0;min-width:0;max-width:130px;padding:6px 28px 6px 11px;
   font-family:inherit;font-size:12.5px;font-weight:500;line-height:1.3;color:var(--muted);
-  border:1px solid var(--line);border-radius:999px;background-color:#fff;cursor:pointer;
+  border:1px solid var(--control);border-radius:999px;background-color:#fff;cursor:pointer;
   transition:border-color .12s ease,background-color .12s ease,color .12s ease,box-shadow .12s ease}
 select.rowcfg:hover{border-color:var(--accent);color:var(--ink)}
-select.rowcfg:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--soft)}
+select.rowcfg:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 /* a sample overriding the Default reads as an accent-tinted chip */
 select.rowcfg.assigned{color:var(--accent-dark);font-weight:600;border-color:#0b6e6455;background-color:var(--soft)}
 select.rowcfg.saving{opacity:.55;cursor:progress}
@@ -137,14 +170,16 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 
 .pl{display:inline-flex;align-items:center;gap:7px;font-size:11.5px;font-weight:600;
   padding:3px 10px;border-radius:999px;white-space:nowrap}
-.pl.pend{background:#EEF2F1;color:#7C8A87}.pl.run{background:var(--soft);color:var(--accent)}
-.pl.pass{background:var(--pass-soft);color:var(--pass)}
-.pl.warn{background:var(--warn-soft);color:var(--warn)}
+.pl.pend{background:#EEF2F1;color:#646F6D}.pl.run{background:var(--soft);color:var(--accent)}
+.pl.pass{background:var(--pass-soft);color:var(--pass-ink)}
+.pl.warn{background:var(--warn-soft);color:var(--warn-ink)}
 .pl.fail{background:var(--fail-soft);color:var(--fail)}
 .err-pill{cursor:pointer}.err-pill:hover{box-shadow:0 0 0 2px var(--fail-soft)}
+button.err-pill{border:0;font-family:inherit;line-height:inherit}
+button.err-pill:hover{background:var(--fail-soft);color:var(--fail);box-shadow:0 0 0 2px #C0392B55}
 /* per-barcode force-kill button on running/queued rows */
-.killbtn{margin-left:7px;background:none;border:1px solid var(--line);color:var(--muted);border-radius:6px;
-  font-size:10px;line-height:1;padding:2px 5px;cursor:pointer;vertical-align:middle}
+.killbtn{margin-left:7px;background:none;border:1px solid var(--control);color:var(--muted);border-radius:6px;
+  font-size:10px;line-height:1;min-width:24px;min-height:24px;padding:2px 5px;cursor:pointer;vertical-align:middle}
 .killbtn:hover{border-color:var(--fail);color:var(--fail);background:var(--fail-soft)}
 .killbtn:disabled,.killbtn:disabled:hover{opacity:.5;cursor:progress;background:none;
   border-color:var(--line);color:var(--muted)}
@@ -196,7 +231,9 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 
 /* dashboard: one section per run */
 .runsec{margin:0 0 26px}
-.runhead{display:flex;align-items:baseline;gap:12px;margin:0 2px 10px}
+.runhead{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;margin:0 2px 10px}
+.runhead .linkbtn,.runhead .runmeta,.runhead .nav-link{white-space:nowrap}
+.runhead .nav-link{opacity:1}
 .runhead h2{font-size:16px;margin:0;letter-spacing:-.01em}
 .runhead .runmeta{font-size:12px;color:var(--muted)}
 .runhead .sp{flex:1}
@@ -206,7 +243,7 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .rk-clock{font-size:11.5px;color:var(--muted);cursor:help;white-space:nowrap;
   border:1px solid var(--line);border-radius:999px;padding:1px 8px;user-select:none}
 .rk-clock:empty{display:none}
-.rk-clock.soon{color:var(--warn);border-color:var(--warn-soft);background:var(--warn-soft)}
+.rk-clock.soon{color:var(--warn-ink);border-color:var(--warn-soft);background:var(--warn-soft)}
 
 /* link-style button (Delete run in the section header) */
 .linkbtn{background:none;border:none;color:var(--accent);font:inherit;font-size:13px;padding:0;cursor:pointer}
@@ -227,7 +264,7 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .rcell .rv{font-size:19px;font-weight:640;font-variant-numeric:tabular-nums;line-height:1.05}
 .rcell .rsub{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:2px}
 .rqc{font-size:14px}
-.rqc .qp{color:var(--pass);font-weight:700}.rqc .qw{color:var(--warn);font-weight:700}.rqc .qf{color:var(--fail);font-weight:700}
+.rqc .qp{color:var(--pass-ink);font-weight:700}.rqc .qw{color:var(--warn-ink);font-weight:700}.rqc .qf{color:var(--fail);font-weight:700}
 .rdcell{flex-direction:row;align-items:center;gap:13px}
 .rdonut{flex-shrink:0}
 .rleg{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--muted)}
@@ -242,13 +279,15 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
   border:1px solid var(--line);border-radius:999px;padding:1px 8px}
 .runhead .rown{font-size:11.5px;color:var(--muted)}
 .runhead .arch{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
-  color:var(--warn);background:var(--warn-soft);border-radius:999px;padding:2px 9px}
+  color:var(--warn-ink);background:var(--warn-soft);border-radius:999px;padding:2px 9px}
 
 /* hover-to-edit pencil on alias + approx-size cells */
 .editable{display:inline-flex;align-items:center;gap:5px}
 .editbtn{background:none;border:none;color:var(--muted);opacity:0;cursor:pointer;padding:0 2px;
   font-size:12px;line-height:1;transition:opacity .12s ease,color .12s ease}
-tr:hover .editbtn{opacity:.65}
+tr:hover .editbtn,tr:focus-within .editbtn{opacity:.65}
+.editbtn:focus-visible{opacity:1;outline:2px solid var(--accent)}
+.editbtn,.rtoggle{min-width:24px;min-height:24px}
 .editbtn:hover{opacity:1;color:var(--accent);background:none}
 .editin{width:96px;margin:0;padding:3px 6px;font-size:12.5px;border-radius:6px}
 .editin.al{width:150px}
@@ -262,7 +301,7 @@ tr:hover .editbtn{opacity:.65}
 
 /* folder-upload (new run) */
 .up-drop{border:1.5px dashed #C7D6D2;border-radius:12px;padding:22px;text-align:center;background:#fbfdfc;margin-bottom:6px}
-.up-drop input[type=file]{width:auto;margin-top:8px}
+.up-drop input[type=file]{width:auto;max-width:100%;margin-top:8px}
 .up-drop.dragover,.card.dragover{border-color:#0B6E64;background:#E4EEEC}
 /* a sample sheet or reference box that takes a dropped file (dropfiles.js pvDropInput): lit as
    the reads box is while a file is over it, and its refusal under it */
@@ -341,10 +380,12 @@ i.info:hover{border-color:var(--accent);color:var(--accent)}
 i.info::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 8px);transform:translateX(-50%);
   width:max-content;max-width:240px;white-space:normal;text-align:left;background:var(--ink);color:#fff;
   font-size:11.5px;font-weight:400;line-height:1.45;padding:8px 11px;border-radius:8px;
-  box-shadow:0 8px 24px -8px #0b201c80;opacity:0;visibility:hidden;transition:opacity .12s ease;z-index:60;pointer-events:none}
+  box-shadow:0 8px 24px -8px #0b201c80;opacity:0;visibility:hidden;transition:opacity .12s ease;z-index:60;pointer-events:none;
+  display:none;max-width:min(240px,calc(100vw - 32px))}
 i.info::before{content:"";position:absolute;left:50%;top:calc(100% + 3px);transform:translateX(-50%) rotate(45deg);
-  width:9px;height:9px;background:var(--ink);opacity:0;visibility:hidden;transition:opacity .12s ease;z-index:60}
-i.info:hover::after,i.info:hover::before{opacity:1;visibility:visible}
+  width:9px;height:9px;background:var(--ink);opacity:0;visibility:hidden;transition:opacity .12s ease;z-index:60;display:none}
+i.info:hover::after,i.info:hover::before,i.info:focus::after,i.info:focus::before{opacity:1;visibility:visible;display:block}
+i.info:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* a tip near the right edge opens leftwards so it stays on screen */
 i.info.tip-left::after{left:auto;right:-6px;transform:none}
 
@@ -360,19 +401,26 @@ i.info.tip-left::after{left:auto;right:-6px;transform:none}
 .xmix-tail{color:var(--muted)}
 .xmix-sub{margin:10px 0 2px;font-size:12px;font-weight:600;color:#5B3A88}
 .sameflag{display:inline-flex;align-items:center;margin-left:6px;padding:2px 7px;border-radius:999px;
-  font-size:10px;font-weight:700;letter-spacing:.06em;color:#2A7DAE;background:#E8F2F8;
+  font-size:10px;font-weight:700;letter-spacing:.06em;color:#246C97;background:#E8F2F8;
   border:1px solid #2A7DAE33;cursor:help;vertical-align:middle}
+a.sameflag{cursor:pointer;text-decoration:none}
+a.sameflag:hover{background:#D6E8F3}
+/* the run's pick for a design (#34): opens its clones side by side */
+.bestflag{display:inline-flex;align-items:center;justify-content:center;margin-left:6px;width:24px;height:24px;
+  border-radius:999px;font-size:12px;line-height:1;color:#8A6100;background:#FFF3D6;border:1px solid #8A610040;
+  text-decoration:none;vertical-align:middle}
+.bestflag:hover{background:#FFE7AD}
 .ctlflag{display:inline-flex;align-items:center;margin-left:6px;padding:2px 7px;border-radius:999px;
   font-size:10px;font-weight:700;letter-spacing:.06em;color:#5A5A5A;background:#EFEFEF;
   border:1px solid #5A5A5A33;cursor:help;vertical-align:middle}
 .ctlbox{display:inline-flex;align-items:center;gap:3px;margin-left:6px;font-size:11px;cursor:pointer}
 /* "2 other plasmids": hover (or focus) lists each */
 .xtip{position:relative;font-weight:700;color:#5B3A88;border-bottom:1px dotted #7A4FB0;cursor:help}
-.xtip::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 8px);width:max-content;max-width:420px;
+.xtip::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 8px);width:max-content;max-width:min(420px,calc(100vw - 32px));display:none;
   white-space:pre-line;background:var(--ink);color:#fff;font-size:11.5px;font-weight:400;line-height:1.5;
   padding:8px 11px;border-radius:8px;box-shadow:0 8px 24px -8px #0b201c80;opacity:0;visibility:hidden;
   transition:opacity .12s ease;z-index:60;pointer-events:none}
-.xtip:hover::after,.xtip:focus::after{opacity:1;visibility:visible}
+.xtip:hover::after,.xtip:focus::after{opacity:1;visibility:visible;display:block}
 
 /* =========================================================================
    Landing page (/, signed out). Its own lp- prefix: .hero is the sign-in split.
@@ -479,7 +527,7 @@ i.info.tip-left::after{left:auto;right:-6px;transform:none}
 .xswitch{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:550;
   color:var(--ink);cursor:pointer;user-select:none;white-space:nowrap}
 .xswitch input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
-.xswitch .xtrack{position:relative;width:34px;height:20px;border-radius:999px;background:var(--line-strong,#C7D6D2);
+.xswitch .xtrack{position:relative;width:34px;height:20px;border-radius:999px;background:var(--control);
   transition:background .15s ease;flex-shrink:0}
 .xswitch .xtrack::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
   background:#fff;box-shadow:0 1px 3px #0b201c40;transition:transform .15s ease}
@@ -529,7 +577,7 @@ i.info.tip-left::after{left:auto;right:-6px;transform:none}
 .oauth-btn svg{flex:none}
 .oauth-btn.github{background:#1f2328;border-color:#1f2328;color:#fff}
 .oauth-btn.github:hover{background:#32383f;border-color:#32383f}
-.auth-ok{background:var(--pass-soft);color:var(--pass);border:1px solid #bfe3cd;padding:11px 13px;border-radius:10px;
+.auth-ok{background:var(--pass-soft);color:var(--pass-ink);border:1px solid #bfe3cd;padding:11px 13px;border-radius:10px;
   font-size:13px;margin-bottom:16px}
 @media (max-width:880px){
   .login-split{grid-template-columns:1fr}
@@ -563,13 +611,13 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .rt-name{font-size:13.5px;font-weight:600;color:var(--ink)}
 .rt-help{font-size:11.5px;color:var(--muted);line-height:1.45}
 .rt-row input{position:absolute;opacity:0;width:0;height:0}
-.rt-sw{position:relative;flex:none;width:42px;height:24px;border-radius:999px;background:#cdd8d4;
+.rt-sw{position:relative;flex:none;width:42px;height:24px;border-radius:999px;background:var(--control);
   transition:background-color .16s ease}
 .rt-sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;
   background:#fff;box-shadow:0 1px 3px #0b201c45;transition:transform .16s ease}
 .rt-row input:checked ~ .rt-sw{background:var(--accent)}
 .rt-row input:checked ~ .rt-sw::after{transform:translateX(18px)}
-.rt-row input:focus-visible ~ .rt-sw{box-shadow:0 0 0 3px var(--soft)}
+.rt-row input:focus-visible ~ .rt-sw{outline:2px solid var(--accent);outline-offset:2px}
 
 /* =========================================================================
    Mobile / small screens
@@ -631,18 +679,20 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
   color:var(--muted);background:var(--bg);border:1px dashed var(--line);border-radius:9px}
 .refadd button{white-space:nowrap;flex:none;padding:8px 16px}
 .refadd select{margin:0;min-width:180px;padding:8px 28px 8px 12px;font:500 13px/1.3 inherit;color:var(--ink);
-  border:1px solid var(--line);border-radius:9px;background-color:#fff;cursor:pointer}
-.refadd select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--soft)}
+  border:1px solid var(--control);border-radius:9px;background-color:#fff;cursor:pointer}
+.refadd select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 .rowref{max-width:190px}
-.refres{font-size:12.5px;line-height:1.35}
+.refres{display:inline-block;font-size:12.5px;line-height:1.35;min-width:180px;max-width:260px}
+/* the differences in words: two lines at most here, the rest on hover and in "+N more" */
+.refres .dwords{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .refres .sub{display:block;color:var(--muted);font-size:11.5px}
 .refres .mut{font-weight:600}
-.refres .mut.yes{color:var(--fail)}.refres .mut.no{color:var(--pass)}
+.refres .mut.yes{color:var(--fail)}.refres .mut.no{color:var(--pass-ink);font-weight:400}
 .anon-designs{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-top:12px}
 .anon-auto{display:inline-flex;align-items:center;gap:7px;margin:0;font-size:13px}
 .anon-auto input{width:15px;height:15px;margin:0;accent-color:var(--accent)}
 .reftally{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;font-size:13px;margin:4px 0 10px;color:var(--muted)}
-.reftally b{color:var(--ink)}.reftally .ok{color:var(--pass);font-weight:600}.reftally .bad{color:var(--fail);font-weight:600}
+.reftally b{color:var(--ink)}.reftally .ok{color:var(--pass-ink);font-weight:600}.reftally .bad{color:var(--fail);font-weight:600}
 .reftally .linkbtn{margin-left:auto}
 .reftally .groupbtn{margin-left:auto;font:inherit;font-size:12px;font-weight:600;padding:3px 11px;border-radius:999px;
   border:1px solid var(--line);background:#fff;color:var(--muted);cursor:pointer}
@@ -652,8 +702,11 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 /* Group alike: a line between groups, a heavier one between designs */
 .tbl tr.gstart td{border-top:2px solid #d5e2de}
 .tbl tr.dstart td{border-top:3px solid #a9c1bb}
+.tbl tr.ghead td{border-top:3px solid #a9c1bb;background:#F4F8F7;padding:6px 12px;font-size:12px;color:var(--muted)}
+.tbl tr.ghead + tr td{border-top:0}
+.tbl tr.ghead a{font-weight:600}
 .refres .dmore{color:var(--muted);font-size:11px;cursor:help;white-space:nowrap}
-.reftally .warn{color:var(--warn);font-weight:600}
+.reftally .warn{color:var(--warn-ink);font-weight:600}
 .up-keep{border:1px solid #b7791f55;background:var(--warn-soft);border-radius:10px;padding:12px 14px;margin:10px 0}
 /* run share page: why a sample warned, failed or stopped, under its status */
 #run-share-table .why{max-width:340px;white-space:normal;margin-top:4px;line-height:1.35}
@@ -679,9 +732,18 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .cmpmap .cmplbl{font-size:8px;fill:var(--ink)}
 .cmpmap .cmpname{font-size:11px;font-weight:600;fill:var(--ink)}
 .cmpmap .cmplen{font-size:9.5px;fill:var(--muted)}
-.cmpmap .cmpmark line{stroke:var(--fail);stroke-width:2}
-.cmpmap .cmpmark text{font-size:8px;font-weight:700;fill:var(--fail)}
-.cmpmap .cmpmark.lit line{stroke-width:4}
+/* a difference's mark: ink, not a verdict colour (red read as FAIL) */
+.cmpmap .cmpmark line{stroke:#22303A;stroke-width:2}
+.cmpmap .cmpmark text{font-size:8px;font-weight:700;fill:#22303A}
+.cmpmap .cmpmark.lit line,.cmpmap .cmpmark:focus line{stroke-width:4}
+.cmpmap .cmpmark:focus{outline:none}
+.cmpmap .cmpmark:focus text{text-decoration:underline}
+.cmpmap .cmplead{fill:none;stroke:#9AA9A6;stroke-width:.6}
+.cmplegend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:8px 2px 0;font-size:12px;color:var(--muted)}
+.cmplegend span{display:inline-flex;align-items:center;gap:6px}
+.cmplegend i{display:inline-block;width:14px;height:6px;border-radius:2px}
+.cmplegend i.cmplegmark{width:2px;height:12px;background:#22303A;border-radius:0}
+.cmptbl tr:target td{background:var(--soft)}
 .cmpdl{display:flex;gap:10px;margin-top:14px}
 @media (max-width:880px){.cmpcards,.cmpmaps{grid-template-columns:1fr}}
 .cmpscroll{overflow-x:auto}                     /* the table scrolls on a phone */
@@ -714,7 +776,146 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .dctbl .dcplace{font-size:11px;font-weight:700;color:var(--muted)}
 .dctbl .dcwhy{font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.35}
 .dctbl .dccell{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
-.dctbl .dccell.same{color:var(--pass);font-family:inherit;font-size:12px}
+.dctbl .dccell.same{color:var(--muted);font-family:inherit;font-size:12px;text-align:center}
+.dctbl .dccell .bc{color:#566865}
 .dctbl .dccell.changed{color:var(--fail);background:var(--fail-soft)}
 .dctbl .dccell.doubt{color:var(--warn);background:var(--warn-soft)}
 .refres a.mono{color:inherit}.refres a.mono:hover{color:var(--accent)}
+
+/* a design's map on the References page (#33) */
+details.refmap{display:inline-block;margin-left:8px;font-size:12px}
+details.refmap summary{cursor:pointer;color:var(--accent,#0B6E64);list-style:none;display:inline}
+details.refmap summary::-webkit-details-marker{display:none}
+details.refmap[open]{display:block;margin:8px 0 4px}
+details.refmap .refmapbody{max-width:440px}
+details.refmap .cmpmap{max-width:420px}
+
+/* ---- layout review, 1.2.6 ------------------------------------------------------------- */
+/* the public run page: the table may use the page's width (the notes above it stay narrow) */
+.guide.shareguide{max-width:none}
+.shareguide > .card:not(:has(#run-share-table)){max-width:760px}
+#run-share-table .why{min-width:200px;font-size:12px;color:var(--muted)}
+/* the Compare banner keeps its button on screen whatever the names */
+.cmpbanner .cmpb-text{min-width:0;overflow-wrap:anywhere}
+/* hidden, it is out of the keyboard's way too, not just transparent */
+.cmpbanner{visibility:hidden;transition:transform .2s ease,opacity .2s ease,visibility 0s .2s}
+.cmpbanner.on{visibility:visible;transition-delay:0s}
+@media (max-width:560px){
+  .cmpbanner{flex-wrap:wrap;left:12px;right:12px;transform:translate(0,140%);width:auto}
+  .cmpbanner.on{transform:translate(0,0)}
+  .cmpbanner .cmpb-go{width:100%;text-align:center}
+}
+/* Compare: the report link a link, the A/B tag the label; the maps' names readable */
+.cmpcard a{font-size:13px}
+.cmpmap .cmplbl{font-size:10px}
+.cmpcard .cmptag{font-size:13px}
+/* clones of one design: the design's columns stay while the clones scroll by */
+.dctbl .cmpeff{min-width:240px}
+.dctbl .dcclone,.dctbl .dccell{max-width:160px}
+.dctbl th:nth-child(-n+3),.dctbl td:nth-child(-n+3){position:sticky;background:#fff;z-index:2}
+.dctbl th:nth-child(1),.dctbl td:nth-child(1){left:0;min-width:80px}
+.dctbl th:nth-child(2),.dctbl td:nth-child(2){left:80px;min-width:80px}
+.dctbl th:nth-child(3),.dctbl td:nth-child(3){left:160px;box-shadow:inset -1px 0 0 var(--line)}
+.dcscroll{max-height:75vh;overflow:auto}
+.dcscroll thead th{position:sticky;top:0;background:#fff;z-index:3}
+.dcscroll thead th:nth-child(-n+3){z-index:4}
+/* the cross-check card folds away */
+.xmix > summary{cursor:pointer;list-style:none}
+.xmix > summary::-webkit-details-marker{display:none}
+.xmix > summary::after{content:"▾";margin-left:8px;color:var(--muted)}
+.xmix:not([open]) > summary::after{content:"▸"}
+/* the lab picker on one line */
+.labchoice{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.labchoice .hint{margin:0;white-space:nowrap}
+.labchoice select{width:auto;margin:0;padding:5px 26px 5px 9px;font-size:12.5px;border:1px solid var(--control);border-radius:8px}
+/* the configurations form: inputs line up whatever their labels' length */
+.cfgf{justify-content:flex-end}
+.cfgf input,.cfgf select{min-width:0}
+select{font-family:inherit}
+.sharebox b{font-size:13px}
+/* reduced motion everywhere */
+@media(prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;scroll-behavior:auto!important}
+  .btn:hover,.lp-btn:hover{transform:none}}
+
+@media (max-width:680px){
+  /* the nav scrolls away with the page, rather than holding a quarter of a phone's screen */
+  .topnav{position:static}
+  .topnav .who{max-width:100%}
+  /* sign in first: the form is the reason for the page */
+  .login-split{min-height:0}
+  .signin{order:-1}
+  .hero-art{display:none}
+  /* a run's samples as cards: name and verdict on top, then the design and its files */
+  .tblwrap{overflow:visible}
+  table.runtbl,#run-share-table{display:block;white-space:normal;overflow:visible}
+  table.runtbl thead,#run-share-table thead{display:none}
+  table.runtbl tbody,#run-share-table tbody{display:block}
+  table.runtbl tr,#run-share-table tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;
+    padding:12px 4px;border-bottom:1px solid var(--line);align-items:start}
+  table.runtbl td,#run-share-table td{border:0;padding:0;max-width:none}
+  table.runtbl td.c-cb{grid-column:1;grid-row:1}
+  table.runtbl td.al,#run-share-table td.al{grid-column:2;grid-row:1}
+  table.runtbl td.c-status,#run-share-table td.st{grid-column:3;grid-row:1;text-align:right;white-space:normal}
+  table.runtbl td.c-size,table.runtbl td.c-ref,table.runtbl td.c-deliv,
+  #run-share-table td.rs,#run-share-table td.rf,#run-share-table td.lk{grid-column:2 / -1;text-align:left}
+  table.runtbl:not(.cfgmode) td.c-cfg,table.runtbl:not(.cfgmode) td.c-approx,table.runtbl td.c-time,
+  #run-share-table td.cf,#run-share-table td.ap,#run-share-table td.tm{display:none}
+  table.runtbl.cfgmode td.c-cfg,table.runtbl.cfgmode td.c-approx{grid-column:2 / -1;text-align:left}
+  table.runtbl tr.ghead{display:block;padding:8px 4px}
+  .refres{min-width:0;max-width:none}
+  .dctbl{white-space:normal}
+  .dctbl th:nth-child(-n+3),.dctbl td:nth-child(-n+3){position:static;box-shadow:none}
+  .dcscroll{max-height:none}
+  .cookie-text{min-width:0!important;flex-basis:100%}
+}
+.dctbl tbody th{text-transform:none;letter-spacing:0;font-size:13px;font-weight:400;color:var(--ink);
+  border-bottom:1px solid var(--line);vertical-align:top}
+.cmph{font-size:14px;margin:18px 2px 8px;color:var(--muted);font-weight:600}
+.cmptbl tr[data-d]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* the share page's table: its links are the table's, not running text */
+.guide.shareguide .tbl a{text-decoration:none}
+#run-share-table td.lk{min-width:150px;max-width:200px;font-size:12.5px;line-height:1.8}
+.labchoice select{max-width:240px}
+#run-share-table td.al{max-width:230px;overflow-wrap:anywhere}
+#run-share-table td.st .why{max-width:260px}
+#run-share-table td.tm{white-space:nowrap}
+@media (max-width:680px){
+  /* the share page's cards: the verdict and its reason under the name, the full width */
+  #run-share-table td.st{grid-column:1 / -1;grid-row:2;text-align:left}
+  #run-share-table td.al{grid-column:1 / -1;max-width:none}
+  #run-share-table td.rs,#run-share-table td.rf,#run-share-table td.lk{grid-column:1 / -1;max-width:none}
+  #run-share-table .why{min-width:0;max-width:none}
+}
+/* the plate map (#15) */
+.plate{margin:0 0 14px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.platebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
+.platebar label{margin:0;display:inline-flex;align-items:center;gap:6px}
+.platebar select{width:auto;font-size:12.5px;padding:4px 26px 4px 8px}
+.pgrid{display:grid;grid-template-columns:18px repeat(12,minmax(0,1fr));gap:4px;max-width:560px;align-items:center}
+.pgrid > .well{width:100%;max-width:40px;justify-self:center;box-sizing:border-box}
+.pcol,.prow{font-size:10.5px;color:var(--muted);text-align:center;align-self:center}
+.well{display:flex;align-items:center;justify-content:center;position:relative;aspect-ratio:1;border-radius:50%;
+  font-size:11px;font-weight:700;color:#fff;text-decoration:none;border:2px solid transparent}
+.well:hover{text-decoration:none;filter:brightness(.92)}
+.well:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.well.wempty{background:#F1F5F4;border:1px dashed #C7D6D2}
+.well.v-pass{background:var(--pass-ink)}.well.v-warn{background:var(--warn-ink)}.well.v-fail{background:var(--fail)}
+.well.v-run{background:var(--accent);opacity:.7}.well.v-pend{background:#B5C3C0}
+.well.mix{border-color:#7A4FB0}
+.well .wbest{position:absolute;top:-6px;right:-6px;font-style:normal;font-size:11px;color:#8A6100;
+  background:#FFF3D6;border-radius:50%;width:15px;height:15px;line-height:15px;text-align:center}
+.plate.pick .well:not(.lit):not(.wempty){opacity:.25}
+.pleg{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-top:10px;font-size:12.5px}
+.plegd{all:unset;cursor:default;padding:2px 8px;border:1px solid var(--line);border-radius:999px}
+.plegd:focus-visible{outline:2px solid var(--accent)}
+.plegd b{color:var(--accent)}
+.plegv{display:inline-flex;align-items:center;gap:5px;color:var(--muted)}
+.plegv .well{display:inline-block;width:11px;height:11px;border:0;margin-left:6px}
+.platebtn.on{background:var(--soft)}
+@media (max-width:680px){.pgrid{gap:2px}.well{font-size:9px;border-width:1px}}
+@media print{.plate[hidden]{display:none}}
+/* a difference's primers and digest on the Compare page (#14) */
+.cmpaid{margin-top:6px;font-size:12px}
+.cmpaid summary{cursor:pointer;color:var(--accent)}
+.cmpaid > div{margin-top:3px;color:var(--ink);overflow-wrap:anywhere}
+@media print{.cmpaid{display:block}.cmpaid summary{color:var(--ink)}}

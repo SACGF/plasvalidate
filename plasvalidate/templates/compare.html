@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {#- Two clones of a run side by side (#25, compare.py): B relative to A. -#}
 {% block title %}{{ (result.a.name ~ ' and ' ~ result.b.name) if result else 'Compare' }} · PlasValidate{% endblock %}
+{% block head %}{% if public %}<meta name="robots" content="noindex, nofollow">{% endif %}{% endblock %}
 {% block content %}
 <div class="head">
   <h1>Compare two clones</h1>
@@ -33,25 +34,37 @@
 </div>
 
 {% if result.differences %}
+<h2 class="cmph">Differences</h2>
 <div class="card cmpscroll">
   <table class="tbl cmptbl">
     <thead><tr>
-      <th>#</th><th style="text-align:right">On {{ result.a.name }}</th>
-      <th style="text-align:right">On {{ result.b.name }}</th>
+      <th>#</th><th style="text-align:right" title="The position on {{ result.a.name }}">On A</th>
+      <th style="text-align:right" title="The position on {{ result.b.name }}">On B</th>
       <th>Change</th><th>Where</th><th>What it does</th>
-      <th style="text-align:right" title="The share of {{ result.a.name }}'s reads with its own base, then with {{ result.b.name }}'s">Reads, {{ result.a.name }}</th>
-      <th style="text-align:right" title="The share of {{ result.b.name }}'s reads with its own base, then with {{ result.a.name }}'s">Reads, {{ result.b.name }}</th>
+      <th style="text-align:right" title="The share of {{ result.a.name }}'s reads with its own base, then with {{ result.b.name }}'s">Reads, A</th>
+      <th style="text-align:right" title="The share of {{ result.b.name }}'s reads with its own base, then with {{ result.a.name }}'s">Reads, B</th>
     </tr></thead>
     <tbody>
     {%- macro pct(x) -%}{{ '%.1f%%'|format(x * 100) if x is not none else '-' }}{%- endmacro -%}
     {% for d in result.differences %}
-      <tr data-d="{{ d.n }}">
+      <tr data-d="{{ d.n }}" id="cmpd-{{ d.n }}" tabindex="0">
         <td class="mono">{{ d.n }}</td>
-        <td class="ln mono">{{ '{:,}'.format(d.pos_a) if d.pos_a else '-' }}</td>
-        <td class="ln mono">{{ '{:,}'.format(d.pos_b) if d.pos_b else '-' }}</td>
-        <td>{{ d.change }}{% if d.read_error %} <span class="bc" title="It sits where nanopore reads often go wrong (a long run, a methylation site): confirm by Sanger">(may be a read error)</span>{% endif %}</td>
+        {#- each position opens that clone's report at it, in the read support (#39) -#}
+        <td class="ln mono">{% if d.pos_a %}<a href="{{ result.a.report }}#pos={{ d.pos_a }}{{ ',' ~ d.a|length if d.a|length > 1 else '' }}" target="_blank" title="The reads at this base in {{ result.a.name }}'s report">{{ '{:,}'.format(d.pos_a) }}</a>{% else %}-{% endif %}</td>
+        <td class="ln mono">{% if d.pos_b %}<a href="{{ result.b.report }}#pos={{ d.pos_b }}{{ ',' ~ d.b|length if d.b|length > 1 else '' }}" target="_blank" title="The reads at this base in {{ result.b.name }}'s report">{{ '{:,}'.format(d.pos_b) }}</a>{% else %}-{% endif %}</td>
+        <td>{{ d.change }}{% if d.read_error %} <span class="bc" title="It sits where nanopore reads often go wrong (a long run, a methylation site), so the reads may not settle it">(may be a read error)</span>{% endif %}</td>
         <td>{{ d.where }}</td>
-        <td class="cmpeff">{{ d.effect }}</td>
+        <td class="cmpeff">{{ d.effect }}
+          {%- set c = d.confirm -%}
+          {%- if c %}
+          <details class="cmpaid"><summary>{{ c.primers_text }}{% if c.enzymes %} · {{ c.enzymes|map(attribute='name')|join(', ') }}{% endif %}</summary>
+            {%- if c.primers %}
+            <div class="mono">F 5′-{{ c.primers.forward.seq }}-3′ <span class="bc">{{ '%.1f'|format(c.primers.forward.tm) }} °C</span></div>
+            <div class="mono">R 5′-{{ c.primers.reverse.seq }}-3′ <span class="bc">{{ '%.1f'|format(c.primers.reverse.tm) }} °C</span></div>
+            {%- endif %}
+            {%- for e in c.enzymes %}<div>{{ e.text }}</div>{% else %}<div>{{ c.enzymes_text }}</div>{% endfor %}
+          </details>
+          {%- endif %}</td>
         <td class="ln mono" title="{{ pct(d.a_share_other) }} with {{ result.b.name }}'s">{{ pct(d.a_share) }}{% if d.a_depth %}<div class="bc sub">of {{ '{:,}'.format(d.a_depth) }} reads</div>{% endif %}</td>
         <td class="ln mono" title="{{ pct(d.b_share_other) }} with {{ result.a.name }}'s">{{ pct(d.b_share) }}{% if d.b_depth %}<div class="bc sub">of {{ '{:,}'.format(d.b_depth) }} reads</div>{% endif %}</td>
       </tr>
@@ -62,31 +75,52 @@
 {% endif %}
 
 {% if maps %}
+<h2 class="cmph">Maps</h2>
 <div class="cmpmaps">
   <div class="card">{{ maps[0]|safe }}</div>
   <div class="card">{{ maps[1]|safe }}</div>
 </div>
+<div class="cmplegend" aria-label="Map key">
+  {% for colour, words in legend %}<span><i style="background:{{ colour }}"></i>{{ words }}</span>{% endfor %}
+  {% if result.differences %}<span><i class="cmplegmark"></i>a difference, numbered as in the table (marks close together share one)</span>{% endif %}
+</div>
 {% endif %}
 
 <div class="cmpdl">
-  {% if result.differences %}<a class="btn ghost" href="/compare.tsv?{{ query }}">Differences (TSV) ↓</a>{% endif %}
-  <a class="btn ghost" href="/compare.fasta?{{ query }}">Both sequences (FASTA) ↓</a>
+  {% if result.differences %}<a class="btn ghost" href="{{ tsv_url }}">Differences (TSV) ↓</a>{% endif %}
+  <a class="btn ghost" href="{{ fasta_url }}">Both sequences (FASTA) ↓</a>
 </div>
+{% if share %}
+<div class="sharebox">
+  <div class="sharehd"><b>Share this comparison</b> <span class="hint">Anyone with this link sees
+    this comparison and can open both reports (read-only, no sign-in). It is made of the two
+    reports' own links, so it shows nothing they don't, and it stops working when either
+    report's link is reset.
+    <button class="ghost" type="button" onclick="navigator.clipboard.writeText(location.origin + '{{ share }}'); this.textContent='Copied'">Copy link</button></span></div>
+</div>
+{% endif %}
 {% endif %}
 {% endblock %}
 
 {% block script %}
 <script>
 // a difference lit in the table and on both maps together
+// (a mark drawn for several close together lights each of them; keyboard focus does as hover)
 (function () {
-  function light(n, on) {
-    document.querySelectorAll('[data-d="' + n + '"]').forEach(function (el) { el.classList.toggle('lit', on); });
+  function light(ns, on) {
+    ns.forEach(function (n) {
+      document.querySelectorAll('tr[data-d="' + n + '"]').forEach(function (el) { el.classList.toggle('lit', on); });
+      document.querySelectorAll('.cmpmark[data-ds]').forEach(function (el) {
+        if (el.getAttribute('data-ds').split(' ').indexOf(String(n)) >= 0) el.classList.toggle('lit', on);
+      });
+    });
   }
-  document.querySelectorAll('[data-d]').forEach(function (el) {
-    var n = el.getAttribute('data-d');
-    el.addEventListener('mouseenter', function () { light(n, true); });
-    el.addEventListener('mouseleave', function () { light(n, false); });
-  });
+  function hook(el, ns) {
+    ['mouseenter', 'focusin'].forEach(function (ev) { el.addEventListener(ev, function () { light(ns, true); }); });
+    ['mouseleave', 'focusout'].forEach(function (ev) { el.addEventListener(ev, function () { light(ns, false); }); });
+  }
+  document.querySelectorAll('tr[data-d]').forEach(function (el) { hook(el, [el.getAttribute('data-d')]); });
+  document.querySelectorAll('.cmpmark[data-ds]').forEach(function (el) { hook(el, el.getAttribute('data-ds').split(' ')); });
 })();
 </script>
 {% endblock %}
