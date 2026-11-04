@@ -44,6 +44,17 @@ def _create_without(columns: set, tables: set = frozenset()) -> None:
 
 
 class SchemaUpgradeTest(PortalTest):
+    def setUp(self):
+        super().setUp()
+        # These tests drop and remake the tables under the engine's pooled connections, which a
+        # server never does. A connection an earlier test left in the pool can still read the
+        # old tables (SQLite WAL keeps its snapshot) and then refuses an ALTER as a duplicate
+        # column; start them from fresh connections, as a server's start does.
+        self.db.close()
+        db.engine.dispose()
+        self.db = db.SessionLocal()
+        self.addCleanup(self.db.close)
+
     def test_a_1_0_3_database_gets_every_new_column(self):
         models.Base.metadata.drop_all(db.engine)
         _create_without(SINCE_1_0_3)
