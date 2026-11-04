@@ -51,6 +51,19 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(rr.source("example_aligned", None, None),
                          rr.source("example", None, None))
 
+    def test_the_primers_group_must_deliver_what_sup_delivers(self):
+        # m13_FBC24981 reruns sup_FBC24981's reads with --primers and is held to its golden rows
+        data = Path("/d")
+        self.assertEqual(rr.source("m13_FBC24981", data, None), Path("/d/basecalls/sup/FBC24981"))
+        self.assertEqual(rr.EXTRA_ARGS["m13_FBC24981"][0], "--primers")
+        from validation_engine.inserts import read_primers
+        self.assertEqual(read_primers(Path(rr.EXTRA_ARGS["m13_FBC24981"][1]))[0].name, "m13")
+        row = {"group": "m13_FBC24981", "barcode": "barcode01", "backend": "cpu",
+               "verdict": "PASS", "length": "100", "sha256": "a" * 64, "reasons": ""}
+        golden = {("sup_FBC24981", "barcode01", "cpu"): dict(row, group="sup_FBC24981")}
+        self.assertEqual(rr.compare([row], golden), [])
+        self.assertEqual(len(rr.compare([dict(row, sha256="b" * 64)], golden)), 1)
+
 
 class CompareTest(unittest.TestCase):
     ROW = {"group": "g", "barcode": "barcode01", "backend": "cpu", "verdict": "PASS",

@@ -17,6 +17,9 @@ long homopolymers, hac reads and ELP repeat arrays.
   read set) always runs, and is what the scheduled CI job checks.
 - It exits 0 when every sample matches, 1 with a `CHANGED` line per sample that differs, and 2
   when a run fails or nothing could run.
+- The `m13_FBC24981` group runs `sup_FBC24981`'s reads again with `--primers m13_primers.tsv`
+  (ONT's M13 pair) and is held to `sup_FBC24981`'s golden rows: finding the inserts must change
+  no delivered sequence, verdict or reason. It has no rows of its own and `--record` skips it.
 - Golden values are kept per Medaka backend (`cpu` or `gpu`), which can differ by a base.
   `--cpu` hides the GPU.
 

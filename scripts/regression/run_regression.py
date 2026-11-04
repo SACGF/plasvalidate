@@ -36,6 +36,12 @@ REPO = HERE.parents[1]
 GOLDEN = HERE / "golden.tsv"
 FIELDS = ("group", "barcode", "backend", "verdict", "length", "sha256", "reasons")
 EXAMPLE = REPO / "plasvalidate" / "example_data" / "sample"
+# Groups that run another group's reads again with extra options that must change nothing
+# delivered: each barcode is compared with that group's golden row (no golden rows of their
+# own). m13_FBC24981 is sup_FBC24981 with --primers, the per-commit proof that finding the
+# inserts changes no sequence, verdict or reason.
+SAME_AS = {"m13_FBC24981": "sup_FBC24981"}
+EXTRA_ARGS = {"m13_FBC24981": ["--primers", str(HERE / "m13_primers.tsv")]}
 
 
 def read_panel(path: Path = HERE / "panel.tsv") -> list[dict]:
@@ -53,6 +59,7 @@ def read_golden(path: Path = GOLDEN) -> dict[tuple, dict]:
 
 def source(group: str, data: Path | None, elp: Path | None) -> Path | None:
     """The folder of barcodeNN folders a group's reads are in, or None if not given."""
+    group = SAME_AS.get(group, group)
     if group in ("example", "example_aligned"):
         return EXAMPLE
     if group == "elp":
@@ -138,7 +145,7 @@ def compare(got: list[dict], golden: dict[tuple, dict], *,
     """What changed, one line per sample (nothing when all match)."""
     lines = []
     for r in got:
-        g = golden.get((r["group"], r["barcode"], r["backend"]))
+        g = golden.get((SAME_AS.get(r["group"], r["group"]), r["barcode"], r["backend"]))
         name = f"{r['group']} {r['barcode']}"
         if g is None:
             lines.append(f"{name}: no golden value for the {r['backend']} backend (--record)")
@@ -189,6 +196,9 @@ def main(argv=None) -> int:
     groups: dict[str, list[str]] = {}
     for row in read_panel():
         groups.setdefault(row["group"], []).append(row["barcode"])
+    for group, base in SAME_AS.items():
+        if base in groups:
+            groups[group] = list(groups[base])
     got, skipped = [], []
     for group, barcodes in groups.items():
         if args.only and group not in args.only:
@@ -200,7 +210,8 @@ def main(argv=None) -> int:
         inp = stage(group, barcodes, src, args.out)
         run_dir = args.out / "runs" / group
         cmd = [sys.executable, "-m", "validation_engine", "-p", str(args.threads), "auto",
-               str(inp), "-o", str(run_dir), "--threads", "1", "--no-progress"]
+               str(inp), "-o", str(run_dir), "--threads", "1", "--no-progress",
+               *EXTRA_ARGS.get(group, [])]
         print(f"[{group}] {' '.join(cmd)}", flush=True)
         log = args.out / f"{group}.log"
         with open(log, "w") as fh:
@@ -216,6 +227,7 @@ def main(argv=None) -> int:
         print("nothing was run")
         return 2
     if args.record:
+        got = [r for r in got if r["group"] not in SAME_AS]     # they have no rows of their own
         write_golden(got)
         print(f"recorded {len(got)} sample(s) ({be}) in {GOLDEN}")
         return 0
