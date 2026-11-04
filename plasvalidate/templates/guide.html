@@ -81,7 +81,7 @@
     <ol class="gsteps">
       <li><b>Upload.</b> On <a href="/runs/new">New run</a>, choose your <code>fastq_pass</code> folder.
         Each <code>barcodeNN</code> sub-folder becomes one sample, and a flat folder of FASTQs is treated
-        as a single barcode. Unaligned BAM works as well: Dorado writes BAM unless told
+        as a single barcode. Tested on plasmids up to 22 kb; above 30 kb a sample WARNs. Unaligned BAM works as well: Dorado writes BAM unless told
         <code>--emit-fastq</code>, so you can upload <code>bam_pass</code>, or re-basecalled sup reads, as
         they are. The read tags that name the basecaller model are kept, so Medaka picks the matching
         model. A BAM aligned to a reference is refused: its reads may have been clipped to fit it. A sample sheet is optional (columns: barcode, alias, approx_size, client,

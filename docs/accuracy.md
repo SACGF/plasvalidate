@@ -153,6 +153,8 @@ in about 20 seconds, a sample took a median of 29 seconds (11-93 s), and all 96 
   not make or sequence these clones.
 - **Tested on** Oxford Nanopore R10.4.1 reads of plasmids grown in E. coli. R9.4.1 reads and
   plasmids grown in other hosts are untested.
+- **Size.** Tested on plasmids up to 22 kb (p12, 22,256 bp); above 30 kb a sample WARNs, since
+  every check leans on reads that span the whole plasmid, and those are fewer on a large one.
 - **Without a design**, a sample whose reads all agree passes even if its sequence differs
   from the published design, as barcode02 does. Only supplying the design reports the
   difference.

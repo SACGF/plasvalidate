@@ -205,7 +205,7 @@ class PipelineConfig:
     # on the 384-clone benchmark it reproduced the design for 367 clones against Flye's 362,
     # never missed a clone Flye got right, ran 4.3x faster, had none of Flye's timeouts, and
     # gave identical output on identical re-runs where Flye's answer on hard clones changed.
-    # "flye" (--nano-hq) and "canu" (needs canu on PATH; not on ARM) remain selectable. The
+    # "flye" (--nano-hq) and "canu" (needs canu on PATH) remain selectable. The
     # fallback_assembler below still applies on failure regardless of this choice.
     assembler: str = "miniasm"
     # threads is the ONLY per-stage parallelism: handed to the external

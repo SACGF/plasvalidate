@@ -8,7 +8,8 @@
     the server (multi-GB is fine; each file streams one at a time). Every <code>barcodeNN</code> in the folder becomes a job;
     a flat folder of FASTQs with no barcode sub-folders is treated as a <b>single barcode</b>.
     Unaligned BAM from Dorado (or MinKNOW's <code>bam_pass</code> folder) works too.
-    Add a sample sheet to name/route them (<a href="/samplesheet/example">example ↓</a>); without one, aliases default to the barcode.</p>
+    Add a sample sheet to name/route them (<a href="/samplesheet/example">example ↓</a>); without one, aliases default to the barcode.
+    Tested on plasmids up to 22 kb; above 30 kb a sample WARNs.</p>
 
   <div id="up-err" class="err" role="alert" style="display:none"></div>
 

@@ -98,6 +98,43 @@ class TestEvaluateNotAssembled(unittest.TestCase):
         self.assertEqual(rec.warnings, [])
 
 
+class TestEvaluateUntestedSize(unittest.TestCase):
+    """1.3.1 (7b): above 30 kb a sample WARNs that it is larger than anything tested."""
+
+    def _size_warns(self, rec):
+        evaluate(rec)
+        return [r for r in rec.reasons if "larger than any plasmid" in r]
+
+    def test_just_under_the_limit_is_quiet(self):
+        self.assertEqual(self._size_warns(_rec(length=29_999)), [])
+        self.assertEqual(self._size_warns(_rec(length=30_000)), [])
+
+    def test_just_over_the_limit_warns_with_the_tested_size(self):
+        rec = _rec(length=30_001)
+        self.assertEqual(self._size_warns(rec), [
+            "30,001 bp is larger than any plasmid PlasValidate has been tested on (up to "
+            "22,256 bp); its checks rely on reads that span the whole plasmid, which are "
+            "fewer at this size"])
+        self.assertEqual(rec.verdict, "WARN")
+
+    def test_expected_size_when_nothing_assembled(self):
+        rec = QCRecord(barcode="bc", assembled=False, expected_size=35_214)
+        warns = self._size_warns(rec)
+        self.assertEqual(len(warns), 1)
+        self.assertTrue(warns[0].startswith("35,214 bp is larger"))
+        self.assertEqual(rec.verdict, "FAIL")
+        self.assertEqual(rec.reasons[0], "no assembly produced")
+
+    def test_prediction_alone(self):
+        rec = QCRecord(barcode="bc", assembled=False, predicted_size=40_000,
+                       draw_status="low_coverage")
+        self.assertTrue(self._size_warns(rec)[0].startswith("40,000 bp is larger"))
+
+    def test_the_assembled_length_wins_over_the_sizes_given(self):
+        # a 5 kb assembly of a sample the operator called 40 kb: the length is what is judged
+        self.assertEqual(self._size_warns(_rec(length=5000, predicted_size=40_000)), [])
+
+
 class TestEvaluateSizeWindow(unittest.TestCase):
     """Assembly length vs the operator's expected-size window (a hard FAIL)."""
 
