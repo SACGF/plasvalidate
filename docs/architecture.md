@@ -103,6 +103,21 @@ the same answer in any order. Stages worth knowing about:
   `~/.cache/plasvalidate/plannotate`, capped at 2 GB with the least recently used entries going
   first; `--no-annotate-cache` turns it off and `--annotate-cache-dir` / `--annotate-cache-gb`
   move and size it. `annotation_summary.tsv` says where each annotation came from.
+- **Provenance** (`pipeline._write_provenance`, 1.3.1). Each barcode's subtree holds
+  `provenance.json`, written as the barcode starts (so an errored sample has it too), and
+  export delivers it as `<alias>.provenance.json`. Schema 1:
+
+  | Key | What |
+  |---|---|
+  | `schema_version` | 1. Adding a key keeps it; renaming or removing one moves it to 2. A file without it was written before 1.3.1 and is delivered as it is |
+  | `plasvalidate` | the version of the code that ran |
+  | `barcode` | the barcode |
+  | `python` | the Python version |
+  | `tools` | `{tool: version}` for the tools this machine has (minimap2, Medaka, pLannotate, ...) |
+  | `intermediates` | `plain` or `gzip`: what `compress` came to |
+  | `disk_used_pct` | how full the subtree's filesystem was at the start |
+  | `config` | the primary and fallback assemblers (the report labels the assembly from them) |
+  | `settings` | every pipeline setting as given, except `annotate_cache_dir`, `annotate_cache_scope` (an owner) and `medaka_cmd`; a model file by its name only. So a file downloaded through a share link names no server path or account |
 - **Read-support quality** (`support_quality.py`, 1.3.1). A per-base quality for the delivered
   sequence from PlasValidate's own pileup on it (`13_support/<bc>.base_support.tsv`), written
   as `<alias>.final.fastq` and given as a mean in the report. At each base, with `d` the depth
