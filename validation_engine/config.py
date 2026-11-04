@@ -40,6 +40,12 @@ def _compress_from_args(args: Any) -> str:
     return chosen or "auto"
 
 
+def _env_on(name: str) -> bool:
+    """An environment flag: 1, true, yes or on."""
+    import os
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 # Settings that change what QC decides, not only what is drawn. A run records them
 # (qc_config.json) and the report names any that differ from the default next to the verdict:
 # reports are shared by link, and whoever reads one never saw the settings page.
@@ -93,6 +99,7 @@ INTERNAL_SETTINGS = (
     "het_minor_lo", "het_minor_hi",   # what counts as a variable position; het_purity is
                                        # the user's threshold
     "annotate_cache_scope",     # the portal sets it per owner when the cache is per user
+    "medaka_model_explicit",    # the command line sets it: --medaka-model was given
 )
 # Not on the portal's configuration page. Server-wide on the portal (set by its operator
 # through environment variables: threads, the annotation cache), tied to inputs the portal
@@ -109,6 +116,8 @@ CLI_ONLY_SETTINGS = (
     "deconcat_read_copy_tol", "deconcat_tolerance", "anchor_confirm", "hard_retry_coverage",
     "polish_max_overlap",
     "second_plasmid",           # labels only, on by default; new in 1.2, not yet on the portal
+    "basecaller_model",         # 1.3.1: for reads whose headers don't name it
+    "offline",                  # server-wide on the portal (PLASVALIDATE_OFFLINE)
     # the portal sets these from a run's references (New run and the configure screen),
     # not from a configuration
     "reference_match", "reference_inserts",
@@ -294,9 +303,19 @@ class PipelineConfig:
     # Dam/Dcm-context miscalls plain models can't AND improves homopolymer-length accuracy.
     # ON by default: the FBC24981 benchmark confirmed it fixes single-base homopolymer indels
     # (e.g. barcodes 18/22/24/25) with zero regressions on any IDENTICAL/CLEANER sample.
-    # Disable with --no-bacteria; when on, the bacterial model is used and `medaka_model`
-    # is ignored.
+    # Disable with --no-bacteria. When on, the bacterial model is used and `medaka_model` is
+    # used only when it was given (medaka_model_explicit, from --medaka-model): then it
+    # polishes every barcode in one pass, in place of the bacterial and hac models
+    # (polish_bacteria). Before 1.3.1 a --medaka-model under --bacteria was silently ignored.
     medaka_bacteria: bool = True
+    medaka_model_explicit: bool = False
+    # The basecaller model the reads came from, for reads whose headers don't name it (or name
+    # it wrongly): Medaka's model is picked from it (medaka_models.basecaller_plan). "" = read
+    # the headers, as before 1.3.1.
+    basecaller_model: str = ""
+    # Stop before the run when a Medaka model the reads need isn't installed, instead of
+    # letting Medaka download it (medaka_models); PLASVALIDATE_OFFLINE=1 does the same.
+    offline: bool = False
     # Depth handed to Medaka, as a multiple of the draft length. A plasmid run is thousands
     # of x deep (8,856x on a typical benchmark barcode) and Medaka's per-position call stops
     # moving long before that, so everything past the cap is minimap2 and feature-generation
@@ -449,6 +468,11 @@ class PipelineConfig:
     report_annotation: bool = True
     report_base_support: bool = True
 
+    def polish_bacteria(self) -> bool:
+        """Polish with the bacterial methylation model: on by default, off with --no-bacteria
+        or when a --medaka-model was given (it then polishes in its place)."""
+        return self.medaka_bacteria and not self.medaka_model_explicit
+
     @property
     def assembly_needed(self) -> bool:
         """Whether the assembly (+ polish) must run: any section that depends on the
@@ -478,6 +502,12 @@ class PipelineConfig:
         "annotate_cache": lambda a: not getattr(a, "no_annotate_cache", False),
         "repolish": lambda a: bool(getattr(a, "repolish", False))
                               and not getattr(a, "no_repolish", False),
+        # None = not given (the field's default); a bare read, as before
+        "medaka_model": lambda a: (a.medaka_model if a.medaka_model is not None
+                                   else PipelineConfig.medaka_model),
+        "medaka_model_explicit": lambda a: getattr(a, "medaka_model", None) is not None,
+        "basecaller_model": lambda a: getattr(a, "basecaller_model", None) or "",
+        "offline": lambda a: bool(getattr(a, "offline", False)) or _env_on("PLASVALIDATE_OFFLINE"),
     }
 
     # Fields the original read as a REQUIRED bare attribute (``args.<field>``, no getattr
@@ -488,7 +518,7 @@ class PipelineConfig:
         "min_size", "min_plasmid_size", "target_coverage", "min_coverage_frac",
         "subsamples", "max_subsamples", "seed", "read_window_low", "read_window_high",
         "threads", "deconcat_read_copy_tol", "deconcat_tolerance", "reconcile_tolerance",
-        "medaka_model", "medaka_cmd", "polish_max_overlap", "reorient_min_coverage",
+        "medaka_cmd", "polish_max_overlap", "reorient_min_coverage",
     })
 
     @classmethod

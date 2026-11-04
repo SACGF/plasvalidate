@@ -100,18 +100,21 @@ owner of the environment:
 
 ```bash
 /opt/conda/envs/plasvalidate/bin/plannotate setupdb
-/opt/conda/envs/plasvalidate/bin/medaka tools download_models --models \
-    r1041_e82_400bps_bacterial_methylation r1041_e82_400bps_sup_v5.0.0 \
-    r1041_e82_400bps_hac_v5.0.0
+/opt/conda/envs/plasvalidate/bin/validation-engine models fetch --set default
 ```
 
-The bacterial methylation model is the one the portal polishes sup reads with by default; the
-sup model is used when a configuration turns methylation-aware polishing off. Reads basecalled
-with a hac model are polished with the hac model Medaka picks from their headers:
-`r1041_e82_400bps_hac_v5.0.0` for reads from Dorado's hac v5.0.0 model (the benchmark's). Reads
-from another hac version get their own model, fetched the first time it's needed. Without this
-step the first jobs download the model themselves, which needs outbound internet access, and
-Medaka stores it in the service user's home when it can't write to the environment.
+`models fetch --set default` installs the 14 models a run can need (about 28 MB): the
+bacterial methylation model the portal polishes sup reads with by default, the sup model used
+when a configuration turns methylation-aware polishing off, Medaka's default for reads whose
+headers name no model, and the hac model of every hac basecaller Medaka knows (hac reads are
+polished with their own model, picked from their headers). It prints one line per model and
+exits 1 if any failed; `validation-engine models check` lists what is installed. Without this
+step the first jobs download a model themselves, which needs outbound internet access (Medaka's
+download has no timeout), and Medaka stores it in the service user's home when it can't write to
+the environment. On a server with no network, copy the models from another install with
+`models fetch --from <its medaka/data folder>` and set `PLASVALIDATE_OFFLINE=1`: a sample whose
+reads need a model that isn't installed then errors, naming it, instead of waiting on the
+network, and the worker logs any default model that is missing as it starts.
 
 Then check that the service user sees both:
 

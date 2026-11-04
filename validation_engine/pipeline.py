@@ -604,11 +604,13 @@ def run_barcode(
                         processes=1, model=config.medaka_model,
                         threads=config.threads, medaka_cmd=config.medaka_cmd,
                         max_overlap=config.polish_max_overlap,
-                        bacteria=config.medaka_bacteria,
+                        bacteria=config.polish_bacteria(),
                         timeout=config.medaka_timeout,
                         max_depth=config.medaka_max_depth,
                         progress=None,
-                        hac_hybrid=config.polish_hac_hybrid,
+                        hac_hybrid=config.polish_hac_hybrid and not config.medaka_model_explicit,
+                        basecaller=("" if config.medaka_model_explicit
+                                    else config.basecaller_model), offline=config.offline,
                     )
 
             # -- reorient (rotate/strand-normalise) -------------------------------
@@ -676,12 +678,14 @@ def run_barcode(
                         processes=1, model=config.medaka_model,
                         threads=config.threads, medaka_cmd=config.medaka_cmd,
                         max_overlap=config.polish_max_overlap,
-                        bacteria=config.medaka_bacteria,
+                        bacteria=config.polish_bacteria(),
                         timeout=config.medaka_timeout,
                         max_depth=config.medaka_max_depth, progress=None,
                         # as the first pass: without it a hac sample's repolish replaced the
                         # strand hybrid with the hac model alone
-                        hac_hybrid=config.polish_hac_hybrid,
+                        hac_hybrid=config.polish_hac_hybrid and not config.medaka_model_explicit,
+                        basecaller=("" if config.medaka_model_explicit
+                                    else config.basecaller_model), offline=config.offline,
                     )
 
             # most-processed sequence: repolish > reorient > polish (first that produced a FASTA).

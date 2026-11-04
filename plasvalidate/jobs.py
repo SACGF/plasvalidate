@@ -67,6 +67,10 @@ def public_error(msg: str | None) -> str | None:
 # What a stored job error means, for someone who isn't an administrator: matched on the
 # error's own words (lower case), most specific first. (headline, advice)
 _ERROR_HELP = (
+    # before "stalled", which "isn't installed" holds
+    (("isn't installed, and this server is offline",),
+     "This server is offline and lacks the Medaka model these reads need",
+     "The server's administrator can install it with validation-engine models fetch."),
     (("jobtimeoutexception", "maximum timeout"),
      "It ran longer than the 4-hour limit for one sample",
      "Very long or repeat-rich plasmids can take hours. Run it with fewer reads (a lower depth "
@@ -1595,6 +1599,15 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
     return best_sub, best_r
 
 
+def _set_offline(config) -> None:
+    """An offline server (PLASVALIDATE_OFFLINE): a missing Medaka model errors the sample,
+    and its error says the server is offline (explain_error)."""
+    config.offline = settings.offline
+    if settings.offline:
+        from validation_engine.steps import polish as polish_step
+        polish_step.OFFLINE_WHERE = "server"
+
+
 def _set_annotate_cache(config, owner_id: int) -> None:
     """Point a job's pLannotate cache at the server's (see Settings.annotate_cache_dir for the
     shared versus per-user trade-off)."""
@@ -1781,6 +1794,7 @@ def run_sample_job(sample_id: int) -> str:
         # The pLannotate cache belongs to the server, not to a configuration: set after the
         # merge so a stored configuration can't point it elsewhere or into another user's scope.
         _set_annotate_cache(config, run.owner_id)
+        _set_offline(config)
         approx_size = configs.resolve_approx_size(sample, cfg_row)
 
         # Sheet for QC + report: written fresh from the CURRENT DB values (not the run's

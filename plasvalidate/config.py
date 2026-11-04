@@ -200,6 +200,10 @@ class Settings:
     annotate_cache_per_user: bool = False
     annotate_cache_gb: float = 2.0
     annotate_cache_days: float = 30.0
+    # PLASVALIDATE_OFFLINE=1 (1.3.1): a sample whose reads need a Medaka model that isn't
+    # installed errors, naming it, instead of Medaka trying to download it. The worker logs
+    # which of the default models are missing as it starts.
+    offline: bool = False
     # Strict-Transport-Security max-age (seconds), sent only when session_https_only. One day
     # by default, so a broken certificate can't lock browsers out for long; raise it once
     # HTTPS is known to be stable.
@@ -335,6 +339,7 @@ def load_settings() -> Settings:
         annotate_cache_dir=annotate_cache_dir,
         annotate_cache_enabled=_env_flag("PLASVALIDATE_ANNOTATE_CACHE", True),
         annotate_cache_per_user=_env_flag("PLASVALIDATE_ANNOTATE_CACHE_PER_USER", False),
+        offline=_env_flag("PLASVALIDATE_OFFLINE", False),
         annotate_cache_gb=_env_float("PLASVALIDATE_ANNOTATE_CACHE_GB", 2.0),
         annotate_cache_days=_env_float("PLASVALIDATE_ANNOTATE_CACHE_DAYS",
                                        float(max(RETENTION_DAYS, ANON_RETENTION_DAYS))),

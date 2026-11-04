@@ -152,6 +152,25 @@ difference (`forward_primer`, `reverse_primer`, 5' to 3', their Tm and `product_
 `digest` the enzymes whose site the difference makes or breaks, with both versions' fragments;
 `primers` says the pair in words, or why there is none.
 
+## Offline and on-site
+
+A site with no network needs, copied from an install that has one:
+
+- Medaka's models: `validation-engine models fetch --set default` where there is a network
+  (the 14 models a run can need, about 28 MB, into Medaka's `data/` folder), then on the
+  offline machine `validation-engine models fetch --from <that data folder>`, which copies
+  them and checks each opens. `--set all` takes every consensus model Medaka knows, and
+  `--model NAME` adds one. `validation-engine models check` lists them as installed or
+  missing.
+- pLannotate's `data/` folder, with the sha256 of its database archive to check the copy.
+
+Then run with `--offline` (or `PLASVALIDATE_OFFLINE=1`): before anything is made, the run
+reads the first reads of each barcode and stops when a model they need isn't installed,
+naming it and the barcodes that need it. Without it, Medaka downloads a missing model the first
+time it is needed, and that download has no timeout, so behind a firewall that drops packets a
+run can wait for a long time. Every plasmid map carries its plotting library inside it, so
+opening one contacts no other site.
+
 ## Tests
 
 The tests are plain `unittest`. Run them from the repository root, so every portal module
