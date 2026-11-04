@@ -32,6 +32,12 @@ base, and FASTA and GenBank files.
   by part of the molecules; from 20% of the reads it FAILs.
 - **Every check explains itself.** Each QC check shows the value it measured beside its
   threshold.
+- **Inserts, line-ups and a dot plot, as labels.** Give a primers file (EPI2ME's format) and
+  each sample's insert between them comes as its own FASTA with a table of where it sits.
+  Inserts with no insert reference, and plasmids with no design, that are within 2% of each
+  other are lined up, listing only where they differ. Each report has a dot plot of the
+  sequence against itself, which opens by itself when it holds a repeat array or an inverted
+  repeat. None of them changes a verdict.
 
 ![A PlasValidate report: barcode01, a 6,361 bp circular plasmid, PASS on 15 of 15 QC checks](docs/images/report.png)
 

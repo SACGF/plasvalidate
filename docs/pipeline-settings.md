@@ -89,6 +89,9 @@ doesn't take, or assembly details the A/B of every setting found nothing in:
 | `--references` | none | the design, as FASTA or GenBank, or a folder of `<barcode>.fasta` designs, to rotate to and compare with |
 | `--reference-match` | `name` | with several designs: `name` takes the one named after the barcode or alias; `closest` the one the plasmid differs from least, so the designs need no naming |
 | `--insert-reference NAME` | none | check the design NAME as an insert (a region of the plasmid) whatever its length; repeat for several |
+| `--primers FILE` | none | primer pairs to find each sample's insert by: a tab-separated file of name, 5′ primer and 3′ primer (each as ordered, 5′ to 3′), no header line, as EPI2ME reads. Each pair is looked for on both strands of the circular final sequence, and the stretch from one primer to the other, primers included, is written as `<alias>.insert.fasta` (`validation_engine export`), with where it sits in `<out>/inserts.tsv`. The inserts are then lined up (`lineup/`, `run_lineup.tsv`). A label only: no verdict changes |
+| `--primer-mismatches` | 2 | most mismatches allowed in each primer's match, as EPI2ME's `primer_mismatch`; no insertions or deletions |
+| `--line-up-plasmids` | off | (`auto`) line up the delivered plasmids that have no design but are within 2% of each other, and list where they differ (`lineup/plasmid_<n>.msa.fasta`, `run_lineup.tsv`). A label only |
 | `--no-second-plasmid` | on | turn off assembling the reads a sample over the 10% second-plasmid line leaves (`16_second/`) |
 | `--reorient-min-coverage` | 0.5 | skip rotation to a reference covering less than this share |
 | `--min-length` / `--max-length` | 0 (off) | read length filters, as EPI2ME has |

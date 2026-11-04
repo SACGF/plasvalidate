@@ -186,6 +186,19 @@
         are made of. <i>Plasmid purity</i> is the share of plasmid-length reads the delivered sequence explains end
         to end; <i>non-plasmid reads</i> is the share of the reads checked that barely align to it, such as host DNA or
         debris, with the part that is E. coli given separately. Both are for information and don't change the verdict.</li>
+      <li><b>Insert.</b> When the run has primers (a tab-separated file of name, 5′ primer and 3′ primer, no
+        header line, as EPI2ME reads; uploaded on the run's configure screen, or stored with its reference set):
+        where the insert between them sits, on either strand and across base 1, its length with the primers
+        included, and the mismatches in each primer (up to 2). Its FASTA is a download, and the run page has every
+        sample's in one table. When a pair isn't found, or binds more than once, it says so. It changes no
+        verdict.</li>
+      <li><b>Details: dot plot.</b> The sequence against itself: each line is a stretch of 30 bases or more
+        found twice, along the diagonal for a direct repeat and across it (dashed) for an inverted one, with the
+        longest listed beneath. It opens by itself when the sequence holds a repeat array or an inverted repeat of
+        50 bp or more. It draws; it checks nothing.</li>
+      <li><b>Line-ups.</b> On the run page: inserts with no insert reference, and plasmids with no design,
+        that are within 2% of each other, listed only where they differ, with the alignment as FASTA and a table.
+        A design's clones have their own page from the Reference column.</li>
       <li><b>Multiple sizes.</b> If no expected size was given and the reads suggest several plasmid sizes,
         each is assembled and the strongest is shown, with the alternatives listed.</li>
       <li><b>Methods and provenance.</b> The footer states how this sample was processed: the assembler, how many

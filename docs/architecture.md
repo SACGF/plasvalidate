@@ -30,6 +30,7 @@ published into the run's top-level folders:
     design each barcode is checked against, the closest of several with --reference-match closest)
   → 10b_polish (a second Medaka pass, only with --repolish)
   → 11_annotate (pLannotate) → 12_variants (comparison with the design, only with --references)
+  → 12b_inserts (each primer pair's insert, only with --primers)
   → 13_support (per-base pileup) → 14_heterogeneity (mixed-clone and second-plasmid checks)
   → 15_structural (deletions and insertions in part of the molecules, circularity)
   → 16_second (a sample over the 10% second-plasmid line: the reads left over, assembled)
