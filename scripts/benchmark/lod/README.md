@@ -12,7 +12,7 @@ else, runs the engine on the mixture and records what QC said. The paper's Table
 | `score_lod.py` | the scorer: `lod_cells.tsv`, `lod95.tsv` and `LOD.md` |
 | `archive/<engine>.jsonl.gz` | every run's result, per engine (no paths in them) |
 | `expected_<engine>.tsv` | each archive's cells, which `score_lod.py --check` and the tests compare with |
-| `results/<engine>/` | the scored tables of an archived engine |
+| `tables/<engine>/` | the scored tables of an archived engine |
 | `thresholds.tsv` | the QC thresholds behind these limits, checked against the code by a test |
 
 ## The data and the mixtures
@@ -66,7 +66,9 @@ name. So a rerun on a new engine uses the same reads, and only the engine differ
   `medaka_backend` and the route, and which checks flagged the run: from 1.3.0 on also at FAIL
   level (`*_fail`).
 
-On 8 processes beside other work, 1.3.0 took about 6 s of wall time per run (about 37 s each).
+The 1.3.0 rerun (5,130 runs, Medaka on the CPU) took 97.5 run-hours: 29, 68 and 108 s a run
+at 100x, 500x and 2,000x, 130 s for a mixed clone (its co-segregation test), so about 6 hours
+on 16 processes. 995edd2's 4,410 runs, with Medaka on a GPU, took 33.6 run-hours.
 
 ## Scoring
 
