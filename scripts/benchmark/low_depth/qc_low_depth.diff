@@ -1,0 +1,144 @@
+--- a/validation_engine/qc.py
++++ b/validation_engine/qc.py
+@@ -37,6 +37,11 @@
+ DEFAULT_MEDAKA_MODEL = "r1041_e82_400bps_bacterial_methylation"   # polish._BACTERIAL_MODEL
+ DEFAULT_MIN_CONSENSUS_DEPTH = 60.0   # the default target coverage (config.target_coverage)
+ MIN_COVERAGE_WARN = 30.0     # warn below this achieved fold-coverage
++# From this share of the default floor (the target coverage) up, a sample whose only failure
++# is the consensus depth, and whose sequence matches the supplied design exactly with every
++# other check passed, WARNs ("LOW DEPTH, sequence likely right") instead of FAILing (1.3.1 K1,
++# tuned and tested on the remade depth tiers, scripts/benchmark/README.md "Low depth").
++LOW_DEPTH_WARN_FRAC = 0.25
+ # Read diversity: the DISTINCT coverage across all subsamples must exceed the per-
+ # subsample depth by at least this factor. If not, the subsamples reused the same reads
+ # (correlated, not independent replicates) — the per-subsample "60x" is misleading.
+@@ -714,13 +719,15 @@
+     # us adequate depth. So we fail on consensus depth < target, not on the aligned fraction
+     # (e.g. 4 of 30 window reads aligning is only ~4x, well under target -> FAIL for depth).
+     floor = t.consensus_depth_floor()
++    depth_fail = None
+     if (record.consensus_depth is not None and floor
+             and record.reads_in_window and record.reads_in_window > 0):
+         if record.consensus_depth < floor[0]:
+-            fail.append(
++            depth_fail = (
+                 f"read-anchored consensus depth {record.consensus_depth:.0f}x is below the "
+                 f"{floor[0]:.0f}x {floor[1]}; too few reads aligned to support "
+                 f"the consensus")
++            fail.append(depth_fail)
+ 
+     # Read-anchored consensus agreement: FAIL when fewer than the required fraction of
+     # covered columns clear the per-column agreement floor — i.e. the reads don't broadly
+@@ -937,6 +944,21 @@
+     fail += ref_fail
+     warn += ref_warn
+ 
++    # LOW DEPTH, sequence likely right: below the default floor, but the sequence is the
++    # supplied design base for base and nothing else is wrong. Without a design, or with any
++    # difference from it, or with an explicit --min-consensus-depth, it stays a FAIL.
++    if (depth_fail and fail == [depth_fail] and floor and floor[1] == "target coverage"
++            and record.consensus_depth >= LOW_DEPTH_WARN_FRAC * floor[0]
++            and record.ref_status in ("ok", "identical") and not record.ref_variants
++            and not record.ref_described
++            and all(w.startswith(("low depth ", "low read diversity:")) for w in warn)):
++        fail.remove(depth_fail)
++        warn.insert(0, f"LOW DEPTH, sequence likely right: read-anchored consensus depth "
++                       f"{record.consensus_depth:.0f}x is below the {floor[0]:.0f}x target "
++                       f"coverage, but the sequence matches the supplied design exactly and "
++                       f"every other check passed; a second version or plasmid is harder to "
++                       f"see at this depth")
++
+     record.failures = fail
+     record.warnings = warn
+     record.reasons = fail + warn
+--- /dev/null
++++ b/tests/test_qc_low_depth.py
+@@ -0,0 +1,81 @@
++"""The LOW DEPTH WARN (1.3.1 K1 step 2): below the default floor, a sample whose sequence matches
++the supplied design exactly, and that nothing else flags, WARNs instead of FAILing.
++
++Anything else keeps the FAIL: no design, a difference from it, an explicit
++--min-consensus-depth, a depth under LOW_DEPTH_WARN_FRAC of the floor, any other warning (a
++homopolymer, a second version, a second plasmid), or a design checked as a region.
++
++Run:  python -m unittest tests.test_qc_low_depth -v
++"""
++
++from __future__ import annotations
++
++import unittest
++
++from validation_engine.qc import LOW_DEPTH_WARN_FRAC, QCRecord, QCThresholds, evaluate
++
++T = QCThresholds(target_coverage=60.0)
++
++
++def _rec(**overrides) -> QCRecord:
++    """Assembled and circular, 40x consensus depth, and the design matched base for base."""
++    base = dict(barcode="bc", assembled=True, circular=True, length=5000, consensus_depth=40.0,
++                reads_in_window=200, coverage=40.0, ref_status="identical", ref_identity=100.0,
++                ref_variants=0, ref_len=5000, ref_plasmid_covered=1.0, ref_covered=1.0)
++    base.update(overrides)
++    return QCRecord(**base)
++
++
++class LowDepthWarnTest(unittest.TestCase):
++
++    def test_warn_when_the_sequence_matches_the_design(self):
++        r = evaluate(_rec(), T)
++        self.assertEqual(r.verdict, "WARN")
++        self.assertEqual(r.failures, [])
++        self.assertTrue(r.warnings[0].startswith("LOW DEPTH, sequence likely right: "
++                                                 "read-anchored consensus depth 40x is below "
++                                                 "the 60x target coverage"))
++        self.assertIn("low depth 40x (min 60x)", r.warnings)
++
++    def test_fail_without_a_design(self):
++        r = evaluate(_rec(ref_status=None, ref_identity=None, ref_variants=None, ref_len=None,
++                          ref_plasmid_covered=None, ref_covered=None), T)
++        self.assertEqual(r.verdict, "FAIL")
++
++    def test_fail_with_one_difference(self):
++        r = evaluate(_rec(ref_status="ok", ref_identity=99.98, ref_variants=1), T)
++        self.assertEqual(r.verdict, "FAIL")
++        self.assertEqual(len(r.failures), 2)
++
++    def test_fail_with_an_explicit_floor(self):
++        r = evaluate(_rec(), QCThresholds(target_coverage=60.0, min_consensus_depth=60.0))
++        self.assertEqual(r.verdict, "FAIL")
++
++    def test_fail_below_the_fraction_of_the_floor(self):
++        floor = LOW_DEPTH_WARN_FRAC * 60.0
++        self.assertEqual(evaluate(_rec(consensus_depth=floor - 0.1), T).verdict, "FAIL")
++        self.assertEqual(evaluate(_rec(consensus_depth=floor), T).verdict, "WARN")
++
++    def test_fail_with_a_homopolymer_or_a_second_version(self):
++        r = evaluate(_rec(repeat_problems=["repeat array at bases 1-900: most reads carry 1 "
++                                           "fewer copy"]), T)
++        self.assertEqual(r.verdict, "FAIL")
++        r = evaluate(_rec(split_sites=["base 1,234: C in 25% of reads, T in the sequence"]), T)
++        self.assertEqual(r.verdict, "FAIL")
++
++    def test_fail_when_the_design_is_checked_as_a_region(self):
++        r = evaluate(_rec(ref_status="region", ref_len=1000, ref_plasmid_covered=0.2), T)
++        self.assertEqual(r.verdict, "FAIL")
++
++    def test_fail_with_a_possible_second_plasmid(self):
++        r = evaluate(_rec(second_species_share=0.12, reads_informative=30), T)
++        self.assertEqual(r.verdict, "FAIL")
++        self.assertTrue(any(w.startswith("possible second plasmid") for w in r.warnings))
++
++    def test_full_depth_is_unchanged(self):
++        r = evaluate(_rec(consensus_depth=300.0, coverage=None), T)
++        self.assertEqual(r.verdict, "PASS")
++
++
++if __name__ == "__main__":
++    unittest.main()
+--- a/scripts/benchmark/lod/thresholds.tsv
++++ b/scripts/benchmark/lod/thresholds.tsv
+@@ -20,3 +20,4 @@
+ CONFIDENT_FRACTION	validation_engine.steps.structural:CONFIDENT_FRACTION	0.2	from this share on both strands a structural variant FAILs, below it WARNs	1.0.0
+ DEFAULT_MIN_CONSENSUS_DEPTH	validation_engine.qc:DEFAULT_MIN_CONSENSUS_DEPTH	60.0	the consensus-depth FAIL floor when no target coverage is set	1.0.0
+ MIN_COVERAGE_WARN	validation_engine.qc:MIN_COVERAGE_WARN	30.0	the low-depth WARN floor when no target coverage is set	1.0.0
++LOW_DEPTH_WARN_FRAC	validation_engine.qc:LOW_DEPTH_WARN_FRAC	0.25	from this share of the default floor up, a depth-only FAIL whose sequence matches the supplied design exactly WARNs instead	1.3.1
