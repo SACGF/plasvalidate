@@ -1,0 +1,50 @@
+name: Container self-test
+
+# The published image's self-test (docs/on-site.md): pull the pushed image by its digest and
+# run scripts/onsite_smoke.sh, which runs the bundled sample with no network and starts the
+# portal. It builds nothing (the image is built and pushed from the lab workstation, see
+# docs/container.md, "Publishing an image").
+#
+# Not enabled yet: no image has been published. It runs only when the repository variable
+# CONTAINER_SMOKE is "on", and only by hand. Once the first image is pushed and the ghcr
+# package can be read by Actions, set the variable and add the tag trigger:
+#   push:
+#     tags: ["v*"]
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "The image by digest, e.g. ghcr.io/sacgf/plasvalidate@sha256:..."
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  selftest:
+    if: vars.CONTAINER_SMOKE == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Sign in to ghcr.io (read only)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Pull the image by digest
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          case "$IMAGE" in *@sha256:*) ;; *) echo "give the image by digest" >&2; exit 1 ;; esac
+          docker pull "$IMAGE"
+
+      - name: Self-test, no network
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: scripts/onsite_smoke.sh "$IMAGE"
