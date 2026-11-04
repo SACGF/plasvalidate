@@ -244,6 +244,41 @@ class TestExportBarcode(_TmpMixin):
         self.assertFalse((out_dir / "My_Sample.final.fasta").exists())
 
 
+class TestExportProvenance(_TmpMixin):
+    """1.3.1 (P1a): provenance.json goes out as <stem>.provenance.json, as it was written."""
+
+    PROV = b'{"schema_version": 1, "barcode": "bc"}'
+
+    def test_copied_from_the_subtree(self):
+        self._mk("09_polish").joinpath("bc.fasta").write_text(f">c\n{_dna(120)}\n")
+        self.root.joinpath("provenance.json").write_bytes(self.PROV)
+        out_dir = self._mk("export")
+        res = export_barcode(self.root, "bc", "My Sample", out_dir)
+        self.assertEqual(res.files, ["My_Sample.final.fasta", "My_Sample.provenance.json"])
+        self.assertEqual((out_dir / "My_Sample.provenance.json").read_bytes(), self.PROV)
+
+    def test_copied_from_a_command_line_run_folder(self):
+        self._mk("09_polish").joinpath("bc.fasta").write_text(f">c\n{_dna(120)}\n")
+        self._mk("barcodes/bc").joinpath("provenance.json").write_bytes(self.PROV)
+        out_dir = self._mk("export")
+        res = export_barcode(self.root, "bc", "bc", out_dir)
+        self.assertIn("bc.provenance.json", res.files)
+
+    def test_an_old_file_without_a_schema_is_copied_as_it_is(self):
+        old = b'{"plasvalidate": "1.2.0"}'
+        self._mk("09_polish").joinpath("bc.fasta").write_text(f">c\n{_dna(120)}\n")
+        self.root.joinpath("provenance.json").write_bytes(old)
+        out_dir = self._mk("export")
+        export_barcode(self.root, "bc", "bc", out_dir)
+        self.assertEqual((out_dir / "bc.provenance.json").read_bytes(), old)
+
+    def test_no_file_without_one(self):
+        self._mk("09_polish").joinpath("bc.fasta").write_text(f">c\n{_dna(120)}\n")
+        out_dir = self._mk("export")
+        res = export_barcode(self.root, "bc", "bc", out_dir)
+        self.assertEqual(res.files, ["bc.final.fasta"])
+
+
 class TestRun(_TmpMixin):
     def _write_sheet(self, text: str) -> Path:
         path = self.root / "samples.csv"

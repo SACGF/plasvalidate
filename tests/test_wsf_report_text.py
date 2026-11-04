@@ -178,6 +178,14 @@ class AnnotationOffTest(unittest.TestCase):
         self.assertTrue(d["deliverables"]["ready"])
         self.assertEqual([f["ext"] for f in d["deliverables"]["files"]], ["FASTA"])
 
+    def test_the_provenance_file_is_listed_when_the_run_wrote_one(self):
+        # 1.3.1 (P1a): export copies it as <stem>.provenance.json
+        d = _extract(annotation=False, provenance={"schema_version": 1, "barcode": BC})
+        files = d["deliverables"]["files"]
+        self.assertEqual([f["ext"] for f in files], ["FASTA", "JSON"])
+        self.assertEqual(files[1]["name"], f"{BC}.provenance.json")
+        self.assertEqual(files[1]["desc"], "what produced it: versions and settings")
+
     def test_genes_row_waits_while_annotation_is_still_running(self):
         d = _extract(annotation=True, annotated=False, support=False, finished=False)
         self.assertFalse(d["_done"])

@@ -15,6 +15,10 @@ and, when the sample was checked against a reference:
   <alias>.differences.tsv    each difference from that design, on the plasmid
   <alias>.consequences.tsv   what each difference does: codon, amino acid, HGVS, the reads
 
+and always, when the run recorded it:
+
+  <alias>.provenance.json    what produced it: versions and settings (schema_version 1)
+
 The sequence is our final assembly (reorient output if it ran, else polish); the
 annotation files are the pLannotate outputs, copied and renamed, the GenBank named after the
 sample with the version, QC verdict and reference in its description.
@@ -211,7 +215,36 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
             (out_dir / f"{stem}.consequences.tsv").write_text(table, encoding="utf-8")
             files.append(f"{stem}.consequences.tsv")
 
+    prov = copy_provenance(run_dir, barcode, out_dir, stem)
+    if prov:
+        files.append(prov)
+
     return ExportResult(barcode, alias, files=files)
+
+
+def provenance_path(run_dir: Path, barcode: str) -> Path | None:
+    """The barcode's ``provenance.json``: in *run_dir* itself (a barcode's subtree, as the
+    portal keeps it), else in ``barcodes/<barcode>`` (a command-line run folder)."""
+    for path in (Path(run_dir) / "provenance.json",
+                 Path(run_dir) / "barcodes" / barcode / "provenance.json"):
+        if path.is_file():
+            return path
+    return None
+
+
+def copy_provenance(run_dir: Path, barcode: str, out_dir: Path, stem: str) -> str | None:
+    """Copy the barcode's provenance.json, as it was written, to ``<stem>.provenance.json``
+    in *out_dir*; its name, or None when the run wrote none."""
+    src = provenance_path(run_dir, barcode)
+    if src is None:
+        return None
+    name = f"{stem}.provenance.json"
+    try:
+        shutil.copyfile(src, Path(out_dir) / name)
+    except OSError as exc:              # it informs; never lose the export to it
+        log.warning("%s: provenance not copied: %s", barcode, exc)
+        return None
+    return name
 
 
 def run(run_dir: Path, sample_sheet: Path | None, output_dir: Path) -> list[ExportResult]:

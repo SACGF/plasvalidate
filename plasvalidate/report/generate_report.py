@@ -1326,6 +1326,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         if (run_dir / "12_variants" / f"{barcode}.differences.tsv").is_file():
             files.append({"ext": "TSV", "name": f"{stem}.differences.tsv",
                           "desc": "each difference from the reference"})
+        if provenance is not None:          # export copies it as <stem>.provenance.json
+            files.append({"ext": "JSON", "name": f"{stem}.provenance.json",
+                          "desc": "what produced it: versions and settings"})
         # the same, turned round (made as they are downloaded): for a design file written the
         # other way round, which free SnapGene can't flip on import
         revcomp = [{"ext": "FASTA", "key": "fasta_rc"}]

@@ -808,8 +808,12 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     deliv = settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}" / sample.barcode
     deliv.mkdir(parents=True, exist_ok=True)
 
-    # alias-named final.fasta + annotations (.gbk/.csv/.plasmid_map.html)
-    export_mod.export_barcode(subtree, sample.barcode, sample.alias, deliv, verdict=verdict)
+    # alias-named final.fasta + annotations (.gbk/.csv/.plasmid_map.html) + provenance.json
+    res = export_mod.export_barcode(subtree, sample.barcode, sample.alias, deliv,
+                                    verdict=verdict)
+    if res.status == "no_assembly":        # nothing assembled: what produced it, still
+        export_mod.copy_provenance(subtree, sample.barcode, deliv,
+                                   sanitize_alias(sample.alias) or sample.barcode)
 
     # variant calls, if a reference was supplied
     vcf = subtree / "12_variants" / f"{sample.barcode}.vcf"
@@ -890,6 +894,12 @@ def _flush_partial_report(sample: "models.Sample", error_msg: str) -> Path | Non
                 Path(sample.run.sample_sheet_path) if sample.run.sample_sheet_path else None)
             data = reporting.extract(subtree, sample.barcode, sheet)
             reporting.add_download_urls(data, sample.id)
+        except Exception:
+            pass
+        try:                            # what produced it, for an errored sample too
+            from validation_engine import export as export_mod
+            export_mod.copy_provenance(subtree, sample.barcode, deliv,
+                                       sanitize_alias(sample.alias) or sample.barcode)
         except Exception:
             pass
     data["error"] = error_msg           # surface the failure regardless of how far it got

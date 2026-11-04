@@ -56,8 +56,11 @@ class TestProvenanceFile(unittest.TestCase):
 
     def test_contents(self):
         prov = self._run(30.0)
+        settings = prov.pop("settings")
         self.assertEqual(prov, {
+            "schema_version": 1,
             "plasvalidate": validation_engine.__version__,
+            "barcode": "barcode07",
             "python": platform.python_version(),
             "tools": {"minimap2": "2.31-r1302"},
             "intermediates": "plain",
@@ -65,6 +68,35 @@ class TestProvenanceFile(unittest.TestCase):
             "config": {"assembler": pipeline.PipelineConfig.assembler,
                        "fallback_assembler": pipeline.PipelineConfig.fallback_assembler},
         })
+        self.assertEqual(settings["assembler"], pipeline.PipelineConfig.assembler)
+        self.assertEqual(settings["compress"], "auto")      # as asked; intermediates says plain
+
+    def test_settings_are_every_field_but_the_private_ones(self):
+        import dataclasses
+        settings = self._run(30.0)["settings"]
+        names = {f.name for f in dataclasses.fields(pipeline.PipelineConfig)}
+        self.assertEqual(set(settings), names - set(pipeline.PROVENANCE_PRIVATE))
+        for private in ("annotate_cache_dir", "annotate_cache_scope", "medaka_cmd"):
+            self.assertNotIn(private, settings)
+
+    def test_no_server_path_or_owner_is_written(self):
+        cfg = pipeline.PipelineConfig(annotate_cache_dir="/srv/pv/data/annotate-cache",
+                                      annotate_cache_scope="owner-42",
+                                      medaka_cmd="/opt/medaka/bin/medaka_consensus",
+                                      medaka_model="/home/someone/models/my_model.tar.gz")
+        with mock.patch.object(pipeline, "tool_versions", return_value={}):
+            run_barcode(FakeStages(), self.root / "sub", cfg)
+        text = (self.root / "sub" / "provenance.json").read_text()
+        for secret in ("/srv/pv", "owner-42", "/opt/medaka", "/home/someone"):
+            self.assertNotIn(secret, text)
+        self.assertEqual(json.loads(text)["settings"]["medaka_model"], "my_model.tar.gz")
+
+    def test_the_reference_inserts_are_a_list(self):
+        cfg = pipeline.PipelineConfig(reference_inserts=("ins1", "ins2"))
+        with mock.patch.object(pipeline, "tool_versions", return_value={}):
+            run_barcode(FakeStages(), self.root / "sub", cfg)
+        prov = json.loads((self.root / "sub" / "provenance.json").read_text())
+        self.assertEqual(prov["settings"]["reference_inserts"], ["ins1", "ins2"])
 
     def test_the_assemblers_actually_configured_are_recorded(self):
         # the report labels an assembly "(fallback)" from these, so they must be the run's own
