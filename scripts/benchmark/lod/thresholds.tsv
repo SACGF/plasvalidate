@@ -1,0 +1,22 @@
+# The QC thresholds behind the limits of detection and the depth floor. A change to any of them
+# needs a hold-out measurement, a CHANGELOG entry with the reason and the numbers, and this row
+# changed in the same commit (docs/accuracy.md, "Changing a threshold"). tests/test_thresholds.py
+# imports each one and checks it against its value here, and that its CHANGELOG heading exists.
+# where: module:attribute (a class attribute as Class.attribute). changelog: the release heading
+# whose entry set or last changed it.
+name	where	value	what it decides	changelog
+het_minor_lo	validation_engine.config:PipelineConfig.het_minor_lo	0.2	a variable position's other base must hold at least this share of the reads (mixed-clone check)	1.0.0
+het_minor_hi	validation_engine.config:PipelineConfig.het_minor_hi	0.5	... and at most this share	1.0.0
+het_min_fraction	validation_engine.steps.heterogeneity:HetParams.min_fraction	0.1	the minority version must be at least this share of the phased reads to call a mixed clone	1.0.0
+het_min_variable	validation_engine.steps.heterogeneity:HetParams.min_variable	3	co-segregating positions needed to call a mixed clone	1.0.0
+SPLIT_MIN_FRACTION	validation_engine.split_sites:SPLIT_MIN_FRACTION	0.2	share of reads carrying another base for "possible second version"	1.0.0
+MOST_READS	validation_engine.split_sites:MOST_READS	0.5	above this share of reads disagreeing, the sequence is wrong there (FAIL)	1.0.0
+SECOND_SPECIES_FAIL	validation_engine.qc:SECOND_SPECIES_FAIL	0.1	share of plasmid-length reads from another molecule for "not a single plasmid"	1.0.0
+MIN_CALL_READS	validation_engine.qc:MIN_CALL_READS	25	plasmid-length reads needed before a second plasmid is judged	1.0.0
+coseg_alpha	validation_engine.steps.coseg:CosegParams.alpha	0.001	the co-segregation test flags a possible minority clone at p of this or less	1.2.0
+coseg_min_sites	validation_engine.steps.coseg:CosegParams.min_sites	2	... with at least this many sites travelling together	1.2.0
+coseg_min_fraction	validation_engine.steps.coseg:CosegParams.min_fraction	0.03	... in at least this share of the molecules	1.2.0
+structural_min_fraction	validation_engine.config:PipelineConfig.structural_min_fraction	0.15	share of reads that must carry a structural variant for it to be called	1.0.0
+CONFIDENT_FRACTION	validation_engine.steps.structural:CONFIDENT_FRACTION	0.2	from this share on both strands a structural variant FAILs, below it WARNs	1.0.0
+DEFAULT_MIN_CONSENSUS_DEPTH	validation_engine.qc:DEFAULT_MIN_CONSENSUS_DEPTH	60.0	the consensus-depth FAIL floor when no target coverage is set	1.0.0
+MIN_COVERAGE_WARN	validation_engine.qc:MIN_COVERAGE_WARN	30.0	the low-depth WARN floor when no target coverage is set	1.0.0
