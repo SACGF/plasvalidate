@@ -46,8 +46,10 @@ FLOW_CELLS = ["FBC24981", "FBC27737", "FBC27807", "FBC27848"]
 # presets reproduce earlier published settings so a run can be set beside those numbers:
 # "thorough_legacy" is the default as published up to 1.0, when it assembled only from 0.8 of
 # the target coverage (48x) rather than 0.4 (24x), and "fast_legacy" the old 3-subsample fast.
+# "fast" is the engine's own Fast preset (1.3.1, validation_engine.config.PRESETS).
 PRESETS = {
     "default": [],
+    "fast": ["--preset", "fast"],
     "thorough_legacy": ["--min-coverage-frac", "0.8"],
     "fast_legacy": ["--subsamples", "3", "--max-subsamples", "3", "--min-coverage-frac", "0.8"],
 }

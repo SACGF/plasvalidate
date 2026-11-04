@@ -43,7 +43,7 @@ from . import annotate_cache, design_features
 from . import reference_match
 from .samplesheet import ROLE_NEGATIVE
 from . import timing
-from .config import COMPRESS_CHOICES, HET_MIN_SITES, QC_SETTINGS, PipelineConfig
+from .config import COMPRESS_CHOICES, HET_MIN_SITES, QC_SETTINGS, PipelineConfig, not_run_checks
 from .fastq import barcode_name, is_fastq, shared_reads
 from .tsv import read_tsv
 from .steps import annotate as annotate_step
@@ -282,6 +282,7 @@ def _write_provenance(subtree: Path, gzip_reads: bool, disk_pct: float | None,
         "schema_version": PROVENANCE_SCHEMA,
         "plasvalidate": __version__,        # the running code, not (possibly stale) metadata
         "barcode": barcode,
+        "preset": config.preset,            # the built-in starting point (config.PRESETS)
         "python": platform.python_version(),
         "tools": tool_versions(),
         "intermediates": "gzip" if gzip_reads else "plain",
@@ -318,6 +319,10 @@ def _write_qc_config(subtree: Path, config: PipelineConfig) -> None:
         "qc_disable_tandem_fail": config.qc_disable_tandem_fail,
         "qc_min_consensus_depth": config.qc_min_consensus_depth,
         "qc_settings": {k: getattr(config, k) for k in QC_SETTINGS},   # for the report's note
+        # the preset, and the checks it didn't run (QC and the report say "not run (Fast)")
+        "preset": config.preset,
+        "not_run": not_run_checks(config.preset, {f.name: getattr(config, f.name)
+                                                   for f in dataclasses.fields(config)}),
         # which report sections to SHOW (display follows selection; a section can be hidden
         # even though its stage ran because another section needed it).
         "report_read_qc": config.report_read_qc,
@@ -358,12 +363,13 @@ ERROR_FILENAME = "_error.json"
 QC_PILEUP_MIN_DEPTH = 2000.0
 
 
-def qc_pileup_depth(viewer_limit: float) -> float:
-    """The support pileup's depth cap: the viewer's limit, but never below
-    QC_PILEUP_MIN_DEPTH (0 = every read)."""
+def qc_pileup_depth(viewer_limit: float, floor: float = QC_PILEUP_MIN_DEPTH) -> float:
+    """The support pileup's depth cap: the viewer's limit, but never below *floor* (the
+    read checks' depth, ``support_check_depth``: QC_PILEUP_MIN_DEPTH by default, half that in
+    the Fast preset) (0 = every read)."""
     if not viewer_limit or viewer_limit <= 0:
         return 0.0
-    return max(float(viewer_limit), QC_PILEUP_MIN_DEPTH)
+    return max(float(viewer_limit), float(floor))
 
 
 def _write_error_marker(subtree: Path, error: str | None, stage: str | None) -> None:
@@ -732,7 +738,7 @@ def run_barcode(
                     annotate_step.run(
                         final_dir, d("annotate"),
                         processes=1, threads=config.threads, progress=None,
-                        cache=annotate_cache.from_config(config),
+                        cache=annotate_cache.from_config(config), fast=config.annotate_fast,
                     )
 
             # -- variants (vs reference, optional) --------------------------------
@@ -786,6 +792,7 @@ def run_barcode(
                     min_mapq=config.align_min_mapq,
                     min_identity=config.support_min_identity,
                     min_read_frac=config.support_min_read_frac,
+                    coseg_test=config.het_coseg,
                     **({} if config.ecoli_split else {"ecoli_fasta": None}),
                 )
             if active("support") and config.structural_enabled and config.assembly_needed:
@@ -823,7 +830,8 @@ def run_barcode(
                                      min_identity=config.support_min_identity,
                                      min_read_frac=config.support_min_read_frac,
                                      threads=config.threads,
-                                     max_depth=qc_pileup_depth(config.support_max_depth))
+                                     max_depth=qc_pileup_depth(config.support_max_depth,
+                                                               config.support_check_depth))
 
             het_results = []                          # the second-plasmid step reads them
             # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------

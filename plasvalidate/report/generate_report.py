@@ -483,7 +483,10 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
                                                 "its start; it was not rotated")
         parts.append(start + (" and polished again after the rotation." if repolished else "."))
         if annotated:
-            parts.append("Features were annotated with pLannotate.")
+            parts.append("Features were annotated with pLannotate"
+                         + (" in its fast mode (no SwissProt or Rfam search)."
+                            if ((provenance or {}).get("settings") or {}).get("annotate_fast")
+                            else "."))
     elif attempted:
         parts.append("Assembly was attempted, but no sequence came out of it (the QC reasons "
                      "above say why).")
@@ -508,6 +511,10 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
     prov = provenance or {}
     version = prov.get("plasvalidate")
     rows = [["Pipeline", "PlasValidate" + (f" {version}" if version else "")]]
+    _pre = prov.get("preset")
+    if _pre and _pre != "default":
+        from validation_engine.config import PRESET_LABELS
+        rows.append(["Preset", PRESET_LABELS.get(_pre, _pre)])
     if assembly_ran:
         rows.append(["Assembler", asm_label or "-"])
         pstatus = (polish or {}).get("status")
@@ -545,23 +552,51 @@ def _report_sections(run_dir: Path) -> dict:
             "annotation": src["report_annotation"], "base_support": src["report_base_support"]}
 
 
+def _qc_config(run_dir: Path, barcode: str) -> dict | None:
+    """This barcode's qc_config.json (its own folder's in a batch run), or None."""
+    for path in (run_dir / "barcodes" / barcode / "qc_config.json", run_dir / "qc_config.json"):
+        if path.is_file():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return {}
+    return None
+
+
+def _preset(run_dir: Path, barcode: str) -> dict | None:
+    """``data["preset"]`` for a run with a preset other than the default (1.3.1): its key,
+    name, the checks it did not run and what it gives up; None for the default."""
+    from validation_engine.config import PRESET_GIVES_UP, PRESET_LABELS
+    cfg = _qc_config(run_dir, barcode) or {}
+    key = str(cfg.get("preset") or "default")
+    if key == "default":
+        return None
+    return {"key": key, "label": PRESET_LABELS.get(key, key),
+            "not_run": [str(x) for x in (cfg.get("not_run") or [])],
+            "gives_up": PRESET_GIVES_UP.get(key, "")}
+
+
+# QC settings the portal's configuration page doesn't offer one by one, by name
+_QC_LABELS = {"het_coseg": "Minority-clone test", "support_check_depth": "Read-check depth (×)"}
+
+
 def _settings_note(run_dir: Path, barcode: str) -> str:
     """"Verdict computed with non-default QC settings: ..." naming each setting that changes
     what QC decides (config.QC_SETTINGS) and isn't at its default, or "" (defaults, or a run
     from before the settings were recorded). Reports are shared by link, and whoever reads
-    one never saw the settings page."""
-    from validation_engine.config import QC_SETTINGS, PipelineConfig
+    one never saw the settings page. A run with a preset (Fast) says so first, with the checks
+    it did not run, and names only the settings that differ from the preset's."""
+    from validation_engine.config import QC_SETTINGS, PRESET_LABELS, preset_config
     from plasvalidate.configs import FIELDS_BY_KEY
-    for path in (run_dir / "barcodes" / barcode / "qc_config.json", run_dir / "qc_config.json"):
-        if path.is_file():
-            try:
-                used = json.loads(path.read_text(encoding="utf-8")).get("qc_settings") or {}
-            except (OSError, ValueError):
-                used = {}
-            break
-    else:
+    cfg = _qc_config(run_dir, barcode)
+    if cfg is None:
         return ""
-    default = PipelineConfig()
+    used = cfg.get("qc_settings") or {}
+    preset = _preset(run_dir, barcode)
+    try:
+        default = preset_config(preset["key"] if preset else "default")
+    except ValueError:                          # a preset this version doesn't know
+        default = preset_config("default")
 
     def shown(v, field):
         if field is not None and field.kind == "choice":
@@ -569,14 +604,24 @@ def _settings_note(run_dir: Path, barcode: str) -> str:
         return ("on" if v else "off") if isinstance(v, bool) else f"{v:g}" if isinstance(
             v, (int, float)) else str(v)
 
+    base = PRESET_LABELS.get(preset["key"], preset["key"]) if preset else "default"
     parts = []
     for key in QC_SETTINGS:
         if key not in used or used[key] == getattr(default, key):
             continue
         field = FIELDS_BY_KEY.get(key)
-        label = field.label if field is not None else key
+        label = field.label if field is not None else _QC_LABELS.get(key, key)
         parts.append(f"{label} {shown(used[key], field)} "
-                     f"(default {shown(getattr(default, key), field)})")
+                     f"({base} {shown(getattr(default, key), field)})")
+    if preset:
+        name = PRESET_LABELS.get(preset["key"], preset["key"])
+        note = (f"Verdict computed with the {name} preset, which is quicker and less thorough "
+                f"than Default.")
+        if preset["not_run"]:
+            note += f" Not run ({name}): " + "; ".join(preset["not_run"]) + "."
+        if parts:
+            note += f" Settings changed from {name}'s: " + "; ".join(parts) + "."
+        return note
     return ("Verdict computed with non-default QC settings: " + "; ".join(parts)) if parts else ""
 
 
@@ -805,6 +850,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
 
     data["homopolymers"] = [r.label() for r in
                             (getattr(rec, "uncertain_homopolymers", None) or [])]
+
+    # the preset the run used, when it isn't the default (the header and the checklist name it)
+    data["preset"] = _preset(run_dir, barcode)
 
     # ---- verdict ----
     # Show the verdict once the run has finished its required stages (all_done) - not only
@@ -1190,8 +1238,10 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         # Genes: only once annotation has finished (a pending one is not "none found"), and
         # never when the annotation section is off (nothing ran, so nothing failed).
         if sections["annotation"] and annotated:
+            _fast = ((provenance or {}).get("settings") or {}).get("annotate_fast")
             if rec.features:
-                items.append(["Genes annotated", f"{rec.features:,} feature(s)", "pass"])
+                items.append(["Genes annotated", f"{rec.features:,} feature(s)"
+                              + (" (pLannotate fast mode)" if _fast else ""), "pass"])
             elif getattr(rec, "annotation_failed", False):
                 items.append(["Genes annotated", "annotation did not complete",
                               _sev("annotation failed")])
@@ -1379,6 +1429,12 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             items.append(["Matches the reference", "the supplied reference could not be used",
                           "warn"])
             data["_reference_note"] = "unusable"
+        # A check the run's preset did not run (1.3.1): a grey row that says so, never a
+        # tick, and not counted among the checks in the header
+        if data.get("preset"):
+            for _check in data["preset"]["not_run"]:
+                items.append([_check[:1].upper() + _check[1:],
+                              f"not run ({data['preset']['label']})", "skip"])
         # Safety net: a reason no row shows gets a row of its own, listing it. Keyed on the
         # verdict alone, a WARN whose reason had no row went unlisted whenever some other row
         # was amber; and a WARN or FAIL with no amber or red row would read "WARN · 13/13 QC

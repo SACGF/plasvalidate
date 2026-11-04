@@ -56,6 +56,15 @@ CACHE_KEY_SUFFIX = ".cache_key"
 # opening it contacts no other site (--html loaded it from cdn.bokeh.org); the map is about
 # 1.3 MB instead of 74 KB, and the feature CSV is the same.
 PLANNOTATE_OPTIONS = ("--htmlfull", "--csv")
+# pLannotate's own fast mode (config.annotate_fast, the Fast preset): its SnapGene and FPbase
+# feature sets only, no SwissProt or Rfam search, and no doubled query across the origin. It
+# changes what pLannotate writes, so it is an option like the others and part of the cache key.
+PLANNOTATE_FAST_OPTION = "--fast"
+
+
+def plannotate_options(fast: bool = False) -> tuple[str, ...]:
+    """The options annotation runs pLannotate with."""
+    return PLANNOTATE_OPTIONS + ((PLANNOTATE_FAST_OPTION,) if fast else ())
 
 
 @dataclass
@@ -119,8 +128,10 @@ def annotate_barcode(
     threads: int = 1,
     progress: "BarcodeProgress | None" = None,
     cache: "annotate_cache.AnnotateCache | None" = None,
+    fast: bool = False,
 ) -> AnnotateResult:
-    """Annotate one barcode's plasmid with pLannotate, or copy the annotation from *cache*."""
+    """Annotate one barcode's plasmid with pLannotate, or copy the annotation from *cache*
+    (*fast*: pLannotate's own fast mode)."""
     if progress is not None:
         progress.start(barcode, 0)
     start = time.perf_counter()
@@ -134,7 +145,7 @@ def annotate_barcode(
     key_file = out_dir / f"{barcode}{CACHE_KEY_SUFFIX}"
     key_file.unlink(missing_ok=True)
 
-    options = PLANNOTATE_OPTIONS
+    options = plannotate_options(fast)
     key = annotate_cache.key_for(cache, fasta_path, options) if cache is not None else None
     source = "plannotate"
     if key is not None and annotate_cache.fetch(cache, key, out_dir, barcode):
@@ -239,9 +250,9 @@ def _run_plannotate(barcode: str, fasta_path: Path, out_dir: Path, options, thre
 
 
 def _annotate_worker(task) -> AnnotateResult:
-    barcode, fasta_path, out_dir, threads, cache = task
+    barcode, fasta_path, out_dir, threads, cache, fast = task
     return annotate_barcode(barcode, fasta_path, out_dir, threads=threads, progress=None,
-                            cache=cache)
+                            cache=cache, fast=fast)
 
 
 def write_summary(path: Path, results: list[AnnotateResult]) -> None:
@@ -262,6 +273,7 @@ def run(
     threads: int = 1,
     progress: "BarcodeProgress | None" = None,
     cache: "annotate_cache.AnnotateCache | None" = None,
+    fast: bool = False,
 ) -> list[AnnotateResult]:
     """Annotate every FASTA in *input_dir* with pLannotate (through *cache*, when given)."""
     input_dir = Path(input_dir)
@@ -277,13 +289,13 @@ def run(
         write_summary(output_dir / SUMMARY_FILENAME, [])   # marker so the stage reads 'done'
         return []
 
-    tasks = [(fasta.stem, fasta, output_dir, threads, cache) for fasta in fastas]
+    tasks = [(fasta.stem, fasta, output_dir, threads, cache, fast) for fasta in fastas]
 
     results: list[AnnotateResult] = []
     if processes == 1:
-        for bc, fasta, od, th, ch in tasks:
+        for bc, fasta, od, th, ch, fa in tasks:
             results.append(annotate_barcode(bc, fasta, od, threads=th, progress=progress,
-                                            cache=ch))
+                                            cache=ch, fast=fa))
     else:
         with mp.Pool(processes=processes) as pool:
             for result in pool.imap_unordered(_annotate_worker, tasks):

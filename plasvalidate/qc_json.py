@@ -12,12 +12,16 @@ the same record from their ``qc_summary.tsv``.
                   "ref_identity": 100.0, "ref_variants": 0, "plasmid_purity": 0.991,
                   "non_plasmid_reads": 0.004, "ecoli_reads": 0.002},
      "second_plasmid_source": null, "same_plasmid_as": null, "control": null}
+
+A sample run with the Fast preset also has ``"preset": "Fast"`` and ``"not_run"``, the checks
+it did not run (``["minority-clone test", "second-plasmid assembly"]``).
 """
 
 from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -26,6 +30,7 @@ FILENAME = "qc.json"
 _MEASURED = ("length", "circular", "coverage", "features", "ref_identity", "ref_variants",
              "plasmid_purity", "non_plasmid_reads", "ecoli_reads")
 _OTHER = ("second_plasmid_source", "same_plasmid_as", "second_plasmid", "control")
+_NOT_RUN = re.compile(r" not run \([^)]*\)$")
 
 
 def _number(text: str):
@@ -64,6 +69,12 @@ def from_row(row: dict) -> dict:
     for key in _OTHER:
         v = (row.get(key) or "").strip()
         out[key] = v or None
+    # 1.3.1: a sample run with a preset other than the default (its table has the columns):
+    # the preset's name, and the checks it did not run
+    if "preset" in row:
+        out["preset"] = (row.get("preset") or "").strip() or None
+        out["not_run"] = [_NOT_RUN.sub("", x.strip()) for x in (row.get("not_run") or "")
+                          .split("; ") if x.strip()]
     return out
 
 

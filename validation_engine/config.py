@@ -58,6 +58,8 @@ QC_SETTINGS = (
     # the reads the consensus is built from, which the depth and agreement checks measure
     "align_min_mapq", "align_min_identity", "align_min_read_frac", "refine_use_all_reads",
     "refine_max_coverage", "refine_selection", "refine_strand_x",
+    # 1.3.1: the minority-clone test and the read checks' depth (the Fast preset lowers both)
+    "het_coseg", "support_check_depth",
 )
 
 # The values each numeric QC setting can take while its check still means something; the
@@ -86,6 +88,9 @@ QC_SETTING_RANGES: dict[str, tuple[float, float]] = {
     "align_min_read_frac": (0.3, 0.99),
     "refine_max_coverage": (100.0, 100_000.0),
     "refine_strand_x": (50.0, 10_000.0),
+    # the read checks judge a share of the reads at each base, which needs depth (see
+    # pipeline.QC_PILEUP_MIN_DEPTH)
+    "support_check_depth": (500.0, 100_000.0),
 }
 # Where each setting can be changed. Every PipelineConfig field is on the command line
 # (validation-engine auto / run-barcode) and on the portal's configuration page, except these;
@@ -123,6 +128,8 @@ CLI_ONLY_SETTINGS = (
     "reference_match", "reference_inserts",
     # the portal searches a run's primers with the default (EPI2ME's 2); a label only
     "primer_mismatches",
+    # 1.3.1: set on the portal only by its built-in Fast configuration (see PRESETS)
+    "preset", "annotate_fast", "het_coseg", "support_check_depth",
 )
 # The portal only: which panels a report shows. The command line writes every output.
 PORTAL_ONLY_SETTINGS = (
@@ -140,6 +147,12 @@ QC_SETTING_OFF: dict[str, float] = {
 @dataclass
 class PipelineConfig:
     """Every knob a single-barcode pipeline run needs, and nothing else."""
+
+    # -- preset (1.3.1) ----------------------------------------------------
+    # The built-in starting point the other settings came from: "default" or "fast" (PRESETS
+    # below). It changes nothing by itself; the report, provenance.json and QC name it, and QC
+    # lists the checks it doesn't run (PRESET_NOT_RUN).
+    preset: str = "default"
 
     # -- output encoding --------------------------------------------------
     # Intermediate read files (concat, trim, subsample draws): "auto" gzips them only when
@@ -375,6 +388,10 @@ class PipelineConfig:
                                             # never below HET_MIN_SITES (see there)
     het_minor_lo: float = 0.20      # a variable position's alternate base holds lo..hi of the reads
     het_minor_hi: float = 0.50
+    # The exact co-segregation test (steps/coseg.py, 1.2 #8): differences that travel together
+    # on the same reads in a few % of the molecules, under the mixed-clone check's ~10% floor,
+    # WARN as a possible minority clone. Off only in the Fast preset (about 2% of a run's CPU).
+    het_coseg: bool = True
     # split the non-plasmid read share into E. coli (the bundled K-12 genome) and other DNA
     ecoli_split: bool = True
     # The support pileup (base-support viewer / Sanger chromatogram) is DIAGNOSTIC, so it uses
@@ -386,6 +403,9 @@ class PipelineConfig:
     # support_min_identity / support_min_read_frac filter the reads for the pileup AND for the
     # mixed-clone and structural checks: expert QC settings, labelled as such in the portal.
     support_max_depth: float = 2000.0
+    # The read checks' own floor on that depth (pipeline.qc_pileup_depth): the pileup never
+    # takes fewer reads than this, whatever the viewer's limit. The Fast preset halves it.
+    support_check_depth: float = 2000.0
     support_min_identity: float = 0.7
     support_min_read_frac: float = 0.4
 
@@ -436,6 +456,10 @@ class PipelineConfig:
     # entries go first; 0 = no cap), annotate_cache_max_days drops entries unused for longer (0
     # = never). The portal puts the cache under its data directory, and sets
     # annotate_cache_scope to the owner when the cache is per user ("" = shared).
+    # pLannotate's own fast mode (its --fast): only its SnapGene and FPbase feature sets, no
+    # SwissProt protein names and no Rfam, and no doubled query across the origin. Off by
+    # default; the Fast preset turns it on. It is in the annotation cache's key.
+    annotate_fast: bool = False
     annotate_cache: bool = True
     annotate_cache_dir: str = "~/.cache/plasvalidate/plannotate"
     annotate_cache_max_gb: float = 2.0
@@ -502,6 +526,8 @@ class PipelineConfig:
         "polish_hac_hybrid": lambda a: not getattr(a, "no_hac_hybrid", False),
         "structural_enabled": lambda a: not getattr(a, "no_structural", False),
         "second_plasmid": lambda a: not getattr(a, "no_second_plasmid", False),
+        "het_coseg": lambda a: not getattr(a, "no_coseg", False),
+        "preset": lambda a: getattr(a, "preset", None) or "default",
         "canonical_rotation": lambda a: not getattr(a, "no_canonical_rotation", False),
         "reference_inserts": lambda a: tuple(getattr(a, "insert_reference", None) or ()),
         "annotate_cache": lambda a: not getattr(a, "no_annotate_cache", False),
@@ -551,3 +577,68 @@ class PipelineConfig:
             else:
                 values[f.name] = getattr(args, f.name, f.default)
         return cls(**values)
+
+
+# -- built-in presets (1.3.1) ------------------------------------------------------------------
+# A preset is a named set of settings over the defaults. "default" is PipelineConfig as it is.
+# "fast" gives up some accuracy, some annotation and two optional checks for speed. It keeps
+# every check that decides whether the sequence is right (assembly, circularity and the reads
+# across the seam, size, depth, agreement, most reads disagreeing, the comparison with a
+# design) and the mixed-clone FAIL. The CLI's --preset and the portal's built-in Fast both take
+# these values.
+PRESETS: dict[str, dict[str, Any]] = {
+    "default": {},
+    "fast": {
+        "subsamples": 3,                # agreement out of 3 assemblies (more drawn if they disagree)
+        "refine_strand_x": 300.0,       # the consensus from about 600x of reads, not 1,200x
+        "medaka_max_depth": 200.0,      # Medaka polishes from 200x, not 400x
+        "support_max_depth": 1000.0,    # the viewer and the read checks from 1,000x, not 2,000x
+        "support_check_depth": 1000.0,
+        "annotate_fast": True,          # pLannotate --fast: no SwissProt or Rfam names
+        "het_coseg": False,             # the minority-clone test (a WARN only)
+        "second_plasmid": False,        # the second plasmid's own assembly (labels only)
+        "compress": "off",              # plain read copies (the portal sets this server-wide)
+    },
+}
+PRESET_LABELS = {"default": "Default", "fast": "Fast"}
+# The checks a preset doesn't run: (the setting that runs it, what QC and the report call it).
+# A check counts as not run only while its setting is off: a flag or a configuration that
+# turns it back on runs it.
+PRESET_NOT_RUN: dict[str, tuple[tuple[str, str], ...]] = {
+    "default": (),
+    "fast": (("het_coseg", "minority-clone test"),
+             ("second_plasmid", "second-plasmid assembly")),
+}
+# What a preset gives up, in plain words (the portal's configuration page, the report).
+PRESET_GIVES_UP = {
+    "default": "",
+    "fast": ("Quicker, less thorough: it skips the minority-clone test and the second "
+             "plasmid's own assembly, names fewer features (no SwissProt protein names or Rfam "
+             "RNAs), and builds the consensus, the polish and the read checks from about half "
+             "the reads. Assembly agreement is out of 3 subsamples, not 4."),
+}
+
+
+def preset_key(name: str | None) -> str:
+    """A preset's key ("default" for none); ValueError for one that doesn't exist."""
+    key = (name or "default").strip().lower()
+    if key not in PRESETS:
+        raise ValueError(f"unknown preset {name!r} (choose from {', '.join(PRESETS)})")
+    return key
+
+
+def preset_values(name: str | None) -> dict[str, Any]:
+    """The settings preset *name* sets, with ``preset`` itself."""
+    key = preset_key(name)
+    return {**PRESETS[key], "preset": key}
+
+
+def preset_config(name: str | None, **overrides: Any) -> PipelineConfig:
+    """A PipelineConfig for preset *name*, with *overrides* on top."""
+    return PipelineConfig(**{**preset_values(name), **overrides})
+
+
+def not_run_checks(preset: str | None, settings: dict) -> list[str]:
+    """The checks *preset* skips that *settings* (setting -> value) still has off."""
+    return [words for key, words in PRESET_NOT_RUN.get((preset or "default").lower(), ())
+            if key in settings and not settings[key]]

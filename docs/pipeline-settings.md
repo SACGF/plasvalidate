@@ -71,6 +71,34 @@ samples** switch on the run's configure screen, beside **Submit to queue** (`--n
 on the command line). The annotation cache is the server's, set by its operator (see
 [Configuration](configuration.md)).
 
+**Presets.** Default is the engine's own values. **Fast** (1.3.1) is a second built-in,
+quicker and less thorough: **Fast** in the portal's configuration list (and in a sample sheet's
+`config` column), `--preset fast` on the command line. A flag given beside `--preset fast`
+wins over the preset's value. Fast sets:
+
+| Setting | Default | Fast |
+|---|---|---|
+| Subsamples per batch (`--subsamples`) | 4 | 3 |
+| Consensus reads per strand (`--refine-strand-x`) | 600 | 300 |
+| Medaka depth limit (`--medaka-max-depth`) | 400 | 200 |
+| Base-support depth limit (`--support-max-depth`) | 2000 | 1000 |
+| Read-check depth (`--support-check-depth`) | 2000 | 1000 |
+| pLannotate fast mode (`--annotate-fast`) | off | on |
+| Minority-clone test (`--no-coseg`) | on | off |
+| Second plasmid's own assembly (`--no-second-plasmid`) | on | off |
+| Intermediate reads (`--compress`, command line only) | auto | off |
+
+It keeps every check that decides whether the sequence is right (assembly, circularity and the
+reads across the seam, size, depth, agreement, most reads disagreeing, the comparison with a
+design) and the mixed-clone FAIL. What it gives up: the minority-clone test and the second
+plasmid's own assembly don't run, pLannotate names fewer features (no SwissProt protein names
+or Rfam RNAs), and the consensus, the polish and the read checks use about half the reads. A
+Fast report says so in its header and beside the verdict, and its QC checklist lists each check
+it skipped as "not run (Fast)" (a grey row, not counted among the checks); `qc_summary.tsv`
+gains `preset` and `not_run` columns, `qc.json` and `provenance.json` name the preset, and the
+portal's run page marks the sample FAST. `--coseg`, `--second-plasmid` and `--no-annotate-fast`
+turn the preset's choices back.
+
 **Command line only.** These are set by the portal's operator, tied to inputs the portal
 doesn't take, or assembly details the A/B of every setting found nothing in:
 
@@ -92,7 +120,11 @@ doesn't take, or assembly details the A/B of every setting found nothing in:
 | `--primers FILE` | none | primer pairs to find each sample's insert by: a tab-separated file of name, 5′ primer and 3′ primer (each as ordered, 5′ to 3′), no header line, as EPI2ME reads. Each pair is looked for on both strands of the circular final sequence, and the stretch from one primer to the other, primers included, is written as `<alias>.insert.fasta` (`validation_engine export`), with where it sits in `<out>/inserts.tsv`. The inserts are then lined up (`lineup/`, `run_lineup.tsv`). A label only: no verdict changes |
 | `--primer-mismatches` | 2 | most mismatches allowed in each primer's match, as EPI2ME's `primer_mismatch`; no insertions or deletions |
 | `--line-up-plasmids` | off | (`auto`) line up the delivered plasmids that have no design but are within 2% of each other, and list where they differ (`lineup/plasmid_<n>.msa.fasta`, `run_lineup.tsv`). A label only |
-| `--no-second-plasmid` | on | turn off assembling the reads a sample over the 10% second-plasmid line leaves (`16_second/`) |
+| `--no-second-plasmid` | on | turn off assembling the reads a sample over the 10% second-plasmid line leaves (`16_second/`); `--second-plasmid` turns it back on under `--preset fast` |
+| `--preset` | `default` | the built-in settings to start from: `default` or `fast` (above) |
+| `--support-check-depth` | 2000 | the fewest x of reads the read checks pile up, whatever `--support-max-depth` says (500 to 100,000) |
+| `--annotate-fast` / `--no-annotate-fast` | off | annotate with pLannotate's own fast mode: SnapGene and FPbase features only, no SwissProt protein names or Rfam RNAs |
+| `--no-coseg` / `--coseg` | on | turn the minority-clone test (a WARN when differences travel together on the same reads in a few % of the molecules) off or back on |
 | `--reorient-min-coverage` | 0.5 | skip rotation to a reference covering less than this share |
 | `--min-length` / `--max-length` | 0 (off) | read length filters, as EPI2ME has |
 | `--min-size` | 500 | read lengths below this are ignored when predicting the size |

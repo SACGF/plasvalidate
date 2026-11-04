@@ -110,6 +110,11 @@ FLAGS = [
     (["--qc-disable-tandem-fail"], "qc_disable_tandem_fail", True),
     (["--qc-min-consensus-depth", "40"], "qc_min_consensus_depth", 40.0),
     (["--primer-mismatches", "1"], "primer_mismatches", 1),
+    # 1.3.1: the Fast preset and the settings it sets that had no flag
+    (["--preset", "fast"], "preset", "fast"),
+    (["--annotate-fast"], "annotate_fast", True),
+    (["--no-coseg"], "het_coseg", False),
+    (["--support-check-depth", "1000"], "support_check_depth", 1000.0),
 ]
 
 
