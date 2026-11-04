@@ -118,7 +118,10 @@ def _tree(test) -> tuple[Path, Path]:
     def run(tier, arm, fc, samples):
         d = runs / tier / arm / f"out_{fc}_default"
         (d / "08b_refine").mkdir(parents=True)
-        (d / "qc_config.json").write_text(json.dumps({"target_coverage": 60.0}))
+        for bc in samples:                             # one per barcode, as auto writes
+            (d / "barcodes" / bc).mkdir(parents=True)
+            (d / "barcodes" / bc / "qc_config.json").write_text(
+                json.dumps({"target_coverage": 60.0}))
         with open(d / "qc_summary.tsv", "w", newline="") as fh:
             w = csv.writer(fh, delimiter="\t", lineterminator="\n")
             w.writerow(["barcode", "verdict", "reasons", "ref_variants", "ref_identity"])

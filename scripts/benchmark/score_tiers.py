@@ -133,16 +133,15 @@ def _read_tsv(path: Path) -> list[dict]:
         return list(csv.DictReader(fh, delimiter="\t"))
 
 
-def _floor(run: Path) -> float | None:
-    import json
-    try:
-        d = json.loads((run / "qc_config.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if d.get("qc_min_consensus_depth"):
-        return float(d["qc_min_consensus_depth"])
-    tc = d.get("target_coverage")
-    return float(tc) if tc else None
+def _floor(run: Path, barcode: str) -> float | None:
+    """The consensus-depth floor QC judged *barcode* against: its own qc_config.json (an auto
+    run keeps one per barcode), else the run's, read as qc.py reads it."""
+    from validation_engine.qc import QCThresholds
+    for path in (run / "barcodes" / barcode / "qc_config.json", run / "qc_config.json"):
+        if path.is_file():
+            floor = QCThresholds.from_file(path).consensus_depth_floor()
+            return floor[0] if floor else None
+    return None
 
 
 def designs(data: Path) -> dict[str, tuple[str, str, bool]]:
@@ -163,7 +162,6 @@ def load_run(run: Path, fc_designs: dict) -> dict[str, dict]:
     from validation_engine import benchmark as B
     qc = {r["barcode"]: r for r in _read_tsv(run / "qc_summary.tsv")}
     refine = {r["barcode"]: r for r in _read_tsv(run / "08b_refine" / "refine_summary.tsv")}
-    floor = _floor(run)
     out = {}
     for bc, (alias, des, odd) in fc_designs.items():
         q = qc.get(bc, {})
@@ -176,7 +174,7 @@ def load_run(run: Path, fc_designs: dict) -> dict[str, dict]:
         out[bc] = {"barcode": bc, "alias": alias, "verdict": q.get("verdict", "none"),
                    "reasons": q.get("reasons", ""), "ref_variants": q.get("ref_variants", ""),
                    "ref_identity": q.get("ref_identity", ""), "consensus_depth": depth,
-                   "floor": floor, "delivered": bool(seq),
+                   "floor": _floor(run, bc), "delivered": bool(seq),
                    "exact": bool(seq) and bool(des) and B.exact_match(seq, des),
                    "md5_odd": odd}
     return out
