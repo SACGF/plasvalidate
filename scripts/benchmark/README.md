@@ -84,3 +84,13 @@ To score an existing run on its own:
         <root>/analysis/inputs/sample_sheet.csv <root>/analysis/inputs/references/full_reference
 
 Both scripts use the `validation_engine` in this checkout, not whatever else is installed.
+
+## Inserts against EPI2ME's
+
+`compare_epi2me_inserts.py` checks `--primers` against EPI2ME's own `<alias>.insert.fasta`:
+(a) the primer search run on EPI2ME's final sequences, so only the extraction differs, and
+(b) the inserts of a finished PlasValidate run, with each one that differs compared with the
+insert reference, which says whose assembly is off.
+
+    python scripts/benchmark/compare_epi2me_inserts.py --data <root> --pv-run <run dir> \
+        --primers <root>/analysis/inputs/m13_primers.tsv [--flow-cell FBC24981] [--out table.tsv]
