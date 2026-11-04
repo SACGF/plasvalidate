@@ -36,8 +36,11 @@ steps 4 and 5).
 | Variable | Default | Notes |
 |---|---|---|
 | `PLASVALIDATE_CORES` | the cores this process may use | Cores to plan for. |
-| `PLASVALIDATE_WEB_WORKERS` | 2 | gunicorn workers; at least one core is always left for the pipeline. |
-| `PLASVALIDATE_PIPELINE_WORKERS` | one per remaining core | Barcodes that run at once. |
+| `PLASVALIDATE_WEB_WORKERS` | 2, or 1 under 12 GB of memory | gunicorn workers; at least one core is always left for the pipeline. |
+| `PLASVALIDATE_PIPELINE_WORKERS` | one per remaining core, fewer if memory holds fewer | Barcodes that run at once. Given, it is used even when memory holds fewer, with a warning in the log. `plasvalidate plan` prints the split and why. |
+| `PLASVALIDATE_MEMORY_GB` | the smaller of MemTotal and the service's `MemoryMax` | The memory the worker count is planned for, in GB. |
+| `PLASVALIDATE_WORKER_MEMORY_GB` | 2.3 | What one pipeline worker needs at its peak, with its Medaka helper. Scratch in RAM adds 0.3. |
+| `PLASVALIDATE_RESERVED_MEMORY_GB` | 2.0 | Memory kept for the system and the web tier before pipeline workers are counted. |
 | `PLASVALIDATE_PIPELINE_THREADS` | 1 | Tool threads per pipeline worker; the worker count drops to keep workers × threads within the remaining cores. |
 | `PLASVALIDATE_WEB_TIMEOUT` | 3600 | gunicorn's worker timeout, in seconds. Uploads and large exports take minutes. |
 | `PLASVALIDATE_JOB_TIMEOUT` | 14400 | Longest one barcode may run, in seconds (4 hours). |

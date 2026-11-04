@@ -20,6 +20,7 @@
     <div><span class="k">Web workers</span><span class="v">{{ resources.web_workers }}</span></div>
     <div><span class="k">Pipeline workers</span><span class="v">{{ resources.pipeline_workers }}</span></div>
     <div><span class="k">Threads / worker</span><span class="v">{{ resources.pipeline_threads }}</span></div>
+    {% if resources.memory_workers %}<div><span class="k">Memory</span><span class="v" title="{{ resources.memory_source }}">{{ '%.1f'|format(resources.memory_bytes / 1073741824) }} GB, holds {{ resources.memory_workers }}</span></div>{% endif %}
   </div>
   <div class="hint" style="margin-top:12px">
     Configure with <code>--cores</code> / <code>--web-workers</code> / <code>--pipeline-workers</code> /

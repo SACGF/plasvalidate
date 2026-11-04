@@ -5,6 +5,7 @@
     python -m plasvalidate serve                 # gunicorn web tier + RQ pipeline workers
     python -m plasvalidate dev                    # single-process uvicorn (local testing)
     python -m plasvalidate worker                 # one RQ pipeline worker (manual scaling)
+    python -m plasvalidate plan                   # how serve would split cores and memory
     python -m plasvalidate unblock-login --all    # clear login lockouts (unlock yourself)
 
 ``serve`` reads the resource split (all cores → 2 web workers + the rest as pipeline
@@ -21,7 +22,7 @@ import sys
 import time
 
 from . import __version__
-from .resources import DEFAULT_WEB_WORKERS, plan
+from .resources import DEFAULT_WEB_WORKERS, SMALL_MACHINE_GB, plan
 
 _MAX_WORKER_RESTARTS_PER_MINUTE = 5
 
@@ -132,10 +133,26 @@ def cmd_unblock(args) -> int:
 
 
 def _resources_from_args(args):
+    from .config import settings
     return plan(
         cores=args.cores, web_workers=args.web_workers,
         pipeline_workers=args.pipeline_workers, pipeline_threads=args.pipeline_threads,
+        scratch_dir=settings.scratch_dir,
     )
+
+
+def cmd_plan(args) -> int:
+    """Print the split ``serve`` would start, and why; start nothing."""
+    res = _resources_from_args(args)
+    print("PlasValidate -", res.summary())
+    for note in res.notes:
+        print("  " + note)
+    for w in res.warnings:
+        print("  warning:", w)
+    print("Change it with --web-workers / --pipeline-workers here and on serve, or "
+          "PLASVALIDATE_WEB_WORKERS, PLASVALIDATE_PIPELINE_WORKERS and PLASVALIDATE_MEMORY_GB "
+          "in the service's environment.")
+    return 0
 
 
 def cmd_serve(args) -> int:
@@ -421,8 +438,11 @@ def cmd_usage(args) -> int:
 
 def _add_resource_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cores", type=int, default=None, help="total cores to use (default: all detected)")
-    p.add_argument("--web-workers", type=int, default=None, help=f"web server workers (default: {DEFAULT_WEB_WORKERS})")
-    p.add_argument("--pipeline-workers", type=int, default=None, help="pipeline workers (default: remaining cores)")
+    p.add_argument("--web-workers", type=int, default=None, help=f"web server workers (default: {DEFAULT_WEB_WORKERS}, or 1 under "
+                        f"{SMALL_MACHINE_GB:g} GB of memory)")
+    p.add_argument("--pipeline-workers", type=int, default=None,
+                   help="pipeline workers (default: one per remaining core, fewer if memory "
+                        "holds fewer)")
     p.add_argument("--pipeline-threads", type=int, default=None, help="tool threads per pipeline worker (default: 1)")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
@@ -453,6 +473,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_resource_flags(dev)
     dev.add_argument("--reload", action="store_true")
     dev.set_defaults(func=cmd_dev)
+
+    pl = sub.add_parser("plan", help="print how serve would split this machine's cores and "
+                                     "memory between the web tier and the pipeline, and why; "
+                                     "starts nothing")
+    _add_resource_flags(pl)
+    pl.set_defaults(func=cmd_plan)
 
     sub.add_parser("worker", help="run one RQ pipeline worker").set_defaults(func=cmd_worker)
 

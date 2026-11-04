@@ -328,7 +328,8 @@ def load_settings() -> Settings:
         data_dir=data_dir,
         scratch_dir=scratch_dir,
         secret_key=secret,
-        resources=plan(),
+        # memory-aware: scratch in RAM (tmpfs) costs each worker more (resources.py)
+        resources=plan(scratch_dir=scratch_dir),
         secret_is_ephemeral=ephemeral,
         auth_backend=auth_backend,
         session_https_only=session_https_only,
