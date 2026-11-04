@@ -6000,6 +6000,8 @@ _ARTIFACTS = {
     "differences": lambda s: f"{_alias_stem(s)}.differences.tsv",
     # the plasmid the reads the delivered one leaves assemble into (a two-plasmid sample)
     "second": lambda s: f"{_alias_stem(s)}{jobs.SECOND_SUFFIX}",
+    # what produced it: versions and settings, no server path or account (pipeline)
+    "provenance": lambda s: f"{_alias_stem(s)}.provenance.json",
 }
 
 

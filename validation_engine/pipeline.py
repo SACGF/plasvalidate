@@ -227,23 +227,54 @@ def tool_versions() -> dict[str, str]:
     return dict(_TOOL_VERSIONS)
 
 
+# provenance.json's layout. Adding a key keeps the version; renaming or removing one moves it
+# on. A file without "schema_version" was written before 1.3.1.
+PROVENANCE_SCHEMA = 1
+# Settings left out of provenance.json's "settings": a server path, the owner the annotation
+# cache is kept for, and the Medaka command (a path on some installs). The file can be
+# downloaded through a share link, so it names no server path or account.
+PROVENANCE_PRIVATE = ("annotate_cache_dir", "annotate_cache_scope", "medaka_cmd")
+
+
+def _setting_value(name: str, value):
+    """A setting as provenance.json records it: JSON's own types, and a Medaka model given as
+    a file by its file name only (its folder is a path on the machine that ran it)."""
+    if name == "medaka_model" and isinstance(value, str) and ("/" in value or "\\" in value):
+        return Path(value).name
+    if isinstance(value, tuple):
+        return list(value)
+    if value is None or isinstance(value, (bool, int, float, str, list, dict)):
+        return value
+    return str(value)
+
+
+def provenance_settings(config: PipelineConfig) -> dict:
+    """Every pipeline setting the run used, less ``PROVENANCE_PRIVATE``."""
+    return {f.name: _setting_value(f.name, getattr(config, f.name))
+            for f in dataclasses.fields(config) if f.name not in PROVENANCE_PRIVATE}
+
+
 def _write_provenance(subtree: Path, gzip_reads: bool, disk_pct: float | None,
-                      config: PipelineConfig) -> None:
+                      config: PipelineConfig, barcode: str = "") -> None:
     """Record what produced this subtree. Best-effort: never fails the run. The report reads
-    ``config`` to tell the primary assembler from the fallback."""
+    ``config`` to tell the primary assembler from the fallback. ``settings`` holds every
+    setting as given (``compress`` as asked; ``intermediates`` says what it came to)."""
     payload = {
+        "schema_version": PROVENANCE_SCHEMA,
         "plasvalidate": __version__,        # the running code, not (possibly stale) metadata
+        "barcode": barcode,
         "python": platform.python_version(),
         "tools": tool_versions(),
         "intermediates": "gzip" if gzip_reads else "plain",
         "disk_used_pct": disk_pct,
         "config": {"assembler": config.assembler,
                    "fallback_assembler": config.fallback_assembler},
+        "settings": provenance_settings(config),
     }
     try:
         (subtree / PROVENANCE_FILENAME).write_text(json.dumps(payload, indent=1),
                                                     encoding="utf-8")
-    except OSError:
+    except (OSError, TypeError, ValueError):
         pass
 
 
@@ -396,8 +427,8 @@ def run_barcode(
     log.info("%s: %s intermediates (compress=%s, disk %s%% used)", barcode,
              "gzip" if gzip_reads else "plain", config.compress,
              "?" if disk_pct is None else disk_pct)
+    _write_provenance(subtree, gzip_reads, disk_pct, config, barcode)
     config = dataclasses.replace(config, compress=gzip_reads)
-    _write_provenance(subtree, gzip_reads, disk_pct, config)
     _write_qc_config(subtree, config)          # thresholds QC reads (worker + report agree)
     start_i = STAGES.index(start)
 
