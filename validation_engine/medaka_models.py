@@ -367,7 +367,7 @@ def fetch(names: list[str], cat: Catalogue, *, source_dir: Path | None = None) -
                 continue
             ok = _run(_CHECK_FILE, str(src))
             if not ok or "error" in ok:
-                why = (ok or {}).get("error", "Medaka could not be asked")
+                why = " ".join((ok or {}).get("error", "Medaka could not be asked").split())
                 results.append(FetchResult(name, "failed", f"{src.name} doesn't open as a "
                                            f"Medaka model ({why})"))
                 continue
@@ -386,6 +386,6 @@ def fetch(names: list[str], cat: Catalogue, *, source_dir: Path | None = None) -
             if "path" in r:
                 results.append(FetchResult(name, "downloaded", r["path"]))
             else:
-                results.append(FetchResult(name, "failed", r["error"]))
+                results.append(FetchResult(name, "failed", " ".join(r["error"].split())))
     order = {n: i for i, n in enumerate(names)}
     return sorted(results, key=lambda r: order.get(r.name, len(order)))
