@@ -90,7 +90,7 @@ the same answer in any order. Stages worth knowing about:
   barcode, assembled once a barcode has 24x of plasmid-length reads. An A/B of every setting
   found nothing that beat it at full depth. Fast (1.3.1, `validation_engine.config.PRESETS`,
   `--preset fast`) trades some accuracy for speed: 3 subsamples first, about half the reads
-  for refine, Medaka and the read checks, pLannotate's fast mode, and no minority-clone test or
+  for refine and the read checks, pLannotate's fast mode, and no minority-clone test or
   second-plasmid assembly. It keeps every check that decides whether the sequence is right and
   the mixed-clone FAIL. The checks it skips are recorded (`qc_config.json`'s `not_run`) and
   shown as "not run (Fast)" in the report, `qc_summary.tsv` and the run page; they are never

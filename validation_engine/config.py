@@ -585,13 +585,13 @@ class PipelineConfig:
 # every check that decides whether the sequence is right (assembly, circularity and the reads
 # across the seam, size, depth, agreement, most reads disagreeing, the comparison with a
 # design) and the mixed-clone FAIL. The CLI's --preset and the portal's built-in Fast both take
-# these values.
+# these values. Medaka stays at 400x: at 200x one benchmark clone (FBC27848 barcode18) came out
+# with 10 C where the reads and the design have 9, for about 3% of a run's CPU.
 PRESETS: dict[str, dict[str, Any]] = {
     "default": {},
     "fast": {
         "subsamples": 3,                # agreement out of 3 assemblies (more drawn if they disagree)
         "refine_strand_x": 300.0,       # the consensus from about 600x of reads, not 1,200x
-        "medaka_max_depth": 200.0,      # Medaka polishes from 200x, not 400x
         "support_max_depth": 1000.0,    # the viewer and the read checks from 1,000x, not 2,000x
         "support_check_depth": 1000.0,
         "annotate_fast": True,          # pLannotate --fast: no SwissProt or Rfam names
@@ -614,8 +614,7 @@ PRESET_GIVES_UP = {
     "default": "",
     "fast": ("Quicker, less thorough: it skips the minority-clone test and the second "
              "plasmid's own assembly, names fewer features (no SwissProt protein names or Rfam "
-             "RNAs), and builds the consensus, the polish and the read checks from about half "
-             "the reads. Assembly agreement is out of 3 subsamples, not 4."),
+             "RNAs), and builds the consensus and the read checks from about half the reads. Assembly agreement is out of 3 subsamples, not 4."),
 }
 
 

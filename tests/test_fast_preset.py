@@ -58,6 +58,8 @@ class PresetValuesTest(unittest.TestCase):
                 self.assertTrue(getattr(cfg, keep))
         self.assertEqual((cfg.target_coverage, cfg.qc_min_consensus_depth,
                           cfg.max_subsamples, cfg.min_coverage_frac), (60.0, 0.0, 12, 0.4))
+        # Medaka at 200x turned a benchmark clone's 9 C into 10 C, so Fast keeps 400x
+        self.assertEqual(cfg.medaka_max_depth, PipelineConfig().medaka_max_depth)
 
     def test_an_unknown_preset_is_refused(self):
         with self.assertRaises(ValueError):

@@ -80,7 +80,6 @@ wins over the preset's value. Fast sets:
 |---|---|---|
 | Subsamples per batch (`--subsamples`) | 4 | 3 |
 | Consensus reads per strand (`--refine-strand-x`) | 600 | 300 |
-| Medaka depth limit (`--medaka-max-depth`) | 400 | 200 |
 | Base-support depth limit (`--support-max-depth`) | 2000 | 1000 |
 | Read-check depth (`--support-check-depth`) | 2000 | 1000 |
 | pLannotate fast mode (`--annotate-fast`) | off | on |
@@ -92,7 +91,7 @@ It keeps every check that decides whether the sequence is right (assembly, circu
 reads across the seam, size, depth, agreement, most reads disagreeing, the comparison with a
 design) and the mixed-clone FAIL. What it gives up: the minority-clone test and the second
 plasmid's own assembly don't run, pLannotate names fewer features (no SwissProt protein names
-or Rfam RNAs), and the consensus, the polish and the read checks use about half the reads. A
+or Rfam RNAs), and the consensus and the read checks use about half the reads. A
 Fast report says so in its header and beside the verdict, and its QC checklist lists each check
 it skipped as "not run (Fast)" (a grey row, not counted among the checks); `qc_summary.tsv`
 gains `preset` and `not_run` columns, `qc.json` and `provenance.json` name the preset, and the
