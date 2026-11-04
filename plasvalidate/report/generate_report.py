@@ -576,6 +576,81 @@ def _settings_note(run_dir: Path, barcode: str) -> str:
     return ("Verdict computed with non-default QC settings: " + "; ".join(parts)) if parts else ""
 
 
+def _inserts(run_dir: Path, barcode: str, provenance: dict | None) -> dict | None:
+    """``data["inserts"]``: each primer pair's insert (12b_inserts, with --primers), or None
+    when the run had no primers."""
+    from validation_engine.steps import inserts as inserts_step
+    rows = inserts_step.read_summary(run_dir / "12b_inserts" / inserts_step.SUMMARY, barcode)
+    if not rows:
+        return None
+    sets: dict[str, dict] = {}
+    for r in rows:
+        s = sets.setdefault(r.get("primers", ""), {"name": r.get("primers", ""),
+                                                   "status": r.get("status", ""),
+                                                   "candidates": [], "site": None,
+                                                   "reference": None})
+        if r.get("candidate"):
+            s["candidates"].append({
+                "start": _to_int(r.get("start")), "end": _to_int(r.get("end")),
+                "length": _to_int(r.get("length")), "strand": r.get("strand", ""),
+                "mm5": _to_int(r.get("mismatches_5")), "mm3": _to_int(r.get("mismatches_3")),
+                "crosses_origin": r.get("crosses_origin") == "yes"})
+        elif r.get("start"):
+            s["site"] = {"start": _to_int(r.get("start")), "end": _to_int(r.get("end")),
+                         "strand": r.get("strand", "")}
+        span = (r.get("reference_span") or "").split("-")
+        if r.get("insert_reference"):
+            s["reference"] = {"name": r["insert_reference"],
+                              "span": ([int(span[0]), int(span[1])]
+                                       if len(span) == 2 and all(x.isdigit() for x in span)
+                                       else None),
+                              "differences": _to_int(r.get("reference_differences"))}
+    mm = ((provenance or {}).get("primers") or {}).get("max_mismatches")
+    return {"sets": list(sets.values()), "max_mismatches": mm if mm is not None else 2}
+
+
+def _details(run_dir: Path, barcode: str, data: dict, *, stem: str, ready: bool) -> None:
+    """The report's extras: the inserts found by --primers (their own section and download)
+    and the dot plot (the Details section). Best-effort: never lose the report to them."""
+    try:
+        ins = _inserts(run_dir, barcode, data.get("provenance"))
+    except Exception:
+        ins = None
+    if ins:
+        data["inserts"] = ins
+        fa = run_dir / "12b_inserts" / f"{barcode}.insert.fasta"
+        d = data.get("deliverables") or {}
+        if d.get("ready") and fa.is_file():
+            n = sum(len(s["candidates"]) for s in ins["sets"])
+            d["files"].append({"ext": "FASTA", "key": "insert", "name": f"{stem}.insert.fasta",
+                               "desc": (f"the insert between the primers"
+                                        + (f" · {n} records" if n > 1 else ""))})
+        names = ", ".join(s["name"] for s in ins["sets"])
+        sentence = (f"The insert was found by its primers ({names}) on both strands of the "
+                    f"circular sequence, allowing up to {ins['max_mismatches']} mismatches in "
+                    "each primer, and written from the 5′ primer to the 3′ primer, primers "
+                    "included.")
+        data["_insert_methods"] = sentence
+    if not ready:
+        return
+    try:
+        from validation_engine import dotplot
+        from validation_engine.export import _final_fasta
+        from validation_engine.steps.reorient import _longest_seq
+        fa = _final_fasta(run_dir, barcode)
+        seq = (_longest_seq(fa) or "") if fa else ""
+        if seq:
+            arrays = []
+            for p in (run_dir / "13_support" / f"{barcode}.repeats.tsv",
+                      run_dir / "barcodes" / barcode / "13_support" / f"{barcode}.repeats.tsv"):
+                if p.is_file():
+                    arrays = dotplot.read_arrays(p)
+                    break
+            data["dotplot"] = dotplot.for_report(seq, arrays)
+    except Exception:
+        data.pop("dotplot", None)
+
+
 def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:
     run_dir = Path(run_dir)
     # matched to the folder name as QC matches it ('Barcode1' is barcode01), so the report
@@ -1361,6 +1436,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     else:
         data["deliverables"] = {"ready": False}
 
+    _details(run_dir, barcode, data, stem=stem, ready=bool(assembled and all_done))
+
     data["_done"] = all_done
     # While the pipeline is still running, report the REAL elapsed (now - start) so
     # the live report can tick a clock; once done, keep the final total duration.
@@ -1411,6 +1488,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         has_reference=bool(has_ref), provenance=provenance,
         reference_note=data.get("_reference_note", ""))
     data.pop("_reference_note", None)
+    if data.get("_insert_methods"):                  # --primers: how the insert was found
+        data["methods"]["text"] += " " + data["_insert_methods"]
+    data.pop("_insert_methods", None)
     return data
 
 

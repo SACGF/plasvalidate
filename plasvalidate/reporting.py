@@ -110,7 +110,9 @@ def add_download_urls(data: dict, sample_id: int) -> dict:
     d = data.get("deliverables")
     if d and d.get("ready"):
         for f in d.get("files", []):
-            key = _ARTIFACT_KEY.get(f.get("ext"))
+            # a file's own key first: the insert is a FASTA too, and by its ext alone it
+            # would link to the final sequence
+            key = f.get("key") or _ARTIFACT_KEY.get(f.get("ext"))
             if key:
                 f["url"] = f"/samples/{sample_id}/download/{key}"
         for f in d.get("revcomp", []):

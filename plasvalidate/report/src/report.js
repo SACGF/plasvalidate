@@ -633,13 +633,16 @@
   // An overview of the plasmid with the stretch the reference covers and a mark at each
   // difference, the counts, a plain verdict, and each difference with the reads behind it
   // (a row moves the read support to it).
-  function alignStrip(L,span,diffs){
+  // *label*, when given, is the whole spoken description, and *span* may then be a list of
+  // spans (an insert found more than once)
+  function alignStrip(L,span,diffs,label){
     if(!L)return '';
     var W=900,H=46,x0=40,x1=W-16;
     function xx(p){return x0+(p/L)*(x1-x0);}
     var o='<rect x="'+x0+'" y="18" width="'+(x1-x0)+'" height="10" rx="3" fill="#E4ECEA"/>';
     function seg(a,b){o+='<rect class="al-cov" x="'+xx(a-1).toFixed(1)+'" y="18" width="'+Math.max(1,xx(b)-xx(a-1)).toFixed(1)+'" height="10" rx="3"/>';}
-    if(span&&span.length===2){if(span[0]<=span[1])seg(span[0],span[1]);else{seg(span[0],L);seg(1,span[1]);}}
+    var spans=(label&&span&&span.length&&typeof span[0]==='object')?span:((span&&span.length===2)?[span]:[]);
+    spans.forEach(function(sp){if(sp[0]<=sp[1])seg(sp[0],sp[1]);else{seg(sp[0],L);seg(1,sp[1]);}});
     (diffs||[]).forEach(function(d){if(!d.plasmid_pos)return;var x=xx(d.plasmid_pos-0.5);
       var col=d.kind==='SNP'?'var(--fail)':'var(--warn)';
       o+='<g class="al-mark" onclick="pvGoto('+(d.plasmid_pos-1)+',1)"><title>'+esc('Base '+n(d.plasmid_pos)+': '+d.change)+'</title>'+
@@ -647,8 +650,8 @@
         '<circle cx="'+x.toFixed(1)+'" cy="10" r="3.6" fill="'+col+'"/></g>';});
     o+='<text x="'+(x0-6)+'" y="27" class="axis" text-anchor="end">1</text><text x="'+x1+'" y="44" class="axis" text-anchor="end">'+n(L)+' bp</text>';
     var nd=(diffs||[]).filter(function(d){return d.plasmid_pos;}).length;
-    var alab='Alignment overview: '+n(L)+' bp plasmid'+(span&&span.length===2?', compared with the reference from base '+n(span[0])+' to '+n(span[1]):'')+
-      ', '+(nd?nd+' difference'+(nd===1?'':'s')+' (listed in the table below)':'no differences');
+    var alab=label||('Alignment overview: '+n(L)+' bp plasmid'+(span&&span.length===2?', compared with the reference from base '+n(span[0])+' to '+n(span[1]):'')+
+      ', '+(nd?nd+' difference'+(nd===1?'':'s')+' (listed in the table below)':'no differences'));
     return '<svg class="alstrip" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(alab)+'">'+o+'</svg>';
   }
   // Under each difference, a line that opens: primers either side of it (5'->3', Tm, where
@@ -732,6 +735,94 @@
       (withRef?'<th style="text-align:right">Reference</th>':'')+'<th>Reads back it</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
   }
 
+  /* ---------- the insert between the primers (--primers) ---------- */
+  // Each primer pair: where its insert sits on the plasmid (a strip, split across base 1),
+  // its length, strand and mismatches, and the insert reference when the design has one.
+  // A label only; the verdict doesn't use it.
+  function insertSection(D){
+    var I=D.inserts;if(!I||!I.sets||!I.sets.length)return '';
+    var L=(D.map&&D.map.length)||(D.support&&D.support.length)||(D.glance&&D.glance.length)||0;
+    var mm=I.max_mismatches,mmTxt='up to '+n(mm)+' mismatch'+(mm===1?'':'es')+' in each';
+    function where(c){
+      var go='pvGoto('+(c.start-1)+','+c.length+')';
+      return '<button type="button" class="golink" onclick="'+go+'" title="Show its reads">bases '+n(c.start)+' to '+n(c.end)+'</button>'+
+        (L?' of '+n(L):'')+(c.crosses_origin?', across base 1':'');}
+    function mis(c){var p=[];if(c.mm5)p.push(n(c.mm5)+' in the 5′ primer');if(c.mm3)p.push(n(c.mm3)+' in the 3′ primer');
+      return p.length?p.join(', '):'none';}
+    return I.sets.map(function(s){
+      var C=s.candidates||[],nm=esc(s.name),out='',say='';
+      if(s.status==='not_found')say='Neither primer of '+nm+' was found on either strand, with '+esc(mmTxt.replace(' in each',''))+'.';
+      else if(s.status==='only_5_primer')say='Only the 5′ primer was found'+(s.site?' (bases '+n(s.site.start)+' to '+n(s.site.end)+')':'')+'.';
+      else if(s.status==='only_3_primer')say='Only the 3′ primer was found'+(s.site?' (bases '+n(s.site.start)+' to '+n(s.site.end)+')':'')+'.';
+      else if(s.status==='primers_not_facing')say='Both primers were found, but not facing each other, so they bound no insert.';
+      else if(s.status==='no_sequence')say='There is no sequence to look in.';
+      else if(C.length>1)say='The '+nm+' primers bind at more than one place: '+n(C.length)+' inserts, '+(C.length===2?'both':'all')+' listed.';
+      if(C.length){
+        var spans=C.map(function(c){return [c.start,c.end];});
+        out+=alignStrip(L,spans,[],'Insert overview: '+n(L)+' bp plasmid, '+C.map(function(c){
+          return 'the insert from base '+n(c.start)+' to '+n(c.end);}).join(', ')+' ('+s.name+' primers)');
+        out+='<div class="alleg"><span><i class="al-cov-i"></i>the insert, primers included</span></div>';
+      }
+      var rows=row('Primers',nm+' ('+mmTxt+')');
+      C.forEach(function(c,k){
+        var pre=C.length>1?'Insert '+(k+1)+': ':'';
+        rows+=row(pre+'Where',where(c))+row(pre+'Length',n(c.length)+' bp, primers included')+
+          row(pre+'Strand',c.strand==='-'?'on the other strand (written 5′ primer first)':'as delivered')+
+          row(pre+'Mismatches',mis(c));});
+      var R=s.reference;
+      if(R&&C.length===1){var c0=C[0],same=R.span&&R.span[0]===c0.start&&R.span[1]===c0.end;
+        rows+=row('Insert reference',esc(R.name)+' · '+(R.span?(same?'covers the same bases':'covers bases '+n(R.span[0])+' to '+n(R.span[1])):'does not align here')+
+          (R.differences!=null&&R.span?', '+(R.differences?n(R.differences)+' difference'+(R.differences===1?'':'s'):'no differences'):''));}
+      return '<div class="insbox">'+out+(say?'<p class="inssay">'+say+'</p>':'')+'<div class="rows">'+rows+'</div></div>';
+    }).join('');
+  }
+
+  /* ---------- Details: folds that say more about the sequence ---------- */
+  // Each fold is a function of the report data returning its <details> HTML, or '' when it
+  // has nothing to show. Later extras join DETAIL_FOLDS; the section shows when any has.
+  function dotSVG(P){
+    var L=P.length,S=320,m=26,w=S-m-6,sc=w/L,o='';
+    function xy(v){return (m+v*sc).toFixed(1);}
+    o+='<rect x="'+m+'" y="'+m+'" width="'+w+'" height="'+w+'" fill="#fff" stroke="#C7D6D2"/>';
+    (P.arrays||[]).forEach(function(a){var x=xy(a.start-1),wd=Math.max(1,(a.end-a.start+1)*sc).toFixed(1);
+      o+='<rect class="dp-band" x="'+x+'" y="'+m+'" width="'+wd+'" height="'+w+'"/>'+
+         '<rect class="dp-band" x="'+m+'" y="'+x+'" width="'+w+'" height="'+wd+'"/>';});
+    o+='<line x1="'+m+'" y1="'+m+'" x2="'+(m+w)+'" y2="'+(m+w)+'" stroke="#C7D6D2" stroke-width="1.2" vector-effect="non-scaling-stroke"/>';
+    (P.segments||[]).slice(0,400).forEach(function(g){var a=g[0]-1,b=g[1],k=g[2],inv=g[3];
+      var line=function(x1,y1,x2,y2){o+='<line class="'+(inv?'dp-inv':'dp-dir')+'" x1="'+xy(x1)+'" y1="'+xy(y1)+'" x2="'+xy(x2)+'" y2="'+xy(y2)+'"/>';};
+      if(inv){line(a,b,a+k,b-k);line(b,a,b-k,a+k);}
+      else{line(a,b-1,a+k,b-1+k);line(b-1,a,b-1+k,a+k);}});
+    [[0,'1'],[L,kLab(L)]].forEach(function(t){var p=xy(t[0]);
+      o+='<text class="axis" x="'+p+'" y="'+(m-8)+'" text-anchor="'+(t[0]?'end':'start')+'">'+t[1]+'</text>';
+      if(t[0])o+='<text class="axis" x="'+(m-4)+'" y="'+p+'" text-anchor="end">'+t[1]+'</text>';});
+    var na=(P.arrays||[]).length;
+    var lab='Dot plot of the '+n(L)+' bp sequence against itself: '+n(P.n_direct||0)+' direct repeat'+(P.n_direct===1?'':'s')+', '+
+      n(P.n_inverted||0)+' inverted repeat'+(P.n_inverted===1?'':'s')+(na?', '+n(na)+' repeat array'+(na===1?'':'s'):'')+' (the longest are listed below)';
+    return '<svg class="dotsvg" viewBox="0 0 '+S+' '+S+'" role="img" aria-label="'+esc(lab)+'">'+o+'</svg>';
+  }
+  function dotFold(D){
+    var P=D.dotplot;if(!P)return '';
+    var body;
+    if(!P.ready)body='<p class="dp-cap">'+(P.why==='repetitive'?'The sequence is too repetitive to draw: it holds too many matching stretches.':'The sequence is too short to draw.')+'</p>';
+    else{
+      var lst=(P.longest||[]).map(function(r){
+        var go='pvGoto('+(r.first[0]-1)+','+r.n+')';
+        var x1=r.first[0]>r.first[1]||r.second[0]>r.second[1];
+        return '<li><button type="button" class="golink" onclick="'+go+'" title="Show its reads">'+(r.inv?'Inverted repeat':'Direct repeat')+', '+n(r.n)+' bp</button>: bases '+
+          n(r.first[0])+' to '+n(r.first[1])+' and '+n(r.second[0])+' to '+n(r.second[1])+(r.inv?' (on the other strand)':'')+(x1?' (across base 1)':'')+'</li>';}).join('');
+      body='<div class="dpwrap">'+dotSVG(P)+'<div class="dplist">'+
+        (lst?'<div class="subh">The longest repeats</div><ol>'+lst+'</ol>'+(P.n_total>(P.longest||[]).length?'<p class="dp-more">'+n(P.n_total)+' in all.</p>':''):
+          '<p>No stretch of 30 bases or more is found twice in this sequence.</p>')+
+        '<div class="dp-key"><span><i class="dp-k-dir"></i>direct repeat</span><span><i class="dp-k-inv"></i>inverted repeat</span>'+
+        ((P.arrays||[]).length?'<span><i class="dp-k-band"></i>repeat array</span>':'')+'</div></div></div>'+
+        '<p class="dp-cap">Each line is a stretch of at least 30 bases found twice in this sequence, read on both strands of the circle: along the diagonal for a direct repeat, across it for an inverted repeat. The main diagonal is the sequence matching itself. Matches are exact runs of '+n(P.k||16)+' bases, joined across a single differing base. It changes no verdict.</p>';
+    }
+    return '<details class="fold" id="dotplot"'+(P.open?' open':'')+'><summary>Dot plot: the sequence against itself'+
+      (P.open&&P.open_why?'<span class="fold-why">open: '+esc(P.open_why)+'</span>':'')+'</summary>'+body+'</details>';
+  }
+  var DETAIL_FOLDS=[dotFold];
+  function detailsSection(D){return DETAIL_FOLDS.map(function(f){try{return f(D)||'';}catch(_){return '';}}).join('');}
+
   /* ---------- search, and moving the read support from the map and the tables ---------- */
   function revcomp(q){var c={A:'T',C:'G',G:'C',T:'A',N:'N'};return q.split('').reverse().map(function(b){return c[b]||'N';}).join('');}
   // Move the read support to bases p..p+len-1 (0-based), highlight them, and bring the
@@ -813,7 +904,7 @@
   // printed, each difference's primers and enzymes show open
   if(!window.__pvAidPrint){window.__pvAidPrint=true;
     window.addEventListener('beforeprint',function(){
-      [].forEach.call(document.querySelectorAll('.dfaid details'),function(x){x.open=true;});});}
+      [].forEach.call(document.querySelectorAll('.dfaid details, details.fold'),function(x){x.open=true;});});}
 
   /* ---------- main render ---------- */
   window.render=function(D){
@@ -1163,10 +1254,16 @@
     // the alignment to the reference - ONLY when a reference was supplied (variants ran)
     if(vf.ready&&vf.has_reference)secs.push(['Alignment to the reference',
       (D.reference&&D.reference.name?esc(D.reference.name)+' · ':'')+'circular-aware alignment · click a difference to see its reads',alignSection(D)]);
+    // the insert between the primers (with --primers): a label, no verdict
+    var insPart=insertSection(D);
+    if(insPart)secs.push(['Insert','found by its primers on both strands · it changes no verdict',insPart]);
     // qc checklist
     var ck=D.checks||{};
     secs.push(['QC checklist', vf.has_reference?'automated - assembly quality + sequence identity':'automated - assembly quality (sequence checks need a reference)',
       ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+ckIcon(i[2])+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):waiting('pending assembly','QC checklist')]);
+    // details - folds that say more about the sequence (the dot plot), none of it a check
+    var detPart=detailsSection(D);
+    if(detPart)secs.push(['Details','more about this sequence · none of it changes the verdict','<div class="folds">'+detPart+'</div>']);
     // deliverables - served by the portal, links to its downloads; opened as a saved file
     // (file://), links to the files beside it in an export (window.PV_BUNDLE), or else the
     // sequence and its reverse complement as FASTA made here, from the report's own data.
