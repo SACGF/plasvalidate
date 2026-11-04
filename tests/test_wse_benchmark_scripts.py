@@ -51,9 +51,12 @@ class TestDriverCommands(unittest.TestCase):
                          self.BASE + ["--subsamples", "3", "--max-subsamples", "3",
                                       "--min-coverage-frac", "0.8"])
 
-    def test_there_is_one_current_preset(self):
-        # The A/B found no setting worth a second configuration.
-        self.assertEqual(sorted(self.rb.PRESETS), ["default", "fast_legacy", "thorough_legacy"])
+    def test_the_current_presets_are_the_engines(self):
+        # Default and, from 1.3.1, the engine's own Fast (--preset fast); the legacy ones
+        # reproduce earlier published settings
+        self.assertEqual(sorted(self.rb.PRESETS),
+                         ["default", "fast", "fast_legacy", "thorough_legacy"])
+        self.assertEqual(self.rb.PRESETS["fast"], ["--preset", "fast"])
 
     def test_assembler_and_extra_arguments_pass_through(self):
         self.args.assembler, self.args.fallback_assembler = "miniasm", "flye"
