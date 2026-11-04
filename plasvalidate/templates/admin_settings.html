@@ -15,8 +15,11 @@
 
 <form method="post" action="/admin/settings" class="card settingsform" style="max-width:720px">
   {% if warn %}
-  <div class="err" role="alert" style="margin-bottom:14px">This deletes about {{ warn[0] }} run{{ '' if warn[0] == 1 else 's' }}
-    and the raw reads of {{ warn[1] }} run{{ '' if warn[1] == 1 else 's' }} at the next clean-up, within a minute.
+  {%- set parts = [] %}
+  {%- if warn[0] %}{% set _ = parts.append('about ' ~ warn[0] ~ ' run' ~ ('' if warn[0] == 1 else 's')) %}{% endif %}
+  {%- if warn[1] %}{% set _ = parts.append('the raw reads of ' ~ warn[1] ~ ' run' ~ ('' if warn[1] == 1 else 's')) %}{% endif %}
+  <div class="err" role="alert" style="margin-bottom:14px">This deletes {{ parts|join(' and ') }} at the next clean-up,
+    within a minute.
     <label style="margin:8px 0 0;font-weight:400"><input type="checkbox" name="understood" value="1" style="width:auto;margin-right:6px">I understand</label>
   </div>
   {% if reset %}<input type="hidden" name="reset" value="{{ reset }}">{% endif %}

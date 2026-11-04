@@ -16,7 +16,7 @@
 {% if admin %}
 <form method="get" action="/admin/audit" class="card" style="margin-bottom:18px;display:flex;gap:14px;align-items:end;flex-wrap:wrap">
   <label>Account <input type="email" name="account" value="{{ account }}" placeholder="their email" style="min-width:min(240px,100%)"></label>
-  <label>Action <select name="action">
+  <label style="max-width:100%">Action <select name="action" style="max-width:100%">
     <option value="">Every action</option>
     {% for key, label in actions.items() %}<option value="{{ key }}" {{ 'selected' if key == action else '' }}>{{ label }}</option>{% endfor %}
   </select></label>
@@ -33,10 +33,10 @@
     <tr>
       <td class="mono" style="white-space:nowrap">{{ r.at }}</td>
       <td>{{ r.label }}{% if r.size %} <span class="hint" style="margin:0">({{ r.size }})</span>{% endif %}</td>
-      <td>{{ r.run or '-' }}</td>
-      <td class="mono" style="text-align:right">{{ r.samples if r.samples is not none else '-' }}</td>
-      {% if admin %}<td>{{ r.owner or '-' }}</td>{% endif %}
-      <td>{{ r.by }}</td>
+      <td data-l="Run">{{ r.run or '-' }}</td>
+      <td class="mono num" data-l="Samples">{{ r.samples if r.samples is not none else '-' }}</td>
+      {% if admin %}<td data-l="Whose">{{ r.owner or '-' }}</td>{% endif %}
+      <td data-l="By">{{ r.by }}</td>
     </tr>
   {% endfor %}
   </tbody>

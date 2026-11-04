@@ -63,9 +63,9 @@
     <thead><tr><th>Name</th><th>Access</th><th>Made</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
     <tbody>
     {% for t in api.tokens %}
-      <tr><td>{{ t.name }} <span class="hint mono" style="margin:0">{{ t.prefix }}…</span></td><td>{{ t.access }}</td>
-        <td class="mono">{{ t.made }}</td><td class="mono">{{ t.used }}</td><td class="mono">{{ t.expires }}</td>
-        <td style="text-align:right"><form method="post" action="/account/tokens/{{ t.id }}/revoke" style="margin:0">
+      <tr><td>{{ t.name }} <span class="hint mono" style="margin:0">{{ t.prefix }}…</span></td><td data-l="Access">{{ t.access }}</td>
+        <td class="mono" data-l="Made">{{ t.made }}</td><td class="mono" data-l="Last used">{{ t.used }}</td><td class="mono" data-l="Expires">{{ t.expires }}</td>
+        <td class="rv"><form method="post" action="/account/tokens/{{ t.id }}/revoke" style="margin:0">
           <button class="linkbtn danger" type="submit">Revoke</button></form></td></tr>
     {% endfor %}
     </tbody>
