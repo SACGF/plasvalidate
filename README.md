@@ -91,7 +91,9 @@ validation-engine -p 6 auto <fastq_pass folder> -o <output folder>
 ```
 
 [docs/running-locally.md](docs/running-locally.md) covers Redis, storage, the command line
-and its outputs; [docs/deploy.md](docs/deploy.md) covers a public server.
+and its outputs; [docs/deploy.md](docs/deploy.md) covers a public server, and
+[docs/container.md](docs/container.md) a container image and a Bioconda recipe (not yet
+published).
 
 ## Requirements
 
@@ -126,6 +128,7 @@ extra. More options are in [docs/running-locally.md](docs/running-locally.md#tes
 | [Pipeline settings](docs/pipeline-settings.md) | every setting, its command-line flag and its range |
 | [Accuracy](docs/accuracy.md) | the benchmark, known limits and related tools |
 | [Deploying](docs/deploy.md) | NGINX, systemd, HTTPS and the settings that matter |
+| [Container and Bioconda](docs/container.md) | the container image and the Bioconda recipe: build, run, licences |
 | [Benchmark scripts](scripts/benchmark/README.md) | reproduce the published numbers |
 | [The portal package](plasvalidate/README.md) | module map, access model and sharing |
 | [CHANGELOG](CHANGELOG.md) | every change, with the evidence for it |
@@ -137,7 +140,7 @@ issue. Until it is published, please cite:
 
 > Pooley A, et al. PlasValidate: a web server for reference-free plasmid reconstruction and
 > whole-sample quality control from Oxford Nanopore reads. Manuscript in preparation.
-> Software: https://github.com/SACGF/plasvalidate, version 1.2.5.
+> Software: https://github.com/SACGF/plasvalidate, version 1.3.0.
 
 Please also cite the tools PlasValidate runs: miniasm and minipolish, Flye, Medaka,
 pLannotate, minimap2 and abPOA (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).

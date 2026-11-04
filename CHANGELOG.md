@@ -1,5 +1,92 @@
 # Changelog
 
+## 1.3.0
+
+- **Primers and a digest for each difference (#14).** In the report's differences table a line under each
+  difference opens to a primer pair either side of it on the delivered plasmid ("Primers either side
+  (product 603 bp)": each primer 5′ to 3′, its Tm and where it sits) and the enzymes whose site the
+  difference makes or breaks, with each version's fragments ("EcoRI cuts the design twice, this clone once:
+  3,500 + 2,500 bp vs 6,000 bp linear"). The product is 400 to 900 bp with the difference at least 60 bp
+  from each primer; primers are 18 to 25 nt, Tm 57 to 63 °C (SantaLucia 1998 nearest neighbours, 50 mM
+  Na+, 250 nM primer) within 2 °C of each other, 40 to 60% GC, a G or C at the 3′ end, no run of 4 of one
+  base and a 3′ end found once on either strand; a pair may lie across base 1. The enzymes come from a table
+  of 61 common commercial Type II enzymes (IUPAC sites, and Type IIS ones such as BsaI) cutting either
+  version 4 times or fewer. When no pair or no enzyme meets these rules the line says so. The design's
+  version is the plasmid with the design's bases at that difference. The differences file
+  (`differences.tsv`) carries the same in new columns: `primers`, `forward_primer`, `forward_primer_tm`,
+  `reverse_primer`, `reverse_primer_tm`, `product_bp` and `digest`. Worked out for the first 50
+  differences of a sample. The Compare page gives the same for each difference between two clones (primers
+  on the second, enzymes telling it from the first), in its table and its TSV.
+- **The clone to pick, starred (#34).** When a run has two or more clones of a design, the closest one gets a
+  ★ beside its verdict, with why on hover ("Closest to pA of its 4 clones in this run: matches the design"),
+  and opens every clone of that design side by side. It goes to the clones-of-one-design page's first clone,
+  so the two never disagree, and only when that clone matches the design (or does but for possible read
+  errors) and passed QC otherwise. A clone carrying another plasmid (MIX, or a second plasmid) never gets
+  it; nor does any clone when the closest one changes the design, which says as much. It is worked out once
+  the whole run has finished, with the other run-level checks.
+- **The plate map (#15).** **Plate** on the run page draws the run as a 96-well plate: each well's verdict as
+  its colour, its design as a number keyed below (hover a design to light its wells), MIX as a ring and the
+  best clone as a star; a well opens its sample's row. Barcode N fills the Nth well down each column, as the
+  96-barcode kits' plates are laid out, or along each row (kept in the browser). `/runs/<id>#plate` opens it.
+- **Add reads to a sample (#19).** A finished or failed sample's ⋯ menu has **Add reads**: reads from a second
+  flow cell or a top-up run go into its own folder beside its first reads (named so they never replace
+  them), and it runs again on all of them; if its first reads were already removed, it runs on the new ones
+  and the page says so. The new-run page now adds folders up: choose or drop each in turn, and two files of
+  the same name in one barcode are both kept.
+- **Differences in words in both CSVs (#35).** The reference summary and the results CSV have a
+  `what_differs` column ("MYB nonsense Tyr10* (T→G, 99.3%); +A at 4,175 ..."), guarded against formulas.
+- **A design's map in the reference library (#33).** Each design has a **Map**: a GenBank design's own
+  features at once; a FASTA design's annotated by pLannotate once, in the background (about 10 s), then kept.
+- **Compare (#38-#41).** SAME on the run page opens that pair's comparison; Group alike puts a line above
+  each design's clones with "Compare these N". Each position on the Compare page, and each changed cell of
+  the clones-of-one-design page, opens that clone's report at that base in the read support (`#pos=`; a
+  report made before this gets it as it is served). The maps move their labels apart with leader lines,
+  draw marks closer than 1% of the plasmid as one ("3-5"), have a key, mark differences in ink rather than
+  FAIL red, and each mark is a link to its row, by keyboard too. A comparison has a share link made of the
+  two reports' own links: it shows nothing they don't, and stops working when either is reset.
+- **Layout.** The run table fits the page at 1280 and 1024 px: long names wrap, the configuration picker is
+  narrower, GenBank moved under ⋯, the polishing edits are labelled "polish:" and shown only when there are
+  any, the raw reads' time left is shown once in the run header rather than on every row, and the
+  difference words take at most two lines. On a phone each sample is a card (name and verdict, then its
+  design and files), as on the shared run page, which also uses the page's width now. The run's name is no
+  longer shown twice, nor your own email; the cross-check card folds away (and starts folded on a phone),
+  with clean blank wells on one line; the nav no longer sticks on a phone; sign-in comes first on a phone.
+  The clones-of-one-design page keeps its first columns while the clones scroll, and marks unchanged cells
+  with a quiet dot. The Compare page's headings and wording, the lab picker, form selects and card spacing
+  are tidied.
+- **Accessibility (#16, WCAG 2.1 AA).** Verdict chips and the other green and amber text pass 4.5:1; form
+  controls have edges and a focus ring that show (a checkbox's showed nothing); links in running text are
+  underlined. The run table sorts from the keyboard and says how it is sorted; the error popup is a dialog
+  (focus moves in, Esc closes it, focus comes back); a poll no longer throws the keyboard focus off the
+  page; a sample finishing is announced; the Compare bar is out of the keyboard's way when hidden and next
+  after its table when shown; the "i" tips and the other-plasmid lists open on focus; every checkbox,
+  picker, icon button and file box has a name; a WARN or FAIL's reason is read out with it; form errors are
+  announced. In the report, the read support works from the keyboard (arrows move a base and open its counts,
+  Shift pans, + and - zoom, a position typed in the search opens its counts too); the QC icons, the map and
+  the charts have names; features and runs of one base are buttons; the base letters, feature labels and
+  verdict text pass contrast; a live report no longer redraws itself, and loses the focus, on every poll
+  when nothing changed; each report's tab is titled with its sample and verdict. A finished report's
+  pipeline steps fold to one line, the facts grid has no grey filler, and the header wraps on a phone.
+- **One name for checking against a design.** "Compare to a design", "Validate against reference" and
+  "Reference validation" are now all "Validate against a design" (Compare is for two clones).
+- **No lab advice.** "Confirm by Sanger" (Compare, the consequences summary) and "picking another avoids
+  it" (guide) are gone: the copy says what the reads show. The check now covers every template, the run
+  page's script and the comparison code.
+- **#23 closed:** the Clair3 backend it asked about was removed before 1.0.
+- **A container image and a Bioconda recipe (#18), not yet published.** A `Dockerfile` builds an image
+  from `environment.lock.yml` with both command lines, CPU-only Medaka and its models, and pLannotate's
+  databases (or without them, for a volume); `packaging/bioconda/meta.yaml` is a `noarch: python` recipe for
+  v1.2.5. [docs/container.md](docs/container.md) has the build and run commands and the licence questions
+  to settle first. The recipe was built and tested with conda-build; the image has not been built yet.
+- **The paper's benchmark numbers, from the run files (#17).** `scripts/benchmark/paper/` works out every
+  count, sign test, wall time and CPU-hour figure in the paper's Results from the tools' outputs and checks
+  each against the manuscript and the benchmark notes: 175 of 193 quoted numbers match, 6 differ (rounding
+  in the notes, one cross-check share and p12's "20 further differences") and 12 rest on files not kept. A
+  provenance manifest gives the dataset's flow cells, run IDs and basecalling models, the sha256 of its 776
+  read files and of every output a number comes from, each tool's version and the command lines;
+  `provenance.py verify` checks it. A `.zenodo.json` is ready for when the journal approves; nothing is
+  deposited.
+
 ## 1.2.5
 
 - **Every clone of one design side by side.** A design's name in the run page's Reference column opens every
