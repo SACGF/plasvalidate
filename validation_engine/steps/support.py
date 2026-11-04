@@ -22,6 +22,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import Counter
 
+import itertools
 import logging
 import math
 from dataclasses import dataclass, field
@@ -32,7 +33,7 @@ import numpy as np
 from ..fastq import (even_sample, find_barcode_files, hash_ordered_reads, iter_records,
                      read_hash, read_totals, totals)
 from ..split_sites import BIG_INDEL, SplitSite, decode_sites, encode_sites, split_sites  # noqa: F401
-from ._align import best_alignment
+from ._align import best_alignment, pick_best
 
 log = logging.getLogger(__name__)
 
@@ -104,7 +105,8 @@ def _load_single_fasta(path: Path) -> str:
     return "".join(seq).upper()
 
 
-def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, buf, spans=()):
+def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, buf, spans=(),
+                  mapped=False):
     """Pile up one chunk of reads into local ``(counts, dels, ins, runs, reads_used,
     reads_total)``. *spans* are stretches of the final sequence (0-based, inclusive; empty when
     lo == hi + 1) whose length is measured in each read, between the bases either side: *runs*
@@ -112,7 +114,8 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
     numpy arrays. Runs on a worker thread with its OWN ``mappy.ThreadBuffer`` (``buf``) and
     local arrays, so no locking is needed - the caller merges the locals. ``mappy.map``
     releases the GIL during the C-level alignment, so these threads genuinely run the
-    (dominant) alignment work in parallel."""
+    (dominant) alignment work in parallel. With *mapped*, each of *records* is
+    ``(upper-cased read, its hits)``, mapped already (see pileup_barcode's ``passes``)."""
     # the first axis is the read's strand (0 forward, 1 reverse): split_sites keeps only what
     # both strands carry
     counts = np.zeros((2, L, 4), dtype=np.int64)    # A/C/G/T matches per final position
@@ -130,13 +133,17 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
     reads_used = reads_total = 0
     for rec in records:
         reads_total += 1
-        q0 = rec.seq.upper()
+        if mapped:
+            q0, hits = rec
+        else:
+            q0 = rec.seq.upper()
+            hits = aligner.map(q0, buf=buf)
         qlen = len(q0) or 1
         # best HIGH-QUALITY alignment; one map() call tries both strands, and a reverse hit
         # returns the reverse-complemented query so its bases are walked in the orientation
-        # that actually aligned.
-        picked = best_alignment(aligner, q0, qlen, min_mapq=min_mapq,
-                                min_identity=min_identity, min_read_frac=min_read_frac, buf=buf)
+        # that actually aligned (best_alignment, from hits mapped here or already).
+        picked = pick_best(hits, q0, qlen, min_mapq=min_mapq,
+                           min_identity=min_identity, min_read_frac=min_read_frac)
         if picked is None:
             continue
         best, q, r, qi = picked
@@ -255,6 +262,7 @@ def pileup_barcode(
     draft_fasta: Path | None = None,
     max_depth: float = 0.0,
     spans: list[tuple[int, int]] | None = None,
+    passes: list = (),
 ) -> SupportResult:
     """Realign **every** read to *final_fasta* and count, per final position, how many reads
     carry each base (+ how many delete it). This is a true pileup — fragment reads are counted
@@ -268,7 +276,14 @@ def pileup_barcode(
     thread pool (each with its own ``mappy.ThreadBuffer``); ``mappy.map`` drops the GIL during
     the C alignment, so this scales. Reads are streamed in bounded batches, so memory stays flat
     regardless of read count. The result is identical to the serial pileup (addition is
-    order-independent)."""
+    order-independent).
+
+    *passes* are the read checks that walk the same reads against the same doubled sequence
+    (heterogeneity.HetPass, structural.StructuralPass): each read is then mapped once, its
+    hits handed to the pileup and to every pass still taking reads, in hash order, and the
+    walk goes on past the pileup's own cap while a pass wants more. The reads are then always
+    met in hash order: the pileup's sums are the same in any order. A pass is marked
+    ``finished`` when it has had every read it would have taken on its own walk."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     seq = _load_single_fasta(Path(final_fasta))
@@ -315,8 +330,9 @@ def pileup_barcode(
         reads_total, total_bases = totals(Path(reads_path))
         if total_bases > cap_bp:
             step = max(cap_bp / total_bases / 16, 1 / 4096)
-    reads = (hash_ordered_reads(Path(reads_path), L, max_depth) if step
-             else iter_records(reads_path))
+    passes = list(passes)
+    reads = iter(hash_ordered_reads(Path(reads_path), L, max_depth) if (step or passes)
+                 else iter_records(reads_path))
 
     # Stripe each bounded batch of reads across a thread pool (each thread has its own
     # ThreadBuffer + local arrays), then merge - so memory stays flat and the alignment
@@ -325,18 +341,55 @@ def pileup_barcode(
     from contextlib import nullcontext
     bufs = [mappy.ThreadBuffer() for _ in range(nthreads)] if nthreads > 1 else [None]
     batch_size = 4096 * nthreads
+    walk_buf = mappy.ThreadBuffer() if passes else None
+
+    def _taking():
+        return [p for p in passes if not p.done]
+
+    def _hits(q0, buf, cs):
+        return list(aligner.map(q0, buf=buf, cs=cs) if cs else aligner.map(q0, buf=buf))
+
+    def _walk(recs):
+        """Map each read once, for the pileup and every pass still taking reads (cs tags
+        while one reads them: they are added to the same alignment), in order."""
+        for rec in recs:
+            q0 = rec.seq.upper()
+            taking = _taking()
+            hits = _hits(q0, walk_buf, any(p.cs for p in taking))
+            for p in taking:
+                p.feed(q0, hits)
+            yield q0, hits
 
     def _flush(recs, executor):
         nonlocal reads_used, reads_sampled
-        stripes = [(recs[i::nthreads], bufs[i]) for i in range(nthreads)]
+        mapped = bool(passes)
+        if not mapped:
+            stripes = [(recs[i::nthreads], bufs[i]) for i in range(nthreads)]
+        elif nthreads == 1:
+            stripes = [(_walk(recs), None)]
+        else:
+            # map the batch across the threads, then hand the hits to the passes in order
+            cs = any(p.cs for p in _taking())
+            maps = list(executor.map(
+                lambda a: [_hits(r.seq.upper(), a[1], cs) for r in a[0]],
+                [(recs[i::nthreads], bufs[i]) for i in range(nthreads)]))
+            pairs = [None] * len(recs)
+            for i, part in enumerate(maps):
+                for j, hits in enumerate(part):
+                    pairs[i + j * nthreads] = (recs[i + j * nthreads].seq.upper(), hits)
+            for q0, hits in pairs:
+                for p in _taking():
+                    p.feed(q0, hits)
+            stripes = [(pairs[i::nthreads], bufs[i]) for i in range(nthreads)]
         run = executor.map if executor is not None else map
         for lc, ld, li, lr, lu, lt in run(
                 lambda a: _pileup_chunk(aligner, a[0], L, min_mapq, min_identity,
-                                        min_read_frac, a[1], measured), stripes):
+                                        min_read_frac, a[1], measured, mapped=mapped), stripes):
             _merge(counts, dels, ins, runs, lc, ld, li, lr)
             reads_used += lu
             reads_sampled += lt
 
+    stopped_at = None
     with (ThreadPoolExecutor(max_workers=nthreads) if nthreads > 1 else nullcontext()) as executor:
         pending: list = []
         line = step
@@ -346,6 +399,7 @@ def pileup_barcode(
                     _flush(pending, executor)
                     pending = []
                 if counts.sum() + dels.sum() >= cap_bp:
+                    stopped_at = rec
                     break
                 line = (math.floor(read_hash(rec) / step) + 1) * step
             pending.append(rec)
@@ -354,6 +408,15 @@ def pileup_barcode(
                 pending = []
         if pending:
             _flush(pending, executor)
+    # The passes cap their own depth, on their own gates: one that wants more reads than the
+    # pileup took walks on, from the read the pileup stopped at.
+    if _taking():
+        rest = reads if stopped_at is None else itertools.chain([stopped_at], reads)
+        for _ in _walk(rest):
+            if not _taking():
+                break
+    for p in passes:
+        p.finished = True
 
     if reads_total is None:                          # uncapped: every read was piled up
         reads_total = reads_sampled
@@ -433,11 +496,12 @@ def _difference_spans(differences_dir: Path | None, barcode: str, final_fasta: P
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
         draft_dir: Path | None = None, differences_dir: Path | None = None,
-        **kw) -> list[SupportResult]:
+        passes_for=None, **kw) -> list[SupportResult]:
     """Pileup every final FASTA in *final_dir* against the reads in *reads_dir*. When
     *draft_dir* (the pre-Medaka draft, e.g. the refine/reconcile output) is given, each
     barcode's final bases are also compared to its draft so the report can flag the ones
-    Medaka changed."""
+    Medaka changed. *passes_for(barcode, final_fasta)* gives the read checks to walk the
+    reads with (pileup_barcode's ``passes``)."""
     final_dir, reads_dir, output_dir = Path(final_dir), Path(reads_dir), Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     reads_by_bc = dict(find_barcode_files(reads_dir))
@@ -452,6 +516,7 @@ def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
             continue
         draft_fa = next(iter(sorted(draft_dir.glob(f"{bc}*.fasta"))), None) if draft_dir else None
         results.append(pileup_barcode(bc, fa, reads, output_dir, draft_fasta=draft_fa,
-                                      spans=_difference_spans(differences_dir, bc, fa), **kw))
+                                      spans=_difference_spans(differences_dir, bc, fa),
+                                      passes=passes_for(bc, fa) if passes_for else (), **kw))
     write_summary(output_dir / SUMMARY_FILENAME, results)
     return results

@@ -772,9 +772,49 @@ def run_barcode(
             # Runs whether or not the viewer is shown: QC's read checks (most reads disagree,
             # split sites) read this pileup, and turning the viewer off skipped them, so the
             # sample could pass without them. The viewer switch only hides it in the report.
+            # The mixed-clone and structural checks walk the same reads, in the same hash
+            # order, against the same doubled final sequence as the support pileup, each to
+            # its own depth: the pileup maps each read once for all three (support's passes).
+            hp = sp = None
+            if active("support") and config.het_enabled and config.assembly_needed:
+                hp = heterogeneity_step.HetParams(
+                    # a configuration saved with 1 or 2 runs as the floor it always
+                    # behaved as: fewer sites than a read must cover can't call anything
+                    min_variable=max(config.het_min_variable, HET_MIN_SITES),
+                    minor_lo=config.het_minor_lo, minor_hi=config.het_minor_hi,
+                    min_fraction=round(max(0.0, 1.0 - config.het_purity), 4),
+                    min_mapq=config.align_min_mapq,
+                    min_identity=config.support_min_identity,
+                    min_read_frac=config.support_min_read_frac,
+                    **({} if config.ecoli_split else {"ecoli_fasta": None}),
+                )
+            if active("support") and config.structural_enabled and config.assembly_needed:
+                sp = structural_step.StructuralParams(
+                    min_sv_len=config.structural_min_len,
+                    min_fraction=config.structural_min_fraction,
+                    min_mapq=config.align_min_mapq,
+                    min_identity=config.support_min_identity,
+                    min_read_frac=config.support_min_read_frac,
+                )
+            het_walks: dict = {}
+            sv_walks: dict = {}
+
+            def read_check_passes(bc: str, fasta: Path) -> list:
+                seq = support_step._load_single_fasta(fasta)
+                if not seq:
+                    return []
+                if hp is not None:
+                    het_walks[bc] = heterogeneity_step.HetPass(seq, hp)
+                if sp is not None:
+                    # judged at the assembly's own ends (09_polish, before any rotation)
+                    sv_walks[bc] = structural_step.StructuralPass(
+                        seq, sp, structural_step._draft_of(d("polish") / fasta.name))
+                return [w[bc] for w in (het_walks, sv_walks) if bc in w]
+
             if active("support") and config.assembly_needed:
                 with timing.span("support"):
                     support_step.run(final_dir, d("trim"), d("support"),
+                                     passes_for=read_check_passes,
                                      draft_dir=polish_input,   # pre-Medaka draft -> flag changes
                                      # measure the reads over each difference from a reference
                                      differences_dir=(d("variants") if references is not None
@@ -792,17 +832,6 @@ def run_barcode(
             # basecall error, and emit a mixed/homogeneous verdict + population fraction.
             if active("support") and config.het_enabled and config.assembly_needed:
                 with timing.span("heterogeneity"):
-                    hp = heterogeneity_step.HetParams(
-                        # a configuration saved with 1 or 2 runs as the floor it always
-                        # behaved as: fewer sites than a read must cover can't call anything
-                        min_variable=max(config.het_min_variable, HET_MIN_SITES),
-                        minor_lo=config.het_minor_lo, minor_hi=config.het_minor_hi,
-                        min_fraction=round(max(0.0, 1.0 - config.het_purity), 4),
-                        min_mapq=config.align_min_mapq,
-                        min_identity=config.support_min_identity,
-                        min_read_frac=config.support_min_read_frac,
-                        **({} if config.ecoli_split else {"ecoli_fasta": None}),
-                    )
                     peaks: dict = {}
                     try:                              # multimodality = independent corroboration
                         hists = predict_step.read_length_hist(
@@ -814,7 +843,7 @@ def run_barcode(
                         peaks = {}
                     het_results = heterogeneity_step.run(final_dir, d("trim"),
                                                          d("heterogeneity"), params=hp,
-                                                         peaks_by_bc=peaks)
+                                                         peaks_by_bc=peaks, walked=het_walks)
 
             # -- structural-variant verdict (Feature 10) --------------------------
             # Reuse the read alignment again to cluster LARGE CIGAR indels across reads: a
@@ -822,16 +851,9 @@ def run_barcode(
             # averaged away. Reported with an approximate breakpoint + supporting fraction.
             if active("support") and config.structural_enabled and config.assembly_needed:
                 with timing.span("structural"):
-                    sp = structural_step.StructuralParams(
-                        min_sv_len=config.structural_min_len,
-                        min_fraction=config.structural_min_fraction,
-                        min_mapq=config.align_min_mapq,
-                        min_identity=config.support_min_identity,
-                        min_read_frac=config.support_min_read_frac,
-                    )
                     # judged at the assembly's own ends (09_polish, before any rotation)
                     structural_step.run(final_dir, d("trim"), d("structural"), params=sp,
-                                        draft_dir=d("polish"))
+                                        draft_dir=d("polish"), walked=sv_walks)
 
             # -- second plasmid (1.2 #42) -------------------------------------
             # A sample that is two plasmids: the reads the delivered sequence leaves are
