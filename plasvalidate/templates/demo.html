@@ -58,7 +58,7 @@
   <div class="card" id="upload">
     <p style="margin:0 0 14px"><strong>Validate your own reads, no account.</strong> Upload a
       folder of Oxford Nanopore FASTQ files (the <span class="mono">fastq_pass</span> folder, or
-      a single barcode; unaligned BAM from Dorado works too) and PlasValidate assembles them through the live pipeline at the lowest
+      a single barcode; BAM from Dorado works too: unaligned, or aligned with soft clipping (Dorado's and minimap2's default)) and PlasValidate assembles them through the live pipeline at the lowest
       priority, with no reference or expected size needed. You land on your run's own shareable,
       login-free page, which lists every sample and opens each report as it finishes. Without an
       account a run can hold up to 96 barcodes and 5 GB of reads, and one run at a time can be in

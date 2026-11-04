@@ -3,7 +3,8 @@
 The upload page and the server kept only FASTQ, so a bam_pass folder was "no FASTQ files were
 found". A .bam is now stored as sent (it is BGZF, a gzip, unpacked as it arrives to check it is
 a BAM and bound what it unpacks to), bam_pass/barcodeNN is placed like fastq_pass, bam_fail is
-skipped like fastq_fail, and an aligned BAM is refused when the upload is finished.
+skipped like fastq_fail, and a BAM aligned with hard clipping is refused when the upload
+is finished (an aligned one is read through its primary records from 1.3.1).
 
 Run (web env, repo root):  python -m unittest tests_web.test_bam_upload -v
 """
@@ -32,12 +33,14 @@ FASTQ = "".join(f"@r{i}\tRG:Z:x_dna_r10.4.1_e8.2_400bps_sup@v5.0.0\nACGTTGCAACGT
                 for i in range(50))
 
 
-def _bam(aligned: bool = False) -> bytes:
+def _bam(aligned: bool = False, cigar: str = "4S4M") -> bytes:
     tmp = Path(tempfile.mkdtemp())
     try:
         if aligned:
+            seq = "ACGT" if "H" in cigar else "ACGTACGT"
             (tmp / "a.sam").write_text("@SQ\tSN:pA\tLN:100\n"
-                                       "r1\t0\tpA\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n")
+                                       f"r1\t0\tpA\t1\t60\t{cigar}\t*\t0\t0\t{seq}\t"
+                                       f"{'I' * len(seq)}\n")
             cmd = ["samtools", "view", "-b", "-o", str(tmp / "a.bam"), str(tmp / "a.sam")]
         else:
             (tmp / "a.fastq").write_text(FASTQ)
@@ -89,11 +92,19 @@ class BamUploadTest(PortalTest):
         self.assertEqual(r.status_code, 400)
         self.assertIn("not a valid BAM file", r.text)
 
-    def test_an_aligned_bam_is_refused_at_the_end(self):
+    def test_an_aligned_bam_with_soft_clips_is_accepted(self):
+        # 1.3.1 (I3a): read through its primary records
         self.assertEqual(self.send("barcode01/aln.bam", _bam(aligned=True)).status_code, 200)
         r = self.client.post(f"/runs/upload/{self.token}/finalize", data={"name": "x"})
+        self.assertTrue(r.json()["ok"], r.text)
+
+    def test_a_hard_clipped_bam_is_refused_at_the_end(self):
+        self.assertEqual(self.send("barcode01/aln.bam", _bam(aligned=True, cigar="4H4M")
+                                   ).status_code, 200)
+        r = self.client.post(f"/runs/upload/{self.token}/finalize", data={"name": "x"})
         self.assertEqual(r.status_code, 400)
-        self.assertIn("aligned to a reference", r.json()["error"])
+        self.assertIn("aln.bam is aligned with hard clipping: 1 of its reads have lost their "
+                      "clipped bases", r.json()["error"])
         self.assertFalse(self.base.exists())
 
     def test_the_page_sends_bam(self):
