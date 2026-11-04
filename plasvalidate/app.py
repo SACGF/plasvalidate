@@ -53,6 +53,7 @@ from .config import (ANON_INPUT_RETENTION_HOURS, ANON_OWNER_EMAIL, ANON_RETENTIO
                      settings)
 from .db import get_session, init_db
 from . import db as db_mod
+from . import lineups as lineups_mod, primers as primers_mod
 
 log = logging.getLogger("plasvalidate")
 _HERE = Path(__file__).resolve().parent
@@ -168,6 +169,9 @@ templates.env.globals.update(
     # samples carrying the same ones (the run page's Group alike)
     diff_brief=lambda rr: _diff_brief(rr),
     diff_key=lambda rr: _diff_key(rr),
+    # the run's primers (its own, or its reference set's) and its line-ups
+    primers_info=lambda run: primers_mod.info(run),
+    lineup_options=lambda run: lineups_mod.options(run, _deliverables_dir),
 )
 
 
@@ -3595,6 +3599,54 @@ def design_clones_tsv(run_id: int, design: str, op=Depends(auth.current_user),
                         f"{_safe_filename(run.name)}_{_safe_filename(design)}_clones.tsv")})
 
 
+def _lineup_or_404(db: Session, run_id: int, op, kind: str, set_name: str):
+    run = _owned_run(db, run_id, op)
+    if kind not in lineups_mod.KINDS:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    return run, lineups_mod.lineup(run, kind, set_name if kind == "insert" else "",
+                                   _deliverables_dir)
+
+
+def _lineup_group(m: dict, group: int) -> dict:
+    if not 1 <= group <= len(m["groups"]):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such group")
+    return m["groups"][group - 1]
+
+
+@app.get("/runs/{run_id}/lineup", response_class=HTMLResponse)
+def lineup_page(run_id: int, request: Request, kind: str = "insert", set: str = "",
+                group: int = 1, op=Depends(auth.current_user),
+                db: Session = Depends(get_session)):
+    """Samples of the run that are versions of one sequence, with no design: where they
+    differ (lineups.py)."""
+    run, m = _lineup_or_404(db, run_id, op, kind, set)
+    g = m["groups"][group - 1] if 1 <= group <= len(m["groups"]) else None
+    if m["groups"] and g is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such group")
+    return templates.TemplateResponse(request, "lineup.html", {
+        "user": op, "run": run, "m": m, "g": g, "group": group, "kind": kind,
+        "set": m["set"]})
+
+
+@app.get("/runs/{run_id}/lineup.fasta")
+def lineup_fasta(run_id: int, kind: str = "insert", set: str = "", group: int = 1,
+                 op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    run, m = _lineup_or_404(db, run_id, op, kind, set)
+    g = _lineup_group(m, group)
+    name = _safe_filename(f"{run.name}_{kind}{'_' + m['set'] if m['set'] else ''}_{group}")
+    return Response(lineups_mod.fasta(g), media_type="text/plain",
+                    headers={"Content-Disposition": _attachment(f"{name}.msa.fasta")})
+
+
+@app.get("/runs/{run_id}/lineup.tsv")
+def lineup_tsv(run_id: int, kind: str = "insert", set: str = "",
+               op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    run, m = _lineup_or_404(db, run_id, op, kind, set)
+    name = _safe_filename(f"{run.name}_{kind}{'_' + m['set'] if m['set'] else ''}_lineup")
+    return Response(lineups_mod.tsv(m), media_type="text/tab-separated-values",
+                    headers={"Content-Disposition": _attachment(f"{name}.tsv")})
+
+
 @app.get("/runs/{run_id}/compare.tsv")
 def compare_tsv(run_id: int, a: int, b: int, fixed: int = 0,
                 op=Depends(auth.current_user), db: Session = Depends(get_session)):
@@ -4499,6 +4551,45 @@ def run_share_validations(run_id: int, on: str = Form(""), op=Depends(auth.curre
     run.share_validations = bool(on.strip())
     db.commit()
     return RedirectResponse(f"/runs/{run_id}#run-share", status_code=303)
+
+
+@app.post("/runs/{run_id}/primers")
+async def run_primers_upload(run_id: int, request: Request, primers: UploadFile = File(...),
+                             op=Depends(auth.current_user), db: Session = Depends(get_session)):
+    """The primer pairs each sample's insert is found by (configure screen, optional)."""
+    from validation_engine.inserts import PrimerFileError
+    run = _draft_run(db, run_id, op)
+    data = await primers.read(primers_mod.MAX_BYTES + 1)
+    try:
+        primers_mod.save(run, data)
+    except PrimerFileError as exc:
+        db.rollback()
+        return _run_detail_error(request, op, db, run_id,
+                                 f"That primers file wasn't used: {exc}")
+    db.commit()
+    return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
+
+
+@app.post("/runs/{run_id}/primers/clear")
+def run_primers_clear(run_id: int, op=Depends(auth.current_user),
+                      db: Session = Depends(get_session)):
+    run = _draft_run(db, run_id, op)
+    primers_mod.clear(run)
+    db.commit()
+    return RedirectResponse(f"/runs/{run_id}#references", status_code=303)
+
+
+@app.get("/runs/{run_id}/inserts.tsv")
+def run_inserts_tsv(run_id: int, op=Depends(auth.current_user),
+                    db: Session = Depends(get_session)):
+    """Every finished sample's insert, one row per primer pair (or per insert)."""
+    run = _owned_run(db, run_id, op)
+    body = primers_mod.run_table(run, _deliverables_dir)
+    if body is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no sample of this run has an insert table")
+    return Response(body, media_type="text/tab-separated-values",
+                    headers={"Content-Disposition": _attachment(
+                        f"{_safe_filename(run.name)}_inserts.tsv")})
 
 
 @app.post("/runs/{run_id}/references/use")
@@ -6008,6 +6099,8 @@ _ARTIFACTS = {
     "second": lambda s: f"{_alias_stem(s)}{jobs.SECOND_SUFFIX}",
     # what produced it: versions and settings, no server path or account (pipeline)
     "provenance": lambda s: f"{_alias_stem(s)}.provenance.json",
+    # the insert between the run's primers (primers.py)
+    "insert": lambda s: f"{_alias_stem(s)}.insert.fasta",
 }
 
 

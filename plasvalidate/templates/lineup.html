@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{#- Samples of a run that are versions of one sequence with no design (lineups.py): each
+    family of them, and only where a member differs. A list, not a matrix, so it reads on a
+    phone; the whole alignment is in the FASTA and the TSV. -#}
+{%- set what = ('inserts (' ~ set ~ ')') if kind == 'insert' else 'plasmids without a design' %}
+{% block title %}Line-up of {{ what }} · PlasValidate{% endblock %}
+{% block content %}
+<div class="head">
+  <h1>Line-up: {{ what }}</h1>
+  <span class="sp"></span>
+  <a class="nav-link" href="/runs/{{ run.id }}" style="color:var(--muted)">← {{ run.name }}</a>
+</div>
+{%- macro chip(v) -%}<span class="pl {{ 'pass' if v=='PASS' else ('warn' if v=='WARN' else 'fail') }}">{{ v or '-' }}</span>{%- endmacro -%}
+
+<div class="card cmpsum">
+  {% if m.too_many %}
+  <p class="cmpline">{{ '{:,}'.format(m.n) }} samples: more than can be lined up at once, so they are not.</p>
+  {% elif not m.groups %}
+  <p class="cmpline">No two of the {{ m.n }} {{ 'inserts' if kind == 'insert' else 'plasmids' }} are within 2% of each other, so there is nothing to line up.</p>
+  {% else %}
+  <p class="cmpline">{{ m.groups|length }} group{{ '' if m.groups|length == 1 else 's' }} of samples within 2% of each other{% if m.groups|length > 1 %}:
+    {% for x in m.groups %}{% if loop.index == group %}<b>{{ loop.index }}</b>{% else %}<a href="/runs/{{ run.id }}/lineup?kind={{ kind }}&amp;set={{ set|urlencode }}&amp;group={{ loop.index }}">{{ loop.index }}</a>{% endif %} ({{ x.members|length }}){{ ',' if not loop.last else '' }} {% endfor %}{% else %}.{% endif %}</p>
+  {% endif %}
+  <p class="hint">{% if g and g.frame %}Positions are on {{ g.frame }}, the sample with the better verdict.{% else %}Positions are on the commonest version of this {{ 'insert' if kind == 'insert' else 'plasmid' }} in the run.{% endif %} It orders nothing and isn't a QC verdict.{% if kind == 'insert' %} Inserts checked against an insert reference are left out.{% endif %}</p>
+</div>
+
+{% if g %}
+<div class="card lu-card">
+  <div class="lu-members">
+    {% for mb in g.members %}<a class="lu-chip" href="{{ mb.report }}" target="_blank" title="{{ mb.barcode }}">{{ mb.name }} {{ chip(mb.verdict) }}</a>{% endfor %}
+  </div>
+  {% for name in g.left_out %}<p class="hint">Left out: {{ name }}, whose start couldn't be matched to the others.</p>{% endfor %}
+  {% if g.events %}
+  <p class="hint">{{ g.events|length }} place{{ '' if g.events|length == 1 else 's' }} where they differ, along {{ '{:,}'.format(g.frame_length) }} bp. A name opens that sample's reads there.</p>
+  <ol class="lu-events">
+    {% for e in g.events %}
+    <li><span class="lu-text">{{ e.text }}</span>
+      <span class="lu-carriers">{% for c in e.carriers %}{% set mb = g.members|selectattr('name', 'equalto', c)|first %}<a class="lu-chip sm" href="{{ mb.report }}#pos={{ e.at[c] }}" target="_blank" title="{{ c }}, base {{ '{:,}'.format(e.at[c]) }}">{{ c }}</a>{% endfor %}</span></li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="cmpline">They are identical.</p>
+  {% endif %}
+</div>
+<div class="cmpdl">
+  <a class="btn ghost" href="/runs/{{ run.id }}/lineup.fasta?kind={{ kind }}&amp;set={{ set|urlencode }}&amp;group={{ group }}">Alignment (FASTA) ↓</a>
+  <a class="btn ghost" href="/runs/{{ run.id }}/lineup.tsv?kind={{ kind }}&amp;set={{ set|urlencode }}">Table, every group (TSV) ↓</a>
+</div>
+{% endif %}
+{% endblock %}

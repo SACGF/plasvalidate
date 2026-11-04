@@ -833,6 +833,11 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     if qc.exists():
         _export_qc_summary(qc, deliv / "qc_summary.tsv")
 
+    # each primer pair's insert, as a table (the FASTA is the exporter's)
+    ins = subtree / "12b_inserts" / "insert_summary.tsv"
+    if ins.exists():
+        _export_qc_summary(ins, deliv / "inserts.tsv")
+
     _keep_support(subtree, sample.barcode, deliv)
     _keep_second(subtree, sample, deliv)
 
@@ -1523,7 +1528,8 @@ def _prune_candidate_scratch(sub: Path) -> int:
 
 
 def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run_id, sheet,
-                         baseline, alias="", owner_id=None, references=None) -> tuple:
+                         baseline, alias="", owner_id=None, references=None,
+                         found_by=None) -> tuple:
     """Run the whole pipeline once per candidate size (the dominant one is the already-done
     *baseline*), persist each size's OWN full deliverables + report, and return
     ``(best_subtree, best_result)`` - best by circularity, then consensus agreement, then
@@ -1566,7 +1572,7 @@ def _run_candidate_sizes(barcode, raw_dir, base_subtree, config, candidates, run
         shutil.rmtree(sub, ignore_errors=True)
         sub.mkdir(parents=True, exist_ok=True)
         r = pl.run_barcode(barcode, raw_dir, sub, config, force_size=size,
-                           references=references)
+                           references=references, **(found_by or {}))
         runs.append((size, sub, r))
         bake_candidate(size, sub)
         # This candidate's deliverables are captured; everything that follows (scoring, the
@@ -1653,7 +1659,35 @@ def _sample_references(sample: "models.Sample", subtree: Path):
                 own[ref.name] = feats
     if own:
         write_sidecar(out, own)
+    _write_design_inserts(refs, out.parent / "inserts.fasta")
     return out, mode, tuple(r.name for r in refs if r.is_insert)
+
+
+def _write_design_inserts(refs, dest: Path) -> None:
+    """The designs' own stored inserts by design name (``_references/inserts.fasta``), where
+    the primers' insert is placed against them. Nothing is written when none has one."""
+    from . import references as references_mod
+    recs = []
+    for ref in refs:
+        if ref.insert_path and Path(ref.insert_path).is_file():
+            seq = references_mod.load_seq(ref.insert_path)
+            if seq:
+                recs.append(f">{ref.name}\n{seq}\n")
+    if recs:
+        dest.write_text("".join(recs), encoding="utf-8")
+
+
+def _sample_primers(run: "models.Run", subtree: Path) -> Path | None:
+    """The run's primers (its own, else its reference set's), copied into the scratch as
+    ``_references/primers.tsv``, or None when the run has none."""
+    from . import primers as primers_mod
+    src = primers_mod.for_run(run)
+    if src is None:
+        return None
+    dest = subtree / "_references" / "primers.tsv"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest)
+    return dest
 
 
 def _reference_result(subtree: Path, barcode: str) -> str | None:
@@ -1813,10 +1847,15 @@ def run_sample_job(sample_id: int) -> str:
         references = None
         if refs is not None:
             references, config.reference_match, config.reference_inserts = refs
+        # the run's primers, when it has any: each sample's insert is found by them (a label)
+        primers = _sample_primers(run, subtree)
+        design_inserts = subtree / "_references" / "inserts.fasta"
+        found_by = {"primers": primers,
+                    "insert_references": design_inserts if design_inserts.is_file() else None}
 
         result = pl.run_barcode(
             sample.barcode, raw_dir, subtree, config, approx_size=approx_size,
-            references=references, role=sample.role or "",
+            references=references, role=sample.role or "", **found_by,
         )
         if result.status == "error":
             raise RuntimeError(result.error or "pipeline error")
@@ -1832,7 +1871,7 @@ def run_sample_job(sample_id: int) -> str:
                 eff_subtree, result = _run_candidate_sizes(
                     sample.barcode, raw_dir, subtree, config, candidates, run.id, sheet,
                     baseline=(candidates[0], subtree, result), alias=sample.alias or "",
-                    owner_id=run.owner_id, references=references)
+                    owner_id=run.owner_id, references=references, found_by=found_by)
                 did_multisize = True
 
         # Tandem auto-recovery: if the chosen assembly is a k-copy tandem (concatemer), run
@@ -1852,7 +1891,7 @@ def run_sample_job(sample_id: int) -> str:
                         [result.length, monomer], run.id, sheet,
                         baseline=(result.length, subtree, result),
                         alias=sample.alias or "", owner_id=run.owner_id,
-                        references=references)
+                        references=references, found_by=found_by)
 
         # QC verdict for this sample (on the chosen run).
         verdict = None

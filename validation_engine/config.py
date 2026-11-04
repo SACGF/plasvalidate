@@ -121,6 +121,8 @@ CLI_ONLY_SETTINGS = (
     # the portal sets these from a run's references (New run and the configure screen),
     # not from a configuration
     "reference_match", "reference_inserts",
+    # the portal searches a run's primers with the default (EPI2ME's 2); a label only
+    "primer_mismatches",
 )
 # The portal only: which panels a report shows. The command line writes every output.
 PORTAL_ONLY_SETTINGS = (

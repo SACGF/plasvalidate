@@ -289,8 +289,34 @@ def _framed(group: list[Member], circular: bool) -> tuple[list[Member], list[str
         if rotated is None or status != "ok":
             left_out.append(m.name)
             continue
-        out.append(Member(m.key, m.name, rotated, m.verdict, m.extra))
+        own = m.extra.get("to_own")
+        at = (lambda i, f=_map, g=own: g(f(i) - 1)) if own else (lambda i, f=_map: f(i))
+        out.append(Member(m.key, m.name, rotated, m.verdict, {**m.extra, "to_own": at}))
     return out, left_out
+
+
+def _own_positions(evs: list[dict], framed: list[Member], rows: list[str],
+                   frame_row: str) -> None:
+    """Each event's position on each carrier's own sequence (``e["at"]``), through the
+    member's ``to_own`` when it has one (a 0-based index -> its own 1-based position), so a
+    page can open that sample's report there."""
+    fcol = [c for c, ch in enumerate(frame_row) if ch != "-"]
+    by_name = {m.name: (m, row) for m, row in zip(framed, rows)}
+    counts: dict[str, list[int]] = {}
+    for e in evs:
+        e["at"] = {}
+        col = fcol[min(len(fcol) - 1, max(0, e["pos"] - (0 if e["kind"] == "INS" else 1)))]
+        for name in e["carriers"]:
+            m, row = by_name[name]
+            if name not in counts:
+                c, acc = 0, []
+                for ch in row:
+                    acc.append(c)
+                    c += ch != "-"
+                counts[name] = acc
+            idx = max(0, min(len(m.seq) - 1, counts[name][col]))
+            own = m.extra.get("to_own")
+            e["at"][name] = int(own(idx)) if own else idx + 1
 
 
 def line_up(group: list[Member], *, circular: bool) -> dict:
@@ -308,6 +334,7 @@ def line_up(group: list[Member], *, circular: bool) -> dict:
     evs = events(rows, names, frame_row)
     for e in evs:
         e["text"] = describe(e, len(framed), frame_name)
+    _own_positions(evs, framed, rows, frame_row)
     return {"members": framed, "left_out": left_out, "events": evs, "rows": rows,
             "names": names, "consensus": cons, "frame": frame_name,
             "frame_length": len(frame_row.replace("-", ""))}

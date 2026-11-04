@@ -196,6 +196,7 @@ def _ensure_columns() -> None:
             ("lab_id", "INTEGER"),                   # saved to a lab
             ("notify_email", "VARCHAR(200)"),        # mail.py
             ("notified_done_at", ts), ("reminded_at", ts),
+            ("primers_path", "TEXT"),                # its inserts' primers (primers.py)
         ],
         "reference": [("is_insert", "BOOLEAN DEFAULT FALSE"),
                       ("genbank_path", "TEXT")],          # a GenBank design's own record
