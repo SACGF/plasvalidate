@@ -94,3 +94,58 @@ insert reference, which says whose assembly is off.
 
     python scripts/benchmark/compare_epi2me_inserts.py --data <root> --pv-run <run dir> \
         --primers <root>/analysis/inputs/m13_primers.tsv [--flow-cell FBC24981] [--out table.tsv]
+
+## Low depth
+
+The depth tiers behind "below 60x every sample FAILs" are remade from the full reads, the same
+way every time, by `thin_reads.py`: each read's place in the draw is the first 8 bytes of
+`sha256("<seed>:<flow cell>:<barcode>:<read id>")`, reads up to 4x the barcode's size count
+towards the depth in that order, and every read up to the cut-off is kept, in file order. The
+tiers nest, and don't depend on `-j` or on how the reads are split into files. Default seed
+20261104. The tiers made before 1.3.1 (random reads, uncapped, seed lost) stay the archived
+record; they are not remade bit for bit.
+
+    python scripts/benchmark/thin_reads.py --data $DATA --out $T --tiers 100,60,50,40,30,24,15 -j 8
+    python scripts/benchmark/thin_reads.py --data $DATA --out $T --check     # rebuild and compare
+    python scripts/benchmark/run_benchmark.py --data $DATA --out $R/full/nodesign
+    for x in 100 60 50 40 30 24 15; do
+      python scripts/benchmark/run_benchmark.py --data $T/x$x --out $R/x$x/nodesign
+      python scripts/benchmark/run_benchmark.py --data $T/x$x --out $R/x$x/design \
+          -- --references $T/designs_by_barcode
+    done
+
+The designs are named by barcode (`designs_by_barcode/<barcode>.fasta`), not matched with
+`--reference-match closest`: the near-identical designs of one family would let a wrong
+sequence match a sibling. No sample sheet is given, so sizes come from the reads, as in the
+archived tiers.
+
+`score_tiers.py` scores the runs: per tier, arm and flow cell, the exact sequences (of 384,
+and of 376), the wrong ones by verdict, and the check that caught each (reference, second
+plasmid, second version or most reads disagree, mixed or minority clone, homopolymer,
+structural, size or assembly, depth only). `--rule` predicts the verdicts offline under a
+proposed LOW DEPTH rule: `R0` turns any FAIL whose only reasons are about depth into a WARN;
+`R1` does so only when the supplied design matches exactly, on the default floor, and from
+`--min-frac` of the floor up.
+
+**The split and the gate, fixed before the test flow cells are scored.** Tune on FBC24981 and
+FBC27737, test on FBC27807 and FBC27848:
+
+    python scripts/benchmark/score_tiers.py --runs $R --data $DATA \
+        --split tune=FBC24981,FBC27737 test=FBC27807,FBC27848 --sets tune \
+        --rule R1 --tune 0.25,0.4,0.5,0.67
+    python scripts/benchmark/score_tiers.py --runs $R --data $DATA \
+        --split tune=FBC24981,FBC27737 test=FBC27807,FBC27848 --rule R1 --min-frac <chosen>
+
+1. **Tune** on the tuning flow cells only: of the fractions 0.25, 0.4, 0.5 and 0.67 of the floor
+   (15, 24, 30 and 40x), take the one that recovers the most exact sub-60x samples with no wrong
+   sequence turned amber and no sample whose full-depth verdict is a FAIL turned amber; on a
+   tie, the larger fraction.
+2. **Test** once, on the test flow cells. The rule passes only if, at every tier: no wrong
+   sequence turns amber, no full-depth FAIL turns amber, the four sequences of 1.2.0 that were
+   one base off (FBC27737 barcode90, FBC27848 barcode22, FBC24981 barcode51) are not turned
+   amber in either arm, and at least half of the exact sub-60x FAILs are recovered. The
+   rule-of-three bound (3/n of the wrong sequences scored) goes with the result. All four
+   flow cells hold the same 96 clones, so the result is also given for the designs whose md5
+   is odd, inside the test flow cells.
+
+A rule that passes still needs the director's approval before it goes into `qc.py`.
