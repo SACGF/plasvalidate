@@ -165,6 +165,10 @@ class QCRecord:
     control_reads_long: int | None = None
     control_reads_ecoli: int = 0
     control_note: str = ""
+    # the preset the sample ran with (config.PRESETS) and the checks it didn't run (1.3.1):
+    # named in qc_summary.tsv, the report and the run page, never as a verdict reason
+    preset: str = "default"
+    not_run: list = field(default_factory=list)
     verdict: str = "FAIL"                   # PASS | WARN | FAIL
     reasons: list = field(default_factory=list)
     failures: list = field(default_factory=list)   # hard-fail reasons only
@@ -410,6 +414,8 @@ class QCThresholds:
     min_consensus_depth: float = 0.0
     het_enabled: bool = True              # the mixed-clone and second-plasmid checks ran
     structural_enabled: bool = True       # the structural and read-circularity checks ran
+    preset: str = "default"               # the preset the run used (config.PRESETS)
+    not_run: tuple = ()                   # the checks that preset didn't run
 
     def consensus_depth_floor(self) -> tuple[float, str] | None:
         """(floor, what it is called) for the consensus-depth FAIL, or None for a run with
@@ -440,6 +446,8 @@ class QCThresholds:
             min_consensus_depth=d.get("qc_min_consensus_depth") or 0.0,
             het_enabled=(d.get("qc_settings") or {}).get("het_enabled", True),
             structural_enabled=(d.get("qc_settings") or {}).get("structural_enabled", True),
+            preset=str(d.get("preset") or "default"),
+            not_run=tuple(str(x) for x in (d.get("not_run") or ())),
         )
 
 
@@ -1025,18 +1033,19 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
     records: list[QCRecord] = []
     blanks: list[QCRecord] = []
     for bc in barcodes:
-        if bc in controls and bc not in errors:
-            c = controls[bc]
-            blanks.append(QCRecord(barcode=bc, alias=alias_of.get(bc, ""), control=True,
-                                   control_reads=c.reads, control_reads_long=c.reads_long,
-                                   control_reads_ecoli=c.reads_ecoli))
-            continue
         # A batch run keeps each barcode's QC settings in that barcode's folder (publish()
         # lifts only the summaries and final files), so judge each barcode by its own; QC run
         # on one barcode's folder finds them at the root.
         own = subtrees / bc / "qc_config.json"
         t = QCThresholds.from_file(own) if own.is_file() else thresholds
-        rec = QCRecord(barcode=bc, alias=alias_of.get(bc, ""))
+        if bc in controls and bc not in errors:
+            c = controls[bc]
+            blanks.append(QCRecord(barcode=bc, alias=alias_of.get(bc, ""), control=True,
+                                   control_reads=c.reads, control_reads_long=c.reads_long,
+                                   control_reads_ecoli=c.reads_ecoli, preset=t.preset))
+            continue
+        rec = QCRecord(barcode=bc, alias=alias_of.get(bc, ""), preset=t.preset,
+                       not_run=list(t.not_run))
         pred = predict.get(bc, {})
         # Expected size = the OPERATOR's approx_size ONLY. None when they chose "predict" —
         # then the size / read-length-vs-expected checks skip (there's nothing the operator
@@ -1248,10 +1257,26 @@ _COLUMNS = [
 ]
 
 
+# Written only when a sample ran with a preset other than the default (1.3.1), so a default
+# run's table is as before: the preset, and the checks it did not run, as "minority-clone test
+# not run (Fast); second-plasmid assembly not run (Fast)".
+_PRESET_COLUMNS = ["preset", "not_run"]
+
+
+def not_run_text(record: QCRecord) -> str:
+    """The checks *record*'s preset did not run, in words ("" for none)."""
+    from .config import PRESET_LABELS
+    label = PRESET_LABELS.get(record.preset, record.preset)
+    return "; ".join(f"{check} not run ({label})" for check in record.not_run)
+
+
 def write_tsv(path: Path, records: list[QCRecord]) -> None:
+    from .config import PRESET_LABELS
+    presets = any(r.preset != "default" for r in records)
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write("\t".join(_COLUMNS) + "\n")
+        fh.write("\t".join(_COLUMNS + (_PRESET_COLUMNS if presets else [])) + "\n")
         for r in records:
+            extra = ([PRESET_LABELS.get(r.preset, r.preset), not_run_text(r)] if presets else [])
             fh.write("\t".join(str(v) for v in [
                 r.barcode, r.alias, r.expected_size if r.expected_size is not None else "",
                 r.verdict, r.length if r.length is not None else "",
@@ -1271,4 +1296,5 @@ def write_tsv(path: Path, records: list[QCRecord]) -> None:
                 r.coseg_sites if r.coseg_sites is not None else "",
                 r.second_assembly,
                 r.control_note,
+                *extra,
             ]) + "\n")

@@ -25,8 +25,8 @@ from . import __version__
 from . import annotate_cache
 from . import pipeline as pipeline_mod
 from .config import (COMPRESS_CHOICES, GPU_ERRORS, HET_MIN_SITES, HYBRID_PASS_FAILED,
-                     QC_SETTING_OFF, QC_SETTING_RANGES,
-                     PipelineConfig, _compress_from_args)
+                     PRESET_GIVES_UP, PRESETS, QC_SETTING_OFF, QC_SETTING_RANGES,
+                     PipelineConfig, _compress_from_args, preset_values)
 from .fastq import barcode_name, find_barcode_files, is_reads, peek_lengths
 from .progress import BarcodeProgress
 from .tsv import read_tsv
@@ -263,7 +263,37 @@ def _het_min_sites(text: str) -> int:
     return _qc_setting("het_min_variable")(text)
 
 
-def build_parser() -> argparse.ArgumentParser:
+# Preset settings whose flag is the negation of the setting (--no-second-plasmid sets
+# no_second_plasmid, and second_plasmid is its opposite).
+_NEGATED_ARGS = {"second_plasmid": "no_second_plasmid", "het_coseg": "no_coseg"}
+
+
+def _preset_arg_defaults(preset: str | None) -> dict:
+    """The argparse defaults preset *preset* gives auto and run-barcode: its settings, by
+    flag. Defaults, so a flag given on the command line still wins."""
+    values = preset_values(preset)
+    out = {}
+    for key, value in values.items():
+        if key in _NEGATED_ARGS:
+            out[_NEGATED_ARGS[key]] = not value
+        else:
+            out[key] = value
+    return out
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line, with a --preset's settings as the defaults (main uses this).
+    Parsed once to find the preset, then again with its values as the defaults, so each
+    setting is the flag given, else the preset's, else the engine's default."""
+    args = build_parser().parse_args(argv)
+    preset = getattr(args, "preset", None)
+    if preset and preset != "default":
+        args = build_parser(preset=preset).parse_args(argv)
+    return args
+
+
+def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
+    preset_defaults = _preset_arg_defaults(preset) if preset else {}
     parser = argparse.ArgumentParser(
         prog="validation-engine",
         description="Pure-Python ONT plasmid validation pipeline.",
@@ -278,6 +308,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # -- shared option groups ---------------------------------------------
+    preset_opt = argparse.ArgumentParser(add_help=False)
+    preset_opt.add_argument(
+        "--preset", choices=list(PRESETS), default="default",
+        help="the built-in settings to start from (default: %(default)s). 'fast': "
+             + PRESET_GIVES_UP["fast"].replace("%", "%%") + " Any setting given on the "
+             "command line wins over the preset's.",
+    )
+
     prog_opt = argparse.ArgumentParser(add_help=False)
     prog_opt.add_argument(
         "--no-progress", action="store_true",
@@ -545,6 +583,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     annotate_cache_opt = argparse.ArgumentParser(add_help=False)
     annotate_cache_opt.add_argument(
+        "--annotate-fast", dest="annotate_fast", action="store_true",
+        default=PipelineConfig.annotate_fast,
+        help="annotate with pLannotate's own fast mode (on in --preset fast): its SnapGene and "
+             "FPbase features only, so no SwissProt protein names and no Rfam RNAs.",
+    )
+    annotate_cache_opt.add_argument(
+        "--no-annotate-fast", dest="annotate_fast", action="store_false",
+        help="annotate in full even under --preset fast.",
+    )
+    annotate_cache_opt.add_argument(
         "--no-annotate-cache", dest="no_annotate_cache", action="store_true",
         help="run pLannotate on every plasmid. By default a sequence already annotated by the "
              "same pLannotate, databases and options is copied from a cache instead (6-9 s "
@@ -729,7 +777,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="base-support viewer: pile up an even sample of about this fold-depth (every k-th "
              "read across the whole file) instead of every read (default: %(default)s). "
              "The read checks (most reads disagree, split sites) use the same sample, never "
-             "below 2000x, so the verdict doesn't depend on it; 0 = every read.",
+             "below --support-check-depth, so the verdict doesn't depend on it; 0 = every "
+             "read.",
+    )
+    refine_opt.add_argument(
+        "--support-check-depth", type=_qc_setting("support_check_depth"),
+        default=PipelineConfig.support_check_depth, metavar="X",
+        help="the fewest x of reads the read checks (most reads disagree, split sites, "
+             "homopolymer lengths) pile up, whatever --support-max-depth says "
+             "(default: %(default)s; 500-100000).",
     )
 
     het_opt = argparse.ArgumentParser(add_help=False)
@@ -738,6 +794,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="disable the mixed-clone / heterogeneity verdict (on by default). It flags a prep "
              "with two plasmid species from co-segregating minority SNPs, instead of averaging "
              "them into one confident-but-wrong consensus.",
+    )
+    het_opt.add_argument(
+        "--no-coseg", dest="no_coseg", action="store_true",
+        help="don't run the minority-clone test (on by default; off in --preset fast). It "
+             "WARNs when differences travel together on the same reads in a few %% of the "
+             "molecules, below the mixed-clone check's floor.",
+    )
+    het_opt.add_argument(
+        "--coseg", dest="no_coseg", action="store_false",
+        help="run the minority-clone test even under --preset fast.",
     )
     het_opt.add_argument(
         "--no-ecoli-split", action="store_true",
@@ -768,6 +834,10 @@ def build_parser() -> argparse.ArgumentParser:
              "sample's plasmid-length reads, from 25 or more, come from a molecule its "
              "sequence does not explain, those reads are assembled as <barcode>_2 and "
              "matched to the designs and the run's other plasmids. Labels only.",
+    )
+    structural_opt.add_argument(
+        "--second-plasmid", dest="no_second_plasmid", action="store_false",
+        help="assemble a second plasmid even under --preset fast.",
     )
     structural_opt.add_argument(
         "--no-structural", action="store_true",
@@ -1232,7 +1302,7 @@ def build_parser() -> argparse.ArgumentParser:
     # --- run-barcode: the per-barcode pipeline (one sample, flat output) --
     run_bc = subparsers.add_parser(
         "run-barcode",
-        parents=[comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
+        parents=[preset_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
                  reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt,
                  qc_opt, inserts_opt],
@@ -1263,12 +1333,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_bc.add_argument("--ignore-sheet-references", action="store_true",
                         help=_IGNORE_SHEET_HELP)
-    run_bc.set_defaults(func=cmd_run_barcode)
+    run_bc.set_defaults(func=cmd_run_barcode, **preset_defaults)
 
     # --- auto: whole pipeline --------------------------------------------
     auto = subparsers.add_parser(
         "auto",
-        parents=[prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
+        parents=[preset_opt, prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
                  reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt,
                  qc_opt, inserts_opt],
@@ -1315,7 +1385,7 @@ def build_parser() -> argparse.ArgumentParser:
              "other, and list where they differ (lineup/ and run_lineup.tsv). A label only. "
              "With --primers the inserts are lined up anyway.",
     )
-    auto.set_defaults(func=cmd_auto)
+    auto.set_defaults(func=cmd_auto, **preset_defaults)
 
     return parser
 
@@ -2544,8 +2614,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parse_args(argv)
 
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,

@@ -119,6 +119,33 @@ class ReportScriptTest(unittest.TestCase):
         self.assertNotIn("error", out, out.get("error"))
         return out
 
+    def test_a_fast_report_names_its_preset_and_the_checks_it_did_not_run(self):
+        # 1.3.1: the header says Fast, and a check Fast skipped is a grey "Not run" row that
+        # isn't counted among the checks, so a Fast PASS can't read as a Default one
+        data = _demo()
+        data["preset"] = {"key": "fast", "label": "Fast", "gives_up": "",
+                          "not_run": ["minority-clone test", "second-plasmid assembly"]}
+        n = len(data["checks"]["items"])
+        data["checks"]["items"] += [["Minority-clone test", "not run (Fast)", "skip"],
+                                    ["Second-plasmid assembly", "not run (Fast)", "skip"]]
+        out = self._run(data, """
+          out.eye=document.querySelector('.eyebrow').textContent;
+          out.sub=document.querySelector('.verdict .sub').textContent;
+          out.skip=[].map.call(document.querySelectorAll('.check'),function(c){
+            var ic=c.querySelector('svg');return [c.querySelector('.t').textContent,
+              ic.getAttribute('aria-label'),c.querySelector('.d').textContent];}).filter(
+              function(r){return r[1]==='Not run';});""")
+        self.assertEqual(out["eye"], "Plasmid validation report · Fast preset")
+        self.assertTrue(out["sub"].endswith(f" / {n} QC checks · 2 not run (Fast)"), out["sub"])
+        self.assertEqual(out["skip"], [["Minority-clone test", "Not run", "not run (Fast)"],
+                                       ["Second-plasmid assembly", "Not run", "not run (Fast)"]])
+        # the default report says neither
+        out = self._run(_demo(), """
+          out.eye=document.querySelector('.eyebrow').textContent;
+          out.sub=document.querySelector('.verdict .sub').textContent;""")
+        self.assertEqual(out["eye"], "Plasmid validation report")
+        self.assertNotIn("not run", out["sub"])
+
     def test_the_reference_summary_by_the_qc_verdict(self):
         out = self._run(_with_reference(_demo()), """
           out.cells=[].map.call(document.querySelectorAll('.refsum .rs-cell'),function(c){return c.textContent;});""")

@@ -28,7 +28,7 @@ Use `environment.lock.yml` (the exact toolchain the published numbers ran with),
 
     python scripts/benchmark/run_benchmark.py --data <root> --out <out dir> \
         [--basecalls sup|hac] [--flow-cell FBC24981 ...] \
-        [--preset default] [--preset thorough_legacy] [--preset fast_legacy] \
+        [--preset default] [--preset fast] [--preset thorough_legacy] [--preset fast_legacy] \
         [--assembler NAME] [--fallback-assembler NAME] [--workers 12] [--threads 1] \
         [--flye-max-gb 16] [--keep-intermediates] [--dry-run] [-- extra auto flags]
 
@@ -38,7 +38,9 @@ flow cell and preset it runs
     python -m validation_engine -p 12 auto <root>/basecalls/sup/<flow cell> -o <run> \
         --threads 1 --no-progress --flye-max-gb 16
 
-with the engine's defaults for `default`, the one configuration PlasValidate ships.
+with the engine's defaults for `default`. `fast` adds `--preset fast`, the engine's Fast
+preset (1.3.1): fewer reads behind the consensus, the polish and the read checks, three
+subsamples first, pLannotate's fast mode, and no minority-clone test or second-plasmid assembly.
 `thorough_legacy` adds `--min-coverage-frac 0.8`, the default as published up to 1.0, and
 `fast_legacy` adds `--subsamples 3 --max-subsamples 3 --min-coverage-frac 0.8`, the old fast
 setting. The two floors (24x now, 48x before) give identical results at full depth; below 48x

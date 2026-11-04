@@ -39,9 +39,11 @@
   // an icon that says what it shows to a screen reader, or one beside words that say it
   function icLabel(svg,label){return svg.replace('<svg ','<svg role="img" aria-label="'+label+'" ');}
   function icHide(svg){return svg.replace('<svg ','<svg aria-hidden="true" focusable="false" ');}
-  // 3-state check icon: green tick (pass) · amber triangle (warn) · red cross (fail).
-  // Accepts the string state or a legacy boolean.
-  function ckIcon(s){return (s===true||s==='pass')?icLabel(CHK,'Pass'):(s==='warn'?icLabel(WARNIC,'Warning'):icLabel(CROSS,'Fail'));}
+  // a check the run's preset did not run (1.3.1): a grey dash, never a tick
+  var SKIPIC='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="#5F6673" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="10" stroke="#5F667333" stroke-width="2"/><path d="M8 12h8"/></svg>';
+  // 3-state check icon: green tick (pass) · amber triangle (warn) · red cross (fail), and a
+  // grey dash for a check that did not run (skip). Accepts the string state or a legacy boolean.
+  function ckIcon(s){return (s===true||s==='pass')?icLabel(CHK,'Pass'):(s==='warn'?icLabel(WARNIC,'Warning'):(s==='skip'?icLabel(SKIPIC,'Not run'):icLabel(CROSS,'Fail')));}
 
   function sec(num,title,hint,body){
     return '<section><div class="sec-h"><span class="n">'+num+'</span><h2>'+title+'</h2>'+
@@ -945,14 +947,17 @@
       chip='<span class="chip '+cls+'"><svg class="glyph" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+gl+'</svg>'+v.status+'</span>';}
     else chip='<span class="chip run"><span class="sp"></span>Processing</span>';
     var errBanner=(D.error&&!msRun)?('<div class="errbanner"><b>Pipeline error - the run stopped before finishing.</b> The sections below show how far it got.<pre>'+esc(D.error)+'</pre></div>'):'';
-    var nchk=(D.checks&&D.checks.items)?D.checks.items.length:0;
+    // a check the preset did not run is not one of the checks counted, and is said so
+    var nskip=(D.checks&&D.checks.items)?D.checks.items.filter(function(i){return i[2]==='skip';}).length:0;
+    var nchk=(D.checks&&D.checks.items)?D.checks.items.length-nskip:0;
+    var pre=D.preset||null;
     var passchk=(D.checks&&D.checks.items)?D.checks.items.filter(function(i){return i[2]===true||i[2]==='pass';}).length:0;
     html+='<header class="head"><div class="head-top"><div class="brand"><span class="dot"></span> PlasValidate <small>· Nanopore clone validation</small></div>'+
       (v.ready?'<button type="button" class="printbtn" onclick="window.print()" title="Print, or save as a PDF">Print / PDF</button>':'')+
       '<span class="tag">'+esc(s.barcode||'')+'</span></div>'+
-      '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report</div><h1>'+esc(s.alias||s.barcode||'-')+'</h1>'+
+      '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report'+(pre?' · '+esc(pre.label)+' preset':'')+'</div><h1>'+esc(s.alias||s.barcode||'-')+'</h1>'+
       '<p>'+(v.control?'A blank well: its reads are matched against the run\u2019s plasmids, not assembled.':D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads - results will populate below as each step completes.')+'</p></div>'+
-      '<div class="verdict">'+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'):'in progress')))+'</span></div></div></header>';
+      '<div class="verdict">'+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'+(nskip?' · '+nskip+' not run ('+esc(pre?pre.label:'preset')+')':'')):'in progress')))+'</span></div></div></header>';
     html+=errBanner;
     // Why the sample failed or warns, in QC's own words: some reasons (a second plasmid, most
     // reads disagreeing) showed only as a red chip, with every check passing below it.
