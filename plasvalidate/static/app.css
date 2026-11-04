@@ -945,3 +945,15 @@ select{font-family:inherit}
 .audittbl td{vertical-align:top}
 .newtoken{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:12px;margin:0 0 12px}
 .tokentbl td{vertical-align:middle}
+.tokentbl td.mono{white-space:nowrap}
+.tokentbl td.rv,.audittbl td.num{text-align:right}
+/* narrow screens: each record or token as a short block, its columns named */
+@media (max-width:640px){
+  .audittbl thead,.tokentbl thead{display:none}
+  .audittbl tr,.tokentbl tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}
+  .audittbl,.tokentbl,.audittbl tbody,.tokentbl tbody{display:block;width:100%}
+  .audittbl td,.tokentbl td{display:block;border:none;padding:1px 0;text-align:left;
+    white-space:normal !important;overflow-wrap:anywhere}
+  .audittbl td.num,.tokentbl td.rv{text-align:left}
+  .audittbl td[data-l]::before,.tokentbl td[data-l]::before{content:attr(data-l) ": ";color:var(--muted);font-size:12px;font-family:inherit}
+}
