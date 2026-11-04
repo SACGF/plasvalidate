@@ -86,11 +86,11 @@ class TestProvenanceFile(unittest.TestCase):
         cfg = pipeline.PipelineConfig(annotate_cache_dir="/srv/pv/data/annotate-cache",
                                       annotate_cache_scope="owner-42",
                                       medaka_cmd="/opt/medaka/bin/medaka_consensus",
-                                      medaka_model="/home/someone/models/my_model.tar.gz")
+                                      medaka_model="/data/lab7/models/my_model.tar.gz")
         with mock.patch.object(pipeline, "tool_versions", return_value={}):
             run_barcode(FakeStages(), self.root / "sub", cfg)
         text = (self.root / "sub" / "provenance.json").read_text()
-        for secret in ("/srv/pv", "owner-42", "/opt/medaka", "/home/someone"):
+        for secret in ("/srv/pv", "owner-42", "/opt/medaka", "/data/lab7"):
             self.assertNotIn(secret, text)
         self.assertEqual(json.loads(text)["settings"]["medaka_model"], "my_model.tar.gz")
 
