@@ -3996,7 +3996,8 @@ def _run_detail_context(op, db: Session, run: models.Run, error: str | None = No
         # the run's designs: the saved sets it can use instead, and any sample sheet cell
         # naming a design the set doesn't hold
         "ref_sets": _sets_for(db, op, every=False),
-        "ref_problems": _upload_reference_problem(run) + services.sheet_reference_problems(run),
+        "ref_problems": (_upload_reference_problem(run) + services.sheet_reference_problems(run)
+                         + services.sheet_column_notes(run)),
         # labs.py: where it is saved (its owner moves it), and whether this user may delete
         "my_labs": labs_mod.user_labs(db, op.id),
         "is_owner": op.is_superuser or run.owner_id == op.id,
