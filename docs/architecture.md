@@ -103,6 +103,17 @@ the same answer in any order. Stages worth knowing about:
   `~/.cache/plasvalidate/plannotate`, capped at 2 GB with the least recently used entries going
   first; `--no-annotate-cache` turns it off and `--annotate-cache-dir` / `--annotate-cache-gb`
   move and size it. `annotation_summary.tsv` says where each annotation came from.
+- **Read-support quality** (`support_quality.py`, 1.3.1). A per-base quality for the delivered
+  sequence from PlasValidate's own pileup on it (`13_support/<bc>.base_support.tsv`), written
+  as `<alias>.final.fastq` and given as a mean in the report. At each base, with `d` the depth
+  (reads with A, C, G, T or a deletion there), `s` the reads with the delivered base and `x` the
+  reads with extra bases after it: `e = (d - s) + x`, `p = min(1, (e + 1) / (d + 2))`,
+  `Q = clamp(round(-10 log10 p), 0, 60)`, and Q0 where there are no reads or the base isn't A,
+  C, G or T. The +1 and +2 cap Q at `10 log10(d + 2)`: Q13 at 20 reads and Q33 at the 2,000x the
+  pileup samples to; with `--support-max-depth 0` (every read) the ceiling rises with the
+  depth. The mean is taken over error probabilities, as for the reads. It is not Medaka's
+  quality, so it can't be compared number for number with EPI2ME's mean quality. The FASTQ is
+  written only when the track is of the delivered bases and the support step used reads.
 - **Origin rotation** (`steps/reorient.py`) starts each plasmid at its highest-ranked origin
   of replication on the forward strand, found with pLannotate, or in a fixed sequence-based
   frame when no origin is recognised. With `--references` it rotates to the design instead:

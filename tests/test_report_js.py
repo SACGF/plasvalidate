@@ -174,6 +174,22 @@ class ReportScriptTest(unittest.TestCase):
         self.assertNotIn("Base support", titles)
         self.assertEqual(out["order"], [True, 4, 4], "map, then read support, then the table")
 
+    def test_the_read_support_quality_stat(self):
+        # 1.3.1 (F4): named so it is never taken for Medaka's quality; absent without data
+        probe = """
+          var st=[].filter.call(document.querySelectorAll('.glance .stat'),function(s){
+            return s.querySelector('.lab').textContent==='Read-support quality';});
+          out.n=st.length;
+          if(st.length){out.big=st[0].querySelector('.big').textContent;
+            out.foot=st[0].querySelector('.foot').textContent;out.tip=st[0].title;}"""
+        data = _demo()
+        data["read_support_quality"] = 20.84
+        out = self._run(data, probe)
+        self.assertEqual((out["n"], out["big"], out["foot"]), (1, "Q20.8", "mean, from the reads"))
+        self.assertIn("It is not Medaka's quality", out["tip"])
+        data["read_support_quality"] = None
+        self.assertEqual(self._run(data, probe)["n"], 0)
+
     def test_search_a_position_and_a_sequence(self):
         out = self._run(_demo(), """
           pvFind('1,386');out.pos=window.__sv.hl;out.posInfo=document.getElementById('sv-qinfo').textContent;

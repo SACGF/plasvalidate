@@ -176,15 +176,27 @@ class AnnotationOffTest(unittest.TestCase):
     def test_deliverables_are_only_the_files_that_exist(self):
         d = _extract(annotation=False)
         self.assertTrue(d["deliverables"]["ready"])
-        self.assertEqual([f["ext"] for f in d["deliverables"]["files"]], ["FASTA"])
+        self.assertEqual([f["ext"] for f in d["deliverables"]["files"]], ["FASTA", "FASTQ"])
+
+    def test_read_support_quality_and_its_fastq(self):
+        # 1.3.1 (F4): every base at 10 reads, all agreeing: Q = round(10 log10 12) = Q11
+        d = _extract(annotation=False)
+        self.assertEqual(d["read_support_quality"], 11.0)
+        fq = d["deliverables"]["files"][1]
+        self.assertEqual((fq["name"], fq["desc"]), (f"{BC}.final.fastq",
+                                                    "per-base read-support quality, mean Q11.0"))
+        # no support step, no number and no file
+        d = _extract(annotation=False, support=False)
+        self.assertIsNone(d.get("read_support_quality"))
+        self.assertNotIn("FASTQ", [f["ext"] for f in (d["deliverables"].get("files") or [])])
 
     def test_the_provenance_file_is_listed_when_the_run_wrote_one(self):
         # 1.3.1 (P1a): export copies it as <stem>.provenance.json
         d = _extract(annotation=False, provenance={"schema_version": 1, "barcode": BC})
         files = d["deliverables"]["files"]
-        self.assertEqual([f["ext"] for f in files], ["FASTA", "JSON"])
-        self.assertEqual(files[1]["name"], f"{BC}.provenance.json")
-        self.assertEqual(files[1]["desc"], "what produced it: versions and settings")
+        self.assertEqual([f["ext"] for f in files], ["FASTA", "FASTQ", "JSON"])
+        self.assertEqual(files[2]["name"], f"{BC}.provenance.json")
+        self.assertEqual(files[2]["desc"], "what produced it: versions and settings")
 
     def test_genes_row_waits_while_annotation_is_still_running(self):
         d = _extract(annotation=True, annotated=False, support=False, finished=False)

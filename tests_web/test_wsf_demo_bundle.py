@@ -82,7 +82,7 @@ class DemoBundleTest(PortalTest):
         d = self.data["deliverables"]
         files = d["files"]
         self.assertEqual(sorted(f["ext"] for f in files),
-                         ["CSV", "FASTA", "GBK", "HTML", "REF", "TSV"])
+                         ["CSV", "FASTA", "FASTQ", "GBK", "HTML", "REF", "TSV"])
         for f in files + d["revcomp"]:
             self.assertTrue(f["url"].startswith("/demo/download/"), f)
             self.assertEqual(self.client.get(f["url"]).status_code, 200, f["url"])
