@@ -290,13 +290,16 @@ def _stage_times(run_dir: Path):
             start = json.loads(marker.read_text(encoding="utf-8")).get("t")
         except Exception:
             start = None
+    found = [(name, (run_dir / rel).stat().st_mtime) for name, rel in _STAGE_MARKERS
+             if (run_dir / rel).exists()]
+    # A stage ends no later than the next one: 01_concat is a folder, and deleting its reads
+    # after the run (the benchmark's prune, the portal's candidate scratch) moves its mtime
+    # past every later stage, which zeroed their times and made the total negative.
+    for i in range(len(found) - 2, -1, -1):
+        found[i] = (found[i][0], min(found[i][1], found[i + 1][1]))
     times: dict[str, float] = {}
     prev, first, last = start, None, None
-    for name, rel in _STAGE_MARKERS:
-        p = run_dir / rel
-        if not p.exists():
-            continue
-        mt = p.stat().st_mtime
+    for name, mt in found:
         if first is None:
             first = mt
         if prev is not None:
