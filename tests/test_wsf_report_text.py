@@ -178,6 +178,18 @@ class AnnotationOffTest(unittest.TestCase):
         self.assertTrue(d["deliverables"]["ready"])
         self.assertEqual([f["ext"] for f in d["deliverables"]["files"]], ["FASTA", "FASTQ"])
 
+    def test_the_untested_size_warn_is_listed_under_other_warnings(self):
+        # 1.3.1 (7b): no check row claims it, so the safety net lists it
+        from unittest import mock
+        from validation_engine import qc
+        with mock.patch.object(qc, "UNTESTED_ABOVE_BP", 6000):
+            d = _extract(annotation=False)
+        other = _check(d, "Other warnings")
+        self.assertIsNotNone(other)
+        self.assertIn("6,361 bp is larger than any plasmid PlasValidate has been tested on",
+                      other[1])
+        self.assertEqual(d["verdict"]["status"], "WARN")
+
     def test_read_support_quality_and_its_fastq(self):
         # 1.3.1 (F4): every base at 10 reads, all agreeing: Q = round(10 log10 12) = Q11
         d = _extract(annotation=False)
