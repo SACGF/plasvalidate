@@ -297,6 +297,39 @@ def sheet_reference_problems(run: models.Run) -> list[str]:
     return problems
 
 
+def sheet_column_notes(run: models.Run) -> list[str]:
+    """What the configure screen says about an EPI2ME sheet's columns the portal doesn't
+    use: its design columns name files on another computer (the portal never reads a path
+    from a sheet), and three more aren't read at all. Nothing for a sheet without them."""
+    from validation_engine.samplesheet import (DESIGN_COLUMNS, UNUSED_COLUMNS, _delimiter,
+                                               _read_text)
+    if not run.sample_sheet_path or not Path(run.sample_sheet_path).is_file():
+        return []
+    try:
+        text = _read_text(Path(run.sample_sheet_path))
+        reader = csv.DictReader(io.StringIO(text, newline=None), delimiter=_delimiter(text))
+        filled = dict.fromkeys(DESIGN_COLUMNS + UNUSED_COLUMNS, 0)
+        for row in reader:
+            norm = {(k or "").strip().lower(): v for k, v in row.items()}
+            for col in filled:
+                if (norm.get(col) or "").strip():
+                    filled[col] += 1
+    except (OSError, ValueError, csv.Error):
+        return []
+    notes = [f"The sample sheet's {col} column names files on another computer, which this "
+             f"site can't open, so it isn't used ({n} sample{'s' if n != 1 else ''}). Add the "
+             "designs to the run on this page: each sample is checked against the closest, or "
+             "the one its reference column names"
+             for col in DESIGN_COLUMNS if (n := filled[col])]
+    unused = [col for col in ("host_reference", "regions_bedfile", "cut_site") if filled[col]]
+    if unused:
+        cols = (unused[0] if len(unused) == 1 else
+                ", ".join(unused[:-1]) + " and " + unused[-1])
+        notes.append(f"The sample sheet's {cols} column{'s are' if len(unused) > 1 else ' is'} "
+                     "not used by PlasValidate")
+    return notes
+
+
 def samplesheet_csv(run: models.Run) -> str:
     """Serialise a run's current samples (barcode, alias, approx_size, client, config,
     reference, type) to CSV text - reflects any inline edits, ready to re-upload."""

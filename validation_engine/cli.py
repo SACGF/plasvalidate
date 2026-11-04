@@ -1192,6 +1192,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-s", "--start", choices=AUTO_STAGES, default="concat", metavar="STAGE",
         help=_START_HELP,
     )
+    run_bc.add_argument("--ignore-sheet-references", action="store_true",
+                        help=_IGNORE_SHEET_HELP)
     run_bc.set_defaults(func=cmd_run_barcode)
 
     # --- auto: whole pipeline --------------------------------------------
@@ -1230,6 +1232,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-unclassified", action="store_true",
         help="also process the 'unclassified' barcode",
     )
+    auto.add_argument("--ignore-sheet-references", action="store_true",
+                      help=_IGNORE_SHEET_HELP)
     auto.add_argument(
         "--no-crosscheck", action="store_true",
         help="don't look for where a second plasmid comes from among the run's other plasmids "
@@ -1244,6 +1248,10 @@ def build_parser() -> argparse.ArgumentParser:
 # --------------------------------------------------------------------------
 # Command handlers
 # --------------------------------------------------------------------------
+
+_IGNORE_SHEET_HELP = ("don't read the sample sheet's full_reference and insert_reference "
+                      "columns (as before 1.3.1)")
+
 
 def cmd_concat(args: argparse.Namespace) -> int:
     progress = None if args.no_progress else BarcodeProgress()
@@ -1916,15 +1924,18 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
     elif not out.is_dir():
         raise FileNotFoundError(f"cannot start at '{args.start}': {out} does not exist")
     sheet = _sheet_for_run(args.sample_sheet, [args.barcode], out, single=True)
+    designs = _sheet_designs(sheet, [args.barcode], args)
 
     out.mkdir(parents=True, exist_ok=True)
     # Start marker so a live report can time the stages.
     (out / "_start.json").write_text(json.dumps({"t": time.time()}), encoding="utf-8")
     approx = samplesheet_mod.read_approx_sizes(sheet) if sheet else {}
 
+    design = designs.get(args.barcode)
     res = pipeline_mod.run_barcode(
-        args.barcode, raw_dir, out, config,
-        host_reference=args.host_reference, references=args.references,
+        args.barcode, raw_dir, out, _design_config(config, design),
+        host_reference=args.host_reference,
+        references=design.path if design else args.references,
         approx_size=approx.get(args.barcode), start=args.start,
         alias=_sheet_aliases(sheet).get(args.barcode),
         reference_name=_sheet_references(sheet).get(args.barcode),
@@ -2035,6 +2046,54 @@ def _input_bytes(directory: Path) -> int:
         return 0
 
 
+def _sheet_designs(sheet: Path | None, barcodes: list[str],
+                   args: argparse.Namespace) -> dict:
+    """{barcode: samplesheet.SheetDesign} from the sheet's full_reference and insert_reference
+    columns (none with --ignore-sheet-references), after saying which columns aren't used.
+    Raises ValueError, before -o is made, listing every path that can't be found."""
+    if sheet is None:
+        return {}
+    for col, n in samplesheet_mod.unused_columns(args.sample_sheet or sheet).items():
+        if col == "host_reference":
+            print(f"warning: the sample sheet's host_reference column is not read per sample "
+                  f"({n} rows); give --host-reference for the run")
+        else:
+            print(f"warning: the sample sheet's {col} column is not used by PlasValidate "
+                  f"({n} rows)")
+    designs, problems = samplesheet_mod.sheet_designs(
+        sheet, barcodes, ignore=bool(getattr(args, "ignore_sheet_references", False)))
+    if problems:
+        raise ValueError("".join(f"{p}.\n" for p in problems)
+                         + f"Fix the path{'s' if len(problems) > 1 else ''}, or give "
+                         "--ignore-sheet-references to run without the sheet's designs.")
+    both = sorted(bc for bc, d in designs.items() if d.insert_ignored)
+    if both:
+        print(f"warning: {_preview(both)}: insert_reference is not checked, because "
+              f"{'its' if len(both) == 1 else 'their'} full_reference is (PlasValidate checks "
+              f"one design per sample)")
+    if designs and getattr(args, "references", None) is not None:
+        named = sorted(designs)
+        print(f"{len(named)} barcode(s) are checked against the design file their sample "
+              f"sheet names, not --references: {', '.join(named)}")
+    return designs
+
+
+def _design_config(config: PipelineConfig, design) -> PipelineConfig:
+    """The barcode's config for the design its sheet row names: an insert_reference's records
+    checked as inserts, and a file of several records matched to the closest. Unchanged (the
+    same object) without one."""
+    if design is None:
+        return config
+    import dataclasses
+    changes = {}
+    if design.insert:
+        changes["reference_inserts"] = tuple(config.reference_inserts) + tuple(
+            r for r in design.records if r not in config.reference_inserts)
+    if len(design.records) > 1:
+        changes["reference_match"] = "closest"
+    return dataclasses.replace(config, **changes) if changes else config
+
+
 def _sheet_references(sheet: Path | None) -> dict[str, str]:
     """{barcode: reference cell} from a (checked) sample sheet: the design each is checked
     against, or "none"."""
@@ -2107,6 +2166,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
     # mistyped run folder or a sheet that matches nothing fails without leaving a folder.
     barcodes = _auto_barcodes(args, out)
     sheet = _sheet_for_run(args.sample_sheet, [bc for bc, _ in barcodes], out)
+    designs = _sheet_designs(sheet, [bc for bc, _ in barcodes], args)
+    any_references = args.references is not None or bool(designs)
     out.mkdir(parents=True, exist_ok=True)
     approx = samplesheet_mod.read_approx_sizes(sheet) if sheet else {}
     aliases = _sheet_aliases(sheet)
@@ -2123,8 +2184,9 @@ def cmd_auto(args: argparse.Namespace) -> int:
     #  sheet role)
     tasks = [
         (
-            bc, raw, out / "barcodes" / bc, config,
-            args.host_reference, args.references, approx.get(bc), args.start,
+            bc, raw, out / "barcodes" / bc, _design_config(config, designs.get(bc)),
+            args.host_reference, designs[bc].path if bc in designs else args.references,
+            approx.get(bc), args.start,
             aliases.get(bc), sheet_refs.get(bc), roles.get(bc, ""),
         )
         for bc, raw in barcodes
@@ -2166,7 +2228,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     # Collect the isolated subtrees into the canonical top-level layout.
     print("\n== publish ==")
     pipeline_mod.publish(out)
-    if args.references is not None:
+    if any_references:
         _report_reference_problems(out)
     _crosscheck(out, enabled=config.het_enabled and not args.no_crosscheck)
 
@@ -2184,7 +2246,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
         print(f"QC: PASS={counts['PASS']}  WARN={counts['WARN']}  FAIL={counts['FAIL']}  "
               f"-> {out / 'qc_summary.tsv'}")
     # the run's check against its designs, one row per barcode (the portal's summary CSV)
-    if args.references is not None:
+    if any_references:
         from .reference_validation import write_summary
         if write_summary(out, out / "reference_summary.tsv", [bc for bc, _ in barcodes], aliases):
             print(f"reference summary -> {out / 'reference_summary.tsv'}")

@@ -94,6 +94,28 @@ differences adds `<alias>.consequences.tsv`: each difference's codon, amino acid
 `--insert-reference NAME` checks the design NAME as an insert, a region of the plasmid. `-s` resumes a run at a
 stage, reusing the stages before it. `run-barcode` runs one barcode into a flat folder.
 
+An EPI2ME sample sheet's `full_reference` and `insert_reference` columns (1.3.1) name a design
+file for that row's barcode. A path is looked up as written, then beside the sheet (a relative
+one also in the current folder), then as the longest trailing part of it that exists beside the
+sheet: EPI2ME's own sheets hold paths inside its container, so
+`/wf-clone-validation/references/full_reference/sample_01.full_reference.fasta` is found as
+`references/full_reference/sample_01.full_reference.fasta` beside the sheet. A path that can't be
+found is an error before the run starts, naming every one; `--ignore-sheet-references` runs
+without the sheet's designs, as before 1.3.1. Per barcode, the most specific wins:
+
+| Sheet row | Checked against |
+|---|---|
+| `reference` is `none`, `no` or `-`, and a path is set | an error before the run (a contradiction) |
+| `reference` is `none`, no path | no check |
+| `full_reference` set | that file, in place of `--references`. A `reference` cell names a record in it; a file of several records is matched to the closest |
+| `insert_reference` only | that file, its records checked as inserts |
+| both | `full_reference`, with a warning that `insert_reference` is not checked (one design per sample) |
+| neither | `--references` and the `reference` cell |
+
+With `--references` too, the run says which barcodes take their sheet's design instead. The
+`regions_bedfile`, `cut_site` and `host_reference` columns are not read, and the run says so
+when they are filled; give `--host-reference` for the run.
+
 Every pipeline setting and its flag is in [Pipeline settings](pipeline-settings.md);
 `validation-engine auto --help` gives the same with each flag's default.
 

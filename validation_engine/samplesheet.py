@@ -11,6 +11,14 @@ well: ``negative_control`` or ``no_template_control`` (``ROLE_NEGATIVE``), whose
 matched against the run's plasmids instead of assembled; ``test_sample`` and
 ``positive_control`` are samples. Spreadsheet exports are accepted as
 they come: comma, semicolon or tab delimited, UTF-8 (with or without a BOM) or cp1252.
+
+EPI2ME's ``full_reference`` and ``insert_reference`` columns (1.3.1) name a design file per
+barcode. A path is looked up as written, then beside the sheet, then (EPI2ME writes paths
+inside its container, ``/wf-clone-validation/...``) as the longest trailing part of it that
+exists beside the sheet. ``sheet_designs`` gives each barcode's design and every path that
+can't be found; the command line checks the barcode against it (the portal never reads a path
+from a sheet). ``regions_bedfile``, ``cut_site`` and ``host_reference`` are not read
+(``unused_columns``).
 """
 
 from __future__ import annotations
@@ -48,6 +56,10 @@ class SampleEntry:
     # check, or empty for the default (named after it, or the closest); the portal's column
     reference: str = ""
     role: str = ""                # ROLE_NEGATIVE for a blank well, "" for a sample
+    # EPI2ME's design columns: the file's resolved absolute path, or the cell as written when
+    # it can't be found (sheet_designs says so)
+    full_reference: str = ""
+    insert_reference: str = ""
 
 
 ROLE_NEGATIVE = "negative_control"
@@ -138,6 +150,46 @@ def _delimiter(text: str) -> str:
     return best if counts[best] else ","
 
 
+# EPI2ME's per-sample design columns, and the ones PlasValidate doesn't read
+DESIGN_COLUMNS = ("full_reference", "insert_reference")
+UNUSED_COLUMNS = ("regions_bedfile", "cut_site", "host_reference")
+
+
+def _trailing_parts(cell: str) -> list[Path]:
+    """The trailing parts of *cell*'s path, longest first, without its first component (an
+    absolute path's root folder): ``/a/b/c.fa`` gives ``b/c.fa`` then ``c.fa``."""
+    parts = [x for x in Path(cell).parts if x not in ("/", "\\") and not x.endswith(":\\")]
+    return [Path(*parts[i:]) for i in range(1, len(parts))]
+
+
+def resolve_sheet_path(cell: str, sheet: Path) -> Path | None:
+    """The file (or folder) a sheet's path cell names, or None: an absolute path that exists;
+    a relative one beside the sheet, then in the current folder; else the longest trailing part
+    of it that exists beside the sheet (EPI2ME's container paths)."""
+    cell = (cell or "").strip()
+    if not cell:
+        return None
+    raw = Path(cell).expanduser()
+    here = Path(sheet).resolve().parent
+    if raw.is_absolute():
+        if raw.exists():
+            return raw
+    else:
+        for cand in (here / raw, Path.cwd() / raw):
+            if cand.exists():
+                return cand.resolve()
+    for tail in _trailing_parts(cell):
+        cand = here / tail
+        if cand.exists():
+            return cand.resolve()
+    return None
+
+
+def _resolved_cell(cell: str, sheet: Path) -> str:
+    found = resolve_sheet_path(cell, sheet)
+    return str(found) if found is not None else (cell or "").strip()
+
+
 def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list[SampleEntry]:
     """Read a sample sheet.
 
@@ -162,7 +214,9 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
         approx = _parse_approx(norm.get("approx_size") or "")
         ref = (norm.get("reference") or norm.get("design") or norm.get("ref") or "").strip()
         entries.append(SampleEntry(barcode, alias, approx, ref,
-                                   parse_role(norm.get("type") or norm.get("role") or "")))
+                                   parse_role(norm.get("type") or norm.get("role") or ""),
+                                   _resolved_cell(norm.get("full_reference") or "", path),
+                                   _resolved_cell(norm.get("insert_reference") or "", path)))
         rows_by_key.setdefault(barcode_key(barcode), []).append(barcode)
     dupes = {k: v for k, v in rows_by_key.items() if len(v) > 1}
     if dupes:
@@ -171,18 +225,99 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
     if barcodes is not None:
         folder_for = {barcode_key(b): b for b in barcodes}
         entries = [SampleEntry(folder_for.get(barcode_key(e.barcode), e.barcode),
-                               e.alias, e.approx_size, e.reference, e.role) for e in entries]
+                               e.alias, e.approx_size, e.reference, e.role,
+                               e.full_reference, e.insert_reference) for e in entries]
     return entries
 
 
 def write_sample_sheet(path: Path, entries: list[SampleEntry]) -> None:
-    """Write *entries* as a plain UTF-8 ``barcode,alias,approx_size,reference,type`` CSV."""
+    """Write *entries* as a plain UTF-8 ``barcode,alias,approx_size,reference,type`` CSV, with
+    ``full_reference,insert_reference`` (the resolved paths) after them only when an entry has
+    one, so a sheet without them writes as before 1.3.1."""
+    designs = any(e.full_reference or e.insert_reference for e in entries)
     with open(path, "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["barcode", "alias", "approx_size", "reference", "type"])
+        w.writerow(["barcode", "alias", "approx_size", "reference", "type"]
+                   + (list(DESIGN_COLUMNS) if designs else []))
         for e in entries:
             w.writerow([e.barcode, e.alias, "" if e.approx_size is None else e.approx_size,
-                        e.reference, e.role or "test_sample"])
+                        e.reference, e.role or "test_sample"]
+                       + ([e.full_reference, e.insert_reference] if designs else []))
+
+
+@dataclass(frozen=True)
+class SheetDesign:
+    """The design file a sheet row names for its barcode: checked as inserts (``insert``,
+    from insert_reference alone) or as whole plasmids, and the names of its records."""
+    path: Path
+    insert: bool
+    records: tuple[str, ...]
+    insert_ignored: bool = False      # both columns were filled: full_reference is used
+
+
+def _missing(sheet: Path, bc: str, col: str, cell: str) -> str:
+    tails = _trailing_parts(cell)
+    beside = f" (nor {tails[0].as_posix()} beside the sheet)" if tails else ""
+    return (f"sample sheet {Path(sheet).name}: {bc}'s {col} {cell} was not found{beside}")
+
+
+def sheet_designs(path: Path, barcodes: Iterable[str] | None = None, *,
+                  ignore: bool = False) -> tuple[dict[str, SheetDesign], list[str]]:
+    """``({barcode: SheetDesign}, problems)`` from the sheet's full_reference and
+    insert_reference columns, for the barcodes being run (all when None). A problem is a path
+    that can't be found or isn't a file, a design file that can't be read, or a row whose
+    reference cell asks for no check while naming a design. *ignore* reads neither column
+    (as before 1.3.1)."""
+    from .reference_match import NO_REFERENCE, all_records
+    from .steps.reorient import ReferenceError
+    if ignore:
+        return {}, []
+    wanted = None if barcodes is None else set(barcodes)
+    designs: dict[str, SheetDesign] = {}
+    problems: list[str] = []
+    for e in load_sample_sheet(path, barcodes):
+        if wanted is not None and e.barcode not in wanted:
+            continue
+        if not (e.full_reference or e.insert_reference):
+            continue
+        if e.reference.strip().lower() in NO_REFERENCE:
+            col = "full_reference" if e.full_reference else "insert_reference"
+            problems.append(f"sample sheet {Path(path).name}: {e.barcode}'s reference is "
+                            f"{e.reference!r} (no check), but its {col} names a design")
+            continue
+        col, cell = (("full_reference", e.full_reference) if e.full_reference
+                     else ("insert_reference", e.insert_reference))
+        file = Path(cell)
+        if not file.is_absolute() or not file.exists():
+            problems.append(_missing(path, e.barcode, col, cell))
+            continue
+        if not file.is_file():
+            problems.append(f"sample sheet {Path(path).name}: {e.barcode}'s {col} {cell} is "
+                            "a folder, not a design file")
+            continue
+        try:
+            records = tuple(n for n, _ in all_records(file))
+        except (ReferenceError, OSError, ValueError) as exc:
+            problems.append(f"sample sheet {Path(path).name}: {e.barcode}'s {col} {cell} "
+                            f"can't be used: {exc}")
+            continue
+        designs[e.barcode] = SheetDesign(
+            file, insert=col == "insert_reference", records=records,
+            insert_ignored=bool(e.full_reference and e.insert_reference))
+    return designs, problems
+
+
+def unused_columns(path: Path) -> dict[str, int]:
+    """{column: rows with it filled} for EPI2ME columns PlasValidate doesn't read
+    (``UNUSED_COLUMNS``), only those with a filled cell."""
+    text = _read_text(path)
+    counts = dict.fromkeys(UNUSED_COLUMNS, 0)
+    for row in csv.DictReader(io.StringIO(text, newline=None), delimiter=_delimiter(text)):
+        norm = {(k or "").strip().lower(): v for k, v in row.items()}
+        for col in UNUSED_COLUMNS:
+            if (norm.get(col) or "").strip():
+                counts[col] += 1
+    return {c: n for c, n in counts.items() if n}
 
 
 def read_approx_sizes(path: Path, barcodes: Iterable[str] | None = None) -> dict[str, int]:
