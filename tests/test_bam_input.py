@@ -4,7 +4,8 @@ Dorado writes BAM unless told --emit-fastq, and re-basecalling to sup (the advic
 homopolymer lengths) is done with Dorado, but only FASTQ was read: a bam_pass folder was "no
 FASTQ reads". Now a BAM chunk is turned into FASTQ as a barcode's chunks are joined, keeping
 the read tags Dorado writes in its own FASTQ header (RG names the basecaller model Medaka picks
-its model from), and an aligned BAM is refused.
+its model from). An aligned BAM is read through its primary records (1.3.1), and refused only
+when they are hard-clipped.
 
 Run:  python -m unittest tests.test_bam_input -v
 """
@@ -66,17 +67,78 @@ class BamInputTest(unittest.TestCase):
         self.assertEqual(res.n_chunks, 2)
         self.assertEqual(len(list(iter_records(res.output))), 6)
 
-    def test_an_aligned_bam_is_refused(self):
-        sam = self.tmp / "aln.sam"
-        sam.write_text("@SQ\tSN:pA\tLN:100\nr1\t0\tpA\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n")
-        bc = self.tmp / "barcode03"
-        bc.mkdir()
-        subprocess.run(["samtools", "view", "-b", "-o", str(bc / "aln.bam"), str(sam)],
+    def sam_to_bam(self, folder: Path, records: str, name="aln.bam") -> Path:
+        folder.mkdir(parents=True, exist_ok=True)
+        sam = self.tmp / f"{folder.name}.{name}.sam"
+        sam.write_text("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:pA\tLN:100\n" + records)
+        subprocess.run(["samtools", "view", "-b", "-o", str(folder / name), str(sam)],
                        check=True, capture_output=True)
-        with self.assertRaisesRegex(bam.BamInputError, "aligned to a reference"):
+        return folder / name
+
+    # 1.3.1 (I3a): primary, reverse-strand, secondary, supplementary (hard-clipped, which
+    # doesn't matter) and unmapped records
+    ALIGNED = ("r1\t0\tpA\t1\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII\n"
+               "r2\t16\tpA\t10\t60\t8M\t*\t0\t0\tAAAACCCG\tABCDEFGH\n"
+               "r1\t256\tpA\t20\t0\t8M\t*\t0\t0\t*\t*\n"
+               "r3\t2048\tpA\t30\t60\t4H4M\t*\t0\t0\tACGT\tIIII\n"
+               "r4\t4\t*\t0\t0\t*\t*\t0\t0\tGGGGCCCC\t55555555\n")
+
+    def test_an_aligned_bam_is_read_through_its_primary_records(self):
+        bc = self.tmp / "barcode03"
+        self.sam_to_bam(bc, self.ALIGNED)
+        self.assertTrue(bam.check_usable(bc / "aln.bam"))
+        with self.assertLogs("validation_engine.bam", "INFO") as logs:
+            res = concat.concat_barcode(bc, self.tmp / "out.fastq", compress=False)
+        self.assertIn("barcode03/aln.bam is aligned to a reference: its primary records are "
+                      "read (secondary and supplementary records are left out)", logs.output[0])
+        got = {r.header.split()[0][1:]: (r.seq, r.qual) for r in iter_records(res.output)}
+        self.assertEqual(got, {"r1": ("ACGTACGT", "IIIIIIII"),
+                               "r2": ("CGGGTTTT", "HGFEDCBA"),       # turned back
+                               "r4": ("GGGGCCCC", "55555555")})
+
+    def test_a_hard_clipped_primary_is_refused_with_its_count(self):
+        bc = self.tmp / "barcode06"
+        self.sam_to_bam(bc, "r1\t0\tpA\t1\t60\t2H6M\t*\t0\t0\tGTACGT\tIIIIII\n"
+                            "r2\t0\tpA\t5\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII\n"
+                            "r3\t16\tpA\t9\t60\t6M3H\t*\t0\t0\tACGTAC\tIIIIII\n")
+        with self.assertRaisesRegex(bam.BamInputError,
+                                    r"^aln\.bam is aligned with hard clipping: 2 of its reads "
+                                    r"have lost their clipped bases, so they are not the reads "
+                                    r"as sequenced\. Give the unaligned BAM from basecalling, "
+                                    r"FASTQ, or a BAM aligned with soft clipping$"):
             concat.concat_barcode(bc, self.tmp / "out.fastq", compress=False)
         # in a multi-barcode run that barcode is skipped, not every barcode
         self.assertIsNone(concat._concat_or_skip(bc, self.tmp / "o2.fastq", False, None))
+        # the portal's quick look counts only the first records it is given
+        with self.assertRaisesRegex(bam.BamInputError, ": 1 of its reads"):
+            bam.check_usable(bc / "aln.bam", sample=1)
+        bc2 = self.tmp / "barcode07"
+        self.sam_to_bam(bc2, "r2\t0\tpA\t5\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII\n"
+                             "r1\t0\tpA\t9\t60\t2H6M\t*\t0\t0\tGTACGT\tIIIIII\n")
+        self.assertTrue(bam.check_usable(bc2 / "aln.bam", sample=1))
+        with self.assertRaises(bam.BamInputError):
+            bam.check_usable(bc2 / "aln.bam")
+
+    def test_an_aligned_bam_with_no_records(self):
+        bc = self.tmp / "barcode08"
+        self.sam_to_bam(bc, "")
+        self.assertTrue(bam.check_usable(bc / "aln.bam"))
+
+    def test_an_unaligned_bams_command_is_unchanged(self):
+        path = self.make_bam(self.tmp / "barcode09")
+        self.assertFalse(bam.check_usable(path))
+        self.assertEqual(bam._fastq_cmd(path, False)[1:],
+                         ["fastq", "-T", bam.FASTQ_TAGS, str(path)])
+        self.assertEqual(bam._fastq_cmd(path, True)[1:],
+                         ["fastq", "-F", "0x900", "-T", bam.FASTQ_TAGS, str(path)])
+
+    def test_peek_gives_the_first_headers(self):
+        path = self.make_bam(self.tmp / "barcode10")
+        heads = bam.peek_fastq(path, 2)
+        self.assertEqual(len(heads), 2)
+        self.assertTrue(heads[0].startswith("@read0"))
+        self.assertIn(RG, heads[0])
+        self.assertEqual(bam.peek_fastq(self.tmp / "missing.bam"), [])
 
     def test_a_file_that_isnt_a_bam(self):
         bc = self.tmp / "barcode04"
@@ -102,7 +164,7 @@ class NamesTest(unittest.TestCase):
         from unittest import mock
         with mock.patch.object(bam.shutil, "which", return_value=None):
             with self.assertRaisesRegex(bam.BamInputError, "needs samtools"):
-                bam.check_unaligned(Path("x.bam"))
+                bam.check_usable(Path("x.bam"))
 
 
 if __name__ == "__main__":

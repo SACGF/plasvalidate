@@ -2940,13 +2940,15 @@ def _flat_sample_problem(base: Path) -> str | None:
 
 
 def _bam_problem(base: Path) -> str | None:
-    """Why an uploaded BAM can't be used, or None: an aligned one (its reads may be clipped
-    to the reference), or one samtools can't read. Said at once, not when the run fails."""
+    """Why an uploaded BAM can't be used, or None: one aligned with hard clipping (its reads
+    have lost bases), or one samtools can't read. Said at once, not when the run fails. Only
+    the first 10,000 primary records are looked at here, so the request stays fast; the job
+    counts them all before it reads them."""
     from validation_engine import bam
     root = base / "fastq_pass"
     for f in sorted(root.glob("*/*.bam")) if root.is_dir() else []:
         try:
-            bam.check_unaligned(f)
+            bam.check_usable(f, sample=10_000)
         except bam.BamInputError as exc:
             return str(exc)
     return None

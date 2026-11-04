@@ -63,9 +63,15 @@ validation-engine auto plasvalidate/example_data/fastq_pass -o example_out   # t
 ```
 
 The input is a run's `fastq_pass` folder (or the MinKNOW run folder above it), with one
-sub-folder per barcode of plain or gzipped FASTQ. Unaligned BAM (`bam_pass`, or Dorado's
-default output) is read through `samtools fastq`, keeping the read tags that name the
-basecaller model; a BAM aligned to a reference is refused. `--sample-sheet` takes an EPI2ME-style CSV
+sub-folder per barcode of plain or gzipped FASTQ. BAM (`bam_pass`, or Dorado's default
+output) is read through `samtools fastq`, keeping the read tags that name the basecaller model.
+A BAM aligned to a reference is read through its primary and unmapped records (secondary and
+supplementary records are left out, reverse-strand reads turned back), and refused when any
+primary record is hard-clipped, since those reads have lost bases. Its reads come in coordinate
+order, which the subsample draw and Medaka's depth sample follow, so a borderline clone can come
+out a base different from the same reads as FASTQ; the verdicts are expected to match. One
+aligned with only the mapped reads kept lacks the host reads, so the non-plasmid shares fall.
+`--sample-sheet` takes an EPI2ME-style CSV
 (`barcode,alias,approx_size`) to name the samples and give expected sizes; without one, each
 size is predicted from the reads. Its `type` column (EPI2ME's) marks a blank well:
 `negative_control` or `no_template_control`. A blank is not assembled; its reads of 1 kb or more
