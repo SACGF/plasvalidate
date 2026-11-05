@@ -755,7 +755,8 @@ def run_barcode(
                         design_annotator=design_features.DesignAnnotator(
                             references, cache=annotate_cache.from_config(config),
                             threads=config.threads, out_dir=d("annotate") / "designs",
-                            plannotate=bool(config.report_annotation)),
+                            plannotate=bool(config.report_annotation),
+                            fast=config.annotate_fast),
                     )
 
             # -- inserts (--primers only): each primer pair's insert on the final sequence --
