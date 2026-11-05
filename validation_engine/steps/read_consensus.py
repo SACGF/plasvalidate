@@ -223,11 +223,12 @@ def orient_reads(reads, seed_seq: str, p: ReadConsensusParams,
     if not aligner:
         return [rotated_seed]
     oriented = [rotated_seed]
+    buf = mappy.ThreadBuffer()            # one for every read (map() makes one per call without)
     for _name, seq in reads:
         if seq == seed_seq:
             continue
         best = None
-        for hit in aligner.map(seq):
+        for hit in aligner.map(seq, buf=buf):
             if best is None or (hit.q_en - hit.q_st) > (best.q_en - best.q_st):
                 best = hit
         if best is None or (best.q_en - best.q_st) < p.min_align_fraction * len(seq):
@@ -236,7 +237,7 @@ def orient_reads(reads, seed_seq: str, p: ReadConsensusParams,
         if best.strand == -1:
             # re-map the flipped read to read the forward-frame offset
             b2 = None
-            for hit in aligner.map(s):
+            for hit in aligner.map(s, buf=buf):
                 if b2 is None or (hit.q_en - hit.q_st) > (b2.q_en - b2.q_st):
                     b2 = hit
             if b2 is None:
@@ -365,8 +366,9 @@ def window_consensus(oriented: list[str], origin: int = 0, window: int = _WINDOW
     bounds = window_bounds(len(seed), window, origin)
     pieces = [[seed[bounds[j]:bounds[j + 1]]] for j in range(len(bounds) - 1)]
     aligner = mappy.Aligner(seq=seed, preset="map-ont")
+    buf = mappy.ThreadBuffer()
     for s in oriented[1:]:
-        best = _longest_forward(aligner.map(s))
+        best = _longest_forward(aligner.map(s, buf=buf))
         if best is None:
             continue
         for j, (a, b) in window_segments(best, len(s), bounds, edge).items():

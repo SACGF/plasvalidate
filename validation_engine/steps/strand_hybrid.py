@@ -93,10 +93,11 @@ def segments(ref: str, reads_path: Path, wins, maxreads: int = MAX_READS):
     al = mappy.Aligner(seq=ref + ref, preset="map-ont")
     out = {w: {"+": [], "-": []} for w in wins}
     n = 0
+    buf = mappy.ThreadBuffer()            # one for every read (map() makes one per call without)
     for rec in iter_records(reads_path):
         if n >= maxreads:
             break
-        hits = list(al.map(rec.seq))
+        hits = list(al.map(rec.seq, buf=buf))
         if not hits:
             continue
         hit = max(hits, key=lambda x: x.mlen)

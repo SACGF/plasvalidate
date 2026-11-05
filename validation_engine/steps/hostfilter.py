@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing as mp
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,7 +75,14 @@ def build_aligner(reference: Path, *, preset: str = "map-ont"):
     return aligner
 
 
-def is_host_read(aligner, seq: str, min_coverage: float) -> bool:
+def _thread_buffer():
+    """A ``mappy.ThreadBuffer`` when mappy is loaded (build_aligner loaded it), else None:
+    the aligner is then a stand-in, and mappy is not imported for it."""
+    mappy = sys.modules.get("mappy")
+    return mappy.ThreadBuffer() if mappy is not None else None
+
+
+def is_host_read(aligner, seq: str, min_coverage: float, buf=None) -> bool:
     """True if *seq* should be dropped as host-derived.
 
     Uses the single best alignment's query coverage. ``min_coverage <= 0`` drops
@@ -86,7 +94,7 @@ def is_host_read(aligner, seq: str, min_coverage: float) -> bool:
         return False
 
     best_cov = 0.0
-    for hit in aligner.map(seq):
+    for hit in aligner.map(seq, buf=buf):
         cov = (hit.q_en - hit.q_st) / read_len
         if cov > best_cov:
             best_cov = cov
@@ -113,10 +121,11 @@ def hostfilter_barcode(
 
     start = time.perf_counter()
     reads_in = reads_kept = 0
+    buf = _thread_buffer()                # one for every read (map() makes one per call without)
     with open_text(out_path, "wt") as out:
         for record in iter_records(in_path):
             reads_in += 1
-            if is_host_read(aligner, record.seq, min_coverage):
+            if is_host_read(aligner, record.seq, min_coverage, buf):
                 continue
             write_record(out, record)
             reads_kept += 1
