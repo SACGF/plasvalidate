@@ -302,6 +302,9 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
         "n_differences": n_diff,
         "snps": sum(1 for d in diffs if d["kind"] == "SNP") if aligned else None,
         "indels": sum(1 for d in diffs if d["kind"] != "SNP") if aligned else None,
+        # the indels apart, for the run page's "1 ins · 0 sub · 2 del" beside the identity
+        "insertions": sum(1 for d in diffs if d["kind"] == "INS") if aligned else None,
+        "deletions": sum(1 for d in diffs if d["kind"] == "DEL") if aligned else None,
         "likely_artifacts": sum(1 for d in diffs if d.get("likely_artifact")) if aligned else None,
         # long runs' lengths the reads don't settle (a warning, not a difference)
         "unresolved_runs": sum(1 for d in diffs if unresolved_run(d)) if aligned else None,

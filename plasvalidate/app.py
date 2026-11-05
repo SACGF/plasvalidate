@@ -208,6 +208,7 @@ templates.env.globals.update(
     # a sample's differences from its reference in a few words, and the key that groups the
     # samples carrying the same ones (the run page's Group alike)
     diff_brief=lambda rr: _diff_brief(rr),
+    edit_counts=lambda rr: _edit_counts(rr),
     diff_key=lambda rr: _diff_key(rr),
     # the run's primers (its own, or its reference set's) and its line-ups
     primers_info=lambda run: primers_mod.info(run),
@@ -811,6 +812,19 @@ def _diff_brief(rr: dict) -> str:
     if len(words) > 1:
         out += f' <span class="dmore" title="{tip}">+{len(words) - 1} more</span>'
     return out
+
+
+def _edit_counts(rr: dict) -> str | None:
+    """"1 ins · 0 sub · 2 del": a sample's differences from its reference by kind, counted as
+    changes (a 10-base deletion is one), beside the identity on the run page (console.js
+    editCounts and run_share.html word it the same). None without differences, or for a check
+    stored before insertions and deletions were counted apart."""
+    if not rr.get("aligned") or not rr.get("n_differences"):
+        return None
+    ins, sub, dels = rr.get("insertions"), rr.get("snps"), rr.get("deletions")
+    if ins is None or sub is None or dels is None:
+        return None
+    return f"{ins} ins · {sub} sub · {dels} del"
 
 
 def _diff_key(rr: dict) -> str:
