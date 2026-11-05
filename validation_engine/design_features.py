@@ -173,9 +173,12 @@ class DesignAnnotator:
     features is still compared, as before. Picklable, for a pool of variant workers."""
 
     def __init__(self, references: Path | None = None, *, cache=None, threads: int = 1,
-                 out_dir: Path | None = None, plannotate: bool = True):
+                 out_dir: Path | None = None, plannotate: bool = True, fast: bool = False):
         self.references = Path(references) if references is not None else None
         self.cache, self.threads, self.plannotate = cache, max(1, threads), plannotate
+        # the samples' pLannotate mode (the Fast preset's --fast): a design annotated the other
+        # way is a second, full search (Rfam included) and never the samples' cache entry
+        self.fast = fast
         self.out_dir = Path(out_dir) if out_dir is not None else None
         self._genbank: dict | None = None
         self._seen: dict[str, list[tuple]] = {}
@@ -220,7 +223,7 @@ class DesignAnnotator:
                 fasta = folder / f"{label}.fasta"
                 fasta.write_text(f">{label}\n{seq}\n", encoding="utf-8")
                 result = annotate_barcode(label, fasta, folder, threads=self.threads,
-                                          cache=self.cache)
+                                          cache=self.cache, fast=self.fast)
                 if result.status != "ok":
                     log.warning("the design wasn't annotated (%s): its differences are named "
                                 "from the clone's features only", result.status)

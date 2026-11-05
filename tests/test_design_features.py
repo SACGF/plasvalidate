@@ -112,13 +112,15 @@ def _fake_plannotate(calls: list, feats):
     ((name, type, start0, end, strand)), and a record of each call."""
     from types import SimpleNamespace
 
-    def run(label, fasta, out_dir, *, threads=1, cache=None, progress=None):
+    def run(label, fasta, out_dir, *, threads=1, cache=None, progress=None, fast=False):
         calls.append(label)
+        run.fast.append(fast)
         rows = ["Feature,Type,start location,end location,strand,fragment,"
                 "length of found feature,full length of feature in db"]
         rows += [f"{n},{t},{s},{e},{st},False,{e - s},{e - s}" for n, t, s, e, st in feats]
         (out_dir / f"{label}_pLann.csv").write_text("\n".join(rows) + "\n")
         return SimpleNamespace(status="ok")
+    run.fast = []
     return run
 
 
@@ -152,6 +154,14 @@ class FastaDesignTest(unittest.TestCase):
         # without pLannotate and nothing kept: none, and the design is still compared
         self.assertEqual(design_features.DesignAnnotator(
             out_dir=self.tmp / "other", plannotate=False)("pX", self.seq), [])
+
+    def test_annotated_in_the_samples_mode(self):
+        # the Fast preset's --fast reaches the design too, so a design the same as its sample
+        # is the sample's cache entry, not a second, full search
+        design_features.DesignAnnotator(out_dir=self.tmp / "f", fast=True)("pX", self.seq)
+        design_features.DesignAnnotator(out_dir=self.tmp / "g")("pX", self.seq)
+        from validation_engine.steps import annotate
+        self.assertEqual(annotate.annotate_barcode.fast, [True, False])
 
     def test_a_genbank_design_keeps_its_own(self):
         gb = self.tmp / "designs.gbk"
