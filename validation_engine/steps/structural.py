@@ -394,6 +394,12 @@ class _ClipHit:
     cs: str
 
 
+def _thread_buffer():
+    """A ``mappy.ThreadBuffer``: mapping without one makes and frees a buffer for every read."""
+    import mappy
+    return mappy.ThreadBuffer()
+
+
 def clip_aligner(seq: str):
     """The sensitive aligner for clipped ends, on the doubled sequence (or None)."""
     import mappy
@@ -402,9 +408,10 @@ def clip_aligner(seq: str):
     return a if a else None
 
 
-def clip_hits(clip_al, q0: str, chain, qlen: int) -> list:
+def clip_hits(clip_al, q0: str, chain, qlen: int, buf=None) -> list:
     """Hits of the read's unaligned ends (CLIP_MIN bases or more, outside every piece of
-    *chain*), on the same strand as the chain, as _ClipHit on the whole read's coordinates."""
+    *chain*), on the same strand as the chain, as _ClipHit on the whole read's coordinates.
+    *buf*: a ``mappy.ThreadBuffer`` to map with (one made and freed per call without)."""
     if clip_al is None or not chain:
         return []
     lo = min(h.q_st for h in chain)
@@ -414,7 +421,7 @@ def clip_hits(clip_al, q0: str, chain, qlen: int) -> list:
     for a, b in ((0, lo), (hi, qlen)):
         if b - a < CLIP_MIN:
             continue
-        for h in clip_al.map(q0[a:b], cs=True):
+        for h in clip_al.map(q0[a:b], buf=buf, cs=True):
             if h.strand != strand or h.q_en - h.q_st < JUNCTION_MIN_PIECE:
                 continue
             out.append(_ClipHit(h.q_st + a, h.q_en + a, h.r_st, h.r_en, h.strand, h.mapq,
@@ -489,6 +496,8 @@ class StructuralPass:
         self.seq, self.p, self.draft = seq, p, draft
         L = self.L = len(seq)
         self.clip_al = clip_aligner(seq)
+        # feed() takes one read at a time, so the clipped ends are mapped with one buffer
+        self.clip_buf = _thread_buffer() if self.clip_al is not None else None
         self.signatures: list = []
         self.spans: list = []
         self.n_reads = 0
@@ -510,7 +519,7 @@ class StructuralPass:
         qlen = len(q0) or 1
         picked = _pick(hits, qlen, p, L)
         if picked is not None:
-            extra = clip_hits(self.clip_al, q0, picked[1], qlen)
+            extra = clip_hits(self.clip_al, q0, picked[1], qlen, self.clip_buf)
             if extra:
                 picked = _pick(hits + extra, qlen, p, L) or picked
         if picked is None:
@@ -583,12 +592,13 @@ def analyze_barcode(barcode: str, final_fasta: Path, reads_path: Path, out_dir: 
     if not aligner:
         return StructuralResult(barcode, status="no_reads")
     walk = StructuralPass(seq, p, draft)
+    buf = mappy.ThreadBuffer()
     # reads met in hash order (the clustering is greedy): the same reads in any file order
     # give the same events. The pass stops on the plasmid bases aligned, not a share of all
     # the bases, so host DNA in the reads doesn't thin the sample.
     for rec in hash_ordered_reads(reads_path, L, p.max_coverage):
         q0 = rec.seq.upper()
-        if walk.feed(q0, list(aligner.map(q0, cs=True))):
+        if walk.feed(q0, list(aligner.map(q0, buf=buf, cs=True))):
             break
     return walk.result(barcode)
 

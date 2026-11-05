@@ -339,7 +339,9 @@ def pileup_barcode(
     # (which drops the GIL) runs in parallel.
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import nullcontext
-    bufs = [mappy.ThreadBuffer() for _ in range(nthreads)] if nthreads > 1 else [None]
+    # one buffer per thread, a single thread too: without one, map() makes and frees a
+    # buffer for every read, about half as much again as the alignment of a 7 kb read
+    bufs = [mappy.ThreadBuffer() for _ in range(nthreads)]
     batch_size = 4096 * nthreads
     walk_buf = mappy.ThreadBuffer() if passes else None
 

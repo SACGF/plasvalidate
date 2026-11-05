@@ -50,6 +50,10 @@ def run(barcode: str, reads_path: Path | None, out_dir: Path, *,
     res = ControlResult(barcode)
     eco = _ecoli_aligner(ecoli_fasta) if reads_path is not None else None
     heap: list[tuple[float, str]] = []      # the MAX_KEPT lowest hashes, as (-hash, read)
+    buf = None
+    if eco is not None:
+        import mappy  # lazy - worker env only
+        buf = mappy.ThreadBuffer()          # one for every read (map() makes one per call without)
     if reads_path is not None and Path(reads_path).is_file():
         for rec in iter_records(reads_path):
             res.reads += 1
@@ -57,7 +61,7 @@ def run(barcode: str, reads_path: Path | None, out_dir: Path, *,
                 res.reads_long += 1
                 if eco is not None and any(
                         (h.q_en - h.q_st) >= 0.5 * len(rec.seq) and h.mlen >= 0.8 * h.blen
-                        for h in eco.map(rec.seq)):
+                        for h in eco.map(rec.seq, buf=buf)):
                     res.reads_ecoli += 1
                 item = (-read_hash(rec), rec.seq.upper())
                 if len(heap) < MAX_KEPT:
