@@ -113,6 +113,7 @@ FLAGS = [
     # 1.3.1: the Fast preset and the settings it sets that had no flag
     (["--preset", "fast"], "preset", "fast"),
     (["--annotate-fast"], "annotate_fast", True),
+    (["--rfam"], "annotate_rfam", True),
     (["--no-coseg"], "het_coseg", False),
     (["--support-check-depth", "1000"], "support_check_depth", 1000.0),
 ]

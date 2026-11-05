@@ -486,10 +486,13 @@ def _methods(*, cfg: dict, asm_key: str, asm_label: str, n_attempted: int, assem
                                                 "its start; it was not rotated")
         parts.append(start + (" and polished again after the rotation." if repolished else "."))
         if annotated:
+            _set = (provenance or {}).get("settings") or {}
+            # annotate_rfam is absent before 1.3.2, when the full search always ran Rfam
             parts.append("Features were annotated with pLannotate"
                          + (" in its fast mode (no SwissProt or Rfam search)."
-                            if ((provenance or {}).get("settings") or {}).get("annotate_fast")
-                            else "."))
+                            if _set.get("annotate_fast")
+                            else " without its Rfam RNA search."
+                            if _set.get("annotate_rfam") is False else "."))
     elif attempted:
         parts.append("Assembly was attempted, but no sequence came out of it (the QC reasons "
                      "above say why).")
