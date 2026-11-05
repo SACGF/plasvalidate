@@ -45,6 +45,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
+
 from .. import crosscheck
 from . import coseg
 from ..config import HET_MIN_SITES
@@ -218,6 +220,10 @@ def _load_single_fasta(path: Path) -> str:
 _KMER = 15
 _KMER_SAMPLE = 8              # keep ~1 in 8 k-mers, chosen by content so reads agree on them
 _COMP = str.maketrans("ACGT", "TGCA")
+# byte -> base code (A0 C1 G2 T3), 255 for any other letter
+_CODE = np.full(256, 255, dtype=np.uint8)
+for _i, _ch in enumerate("ACGT"):
+    _CODE[ord(_ch)] = _i
 
 
 def _sampled_kmers(seq: str) -> set:
@@ -239,33 +245,116 @@ def _sampled_kmers(seq: str) -> set:
     return out
 
 
+def _canonical_codes(seq: str):
+    """Every canonical 15-mer of *seq* as a 30-bit integer (A0 C1 G2 T3, first base highest),
+    or None when *seq* holds anything but A/C/G/T. For such k-mers the integers sort as the
+    strings do, so the smaller of a k-mer's and its reverse complement's code is the canonical
+    one :func:`_sampled_kmers` takes."""
+    n = len(seq)
+    if n < _KMER:
+        return np.empty(0, dtype=np.int64)
+    c = _CODE[np.frombuffer(seq.encode("latin-1", "replace"), dtype=np.uint8)]
+    if (c > 3).any():
+        return None
+    c = c.astype(np.int64)
+    w = n - _KMER + 1
+    fwd = np.zeros(w, dtype=np.int64)
+    rev = np.zeros(w, dtype=np.int64)
+    for i in range(_KMER):
+        s = c[i:i + w]
+        fwd = (fwd << 2) | s                      # base i of the k-mer, most significant first
+        rev |= (3 - s) << (2 * i)                 # its complement, at the mirrored place
+    return np.minimum(fwd, rev)
+
+
+@lru_cache(maxsize=1)
+def _crc_tables():
+    """zlib.crc32 is affine on messages of one length: crc(m) = crc(0) ^ XOR of each byte's
+    own term. These are crc(0)'s and every (place, base) term's low 3 bits, which are all a
+    k-mer's ``crc32 % _KMER_SAMPLE`` needs."""
+    import zlib
+
+    zero = bytes(_KMER)
+    crc0 = zlib.crc32(zero)
+    table = np.zeros((_KMER, 4), dtype=np.int64)
+    for i in range(_KMER):
+        for b, ch in enumerate(_BASES):
+            m = bytearray(zero)
+            m[i] = ord(ch)
+            table[i, b] = (zlib.crc32(bytes(m)) ^ crc0) % _KMER_SAMPLE
+    return crc0 % _KMER_SAMPLE, table
+
+
+def _code_of(kmer: bytes) -> int:
+    code = 0
+    for ch in kmer:
+        code = (code << 2) | _BASES.index(chr(ch))
+    return code
+
+
+def _sampled_ids(seq: str, other: dict) -> "np.ndarray":
+    """:func:`_sampled_kmers` of *seq* as sorted unique integers, the k-mer's code: the same
+    k-mers (crc32 % 8 == 0 on the canonical k-mer's ASCII), counted in numpy. A read with any
+    other letter is sampled by :func:`_sampled_kmers` itself; a k-mer holding such a letter
+    gets an id of its own from *other* (above every code), so no two k-mers share an id."""
+    codes = _canonical_codes(seq)
+    if codes is None:
+        ids = []
+        for kmer in _sampled_kmers(seq):
+            if all(ch in b"ACGT" for ch in kmer):
+                ids.append(_code_of(kmer))
+            else:
+                ids.append(other.setdefault(kmer, (1 << (2 * _KMER)) + len(other)))
+        return np.unique(np.array(ids, dtype=np.int64))
+    crc0, table = _crc_tables()
+    h = np.full(len(codes), crc0, dtype=np.int64)
+    for i in range(_KMER):
+        h ^= table[i][(codes >> (2 * (_KMER - 1 - i))) & 3]
+    return np.unique(codes[h == 0])
+
+
+def _shared_counts(ids: list) -> "np.ndarray":
+    """``shared[i, j]``: how many k-mers reads i and j (i != j) have in common, from each
+    read's unique k-mer ids; the diagonal is 0. The k-mers held by two reads or more make a
+    0/1 table (k-mer x read); read i's row of counts is the sum of its k-mers' rows."""
+    n = len(ids)
+    shared = np.zeros((n, n), dtype=np.int64)
+    lens = [len(a) for a in ids]
+    if not n or not sum(lens):
+        return shared
+    reads = np.repeat(np.arange(n, dtype=np.int64), lens)      # sorted: read 0's, read 1's ...
+    _, kmer, held = np.unique(np.concatenate(ids), return_inverse=True, return_counts=True)
+    keep = held[kmer] >= 2                        # a k-mer in one read pairs it with none
+    reads, kmer = reads[keep], kmer[keep]
+    if not len(kmer):
+        return shared
+    _, kmer = np.unique(kmer, return_inverse=True)            # numbered 0 .. k-1
+    table = np.zeros((int(kmer.max()) + 1, n), dtype=np.uint8)
+    table[kmer, reads] = 1
+    bounds = np.searchsorted(reads, np.arange(n + 1))
+    for i in range(n):
+        rows = kmer[bounds[i]:bounds[i + 1]]
+        if len(rows):
+            shared[i] = table[rows].sum(axis=0, dtype=np.int64)
+    np.fill_diagonal(shared, 0)
+    return shared
+
+
 def _coherent_count(foreign: list[str], p: HetParams) -> int:
     """How many of the *foreign* reads are overlapped by >= ``coherent_partners`` other foreign
     reads, each sharing enough sampled k-mers for ~``coherent_overlap`` bp of overlap: reads of
     one molecule sequenced many times over. A k-mer count rather than an alignment: only
     whether reads overlap matters, and aligning every pair of a real second plasmid's reads
-    took 40 s on barcode17."""
+    took 40 s on barcode17. The k-mers are sampled and the pairs counted in numpy (the same
+    numbers as a Python loop over each read's k-mers, about 20 times faster)."""
     if len(foreign) <= p.coherent_partners:
         return 0
-    from collections import defaultdict
-
     # ~1 kb of overlap between two reads with ~1-2% error each shares ~60-90 sampled
     # 15-mers; unrelated sequences share essentially none.
     need = max(10, p.coherent_overlap // 32)
-    kmers = [_sampled_kmers(s) for s in foreign]
-    index: dict = defaultdict(list)
-    for i, ks in enumerate(kmers):
-        for k in ks:
-            index[k].append(i)
-    n = 0
-    for i, ks in enumerate(kmers):
-        shared = Counter()
-        for k in ks:
-            for j in index[k]:
-                if j != i:
-                    shared[j] += 1
-        n += sum(1 for c in shared.values() if c >= need) >= p.coherent_partners
-    return n
+    other: dict = {}
+    shared = _shared_counts([_sampled_ids(s, other) for s in foreign])
+    return int(((shared >= need).sum(axis=1) >= p.coherent_partners).sum())
 
 
 class HetPass:
