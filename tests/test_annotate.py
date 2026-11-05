@@ -399,3 +399,53 @@ class TestRunPrimaryPath(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class RfamTest(unittest.TestCase):
+    """Rfam is off by default (1.3.2): the full search runs pLannotate's own sources less Rfam,
+    named in the options (so the cache key) by a token that reaches pLannotate as --yaml-file."""
+
+    def test_the_options(self):
+        self.assertEqual(annotate.plannotate_options(), annotate.PLANNOTATE_OPTIONS + (annotate.NO_RFAM,))
+        self.assertEqual(annotate.plannotate_options(rfam=True), annotate.PLANNOTATE_OPTIONS)
+        # fast mode never searches Rfam, and pLannotate refuses --yaml-file with --fast
+        self.assertEqual(annotate.plannotate_options(True, rfam=False),
+                         annotate.PLANNOTATE_OPTIONS + (annotate.PLANNOTATE_FAST_OPTION,))
+
+    def test_the_token_becomes_a_source_list_without_rfam(self):
+        src = Path(tempfile.mkdtemp()) / "databases.yml"
+        src.write_text("---\nRfam:\n  method: infernal\n  parameters: []\n\n"
+                       "fpbase:\n  method: diamond\n  parameters:\n    - -k 0\n\n"
+                       "snapgene:\n  method: blastn\n")
+        with mock.patch.dict(annotate._NO_RFAM_YAML, clear=True), \
+                mock.patch.object(annotate, "_packaged_sources", return_value=src):
+            cli = annotate._cli_options(annotate.plannotate_options())
+            self.assertNotIn(annotate.NO_RFAM, cli)
+            text = Path(cli[cli.index("--yaml-file") + 1]).read_text()
+        self.assertNotIn("Rfam", text)
+        self.assertNotIn("infernal", text)
+        self.assertIn("fpbase:\n  method: diamond\n  parameters:\n    - -k 0", text)
+        self.assertIn("snapgene:", text)
+        self.assertEqual(annotate._cli_options(annotate.PLANNOTATE_OPTIONS),
+                         list(annotate.PLANNOTATE_OPTIONS))
+
+    def test_without_the_source_list_it_searches_as_it_is(self):
+        fa = Path(tempfile.mkdtemp()) / "bc.fasta"
+        fa.write_text(">bc\nACGT\n")
+        seen = []
+        with mock.patch.dict(annotate._NO_RFAM_YAML, clear=True), \
+                mock.patch.object(annotate, "_packaged_sources", return_value=None), \
+                mock.patch.object(annotate, "_run_plannotate",
+                                  side_effect=lambda *a, **k: seen.append(a[3]) or "failed"), \
+                self.assertLogs(annotate.log, "WARNING"):
+            annotate.annotate_barcode("bc", fa, fa.parent / "out")
+        self.assertEqual(seen, [annotate.PLANNOTATE_OPTIONS])
+
+    def test_the_flags(self):
+        from validation_engine import cli
+        from validation_engine.config import PipelineConfig
+        def cfg(*argv):
+            return PipelineConfig.from_args(cli.parse_args(["auto", "r", "-o", "o", *argv]))
+        self.assertFalse(cfg().annotate_rfam)
+        self.assertTrue(cfg("--rfam").annotate_rfam)
+        self.assertFalse(cfg("--rfam", "--no-rfam").annotate_rfam)

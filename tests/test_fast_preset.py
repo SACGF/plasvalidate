@@ -197,7 +197,8 @@ class AnnotateFastTest(unittest.TestCase):
     def test_the_option_and_the_cache_key(self):
         from validation_engine import annotate_cache as ac
         from validation_engine.steps import annotate
-        self.assertEqual(annotate.plannotate_options(), annotate.PLANNOTATE_OPTIONS)
+        self.assertEqual(annotate.plannotate_options(),
+                         annotate.PLANNOTATE_OPTIONS + (annotate.NO_RFAM,))
         self.assertEqual(annotate.plannotate_options(True)[-1], "--fast")
         with tempfile.TemporaryDirectory() as tmp:
             fa = Path(tmp) / "a.fa"
@@ -219,7 +220,7 @@ class AnnotateFastTest(unittest.TestCase):
                 annotate.run(Path(tmp), Path(tmp) / "out", fast=True)
                 annotate.run(Path(tmp), Path(tmp) / "out2")
             self.assertEqual(seen, [annotate.plannotate_options(True),
-                                    annotate.PLANNOTATE_OPTIONS])
+                                    annotate.plannotate_options()])
 
 
 class ReportTest(unittest.TestCase):

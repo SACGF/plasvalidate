@@ -739,6 +739,7 @@ def run_barcode(
                         final_dir, d("annotate"),
                         processes=1, threads=config.threads, progress=None,
                         cache=annotate_cache.from_config(config), fast=config.annotate_fast,
+                        rfam=config.annotate_rfam,
                     )
 
             # -- variants (vs reference, optional) --------------------------------
@@ -756,7 +757,7 @@ def run_barcode(
                             references, cache=annotate_cache.from_config(config),
                             threads=config.threads, out_dir=d("annotate") / "designs",
                             plannotate=bool(config.report_annotation),
-                            fast=config.annotate_fast),
+                            fast=config.annotate_fast, rfam=config.annotate_rfam),
                     )
 
             # -- inserts (--primers only): each primer pair's insert on the final sequence --

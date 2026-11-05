@@ -131,6 +131,12 @@ FIELDS: list[Field] = [
     Field("report_annotation", "Annotation (features)", "bool",
           "pLannotate feature detection + the feature table. Off skips the (slow) annotation "
           "step; the assembly still runs if anything else needs it.", section="Report"),
+    Field("annotate_rfam", "Annotation: Rfam RNA search", "bool",
+          "Also search Rfam for structured non-coding RNAs (riboswitches, ribozymes, tRNAs). "
+          "Off by default: on cloning vectors it rarely adds a feature (its usual hit, RNAI, "
+          "is already named as part of the ori) and it is the slowest part of annotation, up "
+          "to a minute on an insert that folds into hairpins. Turn it on for RNA constructs.",
+          section="Report"),
     Field("report_base_support", "Base-support viewer", "bool",
           "The Sanger-style per-base read-support / chromatogram viewer. Off hides it; the "
           "read checks behind the verdict still run.", section="Report"),

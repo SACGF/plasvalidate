@@ -112,7 +112,8 @@ def _fake_plannotate(calls: list, feats):
     ((name, type, start0, end, strand)), and a record of each call."""
     from types import SimpleNamespace
 
-    def run(label, fasta, out_dir, *, threads=1, cache=None, progress=None, fast=False):
+    def run(label, fasta, out_dir, *, threads=1, cache=None, progress=None, fast=False,
+            rfam=False):
         calls.append(label)
         run.fast.append(fast)
         rows = ["Feature,Type,start location,end location,strand,fragment,"

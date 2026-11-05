@@ -14,6 +14,7 @@ setting that differs from its default beside the verdict.
 | Setting (configuration page) | Command line | Default | Allowed |
 |---|---|---|---|
 | Read QC, Assembly & plasmid map, Annotation (features), Base-support viewer | - | on | on / off (the command line writes every output) |
+| Annotation: Rfam RNA search | `--rfam` / `--no-rfam` | off (1.3.2; it ran before) | on / off; ignored with pLannotate's fast mode, which never runs it |
 | Base-support depth limit (×) | `--support-max-depth` | 2000 | 0 (every read) to 100,000 |
 | Target coverage (×) | `--target-coverage` | 60 | 0 (keep every read) or 20 to 10,000 |
 | Assemble from (share of target coverage) | `--min-coverage-frac` | 0.4 | 0.2 to 1 |

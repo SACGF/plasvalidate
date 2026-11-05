@@ -19,10 +19,14 @@ duplicated — that's a signal of the assembly, not an annotation error.
 
 from __future__ import annotations
 
+import atexit
 import logging
 import multiprocessing as mp
 import os
+import shutil
 import subprocess
+import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,9 +66,72 @@ PLANNOTATE_OPTIONS = ("--htmlfull", "--csv")
 PLANNOTATE_FAST_OPTION = "--fast"
 
 
-def plannotate_options(fast: bool = False) -> tuple[str, ...]:
+# Rfam (config.annotate_rfam): pLannotate's full search runs its packaged sources, Rfam among
+# them; without Rfam it runs the same sources less Rfam (--yaml-file, made once per process
+# from pLannotate's own databases.yml). NO_RFAM is the token that says so in the options, and
+# so in the cache key: the file's path differs between processes, the sources it names don't.
+# Fast mode never searches Rfam, and pLannotate refuses --yaml-file with --fast.
+NO_RFAM = "--no-rfam"
+_NO_RFAM_YAML: dict[str, str] = {}
+
+
+def plannotate_options(fast: bool = False, rfam: bool = False) -> tuple[str, ...]:
     """The options annotation runs pLannotate with."""
-    return PLANNOTATE_OPTIONS + ((PLANNOTATE_FAST_OPTION,) if fast else ())
+    if fast:
+        return PLANNOTATE_OPTIONS + (PLANNOTATE_FAST_OPTION,)
+    return PLANNOTATE_OPTIONS + (() if rfam else (NO_RFAM,))
+
+
+def _packaged_sources(python: str) -> Path | None:
+    """pLannotate's packaged databases.yml for the pLannotate that *python* runs: found in
+    place when that is this interpreter (nothing runs), else asked of that interpreter."""
+    if os.path.normpath(python) == os.path.normpath(sys.executable):
+        import importlib.util
+        spec = importlib.util.find_spec("plannotate")
+        for root in (spec.submodule_search_locations or []) if spec else []:
+            path = Path(root) / "data" / "data" / "databases.yml"
+            if path.is_file():
+                return path
+        return None
+    out = subprocess.run(
+        [python, "-c", "from plannotate import _package_data as p; print(p.get_yaml_path())"],
+        capture_output=True, text=True, timeout=120)
+    path = Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    return path if path is not None and path.is_file() else None
+
+
+def _sources_without_rfam() -> str | None:
+    """A copy of pLannotate's databases.yml without its top-level Rfam block, in a temporary
+    file made once per process; None when pLannotate's own can't be found."""
+    script = shutil.which("plannotate") or ""
+    python = annotate_cache._script_python(script) or sys.executable
+    if python not in _NO_RFAM_YAML:
+        try:
+            src = _packaged_sources(python)
+        except Exception as exc:                          # never fails a sample
+            log.warning("pLannotate's source list wasn't found (%s)", exc)
+            src = None
+        if src is None:
+            return None
+        kept, skip = [], False
+        for line in src.read_text(encoding="utf-8").splitlines(True):
+            if line.strip() and line[:1] not in (" ", "\t", "#", "-"):     # a top-level key
+                skip = line.split(":", 1)[0].strip() == "Rfam"
+            if not skip:
+                kept.append(line)
+        fd, path = tempfile.mkstemp(prefix="pv-plannotate-sources-", suffix=".yml")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("".join(kept))
+        atexit.register(lambda p=path: Path(p).unlink(missing_ok=True))
+        _NO_RFAM_YAML[python] = path
+    return _NO_RFAM_YAML[python]
+
+
+def _cli_options(options) -> list[str]:
+    """The options as pLannotate takes them: the NO_RFAM token as --yaml-file."""
+    if NO_RFAM not in options:
+        return list(options)
+    return [o for o in options if o != NO_RFAM] + ["--yaml-file", _sources_without_rfam()]
 
 
 @dataclass
@@ -129,9 +196,10 @@ def annotate_barcode(
     progress: "BarcodeProgress | None" = None,
     cache: "annotate_cache.AnnotateCache | None" = None,
     fast: bool = False,
+    rfam: bool = False,
 ) -> AnnotateResult:
     """Annotate one barcode's plasmid with pLannotate, or copy the annotation from *cache*
-    (*fast*: pLannotate's own fast mode)."""
+    (*fast*: pLannotate's own fast mode; *rfam*: the full search includes Rfam)."""
     if progress is not None:
         progress.start(barcode, 0)
     start = time.perf_counter()
@@ -145,7 +213,13 @@ def annotate_barcode(
     key_file = out_dir / f"{barcode}{CACHE_KEY_SUFFIX}"
     key_file.unlink(missing_ok=True)
 
-    options = plannotate_options(fast)
+    options = plannotate_options(fast, rfam)
+    if NO_RFAM in options and _sources_without_rfam() is None:
+        # pLannotate's source list can't be found to leave Rfam out: search as it is (and key
+        # the cache so), rather than fail the annotation
+        log.warning("%s: annotating with Rfam, as pLannotate's source list wasn't found",
+                    barcode)
+        options = tuple(o for o in options if o != NO_RFAM)
     key = annotate_cache.key_for(cache, fasta_path, options) if cache is not None else None
     source = "plannotate"
     if key is not None and annotate_cache.fetch(cache, key, out_dir, barcode):
@@ -182,7 +256,7 @@ def _run_plannotate(barcode: str, fasta_path: Path, out_dir: Path, options, thre
         "--input", str(fasta_path),
         "--output", str(out_dir),
         "--file_name", barcode,
-        *options,
+        *_cli_options(options),
         # Run the annotation sources (swissprot/Rfam/snapgene/fpbase) in parallel — the full
         # search is Infernal-bound, so this is the main pLannotate speed lever.
         "--cores", str(max(1, threads)),
@@ -250,9 +324,9 @@ def _run_plannotate(barcode: str, fasta_path: Path, out_dir: Path, options, thre
 
 
 def _annotate_worker(task) -> AnnotateResult:
-    barcode, fasta_path, out_dir, threads, cache, fast = task
+    barcode, fasta_path, out_dir, threads, cache, fast, rfam = task
     return annotate_barcode(barcode, fasta_path, out_dir, threads=threads, progress=None,
-                            cache=cache, fast=fast)
+                            cache=cache, fast=fast, rfam=rfam)
 
 
 def write_summary(path: Path, results: list[AnnotateResult]) -> None:
@@ -274,6 +348,7 @@ def run(
     progress: "BarcodeProgress | None" = None,
     cache: "annotate_cache.AnnotateCache | None" = None,
     fast: bool = False,
+    rfam: bool = False,
 ) -> list[AnnotateResult]:
     """Annotate every FASTA in *input_dir* with pLannotate (through *cache*, when given)."""
     input_dir = Path(input_dir)
@@ -289,13 +364,13 @@ def run(
         write_summary(output_dir / SUMMARY_FILENAME, [])   # marker so the stage reads 'done'
         return []
 
-    tasks = [(fasta.stem, fasta, output_dir, threads, cache, fast) for fasta in fastas]
+    tasks = [(fasta.stem, fasta, output_dir, threads, cache, fast, rfam) for fasta in fastas]
 
     results: list[AnnotateResult] = []
     if processes == 1:
-        for bc, fasta, od, th, ch, fa in tasks:
+        for bc, fasta, od, th, ch, fa, rf in tasks:
             results.append(annotate_barcode(bc, fasta, od, threads=th, progress=progress,
-                                            cache=ch, fast=fa))
+                                            cache=ch, fast=fa, rfam=rf))
     else:
         with mp.Pool(processes=processes) as pool:
             for result in pool.imap_unordered(_annotate_worker, tasks):

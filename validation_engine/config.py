@@ -460,6 +460,11 @@ class PipelineConfig:
     # SwissProt protein names and no Rfam, and no doubled query across the origin. Off by
     # default; the Fast preset turns it on. It is in the annotation cache's key.
     annotate_fast: bool = False
+    # Rfam (Infernal's cmscan) in pLannotate's full search: structured non-coding RNAs. Off by
+    # default since 1.3.2: on the benchmark's clones it kept no feature (its one hit, RNAI,
+    # always loses to SnapGene's ori) yet cost about 11-13% of a run, up to a minute on an
+    # insert that folds into hairpins. --rfam (or the portal setting) runs it. In the cache key.
+    annotate_rfam: bool = False
     annotate_cache: bool = True
     annotate_cache_dir: str = "~/.cache/plasvalidate/plannotate"
     annotate_cache_max_gb: float = 2.0

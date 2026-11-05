@@ -168,7 +168,7 @@ class TestKey(unittest.TestCase):
                                       cache=ac.AnnotateCache(d / "c"))
         cmd = popen.calls[0]
         self.assertIn("--detailed", cmd)
-        self.assertEqual(seen, [("--html", "--csv", "--detailed")])
+        self.assertEqual(seen, [("--html", "--csv", "--detailed", annotate.NO_RFAM)])
 
     def test_the_scope_reaches_the_key(self):
         d = temp_dir(self)
@@ -519,7 +519,7 @@ class TestDamagedEntries(_CacheCase):
         return r
 
     def _key(self):
-        return ac.key_for(self.cache, self.fasta, annotate.PLANNOTATE_OPTIONS)
+        return ac.key_for(self.cache, self.fasta, annotate.plannotate_options())
 
     def test_a_changed_byte_is_ignored_and_rebuilt(self):
         entry = self._seed()
@@ -634,7 +634,7 @@ class TestCacheKeyRecorded(_CacheCase):
     portal can remove the entry once the last sample that used it is deleted (1.3.1)."""
 
     def _key(self, fasta=None):
-        return ac.key_for(self.cache, fasta or self.fasta, annotate.PLANNOTATE_OPTIONS)
+        return ac.key_for(self.cache, fasta or self.fasta, annotate.plannotate_options())
 
     def test_a_miss_and_a_hit_both_record_the_key(self):
         self.annotate(_writer())
@@ -722,7 +722,7 @@ class TestEviction(_CacheCase):
         f = self.tmp / "in" / f"{name}.fasta"
         f.write_text(f">{name}\n{SEQ}{'ACGT' * (len(name) + ord(name[-1]))}\n")
         self.annotate(_writer(html="h" * html_bytes), barcode=name, fasta=f)
-        return ac.key_for(self.cache, f, annotate.PLANNOTATE_OPTIONS)
+        return ac.key_for(self.cache, f, annotate.plannotate_options())
 
     def _size(self):
         return sum(p.stat().st_size for p in (self.tmp / "cache").rglob("*") if p.is_file()

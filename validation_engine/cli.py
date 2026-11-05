@@ -593,6 +593,17 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
         help="annotate in full even under --preset fast.",
     )
     annotate_cache_opt.add_argument(
+        "--rfam", dest="annotate_rfam", action="store_true",
+        default=PipelineConfig.annotate_rfam,
+        help="also search Rfam for structured non-coding RNAs (riboswitches, ribozymes, "
+             "tRNAs). Off by default: it rarely adds a feature to a cloning vector and is "
+             "pLannotate's slowest search. Ignored with --annotate-fast, which never runs it.",
+    )
+    annotate_cache_opt.add_argument(
+        "--no-rfam", dest="annotate_rfam", action="store_false",
+        help="don't search Rfam (the default).",
+    )
+    annotate_cache_opt.add_argument(
         "--no-annotate-cache", dest="no_annotate_cache", action="store_true",
         help="run pLannotate on every plasmid. By default a sequence already annotated by the "
              "same pLannotate, databases and options is copied from a cache instead (6-9 s "
