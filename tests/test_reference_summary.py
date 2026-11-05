@@ -53,6 +53,7 @@ class RunSummaryTest(unittest.TestCase):
         r = run_summary(run, "barcode01")
         self.assertEqual((r["name"], r["mode"], r["n_references"]), ("pMut", "closest", 2))
         self.assertEqual((r["n_differences"], r["snps"], r["indels"]), (1, 1, 0))
+        self.assertEqual((r["insertions"], r["deletions"]), (0, 0))
         self.assertEqual(r["verdict"], "FAIL")
         self.assertEqual(r["runner_up"], {"name": "pParent", "differences": 2, "aligned": True,
                                           "tier": 0, "more": 1})

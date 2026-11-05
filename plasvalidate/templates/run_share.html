@@ -227,6 +227,13 @@
     var sub = document.createElement('span'); sub.className = 'sub';
     if (rr.aligned && rr.identity != null){
       sub.appendChild(document.createTextNode(rr.identity.toFixed(2) + '% · '));
+      // the differences by kind (app._edit_counts words it the same)
+      if (rr.n_differences && rr.insertions != null && rr.snps != null && rr.deletions != null){
+        var ec = document.createElement('span'); ec.className = 'ecount';
+        ec.title = 'Changes against the design: insertions, substitutions, deletions (a 10-base deletion counts once)';
+        ec.textContent = rr.insertions + ' ins · ' + rr.snps + ' sub · ' + rr.deletions + ' del';
+        sub.appendChild(ec); sub.appendChild(document.createTextNode(' · '));
+      }
       var m = document.createElement('span');
       m.className = 'mut ' + (rr.n_differences ? 'yes' : 'no');
       // the most serious difference in a few words, "+N more", every one on hover (as the

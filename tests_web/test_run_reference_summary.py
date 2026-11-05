@@ -116,6 +116,25 @@ class DifferencesInWordsTest(_Run):
         self.assertIn(">+1 more</span>", page)
         self.assertIn('title="MYB nonsense Tyr10*\n+A at 4,175 in a run of 25 A"', page)
 
+    def test_the_kinds_show_beside_the_identity(self):
+        s2 = self.samples[1]
+        s2.job.reference_result = json.dumps({**json.loads(s2.job.reference_result),
+                                              "snps": 1, "insertions": 1, "deletions": 0})
+        self.db.commit()
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        self.assertIn('">1 ins · 1 sub · 0 del</span> · <span class="mut yes dwords"', page)
+        rows = {r["barcode"]: r for r in self.client.get("/api/jobs").json()["rows"]}
+        self.assertEqual((rows["barcode02"]["ref"]["insertions"],
+                          rows["barcode02"]["ref"]["deletions"]), (1, 0))
+
+    def test_the_kinds_need_differences_and_a_split(self):
+        base = json.loads(_result("pB", 99.98, 2, snps=1, indels=1, verdict="FAIL"))
+        self.assertIsNone(webapp._edit_counts(base))                     # stored before the split
+        self.assertEqual(webapp._edit_counts({**base, "insertions": 0, "deletions": 1}),
+                         "0 ins · 1 sub · 1 del")
+        self.assertIsNone(webapp._edit_counts(json.loads(_result())))     # no differences
+        self.assertIsNone(webapp._edit_counts({**base, "aligned": False}))
+
     def test_a_check_from_before_says_how_many(self):
         rr = json.loads(_result("pB", 99.98, 3, verdict="FAIL"))
         self.assertEqual(str(webapp._diff_brief(rr)), '<span class="mut yes">3 differences</span>')

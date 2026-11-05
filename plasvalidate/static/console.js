@@ -188,10 +188,19 @@ function diffKey(rr) {
   return rr.difference_key || '?';
 }
 
+// app._edit_counts: the differences by kind, beside the identity
+function editCounts(rr) {
+  if (!rr.aligned || !rr.n_differences) return '';
+  if (rr.insertions == null || rr.snps == null || rr.deletions == null) return '';
+  return '<span class="ecount" title="Changes against the design: insertions, substitutions, ' +
+    'deletions (a 10-base deletion counts once)">' + rr.insertions + ' ins · ' + rr.snps +
+    ' sub · ' + rr.deletions + ' del</span> · ';
+}
+
 function refCell(rr, runId) {
   var sub;
   if (rr.aligned && rr.identity != null) {
-    sub = rr.identity.toFixed(2) + '% · ' + (rr.n_differences
+    sub = rr.identity.toFixed(2) + '% · ' + editCounts(rr) + (rr.n_differences
       ? diffBrief(rr) : '<span class="mut no">no differences</span>');
   } else if (rr.status === 'no_alignment') {
     sub = '<span class="mut yes">doesn\'t align</span>';
