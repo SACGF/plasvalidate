@@ -33,6 +33,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import timing
+
 log = logging.getLogger(__name__)
 
 _ENV = "PLASVALIDATE_PLANNOTATE_HELPER"
@@ -155,6 +157,7 @@ class _Helper:
             self.lines = queue.Queue()
             threading.Thread(target=_read_lines, args=(proc, self.lines), daemon=True).start()
             self.proc, self.started_env, self.served = proc, key, 0
+            timing.helper_started(proc.pid)        # its CPU goes in the spans' cpu_helpers
         return self.proc
 
     def ask(self, request: dict, env: dict, timeout: float | None) -> tuple[str, dict | None]:
@@ -208,6 +211,7 @@ class _Helper:
         proc, self.proc = self.proc, None
         if proc is None:
             return
+        timing.helper_ended(proc.pid)              # its last CPU reading, before it is reaped
         if proc.poll() is None:
             _kill_proc_tree(proc.pid)
         try:

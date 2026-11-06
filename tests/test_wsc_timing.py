@@ -114,5 +114,86 @@ class TestSpanTelemetry(unittest.TestCase):
         self.assertIn("cpu_self", rec.spans[0])
 
 
+# A helper that burns the CPU asked of it on each line it reads, then answers.
+_HELPER = ("import sys, time\n"
+           "for line in sys.stdin:\n"
+           "    end = time.process_time() + float(line)\n"
+           "    while time.process_time() < end: pass\n"
+           "    print('done', flush=True)\n")
+
+
+@unittest.skipUnless(os.path.exists("/proc/self/stat"), "helper CPU is read from /proc")
+class TestHelperCpu(unittest.TestCase):
+    """A long-lived helper (Medaka's, pLannotate's) is not reaped inside the spans it works
+    in, so RUSAGE_CHILDREN never saw its CPU: annotate and reorient read about 0 CPU-s."""
+
+    def setUp(self):
+        self.proc = subprocess.Popen([sys.executable, "-c", _HELPER], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self._stop)
+        timing.helper_started(self.proc.pid)
+        self.ask(0.0)                      # its start-up, outside the spans below
+
+    def ask(self, seconds):
+        self.proc.stdin.write(f"{seconds}\n")
+        self.proc.stdin.flush()
+        self.assertEqual(self.proc.stdout.readline().strip(), "done")
+
+    def _stop(self):
+        if self.proc.poll() is None:
+            timing.helper_ended(self.proc.pid)
+            self.proc.kill()
+            self.proc.wait()
+        self.proc.stdin.close()
+        self.proc.stdout.close()
+
+    def test_a_helpers_cpu_is_recorded_in_the_span_it_worked_in(self):
+        rec = timing.Recorder()
+        with timing.use(rec):
+            with timing.span("annotate"):
+                self.ask(0.3)
+            with timing.span("idle"):
+                pass
+        annotate, idle = rec.spans
+        self.assertGreaterEqual(annotate["cpu_helpers"], 0.25)
+        self.assertLess(annotate["cpu_helpers"], 0.6)
+        self.assertLess(annotate["cpu_children"], 0.1)
+        self.assertLess(idle["cpu_helpers"], 0.05)
+
+    def test_a_helper_stopped_and_reaped_in_a_span_is_counted_once(self):
+        self.ask(0.3)                      # before the span: not this span's
+        rec = timing.Recorder()
+        with timing.use(rec), timing.span("polish"):
+            self.ask(0.2)
+            timing.helper_ended(self.proc.pid)
+            self.proc.kill()
+            self.proc.wait()               # reaped: its whole life lands in RUSAGE_CHILDREN
+        s = rec.spans[0]
+        self.assertGreaterEqual(s["cpu_helpers"], 0.15)
+        self.assertLess(s["cpu_helpers"], 0.45)
+        self.assertLess(s["cpu_children"], 0.15)       # its 0.3 s before the span taken out
+        self.assertLess(s["cpu_helpers"] + s["cpu_children"], 0.5)
+
+    def test_a_forked_child_does_not_count_its_parents_helper(self):
+        if not hasattr(os, "fork"):
+            self.skipTest("needs fork")
+        r, w = os.pipe()
+        pid = os.fork()
+        if pid == 0:                       # the child: the parent's helper works meanwhile
+            try:
+                rec = timing.Recorder()
+                with timing.use(rec), timing.span("child"):
+                    time.sleep(0.4)
+                os.write(w, str(rec.spans[0].get("cpu_helpers", -1)).encode())
+            finally:
+                os._exit(0)
+        os.close(w)
+        self.ask(0.3)
+        os.waitpid(pid, 0)
+        got = float(os.read(r, 64).decode())
+        os.close(r)
+        self.assertLess(got, 0.05)
+
+
 if __name__ == "__main__":
     unittest.main()

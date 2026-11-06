@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .. import timing
 from ..config import HYBRID_PASS_FAILED
 from ..medaka_models import ModelMissing
 from ..fastq import (FASTQ_SUFFIXES, ZLIB_ERRORS, FastqRecord, even_sample, gzip_open,
@@ -772,6 +773,7 @@ class _MedakaHelper:
             self.lines = queue.Queue()
             threading.Thread(target=_read_lines, args=(proc, self.lines), daemon=True).start()
             self.proc, self.started_env, self.served = proc, key, 0
+            timing.helper_started(proc.pid)        # its CPU goes in the spans' cpu_helpers
         return self.proc
 
     def _ask(self, request: dict, env: dict, deadline: float | None, cancelled) -> tuple:
@@ -822,6 +824,7 @@ class _MedakaHelper:
                 break
             out.append(line)
         proc = self.proc
+        timing.helper_ended(proc.pid)              # its last CPU reading, before it is reaped
         try:
             returncode = proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
@@ -868,6 +871,7 @@ class _MedakaHelper:
         proc, self.proc = self.proc, None
         if proc is None:
             return
+        timing.helper_ended(proc.pid)              # its last CPU reading, before it is reaped
         if proc.poll() is None:
             _kill_proc_tree(proc.pid)
         try:
