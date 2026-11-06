@@ -16,6 +16,7 @@ Run:  python -m unittest tests.test_fallback_assembly -v
 from __future__ import annotations
 
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -129,6 +130,146 @@ class TestMiniasmWrapper(unittest.TestCase):
         self.assertEqual(len(contigs), 1)
         self.assertTrue(contigs[0].circular)
         self.assertEqual(seqs["u1"], "A" * 30)
+
+
+class TestAvaMask(unittest.TestCase):
+    """Long simple repeats are N-masked for the all-vs-all overlaps only, unless the plasmid
+    itself carries them (the guard)."""
+
+    RAND = ("ACGTTGCAAGCTTCGATCGGATCCATGCAAGTCTAGCTAGGCTTAACGTACGATCGTTAGC" * 20)[:1200]
+
+    @staticmethod
+    def _plasmid(n=3000, seed=1):
+        rng = random.Random(seed)
+        return "".join(rng.choice("ACGT") for _ in range(n))
+
+    @staticmethod
+    def _noisy(seq, rate, seed):
+        """*seq* with substitutions, insertions and deletions at *rate* in all."""
+        rng = random.Random(seed)
+        out = []
+        for b in seq:
+            r = rng.random()
+            if r < rate / 3:
+                out.append(rng.choice("ACGT"))
+            elif r < 2 * rate / 3:
+                out += [b, rng.choice("ACGT")]
+            elif r >= rate:
+                out.append(b)
+        return "".join(out)
+
+    def test_spans(self):
+        f = asm._simple_repeat_spans
+        self.assertEqual(f(self.RAND), [])
+        # the run, give or take a flanking base that continues the unit
+        [(s, e, p)] = f(self.RAND[:300] + "AG" * 400 + self.RAND)
+        self.assertTrue(294 <= s <= 300 and 1100 <= e <= 1106, (s, e))
+        self.assertEqual(p, 2)
+        [(s, e, p)] = f(self.RAND[:50] + "T" * 600 + self.RAND)
+        self.assertTrue(44 <= s <= 50 and 650 <= e <= 656, (s, e))
+        self.assertEqual(p, 1)
+        self.assertEqual(f(self.RAND[:50] + "GA" * 200 + self.RAND), [])      # 400 bp: kept
+
+    def test_periodic_stretch_survives_sequencing_errors(self):
+        plasmid = self._plasmid()
+        repeat = self._noisy("GT" * 400, 0.04, seed=3)                  # 800 bp, 4% errors
+        read = plasmid[:1000] + repeat + plasmid[1000:]
+        self.assertEqual(asm._simple_repeat_spans(read), [])          # no exact 500 bp run
+        self.assertGreaterEqual(asm._periodic_stretch(read, 2), 600)
+        self.assertLess(asm._periodic_stretch(plasmid, 2), 100)
+
+    def _write(self, seqs):
+        work = Path(tempfile.mkdtemp())
+        reads = work / "reads.fastq"
+        with open(reads, "w") as fh:
+            for i, s in enumerate(seqs):
+                fh.write(f"@r{i}\n{s}\n+\n{'I' * len(s)}\n")
+        return reads, work
+
+    def _run(self, seqs):
+        reads, work = self._write(seqs)
+        seen = {}
+
+        def fake(cmd, stdout, **kw):
+            seen[cmd[0]] = cmd
+            if cmd[0] == "minimap2":
+                seen["ava_text"] = Path(cmd[-1]).read_text()
+            if cmd[0] == "miniasm":
+                stdout.write("S\tu1\t" + "A" * 30 + "\nL\tu1\t+\tu1\t+\t0M\n")
+        orig = asm.run_tool
+        asm.run_tool = fake
+        try:
+            asm.miniasm_minipolish_assemble(reads, work / "asm", "bc")
+        finally:
+            asm.run_tool = orig
+        return reads, seen, work
+
+    def test_masked_copy_for_overlaps_only(self):
+        tail = self.RAND + "AG" * 1000
+        reads, seen, work = self._run([self.RAND] * 9 + [tail])
+        ava = seen["minimap2"][-1]
+        self.assertNotEqual(ava, str(reads))
+        self.assertEqual(seen["minimap2"][-2], ava)
+        self.assertEqual(seen["miniasm"][-2], str(reads))         # -f the original reads
+        self.assertEqual(seen["minipolish"][-2], str(reads))
+        lines = seen["ava_text"].splitlines()
+        self.assertEqual(lines[1], self.RAND)
+        self.assertEqual(lines[36], "@r9")
+        self.assertEqual(len(lines[37]), len(tail))               # same length, run as N
+        self.assertTrue(lines[37].endswith("N" * 2000))
+        self.assertEqual(lines[37][:1190], tail[:1190])
+        self.assertEqual(lines[39], "I" * len(tail))              # qualities untouched
+        self.assertFalse(Path(ava).exists())                      # removed after the overlaps
+
+    def test_no_repeat_uses_original(self):
+        reads, seen, _ = self._run([self.RAND, self.RAND[::-1]])
+        self.assertEqual(seen["minimap2"][-1], str(reads))
+
+    def test_switched_off(self):
+        os.environ[asm._AVA_MASK_ENV] = "0"
+        try:
+            reads, seen, _ = self._run([self.RAND] * 9 + [self.RAND + "AG" * 1000])
+        finally:
+            os.environ.pop(asm._AVA_MASK_ENV, None)
+        self.assertEqual(seen["minimap2"][-1], str(reads))
+
+    def test_guard_a_plasmid_carrying_the_repeat_is_never_masked(self):
+        # The plasmid has a 900 bp (GT)n: most reads read it with errors, some exactly. The
+        # exact ones must not be masked, or their overlaps through the repeat would go.
+        plasmid = self._plasmid()
+        repeat = "GT" * 450
+        reads = []
+        for i in range(30):
+            rep = repeat if i % 5 == 0 else self._noisy(repeat, 0.04, seed=i)
+            body = self._noisy(plasmid[:1500], 0.02, seed=100 + i) + rep + \
+                self._noisy(plasmid[1500:], 0.02, seed=200 + i)
+            cut = (i * 397) % len(body)                 # each read a different linearisation
+            reads.append(body[cut:] + body[:cut])
+        self.assertTrue(any(asm._simple_repeat_spans(r) for r in reads))
+        path, work = self._write(reads)
+        self.assertIsNone(asm._ava_reads(path, work, "bc"))
+
+    def test_guard_an_artefact_tail_is_masked(self):
+        # The same plasmid without the repeat, and one read with a 3 kb (GT)n artefact tail.
+        plasmid = self._plasmid()
+        reads = [self._noisy(plasmid, 0.02, seed=i) for i in range(30)]
+        reads[7] = reads[7][:2500] + "GT" * 1500
+        path, work = self._write(reads)
+        out = asm._ava_reads(path, work, "bc")
+        self.assertIsNotNone(out)
+        self.assertEqual(out.read_text().count("N" * 3000), 1)
+
+    def test_guard_works_per_unit(self):
+        # The plasmid carries a (GT)n, kept; an artefact poly-A tail on one read is masked.
+        plasmid = self._plasmid()
+        reads = [plasmid[:1500] + "GT" * 300 + plasmid[1500:] for _ in range(20)]
+        reads[3] = reads[3] + "A" * 1200
+        path, work = self._write(reads)
+        out = asm._ava_reads(path, work, "bc")
+        text = out.read_text().splitlines()
+        self.assertTrue(text[13].endswith("N" * 1200))
+        self.assertIn("GT" * 300, text[13])
+        self.assertTrue(all("GT" * 300 in text[1 + 4 * i] for i in range(20)))
 
 
 class TestMiniasmTimeout(unittest.TestCase):

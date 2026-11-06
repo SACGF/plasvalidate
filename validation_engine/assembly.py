@@ -151,6 +151,143 @@ def write_fasta(path: Path, seqs: dict[str, str]) -> None:
 # against 36 of 36 exact with both scaled to half the predicted size.
 _MINIASM_DEFAULT_OVERLAP = 2000
 
+# A read holding a long simple repeat (a unit of 1-6 bp, e.g. a 4.8 kb (AG)n tail, a basecalling
+# artefact) overlaps ITSELF at every shift of the unit: minimap2 -X drops only the main
+# diagonal, so all-vs-all chains and aligns each shifted copy, quadratic in the run's length
+# (FBC27737 barcode56: one 8 kb read with a 4.8 kb (AG)n took 79 CPU-s of minimap2 against
+# 0.6 s for each other subsample). Such runs are written as N in a copy of the reads used for
+# the overlap step only; miniasm and minipolish still read the original reads, and an
+# N-masked run keeps every coordinate of the overlaps. PLASVALIDATE_AVA_MASK=0 turns it off.
+_AVA_MASK_ENV = "PLASVALIDATE_AVA_MASK"
+_AVA_MASK_MIN_RUN = 500          # bp of an exact run of the unit
+_AVA_MASK_MAX_UNIT = 6
+# The guard: a plasmid that really carries a long simple repeat must keep its overlaps through
+# it, so a unit length is never masked when GUARD_SHARE of the subsample's reads carry
+# GUARD_STRETCH bp or more of sequence with that period (GUARD_MATCH of the bases in every
+# GUARD_WINDOW equal to the base one unit on, so that sequencing errors in a real repeat, which
+# keep most of its reads from holding an exact 500 bp run, don't hide it from the guard).
+# A plasmid's own repeat is in every read that covers it, so in most of a subsample; an
+# artefact tail is in one read or two.
+_AVA_GUARD_SHARE = 0.2
+_AVA_GUARD_STRETCH = 300
+_AVA_GUARD_MATCH = 0.8
+_AVA_GUARD_WINDOW = 50
+
+
+def _codes(seq: str):
+    import numpy as np
+
+    return np.frombuffer(seq.encode("ascii", "replace"), dtype=np.uint8)
+
+
+def _simple_repeat_spans(seq: str, min_run: int = _AVA_MASK_MIN_RUN
+                         ) -> list[tuple[int, int, int]]:
+    """``(start, end, unit)`` of each run in *seq* where a unit of 1-6 bp repeats exactly for
+    at least *min_run* bp, overlapping runs merged (*unit* is the shortest that gave one)."""
+    import numpy as np
+
+    if len(seq) < min_run:
+        return []
+    a = _codes(seq)
+    spans = []
+    for p in range(1, _AVA_MASK_MAX_UNIT + 1):
+        eq = np.zeros(len(a) - p + 2, dtype=np.int8)
+        eq[1:-1] = a[p:] == a[:-p]
+        d = np.diff(eq)
+        starts, ends = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
+        for s, e in zip(starts, ends):          # a[s:e+p] repeats with period p
+            if e + p - s >= min_run:
+                spans.append((int(s), int(e + p), p))
+    spans.sort()
+    merged: list[tuple[int, int, int]] = []
+    for s, e, p in spans:
+        if merged and s <= merged[-1][1]:
+            ms, me, mp = merged[-1]
+            merged[-1] = (ms, max(me, e), min(mp, p))
+        else:
+            merged.append((s, e, p))
+    return merged
+
+
+def _periodic_stretch(seq: str, unit: int) -> int:
+    """Length (bp) of the longest stretch of *seq* with period *unit*, sequencing errors
+    allowed: in every _AVA_GUARD_WINDOW bp of it, _AVA_GUARD_MATCH of the bases equal the base
+    *unit* on. 0 when there is none."""
+    import numpy as np
+
+    w = _AVA_GUARD_WINDOW
+    if len(seq) < w + unit:
+        return 0
+    a = _codes(seq)
+    m = np.concatenate(([0], np.cumsum(a[unit:] == a[:-unit], dtype=np.int32)))
+    ok = np.zeros(len(m) - w + 2, dtype=np.int8)
+    ok[1:-1] = (m[w:] - m[:-w]) >= _AVA_GUARD_MATCH * w
+    d = np.diff(ok)
+    starts, ends = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
+    if not len(starts):
+        return 0
+    return int((ends - starts).max()) + w + unit - 1
+
+
+def _plasmid_units(seqs: list[str], units: set[int]) -> set[int]:
+    """Those of *units* that the plasmid itself carries, by the guard (_AVA_GUARD_SHARE)."""
+    carried = set()
+    for p in sorted(units):
+        n = sum(1 for s in seqs if _periodic_stretch(s, p) >= _AVA_GUARD_STRETCH)
+        if seqs and n >= _AVA_GUARD_SHARE * len(seqs):
+            carried.add(p)
+    return carried
+
+
+def _ava_reads(reads_path: Path, workdir: Path, name: str) -> Path | None:
+    """A copy of *reads_path* with its long simple-repeat runs as N, for the all-vs-all
+    overlaps only, or None to use the original: when no read has such a run, when the guard
+    says the plasmid carries the repeat, or when the reads can't be read whole."""
+    from .fastq import FastqRecord, iter_records, write_record
+
+    too_long: list[int] = []
+    try:
+        records = list(iter_records(reads_path, too_long=too_long))
+    except (OSError, ValueError):
+        return None              # unreadable: minimap2 meets the same file and says why
+    if too_long:
+        return None              # a read iter_records passes over would go missing
+    found = {}
+    for i, rec in enumerate(records):
+        spans = _simple_repeat_spans(rec.seq)
+        if spans:
+            found[i] = spans
+    if not found:
+        return None
+    units = {p for spans in found.values() for _s, _e, p in spans}
+    kept = _plasmid_units([rec.seq for rec in records], units)
+    if kept:
+        log.info("%s: %d%% or more of the reads carry a simple repeat of unit %s bp, taken to "
+                 "be the plasmid's own: not masked for the overlaps", name,
+                 round(100 * _AVA_GUARD_SHARE), ",".join(map(str, sorted(kept))))
+    masked = {}
+    for i, spans in found.items():
+        spans = [(s, e) for s, e, p in spans if p not in kept]
+        if spans:
+            seq = records[i].seq
+            parts, at = [], 0
+            for s, e in spans:
+                parts += [seq[at:s], "N" * (e - s)]
+                at = e
+            parts.append(seq[at:])
+            masked[i] = "".join(parts)
+    if not masked:
+        return None
+    out = workdir / f"{name}.ava_masked.fastq"
+    with open(out, "w", encoding="utf-8") as fh:
+        for i, rec in enumerate(records):
+            if i in masked:
+                rec = FastqRecord(rec.header, masked[i], rec.plus, rec.qual)
+            write_record(fh, rec)
+    log.info("%s: %d read(s) with a simple repeat of %d bp or more masked for the overlaps",
+             name, len(masked), _AVA_MASK_MIN_RUN)
+    return out
+
 
 def miniasm_minipolish_assemble(
     reads_path: Path, workdir: Path, name: str, *, threads: int = 1,
@@ -168,6 +305,7 @@ def miniasm_minipolish_assemble(
     *timeout* (seconds; None = the fallback timeout) is ONE budget for the whole assembly,
     shared by minimap2, miniasm and minipolish: each gets what is left of it, so an assembly
     is killed at *timeout*, not at three times it. *max_gb* caps each tool's address space.
+    Long simple repeats are masked in the overlap step's copy of the reads (_ava_reads).
     """
     workdir.mkdir(parents=True, exist_ok=True)
     paf = workdir / f"{name}.ovlp.paf"
@@ -192,9 +330,16 @@ def miniasm_minipolish_assemble(
     if predicted and predicted // 2 < _MINIASM_DEFAULT_OVERLAP:
         span = ["-s", str(predicted // 2), "-o", str(predicted // 2)]
     try:
-        with open(paf, "wb") as pafout:
-            run_tool(["minimap2", "-x", "ava-ont", "-t", str(threads),
-                      str(reads_path), str(reads_path)], pafout, **caps())
+        ava = (_ava_reads(reads_path, workdir, name)
+               if os.environ.get(_AVA_MASK_ENV, "1") != "0" else None)
+        try:
+            ava_in = str(ava or reads_path)
+            with open(paf, "wb") as pafout:
+                run_tool(["minimap2", "-x", "ava-ont", "-t", str(threads), ava_in, ava_in],
+                         pafout, **caps())
+        finally:
+            if ava is not None:
+                ava.unlink(missing_ok=True)
         with open(gfa, "w") as gfaout:
             run_tool(["miniasm", *span, "-f", str(reads_path), str(paf)], gfaout, **caps())
         if gfa.stat().st_size == 0:

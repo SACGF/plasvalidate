@@ -143,6 +143,7 @@ cache holds about 1,400 plasmids (it held over 15,000 before 1.3.1).
 
 | Variable | Default | Notes |
 |---|---|---|
+| `PLASVALIDATE_AVA_MASK` | on | 0 stops masking long simple repeats (a 1-6 bp unit, 500 bp or more, e.g. an (AG)n basecalling tail) in the copy of the reads miniasm's overlap step uses. The mask saves up to ~80 CPU-s on a sample with such a read and leaves the output unchanged; a repeat in 20% or more of a subsample's reads is taken to be the plasmid's own and never masked. |
 | `PLASVALIDATE_ANNOTATE_TIMEOUT` | 300 | pLannotate limit per barcode, in seconds, for the first attempt; a barcode that hits it is tried once more. 0 = no limit and no retry. |
 | `PLASVALIDATE_ANNOTATE_RETRY_TIMEOUT` | 1500 | The limit for that one retry, in seconds; a barcode that hits it too is reported unannotated (a WARN). |
 | `PLASVALIDATE_FALLBACK_TIMEOUT` | 1800 | Limit, in seconds, for a miniasm or Canu run that has no assembly timeout. Portal jobs always have one (below), so it only applies on the command line with `--flye-timeout 0`. 0 = no limit. |
