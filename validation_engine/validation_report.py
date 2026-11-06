@@ -58,8 +58,10 @@ def differences_csv(diffs: list[dict], delimiter: str = ",") -> str:
 def run_inputs(run_dir: Path, barcode: str) -> dict:
     """``{"seq", "rows", "runs", "features"}`` for *barcode* in a run folder (its own folder,
     or a batch run's): the delivered sequence, the per-base support track, the per-read run
-    lengths and pLannotate's features, each empty when missing."""
+    lengths (read_alignments.ReadRuns: any other stretch is measured from the reads' kept
+    alignments) and pLannotate's features, each empty when missing."""
     from .export import _final_fasta
+    from .read_alignments import ReadRuns, path_for
     from .reference_support import read_runs
     from .steps.reorient import _longest_seq
     from .steps.variants import load_features
@@ -71,6 +73,8 @@ def run_inputs(run_dir: Path, barcode: str) -> dict:
         if fasta is None:
             continue
         out["seq"] = (_longest_seq(fasta) or "").upper()
+        # any other stretch measured from the reads' kept alignments, when there are any
+        out["runs"] = ReadRuns(path=path_for(folder / "13_support", barcode), seq=out["seq"])
         track = folder / "13_support" / f"{barcode}.base_support.tsv"
         if track.is_file():
             with open(track, encoding="utf-8") as fh:

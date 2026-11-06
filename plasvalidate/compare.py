@@ -8,9 +8,9 @@ same comparison, circular-aware and on either strand), and the other's (B) is co
 it. So each difference is "B relative to A": its position on A and on B, the change, what it
 does (the codon and amino-acid change, a frameshift, what a long deletion removes), the
 feature it falls in (the design's own first, as the run named it, then B's annotation), and
-the reads behind it in each sample (a substitution from each sample's per-base support; a
-run's length from B's measured runs; other insertions and deletions not measured, as the
-reads are not kept after the run, #7).
+the reads behind it in each sample (a substitution from each sample's per-base support; an
+insertion or deletion from its stretch's length in each read, as the run measured it or from
+the sample's kept read alignments, #7; not measured for a sample run before those were kept).
 
 Nothing here changes a sequence or a verdict. The result is kept as JSON in A's
 deliverables (``compare/<B sample id>.json``), keyed on both samples' jobs, so reopening is
@@ -29,7 +29,7 @@ from . import references as references_mod
 
 log = logging.getLogger(__name__)
 
-CACHE_VERSION = 4
+CACHE_VERSION = 5          # 5: insertions and deletions measured from kept alignments (#7)
 # Below this share of B aligning to A they are different plasmids: no list of differences.
 SAME_PLASMID_MIN = 0.5
 _ORDER = {"PASS": 0, "WARN": 1, "FAIL": 2}
@@ -287,9 +287,14 @@ def _compare(a: models.Sample, b: models.Sample) -> dict:
     for s in (a, b):
         if s.job and s.job.verdict_reason and s.job.verdict != "PASS":
             context.append(f"{_name(s)}: {s.job.verdict}, {s.job.verdict_reason.split('; ')[0]}.")
-    if any(d["kind"] != "SNP" and d["b_share"] is None for d in diffs):
-        context.append("The reads behind an insertion or deletion outside a homopolymer aren't "
-                       "measured here: each sample's reads are not kept after its run.")
+    older = [_name(s) for s, inp in ((a, ia), (b, ib))
+             if not getattr(inp["runs"], "has_alignments", False)]
+    if older and any(d["kind"] != "SNP" and (d["b_share"] is None or d["a_share"] is None)
+                     for d in diffs):
+        context.append("The reads behind an insertion or deletion outside a homopolymer "
+                       f"aren't measured for {' or '.join(older)}: "
+                       + ("its reads' alignment wasn't kept when it ran." if len(older) == 1
+                          else "their reads' alignments weren't kept when they ran."))
     return {
         "a": _card(a, ia), "b": _card(b, ib), "summary": summary, "context": context,
         "same_plasmid": same_plasmid,

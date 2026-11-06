@@ -379,14 +379,18 @@ def _reap_scratch(subtree: Path) -> None:
         log.warning("scratch reap failed for %s (non-fatal)", subtree)
 
 
-_SUPPORT_KEPT = ("base_support.tsv", "homopolymers.tsv", "indel_runs.tsv")
+# (and each read's alignment to the delivered sequence, read_alignments.SUFFIX: a few MB, so
+# a design given after the run, or Compare, measures any insertion or deletion, #7)
+_SUPPORT_KEPT = ("base_support.tsv", "homopolymers.tsv", "indel_runs.tsv",
+                 "read_alignments.tsv.gz")
 
 
 def _keep_support(subtree: Path, barcode: str, deliv: Path) -> None:
     """Keep the per-base read support beside the deliverables, in ``support/`` (not a
     download: an export zips only the files at the top). The scratch subtree is reaped after
     the run, and a reference validation afterwards needs these to say how many reads carry
-    each version of a difference."""
+    each version of a difference. They go with the deliverables, so they count in the owner's
+    disk use and are removed with the run's results."""
     kept = [subtree / "13_support" / f"{barcode}.{name}" for name in _SUPPORT_KEPT]
     # and the unexplained plasmid-length reads, for the run-level source check
     kept += [subtree / "14_heterogeneity" / f"{barcode}.unexplained.{ext}"
@@ -423,12 +427,17 @@ def _keep_second(subtree: Path, sample: "models.Sample", deliv: Path) -> None:
 
 def _support_for(sample: "models.Sample", assembly_path: Path):
     """``(support rows, run-length counts, features)`` kept for *sample*, each empty when
-    missing. The rows are used by the engine only if they were made on this sequence."""
+    missing. The rows are used by the engine only if they were made on this sequence. The
+    counts measure any other stretch from the kept read alignments, when there are any
+    (read_alignments.ReadRuns; a sample run before they were kept has none)."""
     import csv
     import tempfile
 
+    from validation_engine.read_alignments import ReadRuns, path_for
     from validation_engine.reference_support import read_runs
     from validation_engine.steps.variants import load_features
+
+    from . import references as references_mod
 
     deliv = assembly_path.parent
     # kept beside the deliverables, or still in the run's scratch folder
@@ -442,7 +451,8 @@ def _support_for(sample: "models.Sample", assembly_path: Path):
     if track.is_file():
         with open(track, encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh, delimiter="\t"))
-    runs: dict = {}
+    runs = ReadRuns(path=path_for(sup, sample.barcode),
+                    seq=references_mod.load_seq(assembly_path) or "")
     for name in ("homopolymers.tsv", "indel_runs.tsv"):
         runs.update(read_runs(sup / f"{sample.barcode}.{name}"))
     features = []

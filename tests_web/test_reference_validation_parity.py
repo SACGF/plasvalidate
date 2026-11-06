@@ -33,11 +33,14 @@ def _snp(seq: str, i: int) -> str:
 
 class _Refval(PortalTest):
     def _validate(self, assembly: str, *, support: dict[int, dict] | None = None,
-                  reference: str = DESIGN):
+                  reference: str = DESIGN, alignments: list | None = None):
         _run, [sample] = self.make_run(1, job_status=models.JOB_DONE)
         owner = sample.run.owner_id
         deliv = settings.user_deliverables_dir(owner) / f"run{sample.run_id}" / sample.barcode
         deliv.mkdir(parents=True, exist_ok=True)
+        # the data folder outlives a test: no other test's support files
+        import shutil
+        shutil.rmtree(deliv / "support", ignore_errors=True)
         (deliv / f"{sample.alias}.final.fasta").write_text(f">{sample.alias}\n{assembly}\n")
         if support is not None:
             (deliv / "support").mkdir()
@@ -49,6 +52,13 @@ class _Refval(PortalTest):
                 lines.append(f"{i}\t{b}\t1000\t{c['A']}\t{c['C']}\t{c['G']}\t{c['T']}\t0\t0")
             (deliv / "support" / f"{sample.barcode}.base_support.tsv").write_text(
                 "\n".join(lines) + "\n")
+        if alignments is not None:
+            # the reads' alignments the run kept (read_alignments, #7)
+            from validation_engine import read_alignments
+            w = read_alignments.Writer(
+                read_alignments.path_for(deliv / "support", sample.barcode), assembly)
+            w.add(alignments)
+            w.close()
         sample.job.deliverables_path = str(deliv)
         rs = models.ReferenceSet(owner_id=owner, name="designs")
         self.db.add(rs)
@@ -94,6 +104,55 @@ class TestVerdict(_Refval):
         self.assertIn("31% of reads carry the reference's version", d["reading"])
 
 
+class TestIndelSharesAfterTheRun(_Refval):
+    """A design given after the run: an insertion or deletion outside a homopolymer gets its
+    read share from the reads' kept alignments (#7); a sample run before they were kept still
+    shows none."""
+
+    ASSEMBLY = DESIGN[:3000] + DESIGN[3003:]          # 3 of the design's bases gone after 3,000
+    # 90 reads as the plasmid; 10 with the design's 3 bases, between the plasmid's 3,000 and
+    # 3,001 (start 500 on the plasmid, 0-based)
+    READS = ([(500, 1, [[4000, 0]])] * 90
+             + [(500, -1, [[2500, 0], [3, 1], [1500, 0]])] * 10)
+
+    def test_a_deletion_validated_afterwards_gets_its_share(self):
+        _s, v = self._validate(self.ASSEMBLY, support={}, alignments=self.READS)
+        (d,) = json.loads(v.details)["differences"]
+        self.assertEqual((d["kind"], d["plasmid_pos"]), ("DEL", 3000))
+        self.assertEqual(d["depth"], 100)
+        self.assertAlmostEqual(d["plasmid_share"], 0.9)
+        self.assertAlmostEqual(d["reference_share"], 0.1)
+        html = Path(v.report_path).read_text()
+        self.assertIn("90 of 100 reads (90.0%) carry this plasmid", html)
+
+    def test_an_older_sample_without_them_shows_none(self):
+        _s, v = self._validate(self.ASSEMBLY, support={})
+        (d,) = json.loads(v.details)["differences"]
+        self.assertIsNone(d["plasmid_share"])
+        self.assertIn("read alignments weren't kept", d["share_note"])
+
+    def test_alignments_made_on_another_sequence_are_not_used(self):
+        # a re-polished sequence one base different: the kept file is for the old one
+        other = self.ASSEMBLY[:100] + ("A" if self.ASSEMBLY[100] != "A" else "C") + \
+            self.ASSEMBLY[101:]
+        sample, v = self._validate(self.ASSEMBLY, support={}, alignments=self.READS)
+        deliv = Path(sample.job.deliverables_path)
+        (deliv / f"{sample.alias}.final.fasta").write_text(f">x\n{other}\n")
+        from validation_engine.read_alignments import path_for
+        rows, runs, _ = jobs._support_for(sample, deliv / f"{sample.alias}.final.fasta")
+        self.assertFalse(runs.has_alignments)
+        self.assertTrue(path_for(deliv / "support", sample.barcode).is_file())
+
+    def test_they_count_in_the_owners_disk_use(self):
+        sample, _v = self._validate(self.ASSEMBLY, support={}, alignments=self.READS)
+        from validation_engine.read_alignments import path_for
+        kept = path_for(Path(sample.job.deliverables_path) / "support", sample.barcode)
+        before = settings.user_usage_bytes(sample.run.owner_id)
+        size = kept.stat().st_size
+        kept.unlink()
+        self.assertEqual(before - settings.user_usage_bytes(sample.run.owner_id), size)
+
+
 class TestReports(_Refval):
     def test_the_baked_report_lists_the_difference(self):
         _s, v = self._validate(_snp(DESIGN, 2500))
@@ -137,11 +196,13 @@ class TestDeliverablesKeepTheTrack(PortalTest):
         # the per-base reads to say how many carry each version
         subtree = Path(settings.data_dir) / "scratch-test" / "barcode01"
         (subtree / "13_support").mkdir(parents=True)
-        for name in ("base_support.tsv", "homopolymers.tsv", "indel_runs.tsv"):
+        kept = ("base_support.tsv", "homopolymers.tsv", "indel_runs.tsv",
+                "read_alignments.tsv.gz")         # and the reads' alignments (#7)
+        for name in kept:
             (subtree / "13_support" / f"barcode01.{name}").write_text("x\n")
         out = Path(settings.data_dir) / "deliv-test"
         jobs._keep_support(subtree, "barcode01", out)
-        for name in ("base_support.tsv", "homopolymers.tsv", "indel_runs.tsv"):
+        for name in kept:
             self.assertTrue((out / "support" / f"barcode01.{name}").exists(), name)
 
 
