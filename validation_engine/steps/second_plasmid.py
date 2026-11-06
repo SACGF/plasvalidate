@@ -21,11 +21,13 @@ Labels only: the sample's own verdict does not change.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..fastq import gzip_open, iter_records, read_hash, shared_records, write_record
+from ..fastq import (WALK_BATCH_BASES, gzip_open, iter_records, read_hash, shared_records,
+                     totals, write_record)
 
 log = logging.getLogger(__name__)
 
@@ -63,25 +65,60 @@ def needed(share: float | None, informative: int | None) -> bool:
     return share > MIN_SHARE and round(share * informative) >= MIN_READS
 
 
-def _explained(hits, qlen: int, L: int, span_frac: float, identity: float) -> bool:
+def _longest(hits):
+    """``(span, mlen, blen)`` of the hit spanning the most of the read, or None: all that
+    :func:`_explained` reads of a read's hits."""
     longest = max(hits, key=lambda h: h.q_en - h.q_st, default=None)
     if longest is None:
+        return None
+    return longest.q_en - longest.q_st, longest.mlen, longest.blen
+
+
+def _explained_by(longest, qlen: int, L: int, span_frac: float, identity: float) -> bool:
+    if longest is None:
         return False
-    span = longest.q_en - longest.q_st
-    return (span >= span_frac * min(qlen, L)
-            and longest.mlen / max(1, longest.blen) >= identity)
+    span, mlen, blen = longest
+    return span >= span_frac * min(qlen, L) and mlen / max(1, blen) >= identity
+
+
+def _explained(hits, qlen: int, L: int, span_frac: float, identity: float) -> bool:
+    return _explained_by(_longest(hits), qlen, L, span_frac, identity)
+
+
+def _read_key(name: str, seq: str) -> tuple:
+    """A read, as :class:`Placements` files it: its ID, length and sequence hash (str hashes
+    are fixed within the process, and cached on the string)."""
+    return name, len(seq), hash(seq)
+
+
+class Placements:
+    """Where the support pileup's walk placed each read of MIN_READ_LEN or more on the
+    delivered sequence: its longest hit (:func:`_longest`), by :func:`_read_key`. Handed to
+    support.pileup_barcode as an ``observer``. The walk maps the same reads, upper-cased, to
+    the same doubled sequence with the same preset, in hash order, so :func:`collect_reads`,
+    which wants the first reads in hash order, takes their placements from here rather than
+    mapping them again; a read the walk never met is mapped as before."""
+
+    def __init__(self, consensus: str):
+        self.consensus = consensus.upper()
+        self.longest: dict = {}
+
+    def __call__(self, rec, q0: str, hits) -> None:
+        if len(q0) >= MIN_READ_LEN:
+            self.longest[_read_key(rec.header.split()[0], rec.seq)] = _longest(hits)
 
 
 def collect_reads(consensus: str, reads_path: Path, out_fastq: Path, *,
                   span_frac: float = 0.9, identity: float = 0.8,
-                  ecoli_fasta: str | None = None, max_depth: float = MAX_DEPTH
-                  ) -> tuple[int, int, int]:
+                  ecoli_fasta: str | None = None, max_depth: float = MAX_DEPTH,
+                  placements: "Placements | None" = None) -> tuple[int, int, int]:
     """Write the reads of 1 kb or more that *consensus* does not explain to *out_fastq*:
     those whose longest alignment covers less than ``span_frac`` of min(read, plasmid), or
     at under ``identity`` (the mixed-clone pass's rule). Reads that map to E. coli are left
     out. Past ``max_depth`` x the delivered length, the reads lowest in hash order are kept,
     so the same reads in any file order give the same set. Returns ``(reads, bases,
-    ecoli_dropped)``."""
+    ecoli_dropped)``. *placements*: the support walk's, for the reads it already mapped to
+    this same sequence."""
     import mappy  # lazy - worker env only
 
     L = len(consensus)
@@ -93,15 +130,27 @@ def collect_reads(consensus: str, reads_path: Path, out_fastq: Path, *,
         from .heterogeneity import _genome_aligner
         eco = _genome_aligner(ecoli_fasta)
     buf = mappy.ThreadBuffer()
+    known = (placements.longest if placements is not None
+             and placements.consensus == consensus.upper() else {})
     cap = max_depth * L if max_depth and max_depth > 0 else None
-    records = shared_records(reads_path)
-    if records is not None and cap is not None:
-        keep, bases, dropped = _collect_to_cap(records, aligner, eco, buf, L, cap,
-                                               span_frac, identity)
+    if cap is not None:
+        records = shared_records(reads_path)
+        if records is not None:
+            order = sorted((read_hash(rec), rec.header.split()[0], len(rec.seq), i)
+                           for i, rec in enumerate(records) if len(rec.seq) >= MIN_READ_LEN)
+            walk = ((key, records[key[3]].seq) for key in order)
+            keep, bases, dropped = _collect_to_cap(walk, None, aligner, eco, buf, L, cap,
+                                                   span_frac, identity, known)
+        else:
+            # not held in memory: the same walk, in batches from disk (it used to map
+            # every read to both genomes first, about 95 CPU-s on a 50% mixture)
+            keep, bases, dropped = _collect_to_cap(
+                _disk_order(reads_path, cap), lambda first: _disk_rest(reads_path, first),
+                aligner, eco, buf, L, cap, span_frac, identity, known)
         _write_kept(reads_path, out_fastq, keep)
         return len(keep), bases, dropped
-    picked: list[tuple[float, str, int]] = []       # (hash, read ID, length)
-    dropped = 0
+    keep: set[str] = set()
+    bases = dropped = 0
     for rec in iter_records(reads_path):
         q = rec.seq.upper()
         if len(q) < MIN_READ_LEN:
@@ -111,15 +160,8 @@ def collect_reads(consensus: str, reads_path: Path, out_fastq: Path, *,
         if eco is not None and _is_ecoli(eco, q, buf):
             dropped += 1
             continue
-        picked.append((read_hash(rec), rec.header.split()[0], len(q)))
-    picked.sort()
-    keep: set[str] = set()
-    bases = 0
-    for _, name, n in picked:
-        if cap is not None and bases >= cap:
-            break
-        keep.add(name)
-        bases += n
+        keep.add(rec.header.split()[0])
+        bases += len(q)
     _write_kept(reads_path, out_fastq, keep)
     return len(keep), bases, dropped
 
@@ -129,35 +171,88 @@ def _is_ecoli(eco, q: str, buf) -> bool:
                for h in eco.map(q, buf=buf))
 
 
-def _collect_to_cap(records, aligner, eco, buf, L: int, cap: float, span_frac: float,
-                    identity: float) -> tuple[set, int, int]:
-    """:func:`collect_reads`'s ``(names kept, bases kept, E. coli dropped)``, for reads held
-    in memory, without mapping every read to both genomes. The reads are walked in the order
-    the kept ones are chosen in (hash, then ID, then length), so the reads kept are the first
-    unexplained, not E. coli ones until the cap is reached, as before. Past the cap no read is
-    kept, and only the count of unexplained reads that map to E. coli is still wanted: each read
-    is mapped to E. coli first, and to the delivered sequence only when it is E. coli. Without
-    an E. coli genome there is nothing past the cap to count."""
-    order = sorted((read_hash(rec), rec.header.split()[0], len(rec.seq), i)
-                   for i, rec in enumerate(records) if len(rec.seq) >= MIN_READ_LEN)
+def _collect_to_cap(walk, rest, aligner, eco, buf, L: int, cap: float, span_frac: float,
+                    identity: float, known: dict | None = None) -> tuple[set, int, int]:
+    """:func:`collect_reads`'s ``(names kept, bases kept, E. coli dropped)`` with a cap,
+    without mapping every read to both genomes. *walk* gives the reads of MIN_READ_LEN or
+    more as ``((hash, ID, length, file index), sequence)`` in that key's order, the order the
+    kept ones are chosen in, so the reads kept are the first unexplained, not E. coli ones
+    until the cap is reached, as when every read was mapped first. Past the cap no read is
+    kept, and only the count of unexplained reads that map to E. coli is still wanted: each
+    read left is mapped to E. coli first, and to the delivered sequence only when it is
+    E. coli. Without an E. coli genome there is nothing past the cap to count. The reads left
+    are the rest of *walk*, or ``rest(first key)`` when it is given (in any order: they are
+    only counted). A read the support walk placed (*known*) is not mapped again."""
+    known = known or {}
+
+    def explained(key, q, seq):
+        k = _read_key(key[1], seq)
+        longest = known[k] if k in known else _longest(aligner.map(q, buf=buf))
+        return _explained_by(longest, key[2], L, span_frac, identity)
+
     keep: set[str] = set()
     bases = dropped = 0
-    for _, name, n, i in order:
-        q = records[i].seq.upper()
-        if bases < cap:
-            if _explained(list(aligner.map(q, buf=buf)), n, L, span_frac, identity):
-                continue
-            if eco is not None and _is_ecoli(eco, q, buf):
-                dropped += 1
-                continue
-            keep.add(name)
-            bases += n
-        elif eco is None:
+    walk = iter(walk)
+    first = None                                 # the first read past the cap
+    for key, seq in walk:
+        if bases >= cap:
+            first = (key, seq)
             break
-        elif _is_ecoli(eco, q, buf) and not _explained(list(aligner.map(q, buf=buf)), n, L,
-                                                         span_frac, identity):
+        q = seq.upper()
+        if explained(key, q, seq):
+            continue
+        if eco is not None and _is_ecoli(eco, q, buf):
+            dropped += 1
+            continue
+        keep.add(key[1])
+        bases += key[2]
+    if first is None or eco is None:
+        return keep, bases, dropped
+    left = rest(first[0]) if rest is not None else itertools.chain([first], walk)
+    for key, seq in left:
+        q = seq.upper()
+        if _is_ecoli(eco, q, buf) and not explained(key, q, seq):
             dropped += 1
     return keep, bases, dropped
+
+
+def _disk_order(reads_path: Path, cap: float):
+    """The reads of MIN_READ_LEN or more of a read file not held in memory, as
+    ``((hash, ID, length, file index), sequence)`` in that key's order, the way
+    :func:`fastq.hash_ordered_reads` gives reads: in batches by hash range, one pass over
+    the file each, so memory is one batch. The first batch holds about twice the cap's
+    bases; each further one is twice as wide, up to fastq.WALK_BATCH_BASES. The caller
+    stops when it has what it wants."""
+    _, total_bases = totals(reads_path)
+    total_bases = max(total_bases, 1)
+    limit = WALK_BATCH_BASES / total_bases
+    width = min(2.0 * cap / total_bases, limit)
+    lo = 0.0
+    while True:
+        hi = lo + width
+        last = hi > 1.0 - 1e-9                 # sums of float widths can fall a hair short
+        batch = []
+        for i, rec in enumerate(iter_records(reads_path)):
+            if len(rec.seq) < MIN_READ_LEN:
+                continue
+            h = read_hash(rec)
+            if h >= lo and (last or h < hi):
+                batch.append(((h, rec.header.split()[0], len(rec.seq), i), rec.seq))
+        batch.sort(key=lambda item: item[0])
+        yield from batch
+        if last:
+            return
+        lo, width = hi, min(2.0 * width, limit)
+
+
+def _disk_rest(reads_path: Path, first: tuple):
+    """The reads of :func:`_disk_order` from key *first* on, in file order, in one pass."""
+    for i, rec in enumerate(iter_records(reads_path)):
+        if len(rec.seq) < MIN_READ_LEN:
+            continue
+        key = (read_hash(rec), rec.header.split()[0], len(rec.seq), i)
+        if key >= first:
+            yield key, rec.seq
 
 
 def _write_kept(reads_path: Path, out_fastq: Path, keep: set) -> None:
@@ -201,9 +296,11 @@ def _own_verdict(verdict: str, reasons: list[str]) -> tuple[str, str]:
 
 def run(barcode: str, final_fasta: Path, reads_path: Path, out_dir: Path, config, *,
         share: float | None, informative: int | None, references: Path | None = None,
-        ecoli_fasta: str | None = None) -> SecondResult:
+        ecoli_fasta: str | None = None, placements: "Placements | None" = None
+        ) -> SecondResult:
     """Assemble *barcode*'s second plasmid into ``out_dir`` when it is needed (see the module
-    docstring) and write its summary. Never raises: a failure is recorded, not passed on."""
+    docstring) and write its summary. Never raises: a failure is recorded, not passed on.
+    *placements*: the support walk's placements of the reads (see :class:`Placements`)."""
     from .. import pipeline, qc
 
     out_dir = Path(out_dir)
@@ -215,7 +312,8 @@ def run(barcode: str, final_fasta: Path, reads_path: Path, out_dir: Path, config
             consensus = _load(Path(final_fasta)).upper()
             raw = out_dir / "reads" / name
             res.reads_kept, res.bases_kept, res.reads_ecoli = collect_reads(
-                consensus, Path(reads_path), raw / f"{name}.fastq.gz", ecoli_fasta=ecoli_fasta)
+                consensus, Path(reads_path), raw / f"{name}.fastq.gz", ecoli_fasta=ecoli_fasta,
+                placements=placements)
             if res.reads_kept:
                 sub_cfg = dataclasses.replace(config, het_enabled=False,
                                               structural_enabled=False, second_plasmid=False)

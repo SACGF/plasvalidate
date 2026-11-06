@@ -820,10 +820,24 @@ def run_barcode(
                         seq, sp, structural_step._draft_of(d("polish") / fasta.name))
                 return [w[bc] for w in (het_walks, sv_walks) if bc in w]
 
+            # the second-plasmid step's first reads, placed on the same sequence by the same
+            # walk (second_plasmid.Placements): it maps only the reads the walk never met
+            placements: dict = {}
+
+            def read_observers(bc: str, fasta: Path) -> list:
+                if hp is None or not config.second_plasmid:
+                    return []
+                seq = support_step._load_single_fasta(fasta)
+                if not seq:
+                    return []
+                placements[bc] = second_step.Placements(seq)
+                return [placements[bc]]
+
             if active("support") and config.assembly_needed:
                 with timing.span("support"):
                     support_step.run(final_dir, d("trim"), d("support"),
                                      passes_for=read_check_passes,
+                                     observers_for=read_observers,
                                      draft_dir=polish_input,   # pre-Medaka draft -> flag changes
                                      # measure the reads over each difference from a reference
                                      differences_dir=(d("variants") if references is not None
@@ -879,7 +893,8 @@ def run_barcode(
                             barcode, final, reads, d("second"), config,
                             share=het.second_species_share,
                             informative=het.reads_informative, references=references,
-                            ecoli_fasta=(hp.ecoli_fasta if config.ecoli_split else None))
+                            ecoli_fasta=(hp.ecoli_fasta if config.ecoli_split else None),
+                            placements=placements.get(barcode))
 
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(

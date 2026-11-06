@@ -263,6 +263,7 @@ def pileup_barcode(
     max_depth: float = 0.0,
     spans: list[tuple[int, int]] | None = None,
     passes: list = (),
+    observers: list = (),
 ) -> SupportResult:
     """Realign **every** read to *final_fasta* and count, per final position, how many reads
     carry each base (+ how many delete it). This is a true pileup — fragment reads are counted
@@ -283,7 +284,12 @@ def pileup_barcode(
     hits handed to the pileup and to every pass still taking reads, in hash order, and the
     walk goes on past the pileup's own cap while a pass wants more. The reads are then always
     met in hash order: the pileup's sums are the same in any order. A pass is marked
-    ``finished`` when it has had every read it would have taken on its own walk."""
+    ``finished`` when it has had every read it would have taken on its own walk.
+
+    *observers* are told of every read the walk maps, ``observer(record, upper-cased read,
+    hits)``, and never make it go further or change what it does with a read: the
+    second-plasmid step takes the placements of the reads it meets first from one
+    (second_plasmid.Placements) instead of mapping them again."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     seq = _load_single_fasta(Path(final_fasta))
@@ -343,7 +349,8 @@ def pileup_barcode(
     # buffer for every read, about half as much again as the alignment of a 7 kb read
     bufs = [mappy.ThreadBuffer() for _ in range(nthreads)]
     batch_size = 4096 * nthreads
-    walk_buf = mappy.ThreadBuffer() if passes else None
+    observers = list(observers)
+    walk_buf = mappy.ThreadBuffer() if (passes or observers) else None
 
     def _taking():
         return [p for p in passes if not p.done]
@@ -360,11 +367,13 @@ def pileup_barcode(
             hits = _hits(q0, walk_buf, any(p.cs for p in taking))
             for p in taking:
                 p.feed(q0, hits)
+            for ob in observers:
+                ob(rec, q0, hits)
             yield q0, hits
 
     def _flush(recs, executor):
         nonlocal reads_used, reads_sampled
-        mapped = bool(passes)
+        mapped = bool(passes or observers)
         if not mapped:
             stripes = [(recs[i::nthreads], bufs[i]) for i in range(nthreads)]
         elif nthreads == 1:
@@ -379,9 +388,11 @@ def pileup_barcode(
             for i, part in enumerate(maps):
                 for j, hits in enumerate(part):
                     pairs[i + j * nthreads] = (recs[i + j * nthreads].seq.upper(), hits)
-            for q0, hits in pairs:
+            for rec, (q0, hits) in zip(recs, pairs):
                 for p in _taking():
                     p.feed(q0, hits)
+                for ob in observers:
+                    ob(rec, q0, hits)
             stripes = [(pairs[i::nthreads], bufs[i]) for i in range(nthreads)]
         run = executor.map if executor is not None else map
         for lc, ld, li, lr, lu, lt in run(
@@ -498,12 +509,13 @@ def _difference_spans(differences_dir: Path | None, barcode: str, final_fasta: P
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
         draft_dir: Path | None = None, differences_dir: Path | None = None,
-        passes_for=None, **kw) -> list[SupportResult]:
+        passes_for=None, observers_for=None, **kw) -> list[SupportResult]:
     """Pileup every final FASTA in *final_dir* against the reads in *reads_dir*. When
     *draft_dir* (the pre-Medaka draft, e.g. the refine/reconcile output) is given, each
     barcode's final bases are also compared to its draft so the report can flag the ones
     Medaka changed. *passes_for(barcode, final_fasta)* gives the read checks to walk the
-    reads with (pileup_barcode's ``passes``)."""
+    reads with (pileup_barcode's ``passes``), *observers_for(barcode, final_fasta)* those
+    to tell of each read mapped (its ``observers``)."""
     final_dir, reads_dir, output_dir = Path(final_dir), Path(reads_dir), Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     reads_by_bc = dict(find_barcode_files(reads_dir))
@@ -519,6 +531,8 @@ def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
         draft_fa = next(iter(sorted(draft_dir.glob(f"{bc}*.fasta"))), None) if draft_dir else None
         results.append(pileup_barcode(bc, fa, reads, output_dir, draft_fasta=draft_fa,
                                       spans=_difference_spans(differences_dir, bc, fa),
-                                      passes=passes_for(bc, fa) if passes_for else (), **kw))
+                                      passes=passes_for(bc, fa) if passes_for else (),
+                                      observers=observers_for(bc, fa) if observers_for else (),
+                                      **kw))
     write_summary(output_dir / SUMMARY_FILENAME, results)
     return results
