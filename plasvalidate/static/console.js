@@ -468,6 +468,29 @@ document.addEventListener('click', function (e) {
   document.querySelectorAll('details.dlmore[open]').forEach(function (d) { if (d !== mine) d.open = false; });
   if (mine && e.target.closest('.dlmenu a')) setTimeout(function () { mine.open = false; }, 1600);
 });
+// The run table scrolls sideways in .tblwrap, which also clips anything below its edge, so an
+// open menu is placed fixed from its "⋯" (outside the clip), and upward when there's more room
+// above than below: on a one- or two-sample run, or the last rows of any run, it was cut off.
+function _placeDlmenu(d) {
+  var m = d.querySelector('.dlmenu');
+  if (!m) return;
+  var b = d.querySelector('summary').getBoundingClientRect();
+  var vh = window.innerHeight, vw = document.documentElement.clientWidth;
+  var h = m.offsetHeight, w = m.offsetWidth;
+  var below = vh - b.bottom - 8, above = b.top - 8;
+  var top = (h <= below || below >= above) ? b.bottom + 4 : b.top - 4 - h;
+  m.style.top = Math.max(4, Math.min(top, vh - h - 4)) + 'px';
+  m.style.left = Math.max(4, Math.min(b.right - w, vw - w - 4)) + 'px';
+}
+function _placeOpenDlmenus() {
+  document.querySelectorAll('details.dlmore[open]').forEach(_placeDlmenu);
+}
+// 'toggle' doesn't bubble, so it is caught on the way down
+document.addEventListener('toggle', function (e) {
+  if (e.target.matches && e.target.matches('details.dlmore') && e.target.open) _placeDlmenu(e.target);
+}, true);
+window.addEventListener('resize', _placeOpenDlmenus);
+document.addEventListener('scroll', _placeOpenDlmenus, true);   // the page, or the table sideways
 document.addEventListener('keydown', function (e) {
   if (e.key !== 'Escape') return;
   document.querySelectorAll('details.dlmore[open]').forEach(function (d) {
