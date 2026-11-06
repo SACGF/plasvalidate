@@ -131,6 +131,67 @@ class TestMiniasmWrapper(unittest.TestCase):
         self.assertEqual(seqs["u1"], "A" * 30)
 
 
+class TestMiniasmTimeout(unittest.TestCase):
+    """One timeout for the whole miniasm assembly: minimap2, miniasm and minipolish share it,
+    where each used to get all of it (one assembly could run three times the cap)."""
+
+    def _run(self, costs, timeout=100):
+        now = [0.0]
+        given = []
+
+        def fake(cmd, stdout, timeout=None, **kw):
+            given.append((cmd[0], timeout))
+            cost = costs.get(cmd[0], 0)
+            if timeout is not None and cost > timeout:
+                now[0] += timeout
+                raise asm.ToolTimeout(f"'{cmd[0]}' ran out of time")
+            now[0] += cost
+            if cmd[0] == "miniasm":
+                stdout.write("S\tu1\t" + "A" * 30 + "\nL\tu1\t+\tu1\t+\t0M\n")
+            if cmd[0] == "minipolish":
+                stdout.write("S\tu1\t" + "C" * 30 + "\nL\tu1\t+\tu1\t+\t0M\n")
+        orig = asm.run_tool, asm.time.monotonic
+        asm.run_tool, asm.time.monotonic = fake, lambda: now[0]
+        try:
+            with self.assertLogs(asm.log, level="DEBUG") as logs:
+                asm.log.debug("start")
+                res = asm.miniasm_minipolish_assemble(
+                    Path("reads.fq"), Path(tempfile.mkdtemp()), "bc", timeout=timeout)
+        finally:
+            asm.run_tool, asm.time.monotonic = orig
+        return res, given, logs.output
+
+    def test_each_tool_gets_what_is_left(self):
+        (contigs, seqs), given, _ = self._run({"minimap2": 30, "miniasm": 50, "minipolish": 5})
+        self.assertEqual(given, [("minimap2", 100), ("miniasm", 70), ("minipolish", 20)])
+        self.assertEqual(seqs["u1"], "C" * 30)
+
+    def test_the_assembly_stops_at_the_one_budget(self):
+        (contigs, seqs), given, logs = self._run({"minimap2": 60, "miniasm": 60})
+        self.assertEqual(given, [("minimap2", 100), ("miniasm", 40)])   # killed at 100 s
+        self.assertEqual((contigs, seqs), ([], {}))
+        self.assertTrue(any("ran out of its 100s timeout" in m for m in logs), logs)
+        self.assertFalse(any("fallback" in m for m in logs), logs)
+
+    def test_no_time_left_for_minipolish_keeps_the_raw_graph(self):
+        (contigs, seqs), given, _ = self._run({"minimap2": 40, "miniasm": 60})
+        self.assertEqual([g[0] for g in given], ["minimap2", "miniasm"])
+        self.assertEqual(seqs["u1"], "A" * 30)
+
+    def test_a_failure_is_not_called_a_fallback(self):
+        def boom(cmd, stdout, **kw):
+            raise RuntimeError(f"'{cmd[0]}' failed (exit 1)")
+        orig = asm.run_tool
+        asm.run_tool = boom
+        try:
+            with self.assertLogs(asm.log, level="WARNING") as logs:
+                asm.miniasm_minipolish_assemble(Path("reads.fq"), Path(tempfile.mkdtemp()), "bc")
+        finally:
+            asm.run_tool = orig
+        self.assertIn("miniasm assembly failed", logs.output[0])
+        self.assertNotIn("fallback", logs.output[0])
+
+
 # --------------------------------------------------------------------------
 # 4. assemble_barcode_fallback shape
 # --------------------------------------------------------------------------

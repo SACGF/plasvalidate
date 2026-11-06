@@ -238,11 +238,12 @@ class PipelineConfig:
     threads: int = 1
     deconcat_reads: bool = True
     deconcat_read_copy_tol: float = 0.15
-    # Per-Flye-assembly wall-clock cap (seconds). A pathological read set can wedge Flye
-    # (flye-modules) for hours; with no cap it blocks the whole batch (the barcode45 hang).
-    # A healthy plasmid assembles in well under a minute, so this only ever kills a runaway;
-    # on timeout the adaptive loop treats it as no-assembly and moves to the next
-    # subsample / fallback. 0 disables the cap.
+    # Per-assembly wall-clock cap (seconds), whichever assembler runs: one budget for the whole
+    # of a miniasm assembly (minimap2, miniasm and minipolish share it), and for each Flye run.
+    # A pathological read set can wedge an assembler for hours; with no cap it blocks the
+    # whole batch (the barcode45 hang). A healthy plasmid's miniasm assembly takes seconds, so
+    # this only ever kills a runaway; on timeout the adaptive loop treats it as no-assembly and
+    # moves to the next subsample / fallback. 0 disables the cap.
     flye_timeout: int = 600
     # Per-Flye-assembly address-space (RLIMIT_AS) cap in GB. A pathological read set can make
     # Flye's minimap2 balloon to tens of GB (observed ~46 GB) and OOM-kill the whole batch; a

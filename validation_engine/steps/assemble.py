@@ -1,10 +1,11 @@
-"""Refined de novo assembly per barcode with Flye.
+"""Refined de novo assembly per subsample: miniasm + minipolish (the default since 1.2,
+:func:`assemble_barcode_fallback`, the path every non-Flye assembler takes), Flye or Canu.
 
-Runs Flye (``--nano-hq``) on each barcode's coverage-capped subsample and reads
-the plasmid length + circularity from Flye's ``assembly_info.txt``. This is the
-refined pass; ``predict`` did the rough length estimate that drove subsampling.
-
-Flye is a subprocess and must be on PATH: ``conda install -c bioconda flye``.
+Each assembles one coverage-capped subsample and reports the plasmid length and
+circularity; Flye (``--nano-hq``, read from its ``assembly_info.txt``) is the fallback after
+a size conflict. This is the refined pass; ``predict`` did the rough length estimate that
+drove subsampling. The tools are subprocesses and must be on PATH
+(``conda install -c bioconda minimap2 miniasm minipolish flye``).
 """
 
 from __future__ import annotations
@@ -267,10 +268,11 @@ def assemble_barcode(
     progress: "BarcodeProgress | None" = None,
     assembler: str = "flye",
 ) -> AssembleResult:
-    """Assemble one barcode. Flye (``--nano-hq``) by default; ``assembler="miniasm"`` or
-    ``"canu"`` routes the primary assembly through that tool instead, returning the same
-    :class:`AssembleResult` shape. ``timeout`` and ``flye_max_gb`` (an address-space cap) hold
-    whichever assembler runs to the same per-assembly caps."""
+    """Assemble one barcode. Flye (``--nano-hq``) by default here; ``assembler="miniasm"``
+    (the pipeline's default) or ``"canu"`` routes the assembly through that tool instead,
+    returning the same :class:`AssembleResult` shape. ``timeout`` and ``flye_max_gb`` (an
+    address-space cap) hold whichever assembler runs to the same caps, the timeout over the
+    whole of a miniasm assembly (its three tools share it)."""
     if assembler != "flye":
         # Non-Flye primary: reuse the generic (canu/miniasm) path, which already produces the
         # same AssembleResult shape and handles a missing tool as a non-fatal empty result.
@@ -430,7 +432,8 @@ def assemble_barcode_fallback(
     Flye's repeat graph is paid for only on the barcodes where the cheap one disagreed
     with the read-length size prior, which is exactly where an overlap assembler collapses
     a repeat. ``timeout`` and ``flye_max_gb`` hold miniasm and Flye to the same per-assembly
-    caps (0 = miniasm's own fallback timeout and no memory cap).
+    caps (0 = miniasm's own fallback timeout and no memory cap); a miniasm assembly's three
+    tools share the one timeout.
     """
     if assembler == "flye":
         res = assemble_barcode(
