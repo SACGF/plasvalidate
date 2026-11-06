@@ -176,7 +176,8 @@ class AnnotationOffTest(unittest.TestCase):
     def test_deliverables_are_only_the_files_that_exist(self):
         d = _extract(annotation=False)
         self.assertTrue(d["deliverables"]["ready"])
-        self.assertEqual([f["ext"] for f in d["deliverables"]["files"]], ["FASTA", "FASTQ"])
+        # the dot plot is drawn from the sequence, so export writes it as a file too (1.3.2, #49)
+        self.assertEqual([f["ext"] for f in d["deliverables"]["files"]], ["FASTA", "FASTQ", "SVG"])
 
     def test_the_untested_size_warn_is_listed_under_other_warnings(self):
         # 1.3.1 (7b): no check row claims it, so the safety net lists it
@@ -206,7 +207,7 @@ class AnnotationOffTest(unittest.TestCase):
         # 1.3.1 (P1a): export copies it as <stem>.provenance.json
         d = _extract(annotation=False, provenance={"schema_version": 1, "barcode": BC})
         files = d["deliverables"]["files"]
-        self.assertEqual([f["ext"] for f in files], ["FASTA", "FASTQ", "JSON"])
+        self.assertEqual([f["ext"] for f in files], ["FASTA", "FASTQ", "JSON", "SVG"])
         self.assertEqual(files[2]["name"], f"{BC}.provenance.json")
         self.assertEqual(files[2]["desc"], "what produced it: versions and settings")
 
