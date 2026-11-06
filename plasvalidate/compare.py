@@ -177,15 +177,16 @@ def _a_side(ia: dict, ib: dict) -> dict:
     return out
 
 
-def _find(side: dict, kind: str, pos: int | None):
-    """The other direction's difference at *pos* (an indel's anchor can sit a base or two
-    apart either way)."""
+def _find(side: dict, kind: str, pos: int | None, size: int = 1):
+    """The other direction's difference at *pos*, the nearest: an indel's anchor can sit a
+    base or two apart either way, or the *size* of the change when B runs the other way
+    round (read from A, it is placed from its other end)."""
     if not pos:
         return None
-    for k in (0, 1, -1, 2, -2):
-        hit = side.get((kind, pos + k))
-        if hit is not None:
-            return hit
+    for k in range(max(2, size + 1) + 1):
+        for hit in (side.get((kind, pos + k)), side.get((kind, pos - k))):
+            if hit is not None:
+                return hit
     return None
 
 
@@ -217,7 +218,7 @@ def _compare(a: models.Sample, b: models.Sample) -> dict:
                 (d.get("plasmid") or "").translate(_COMP)
         else:
             a_bases, b_bases = d.get("design") or "", d.get("plasmid") or ""
-        back = _find(side, d["kind"], pa)
+        back = _find(side, d["kind"], pa, max(len(a_bases), len(b_bases)))
         coding = d.get("coding") or {}
         effect = (d.get("consequence") or "").replace(" from the design", f" from {na}")
         diffs.append({

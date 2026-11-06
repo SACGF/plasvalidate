@@ -117,6 +117,30 @@ class CompareTest(_Clones):
         gap = next(d for d in r["differences"] if d["kind"] != "SNP")
         self.assertIn("12 bases", gap["change"])
         self.assertTrue(r["summary"].startswith("s1 and s2 differ at 2 positions ("), r["summary"])
+        # without the reads' kept alignments (a sample run before #7) the gap has no share
+        self.assertIsNone(gap["b_share"])
+        self.assertTrue(any("alignments weren't kept" in c for c in r["context"]),
+                        r["context"])
+
+    def _keep_alignments(self, s, seq):
+        """The alignments a run keeps (read_alignments, #7): 40 whole reads from
+        different starts, each as the delivered sequence."""
+        from validation_engine import read_alignments
+        w = read_alignments.Writer(
+            read_alignments.path_for(Path(s.job.deliverables_path) / "support", s.barcode), seq)
+        w.add([(start, 1, [[len(seq), 0]]) for start in range(0, 2000, 50)])
+        w.close()
+
+    def test_a_gap_gets_the_reads_in_each_from_the_kept_alignments(self):
+        s1, s2, _, _ = self.samples
+        self._keep_alignments(s1, self.a_seq)
+        self._keep_alignments(s2, self.b_seq)
+        r = compare.compare(s1, s2)
+        gap = next(d for d in r["differences"] if d["kind"] != "SNP")
+        self.assertAlmostEqual(gap["b_share"], 1.0)           # B's reads lack the 12 bases
+        self.assertAlmostEqual(gap["a_share"], 1.0)           # A's reads hold them
+        self.assertGreater(gap["b_depth"], 30)
+        self.assertFalse(any("weren't kept" in c for c in r["context"]), r["context"])
 
     def test_bases_and_summary_are_as_a_reads_them(self):
         # B came out on A's other strand: a deletion's bases were turned twice, and the

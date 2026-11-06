@@ -80,12 +80,68 @@ def _on_plasmid(row: dict, allele: str) -> str:
     return allele[0] + allele[1:].translate(_COMP)[::-1]
 
 
-def indel_spans(seq: str, rows: list[dict]) -> list[tuple[int, int]]:
+def _read_backwards(seq: str, r: dict, i: int) -> bool:
+    """*r* was placed reading the plasmid backwards: a reference on the plasmid's other
+    strand, the plasmid turned onto it to compare (variants.orient), leaves an insertion at
+    its last base here and a deletion at the base after the gap, with the reference's bases.
+    Told from the bases about *i* (``plasmid_pos`` - 1): the reference's anchor base is the
+    plasmid's base before the change, or its complement after it."""
+    if r.get("strand") == "-":
+        return False
+    ref, alt = (r.get("ref") or "").upper(), (r.get("alt") or "").upper()
+    if r.get("kind") == "DEL":
+        return bool(ref) and seq[i] != ref[0] and seq[i] == ref[0].translate(_COMP)
+    n = len(alt) - 1
+    if n < 1 or (i >= 1 and seq[i - 1:i + n] == alt):
+        return False
+    return i - n + 1 >= 0 and seq[i - n + 1:i + 2] == alt.translate(_COMP)[::-1]
+
+
+# How far (bases each way) an insertion or deletion is followed along a repeat it can slide in.
+SLIDE_MAX = 50
+
+
+def _slid(seq: str, kind: str, i: int, bases: str) -> tuple[int, int]:
+    """The stretch an insertion or deletion can slide along without changing either sequence
+    (a copy of a short repeat added or lost: "CAT" into TCATC): a read's alignment may put
+    it anywhere there, so its length is measured over all of it. *i* is a deletion's base
+    before the gap or an insertion's first base, *bases* the change on this strand; up to
+    SLIDE_MAX bases each way. Empty (lo == hi + 1) for a deletion that can't slide."""
+    L, n = len(seq), len(bases)
+    if kind == "DEL":
+        lo, m = i + 1, bases                    # the gap is before seq[lo]
+        for _ in range(SLIDE_MAX):
+            if lo < 1 or seq[lo - 1] != m[-1]:
+                break
+            m, lo = m[-1] + m[:-1], lo - 1
+        hi, m = i + 1, bases
+        for _ in range(SLIDE_MAX):
+            if hi >= L or seq[hi] != m[0]:
+                break
+            m, hi = m[1:] + m[0], hi + 1
+        return lo, hi - 1
+    a, b = i, min(i + n - 1, L - 1)
+    for _ in range(SLIDE_MAX):
+        if a < 1 or seq[a - 1] != seq[b]:
+            break
+        a, b = a - 1, b - 1
+    lo = a
+    a, b = i, min(i + n - 1, L - 1)
+    for _ in range(SLIDE_MAX):
+        if b + 1 >= L or seq[b + 1] != seq[a]:
+            break
+        a, b = a + 1, b + 1
+    return lo, b
+
+
+def indel_spans(seq: str, rows: list[dict], *, slide: bool = True) -> list[tuple[int, int]]:
     """For each insertion or deletion in *rows* (a differences file), the stretch of the
     plasmid (0-based, inclusive; empty when lo == hi + 1) whose length tells the plasmid's
     version from the reference's: the homopolymer run the change sits in, else the change
-    itself. The support step measures that length in every read, between the bases either
-    side."""
+    itself, and with *slide* all of the stretch it could equally sit at (:func:`_slid`).
+    The support step measures that length in every read, between the bases either side.
+    (Without *slide*, as the support step measured it before 1.3.3: a sample's stored
+    lengths are found under it.)"""
     spans = []
     for r in rows:
         kind = r.get("kind")
@@ -94,21 +150,31 @@ def indel_spans(seq: str, rows: list[dict]) -> list[tuple[int, int]]:
         i = int(r["plasmid_pos"]) - 1
         if not (0 <= i < len(seq)):
             continue
+        if _read_backwards(seq, r, i):
+            # placed from the other strand: to the base before the change (a deletion) or its
+            # first base (an insertion), its bases read on this strand
+            i -= 1 if kind == "DEL" else len(r["alt"]) - 2
+            r = {**r, "strand": "-"}
         if kind == "DEL":
             missing = _on_plasmid(r, r["ref"])[1:]
             b = missing[0] if missing and len(set(missing)) == 1 else None
             parts = [_run_around(seq, j) for j in (i, i + 1)
                      if b and j < len(seq) and seq[j] == b]
             if parts:
-                spans.append((min(p[0] for p in parts), max(p[1] for p in parts)))
+                lo, hi = min(p[0] for p in parts), max(p[1] for p in parts)
             else:
-                spans.append((i + 1, i))
+                lo, hi = i + 1, i
+            change = missing
         else:
             extra = _on_plasmid(r, r["alt"])[1:]
             lo, hi = i, min(i + len(extra) - 1, len(seq) - 1)
             if extra and len(set(extra)) == 1 and seq[i] == extra[0]:
                 lo, hi = _run_around(seq, i)
-            spans.append((lo, hi))
+            change = extra
+        if slide and change:
+            a, b = _slid(seq, kind, i, change)
+            lo, hi = min(lo, a), max(hi, b)
+        spans.append((lo, hi))
     return spans
 
 
@@ -236,8 +302,13 @@ def describe(rows: list[dict], seq: str, track: list[dict] | None = None,
         elif kind in ("DEL", "INS") and seq and i is not None:
             # a run's length in each read, measured by the support step; the base-count track
             # can't count a noisy run's reads fairly, so without it no share is given
-            (span,) = indel_spans(seq, [r]) or [None]
-            measured = runs.get((span[0] + 1, span[1] + 1)) if span else None
+            # all of the stretch it could sit at; a sample measured before that was, at the
+            # change itself (indel_spans' slide)
+            measured = None
+            for span in dict.fromkeys(indel_spans(seq, [r]) + indel_spans(seq, [r], slide=False)):
+                measured = runs.get((span[0] + 1, span[1] + 1))
+                if measured and measured[0]:
+                    break
             if measured and measured[0]:
                 reads, counts = measured
                 here_len = span[1] - span[0] + 1
