@@ -33,6 +33,7 @@ import numpy as np
 from ..fastq import (even_sample, find_barcode_files, hash_ordered_reads, iter_records,
                      read_hash, read_totals, totals)
 from ..split_sites import BIG_INDEL, SplitSite, decode_sites, encode_sites, split_sites  # noqa: F401
+from .. import read_alignments
 from ._align import best_alignment, pick_best
 
 log = logging.getLogger(__name__)
@@ -106,7 +107,7 @@ def _load_single_fasta(path: Path) -> str:
 
 
 def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, buf, spans=(),
-                  mapped=False):
+                  mapped=False, kept=None):
     """Pile up one chunk of reads into local ``(counts, dels, ins, runs, reads_used,
     reads_total)``. *spans* are stretches of the final sequence (0-based, inclusive; empty when
     lo == hi + 1) whose length is measured in each read, between the bases either side: *runs*
@@ -115,7 +116,8 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
     local arrays, so no locking is needed - the caller merges the locals. ``mappy.map``
     releases the GIL during the C-level alignment, so these threads genuinely run the
     (dominant) alignment work in parallel. With *mapped*, each of *records* is
-    ``(upper-cased read, its hits)``, mapped already (see pileup_barcode's ``passes``)."""
+    ``(upper-cased read, its hits)``, mapped already (see pileup_barcode's ``passes``).
+    *kept*, a list, gets ``(start, strand, cigar)`` of each read used (read_alignments)."""
     # the first axis is the read's strand (0 forward, 1 reverse): split_sites keeps only what
     # both strands carry
     counts = np.zeros((2, L, 4), dtype=np.int64)    # A/C/G/T matches per final position
@@ -148,6 +150,8 @@ def _pileup_chunk(aligner, records, L, min_mapq, min_identity, min_read_frac, bu
             continue
         best, q, r, qi = picked
         reads_used += 1
+        if kept is not None:
+            kept.append((r, best.strand, best.cigar))
         st = 0 if best.strand == 1 else 1
         qb = np.frombuffer(q.encode("ascii", "replace"), dtype=np.uint8)
         # Reference is doubled (seq+seq) for circular wrap, so a tandem-dimer read spans
@@ -344,7 +348,7 @@ def pileup_barcode(
     # ThreadBuffer + local arrays), then merge - so memory stays flat and the alignment
     # (which drops the GIL) runs in parallel.
     from concurrent.futures import ThreadPoolExecutor
-    from contextlib import nullcontext
+    from contextlib import closing, nullcontext
     # one buffer per thread, a single thread too: without one, map() makes and frees a
     # buffer for every read, about half as much again as the alignment of a 7 kb read
     bufs = [mappy.ThreadBuffer() for _ in range(nthreads)]
@@ -395,15 +399,26 @@ def pileup_barcode(
                     ob(rec, q0, hits)
             stripes = [(pairs[i::nthreads], bufs[i]) for i in range(nthreads)]
         run = executor.map if executor is not None else map
+        keeps = [[] for _ in stripes]               # each stripe's alignments, to keep
         for lc, ld, li, lr, lu, lt in run(
-                lambda a: _pileup_chunk(aligner, a[0], L, min_mapq, min_identity,
-                                        min_read_frac, a[1], measured, mapped=mapped), stripes):
+                lambda a: _pileup_chunk(aligner, a[0][0], L, min_mapq, min_identity,
+                                        min_read_frac, a[0][1], measured, mapped=mapped,
+                                        kept=a[1]), zip(stripes, keeps)):
             _merge(counts, dels, ins, runs, lc, ld, li, lr)
             reads_used += lu
             reads_sampled += lt
+        for k in keeps:
+            aln_writer.add(k)
 
+    # where each read used aligned, kept with the results so any stretch can be measured
+    # after the run from the same reads as here (read_alignments, #7); a pileup of every read
+    # keeps the read checks' depth of them
+    aln_writer = read_alignments.Writer(
+        read_alignments.path_for(out_dir, barcode), seq,
+        0 if cap_bp else read_alignments.KEEP_DEPTH * L)
     stopped_at = None
-    with (ThreadPoolExecutor(max_workers=nthreads) if nthreads > 1 else nullcontext()) as executor:
+    with closing(aln_writer), (ThreadPoolExecutor(max_workers=nthreads) if nthreads > 1
+                               else nullcontext()) as executor:
         pending: list = []
         line = step
         for rec in reads:

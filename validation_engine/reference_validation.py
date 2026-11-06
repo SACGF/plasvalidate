@@ -202,12 +202,17 @@ def reference_verdict(assembly: str, reference: str, *, features=None,
         d["reading"] = interpret(d)
         d["bases"] = max(1, abs(len(r["alt"]) - len(r["ref"])))   # bases changed
         if d.get("plasmid_share") is None:
-            # why the reads behind it aren't given
+            # why the reads behind it aren't given: an insertion or deletion is measured from
+            # the reads' kept alignments (read_alignments, #7), which a sample run before they
+            # were kept lacks
             d["share_note"] = (
                 "the read support wasn't kept for this sequence" if not use_track else
-                "not measured: an insertion or deletion is measured read by read only for "
+                "no reads cover this base" if d["kind"] == "SNP" else
+                "no reads span this change" if getattr(runs, "has_alignments", False) else
+                "not measured: this sample's read alignments weren't kept (it ran before "
+                "they were), so an insertion or deletion is measured read by read only for "
                 "the reference the run was checked against, and in runs of 6 or more of one "
-                "base" if d["kind"] != "SNP" else "no reads cover this base")
+                "base")
     # what each difference does (the validation report's deep dive)
     from .consequence import describe_all, summary as _summary
     if aligned and differences:
