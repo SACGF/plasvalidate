@@ -66,8 +66,12 @@ gives (two-sided Fisher's exact test, p of ``STRAND_ALPHA`` or more). Both parts
 at 100x (50 reads a strand) chance alone puts a strand under three quarters of a real 22%
 share in about one run in ten, and at 2,000x a real version with a few extra errors on one
 strand (25% against 33%) differs by more than chance. p08's two are at 0.66 and 0.60 of the
-pooled share, p = 0.0007 and 0.0002. In the limits-of-detection mixtures (the one-base version
-at 20-50%, 100x-2,000x, piled up against the design) no run's strands come under both lines.
+pooled share, p = 0.0007 and 0.0002. In the limits-of-detection mixtures no run's one-base
+version comes under both lines (450 runs at 20-50%, 100x-2,000x, sup and hac, piled up against
+the design), and the 240 full runs at 20-30%, 100x and 500x catch the same: two lose a false
+deletion at the sequence's end besides their real site, one (hac 500x, 20%) only had that.
+Under chance alone a real version at 22% is lost about once in 250 at 100x and 500x.
+p10 keeps the same GATC-side T (21% of 70 forward reads, 40% of 73 reverse: p = 0.02).
 
 Pure Python, so QC can read the sites without the pileup's dependencies.
 """
