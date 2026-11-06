@@ -35,6 +35,10 @@ def main():
     if "--fail" in args:
         print("Error: a stand-in failure")
         return 3
+    if "--busy" in args:                    # CPU worth measuring, well above process exit's
+        end = time.process_time() + 0.3
+        while time.process_time() < end:
+            pass
     out = args[args.index("--output") + 1]
     name = args[args.index("--file_name") + 1]
     seq = open(args[args.index("--input") + 1]).read().split("\\n", 1)[1].replace("\\n", "")
@@ -187,7 +191,10 @@ class TestHelper(_Fake):
         from validation_engine import timing
         rec = timing.Recorder()
         with timing.use(rec), timing.span("annotate"):
-            _, _, pid = self._annotate("a")          # starts it: its imports count here
+            # starts it (its imports count here) and gives it 0.3 CPU-s of work: the few ms a
+            # process spends exiting after its total is banked land in cpu_children, and with
+            # a near-idle stand-in they outweighed its whole life (CI, 0.013 against 0.01)
+            _, _, pid = self._annotate("a", options=annotate.PLANNOTATE_OPTIONS + ("--busy",))
         self.assertIn(int(pid), timing._helpers)
         self.assertGreater(rec.spans[0]["cpu_helpers"], 0.0)
         with timing.use(rec), timing.span("stop"):
