@@ -124,6 +124,56 @@ class MeasureTest(unittest.TestCase):
         self.assertAlmostEqual(got["reference_share"], 0.2)
 
 
+class SpanTest(unittest.TestCase):
+    """Which stretch an insertion or deletion is measured over."""
+
+    def test_a_change_in_a_repeat_is_measured_over_all_it_could_be(self):
+        from validation_engine.reference_support import indel_spans
+        seq = "GGACGTTGCATCATCAGGTCA"                # one of three CATs lost after base 7
+        (span,) = indel_spans(seq, [{"kind": "DEL", "plasmid_pos": "8", "ref": "GCAT",
+                                     "alt": "G"}])
+        self.assertEqual(span, (8, 15))                # CATCATCA: anywhere along it
+        (narrow,) = indel_spans(seq, [{"kind": "DEL", "plasmid_pos": "8", "ref": "GCAT",
+                                       "alt": "G"}], slide=False)
+        self.assertEqual(narrow, (8, 7))               # where the run measured it before
+        # an insertion of CAT in TCATC: its copies either side
+        seq = "GGACGTTGCATCAGGTCA"
+        (span,) = indel_spans(seq, [{"kind": "INS", "plasmid_pos": "9", "ref": "G",
+                                     "alt": "GCAT"}])
+        self.assertEqual(span, (8, 12))                 # CATCA (CAT, ATC or TCA added)
+
+    def test_a_homopolymer_is_its_run_as_before(self):
+        from validation_engine.reference_support import indel_spans
+        seq = "ACGTTGCAAC" * 20 + "G" + "A" * 6 + "C" + "TGCATGCAAC" * 20
+        row = {"kind": "DEL", "plasmid_pos": "201", "ref": "GA", "alt": "G"}
+        self.assertEqual(indel_spans(seq, [row]), indel_spans(seq, [row], slide=False))
+        self.assertEqual(indel_spans(seq, [row]), [(201, 206)])
+
+    def test_placed_from_the_other_strand(self):
+        # a deletion placed at the base after its gap, an insertion at its last base, with
+        # the design's bases (the plasmid turned onto a design on its other strand)
+        from validation_engine.reference_support import indel_spans
+        seq = "GGACGTTGCATCTTGAGGTCAGTA"
+        # TGG lost after base 12 (C, 0-based 11), given as the design reads it: CCA after
+        # its anchor A (the complement of seq[12], T, the base after the gap)
+        (span,) = indel_spans(seq, [{"kind": "DEL", "plasmid_pos": "13", "ref": "ACCA",
+                                     "alt": "A"}], slide=False)
+        self.assertEqual(span, (12, 11))
+        # GCA (seq[7:10]) extra here, given at its last base with the design's bases
+        (span,) = indel_spans(seq, [{"kind": "INS", "plasmid_pos": "10", "ref": "A",
+                                     "alt": "ATGC"}], slide=False)
+        self.assertEqual(span, (7, 9))
+
+    def test_a_sample_measured_before_is_found_where_it_was(self):
+        # lengths stored under the change itself (before the stretch was widened)
+        from validation_engine.reference_support import describe
+        seq = "GGACGTTGCATCATCAGGTCA" + "ACGTTGCAAC" * 10
+        row = {"ref_pos": "8", "plasmid_pos": "8", "kind": "DEL", "ref": "GCAT", "alt": "G"}
+        (d,) = describe([row], seq, None, {(9, 8): (100, {0: 90, 3: 10})})
+        self.assertAlmostEqual(d["plasmid_share"], 0.9)
+        self.assertAlmostEqual(d["reference_share"], 0.1)
+
+
 @requires_mappy
 class KeptByThePileupTest(unittest.TestCase):
     """The support step's kept alignments measure a stretch as the run itself does."""
@@ -166,6 +216,37 @@ class KeptByThePileupTest(unittest.TestCase):
             reads, counts = measured[(1501, 1500)]
             self.assertGreater(reads, 80)
             self.assertAlmostEqual(counts.get(5, 0) / reads, 0.25, delta=0.08)
+
+    def test_a_design_given_afterwards_on_either_strand(self):
+        # the design given after the run, as it is or on its other strand: the same shares.
+        # From the other strand the plasmid is turned onto the design to compare, which
+        # placed an insertion at its last base and a deletion after the gap, so the stretch
+        # measured was the wrong one
+        from validation_engine import read_alignments as ra
+        from validation_engine.reference_validation import reference_verdict
+        from validation_engine.steps import support
+
+        comp = str.maketrans("ACGT", "TGCA")
+        design = _plain(3000, seed=11)
+        seq = design[:1000] + design[1004:2000] + "CAT" + design[2000:]  # -4 and +3
+        d = temp_dir(self)
+        (d / "final.fasta").write_text(f">bc\n{seq}\n")
+        self._reads(d, seq, design)
+        support.pileup_barcode("bc", d / "final.fasta", d / "reads.fastq", d / "out",
+                               min_mapq=0)
+        runs = ra.ReadRuns(path=ra.path_for(d / "out", "bc"), seq=seq)
+        rows = [{"base": b, "depth": "100", b: "100"} for b in seq]
+        shares = []
+        for ref in (design, design[::-1].translate(comp)):
+            check = reference_verdict(seq, ref, support_rows=rows, runs=runs)
+            got = {x["kind"]: (x["plasmid_share"], x["reference_share"])
+                   for x in check.differences}
+            self.assertEqual(sorted(got), ["DEL", "INS"])
+            for ps, rs in got.values():
+                self.assertAlmostEqual(rs, 0.25, delta=0.08)
+                self.assertAlmostEqual(ps + rs, 1.0, delta=0.02)
+            shares.append(got)
+        self.assertEqual(shares[0], shares[1])
 
 
 if __name__ == "__main__":
