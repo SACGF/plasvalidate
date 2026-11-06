@@ -379,7 +379,7 @@ def _reap_scratch(subtree: Path) -> None:
         log.warning("scratch reap failed for %s (non-fatal)", subtree)
 
 
-# (and each read's alignment to the delivered sequence, read_alignments.SUFFIX: a few MB, so
+# (and each read's alignment to the delivered sequence, read_alignments.SUFFIX: ~0.1 MB, so
 # a design given after the run, or Compare, measures any insertion or deletion, #7)
 _SUPPORT_KEPT = ("base_support.tsv", "homopolymers.tsv", "indel_runs.tsv",
                  "read_alignments.tsv.gz")
