@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import heapq
+import itertools
 import logging
 import re
 from array import array
@@ -292,6 +293,35 @@ def _shift_calls(calls, edits):
     return out
 
 
+# reads mapped ahead per thread when refine maps across threads (_placed)
+_BATCH_PER_THREAD = 16
+
+
+def _placed(reads, place, buf, threads: int):
+    """``place(read, buffer)`` of each of *reads*, in order. With *threads* > 1 the next
+    ``_BATCH_PER_THREAD`` x threads reads are mapped across the threads (map() drops the GIL),
+    each with a buffer of its own, and handed on in order: the caller takes the same reads,
+    and when it stops early at most one batch was mapped for nothing."""
+    if threads <= 1:
+        for rec in reads:
+            yield place(rec, buf)
+        return
+    import mappy  # lazy — worker env only
+    from concurrent.futures import ThreadPoolExecutor
+    bufs = [mappy.ThreadBuffer() for _ in range(threads)]
+    size = _BATCH_PER_THREAD * threads
+    reads = iter(reads)
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        while True:
+            batch = list(itertools.islice(reads, size))
+            if not batch:
+                return
+            parts = list(pool.map(lambda k: [place(r, bufs[k]) for r in batch[k::threads]],
+                                  range(threads)))
+            for i in range(len(batch)):
+                yield parts[i % threads][i // threads]
+
+
 def refine_barcode(
     barcode: str,
     draft_fasta: Path,
@@ -316,9 +346,12 @@ def refine_barcode(
     selection: str = "file",
     strand_x: float = _V3_STRAND_X,
     s4: bool = False,
+    threads: int = 1,
 ) -> RefineResult:
     """Realign the full-length-window reads to *draft_fasta*, majority-call with indels so
     the consensus can grow/shrink, re-trim the circular seam, and emit the agreement track.
+    With *threads* > 1 the reads are mapped across that many threads, a batch ahead, and
+    taken in the same order, so the result is the same (:func:`_placed`).
 
     Only reads that align **highly** to the draft consensus are counted — mapping quality
     >= ``min_mapq``, per-read identity >= ``min_identity`` (matched bases / alignment
@@ -375,19 +408,20 @@ def refine_barcode(
         source = iter_records(reads_path)
     strand_bp = [0, 0]
     used_seqs: list[str] = []
-    for rec in source:
-        if not use_all_reads and not (lo <= rec.length <= hi):
-            continue
-        reads_in_window += 1
-        q0 = rec.seq.upper()
-        qlen = len(q0) or 1
+    in_window = (rec for rec in source if use_all_reads or lo <= rec.length <= hi)
+
+    def place(rec, b):
         # keep only the best HIGH-QUALITY alignment: confidently + almost-fully mapped, and
         # highly identical to the consensus. One map() call tries both strands; a reverse hit
         # returns the reverse-complemented query so the CIGAR is walked in the orientation that
         # aligned. Poorly-aligning reads are dropped. (min_mapq defaults to 0 — mapq is
         # unreliable on the DOUBLED circular reference, where a body read matches both copies.)
-        picked = best_alignment(aligner, q0, qlen, min_mapq=min_mapq,
-                                min_identity=min_identity, min_read_frac=min_read_frac, buf=buf)
+        q0 = rec.seq.upper()
+        return q0, best_alignment(aligner, q0, len(q0) or 1, min_mapq=min_mapq,
+                                  min_identity=min_identity, min_read_frac=min_read_frac, buf=b)
+
+    for q0, picked in _placed(in_window, place, buf, threads):
+        reads_in_window += 1
         if picked is None:
             continue
         best, q, r, qi = picked
