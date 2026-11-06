@@ -14,7 +14,9 @@ Run (from the repo root, in the web env):
 
 from __future__ import annotations
 
+import shutil
 import unittest
+from collections import namedtuple
 from pathlib import Path
 
 # The throwaway DB and dirs are set by the tests_web package (tests_web/__init__.py), which
@@ -23,6 +25,10 @@ from tests_web import TMP as _TMP
 
 from plasvalidate import db, jobs, models, portal_settings, services  # noqa: E402
 from plasvalidate.config import settings  # noqa: E402
+
+
+# 1000 GB, 10 GB of it used: what every portal test sees unless it sets its own
+_NEAR_EMPTY_DISK = namedtuple("usage", "total used free")(1000 * 1024**3, 10 * 1024**3, 990 * 1024**3)
 
 
 def _inside_tmp(path) -> bool:
@@ -96,6 +102,10 @@ class PortalTest(unittest.TestCase):
         self._patch(jobs, "enqueue_sample", self._fake_enqueue)
         self._patch(jobs, "_stop_rq_job", self._fake_stop)
         self._patch(jobs, "cancel_job", self._fake_cancel)
+        # A near-empty data volume, so the host's own disk can't trip the upload ceilings
+        # (90% signed in, 75% no login) or the compression switch. A test of a ceiling
+        # patches shutil.disk_usage again with the usage it needs.
+        self._patch(shutil, "disk_usage", lambda _p: _NEAR_EMPTY_DISK)
         self.addCleanup(self._unpatch)
 
     # -- fake queue callables -------------------------------------------------
