@@ -172,6 +172,7 @@ def run_adaptive(
                     flye_max_gb=config.flye_max_gb,
                     progress=None,
                     assembler=config.assembler,
+                    compress=config.compress,
                 )
             asm_results.append(ares)
             fasta = ares.output or (assemble_dir / subname / "assembly.fasta")
@@ -377,7 +378,7 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
             deconcat_reads=config.deconcat_reads,
             deconcat_copy_tol=config.deconcat_read_copy_tol,
             timeout=config.flye_timeout, flye_max_gb=config.flye_max_gb, progress=None,
-            assembler=config.assembler,
+            assembler=config.assembler, compress=config.compress,
         )
     fasta = ares.output or (assemble_dir / subname / "assembly.fasta")
     with timing.span("deconcat:retry:" + subname):
@@ -425,6 +426,7 @@ def _fallback_assembly(barcode, in_path, config, predicted, min_coverage,
             deconcat_reads=config.deconcat_reads,
             deconcat_copy_tol=config.deconcat_read_copy_tol,
             timeout=config.flye_timeout, flye_max_gb=config.flye_max_gb,
+            compress=config.compress,
         )
     if ares is None or ares.output is None:
         return None
@@ -469,6 +471,7 @@ def _sketch_length(barcode, in_path, config, predicted, min_coverage,
             deconcat_copy_tol=config.deconcat_read_copy_tol,
             # the same per-assembly limits as every other assembly in the run
             timeout=config.flye_timeout, flye_max_gb=config.flye_max_gb,
+            compress=config.compress,
         )
     if ares is None or ares.length is None:
         return None

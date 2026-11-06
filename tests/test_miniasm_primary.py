@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 
 from validation_engine import assembly as A
+from validation_engine.fastq import open_text
 from validation_engine.steps import assemble as S
 
 
@@ -99,7 +100,7 @@ class TestDeconcatNaming(_Base):
     """The same path runs miniasm as the primary assembler and as a fallback, so the reads it
     de-concatenates are named for the assembler, not labelled 'fallback' on every run."""
 
-    def test_deconcat_reads_are_named_for_the_assembler(self):
+    def _fake_deconcat(self):
         real = (S.count_tandem_reads, S.deconcatenate_fastq)
         self.addCleanup(lambda: (setattr(S, "count_tandem_reads", real[0]),
                                  setattr(S, "deconcatenate_fastq", real[1])))
@@ -107,15 +108,65 @@ class TestDeconcatNaming(_Base):
 
         def deconcat(src, dst, predicted, **kw):
             written.append(Path(dst))
-            Path(dst).write_text("@r\nACGT\n+\nIIII\n")
+            with open_text(Path(dst), "wt") as fh:           # gzip for a .gz name
+                fh.write("@r\nACGT\n+\nIIII\n")
 
         S.count_tandem_reads = lambda path, predicted, **kw: (10, 2, 7000)
         S.deconcatenate_fastq = deconcat
+        return written
+
+    def test_deconcat_reads_are_named_for_the_assembler(self):
+        written = self._fake_deconcat()
         with self.assertLogs(S.log, level="INFO") as logs:
             S.assemble_barcode("bc.sub1", self.reads, self.out, assembler="miniasm",
                                predicted=7221)
         self.assertEqual([p.name for p in written], ["bc.sub1.miniasm.deconcat.fastq"])
         self.assertFalse([m for m in logs.output if "fallback" in m], logs.output)
+
+
+class TestDeconcatCopy(_Base):
+    """The de-concatenated read copy follows --compress and is deleted once its assembly is
+    done (it was written plain whatever --compress said, and left in 06_assemble)."""
+
+    def setUp(self):
+        super().setUp()
+        self.written = TestDeconcatNaming._fake_deconcat(self)
+
+    def test_assembled_from_then_deleted(self):
+        S.assemble_barcode("bc.sub1", self.reads, self.out, assembler="miniasm", predicted=7221)
+        [copy] = self.written
+        self.assertIn(str(copy), self._miniasm_cmd())          # miniasm -f the copy
+        self.assertFalse(copy.exists())
+        self.assertTrue(self.reads.exists())                    # the subsample stays
+
+    def test_gzipped_when_compress_says_so(self):
+        S.assemble_barcode("bc.sub1", self.reads, self.out, assembler="miniasm",
+                           predicted=7221, compress=True)
+        self.assertEqual([p.name for p in self.written], ["bc.sub1.miniasm.deconcat.fastq.gz"])
+        self.assertFalse(self.written[0].exists())
+
+    def test_deleted_when_the_assembly_fails(self):
+        A.subprocess.Popen = self._real
+        real_run = A.run_tool
+
+        def boom(cmd, stdout, **kw):
+            raise RuntimeError("boom")
+        A.run_tool = boom
+        self.addCleanup(lambda: setattr(A, "run_tool", real_run))
+        S.assemble_barcode("bc.sub1", self.reads, self.out, assembler="miniasm", predicted=7221)
+        self.assertFalse(self.written[0].exists())
+
+    def test_the_flye_path_too(self):
+        flye = []
+        real = S._run_flye
+        S._run_flye = lambda barcode, cmd, timeout, gb: flye.append(cmd) or False
+        self.addCleanup(lambda: setattr(S, "_run_flye", real))
+        S.assemble_barcode("bc.sub1", self.reads, self.out, assembler="flye",
+                           predicted=7221, compress=True)
+        [copy] = self.written
+        self.assertEqual(copy.name, "bc.sub1.deconcat.fastq.gz")
+        self.assertEqual(flye[0][2], str(copy))
+        self.assertFalse(copy.exists())
 
 
 if __name__ == "__main__":

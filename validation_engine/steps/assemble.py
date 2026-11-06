@@ -267,12 +267,14 @@ def assemble_barcode(
     flye_max_gb: float = 0.0,
     progress: "BarcodeProgress | None" = None,
     assembler: str = "flye",
+    compress: bool = False,
 ) -> AssembleResult:
     """Assemble one barcode. Flye (``--nano-hq``) by default here; ``assembler="miniasm"``
     (the pipeline's default) or ``"canu"`` routes the assembly through that tool instead,
     returning the same :class:`AssembleResult` shape. ``timeout`` and ``flye_max_gb`` (an
     address-space cap) hold whichever assembler runs to the same caps, the timeout over the
-    whole of a miniasm assembly (its three tools share it)."""
+    whole of a miniasm assembly (its three tools share it). *compress* gzips the
+    de-concatenated read copy, which is deleted once the assembly is done."""
     if assembler != "flye":
         # Non-Flye primary: reuse the generic (canu/miniasm) path, which already produces the
         # same AssembleResult shape and handles a missing tool as a non-fatal empty result.
@@ -282,6 +284,7 @@ def assemble_barcode(
             barcode, reads_path, out_dir, assembler,
             threads=threads, predicted=predicted, deconcat_reads=deconcat_reads,
             deconcat_copy_tol=deconcat_copy_tol, timeout=timeout, flye_max_gb=flye_max_gb,
+            compress=compress,
         )
         if progress is not None:
             progress.finish()
@@ -295,27 +298,58 @@ def assemble_barcode(
 
     # Read-level de-concatenation: collapse tandem-concatemeric reads to a single
     # monomer before Flye, so a few long tandem reads can't seed a multimer/chimera.
-    flye_reads = reads_path
-    reads_deconcatenated = 0
-    if deconcat_reads and predicted:
-        # Classify in one streaming pass first; most subsamples have no tandem reads,
-        # so only materialise a de-concat'd copy when something actually collapses.
-        # Previously we always wrote a full uncompressed FASTQ copy and immediately
-        # deleted it in the (common) no-collapse case -- pure write + page-cache churn.
-        _reads_in, reads_deconcatenated, bp_removed = count_tandem_reads(
-            reads_path, predicted,
-            copy_tol=deconcat_copy_tol,
-        )
-        if reads_deconcatenated:
-            dc_path = out_dir / f"{barcode}.deconcat.fastq"
-            deconcatenate_fastq(
-                reads_path, dc_path, predicted,
-                copy_tol=deconcat_copy_tol,
-            )
-            log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp)",
-                     barcode, reads_deconcatenated, bp_removed)
-            flye_reads = dc_path
+    flye_reads, reads_deconcatenated = _deconcat_copy(
+        barcode, reads_path, out_dir, "", predicted if deconcat_reads else None,
+        deconcat_copy_tol, compress)
+    try:
+        contigs, output, out_of_memory = _flye_assemble(
+            barcode, flye_reads, out_dir, bc_dir, threads, predicted, timeout, flye_max_gb)
+    finally:
+        _free_copy(flye_reads, reads_path)
+    if out_of_memory and output is None:
+        _record_memory_limit(out_dir, barcode, _flye_cap_gb(flye_max_gb))
 
+    elapsed = time.perf_counter() - start
+    if progress is not None:
+        progress.finish()
+    return AssembleResult(barcode, output, contigs, elapsed, reads_deconcatenated)
+
+
+def _deconcat_copy(barcode: str, reads_path: Path, out_dir: Path, tag: str,
+                   predicted: int | None, copy_tol: float, compress: bool) -> tuple[Path, int]:
+    """``(the reads to assemble, how many were de-concatenated)``: a copy of *reads_path* in
+    *out_dir* with its tandem-concatemer reads collapsed to a monomer, so a few long tandem
+    reads can't seed a multimer, or *reads_path* itself when no read collapses (most
+    subsamples) or there is no *predicted* size. The copy is gzipped when *compress* says so;
+    the caller deletes it (:func:`_free_copy`) once the assembly is done."""
+    if not predicted:
+        return reads_path, 0
+    # Classify in one streaming pass first, and only write the copy when something collapses.
+    _reads_in, collapsed, bp_removed = count_tandem_reads(
+        reads_path, predicted, copy_tol=copy_tol)
+    if not collapsed:
+        return reads_path, 0
+    name = f"{barcode}.{tag}.deconcat" if tag else f"{barcode}.deconcat"
+    dc_path = out_dir / (name + (".fastq.gz" if compress else ".fastq"))
+    deconcatenate_fastq(reads_path, dc_path, predicted, copy_tol=copy_tol)
+    log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp)%s",
+             barcode, collapsed, bp_removed, f" [{tag}]" if tag else "")
+    return dc_path, collapsed
+
+
+def _free_copy(path: Path, original: Path) -> None:
+    """Delete a de-concatenated read copy (not the subsample's own reads)."""
+    if path != original:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _flye_assemble(barcode: str, flye_reads: Path, out_dir: Path, bc_dir: Path, threads: int,
+                   predicted: int | None, timeout: int, flye_max_gb: float):
+    """Flye on *flye_reads* into *bc_dir*, retried with Flye's own minimum overlap when the
+    capped one gave no plasmid: ``(contigs, assembly.fasta or None, out of memory?)``."""
     min_overlap = flye_min_overlap(flye_reads, predicted)
     cmd = ["flye", "--nano-hq", str(flye_reads), "--out-dir", str(bc_dir),
            "--threads", str(threads)]
@@ -340,13 +374,7 @@ def assemble_barcode(
             contigs, output = _flye_outputs(bc_dir)
         else:
             shutil.rmtree(own_dir, ignore_errors=True)
-    if out_of_memory and output is None:
-        _record_memory_limit(out_dir, barcode, _flye_cap_gb(flye_max_gb))
-
-    elapsed = time.perf_counter() - start
-    if progress is not None:
-        progress.finish()
-    return AssembleResult(barcode, output, contigs, elapsed, reads_deconcatenated)
+    return contigs, output, out_of_memory
 
 
 def _record_memory_limit(stage_dir: Path, subassembly: str, cap: float) -> None:
@@ -418,6 +446,7 @@ def assemble_barcode_fallback(
     deconcat_copy_tol: float = 0.15,
     timeout: int = 0,
     flye_max_gb: float = 0.0,
+    compress: bool = False,
 ) -> "AssembleResult | None":
     """Assemble one subsample with a non-Flye assembler, or with Flye as the fallback.
 
@@ -433,13 +462,14 @@ def assemble_barcode_fallback(
     with the read-length size prior, which is exactly where an overlap assembler collapses
     a repeat. ``timeout`` and ``flye_max_gb`` hold miniasm and Flye to the same per-assembly
     caps (0 = miniasm's own fallback timeout and no memory cap); a miniasm assembly's three
-    tools share the one timeout.
+    tools share the one timeout. *compress* gzips the de-concatenated read copy, which is
+    deleted once the assembly is done.
     """
     if assembler == "flye":
         res = assemble_barcode(
             barcode, reads_path, out_dir, threads=threads, predicted=predicted,
             deconcat_reads=deconcat_reads, deconcat_copy_tol=deconcat_copy_tol,
-            timeout=timeout, flye_max_gb=flye_max_gb, assembler="flye",
+            timeout=timeout, flye_max_gb=flye_max_gb, assembler="flye", compress=compress,
         )
         return res if res.output is not None else None
     if assembler not in ("miniasm", "canu"):
@@ -450,38 +480,25 @@ def assemble_barcode_fallback(
     bc_dir = out_dir / barcode
     bc_dir.mkdir(parents=True, exist_ok=True)
 
-    # Same read-level de-concatenation Flye gets: collapse tandem-concatemeric reads
-    # to a single monomer before assembly so a few long tandem reads can't seed a
-    # multimer. (miniasm is overlap-layout, so this matters just as much as for Flye.)
-    asm_reads = reads_path
-    reads_deconcatenated = 0
-    if deconcat_reads and predicted:
-        # Same skip-the-copy-when-nothing-collapses classification pass as the Flye path.
-        _reads_in, reads_deconcatenated, bp_removed = count_tandem_reads(
-            reads_path, predicted,
-            copy_tol=deconcat_copy_tol,
-        )
-        if reads_deconcatenated:
-            dc_path = out_dir / f"{barcode}.{assembler}.deconcat.fastq"
-            deconcatenate_fastq(
-                reads_path, dc_path, predicted,
-                copy_tol=deconcat_copy_tol,
+    # Same read-level de-concatenation Flye gets (miniasm is overlap-layout, so a few long
+    # tandem reads seed a multimer just as easily).
+    asm_reads, reads_deconcatenated = _deconcat_copy(
+        barcode, reads_path, out_dir, assembler, predicted if deconcat_reads else None,
+        deconcat_copy_tol, compress)
+    try:
+        if assembler == "canu":
+            contigs, seqs = canu_assemble(
+                asm_reads, bc_dir, barcode,
+                genome_size=predicted or 0, threads=threads,
+                timeout=timeout or None, max_gb=flye_max_gb,
             )
-            log.info("%s: read-deconcat collapsed %d tandem read(s) (-%d bp) [%s]",
-                     barcode, reads_deconcatenated, bp_removed, assembler)
-            asm_reads = dc_path
-
-    if assembler == "canu":
-        contigs, seqs = canu_assemble(
-            asm_reads, bc_dir, barcode,
-            genome_size=predicted or 0, threads=threads,
-            timeout=timeout or None, max_gb=flye_max_gb,
-        )
-    else:
-        contigs, seqs = miniasm_minipolish_assemble(
-            asm_reads, bc_dir, barcode, threads=threads, predicted=predicted,
-            timeout=timeout or None, max_gb=flye_max_gb,
-        )
+        else:
+            contigs, seqs = miniasm_minipolish_assemble(
+                asm_reads, bc_dir, barcode, threads=threads, predicted=predicted,
+                timeout=timeout or None, max_gb=flye_max_gb,
+            )
+    finally:
+        _free_copy(asm_reads, reads_path)
 
     fasta = bc_dir / "assembly.fasta"
     output = None
