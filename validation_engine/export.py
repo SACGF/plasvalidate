@@ -18,7 +18,8 @@ and, when the sample was checked against a reference:
   <alias>.consequences.tsv   what each difference does: codon, amino acid, HGVS, the reads
 
 and, with --primers, <alias>.insert.fasta: the insert between the primers, primers included;
-and always, when the run recorded it:
+and <alias>.dotplot.svg, the report's dot plot of the sequence against itself (when there is
+one to draw); and always, when the run recorded it:
 
   <alias>.provenance.json    what produced it: versions and settings (schema_version 1)
 
@@ -247,11 +248,43 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
             (out_dir / f"{stem}.consequences.tsv").write_text(table, encoding="utf-8")
             files.append(f"{stem}.consequences.tsv")
 
+    # the report's dot plot as a file, for a report or a lab notebook (EPI2ME writes none)
+    dot = write_dotplot(run_dir, barcode, seq, out_dir / f"{stem}.dotplot.svg", alias or stem)
+    if dot:
+        files.append(dot)
+
     prov = copy_provenance(run_dir, barcode, out_dir, stem)
     if prov:
         files.append(prov)
 
     return ExportResult(barcode, alias, files=files)
+
+
+def repeats_path(run_dir: Path, barcode: str) -> Path | None:
+    """The tandem arrays repeats.py found for the barcode (13_support), in *run_dir* itself or
+    in ``barcodes/<barcode>``, as the report reads them."""
+    for path in (Path(run_dir) / "13_support" / f"{barcode}.repeats.tsv",
+                 Path(run_dir) / "barcodes" / barcode / "13_support" / f"{barcode}.repeats.tsv"):
+        if path.is_file():
+            return path
+    return None
+
+
+def write_dotplot(run_dir: Path, barcode: str, seq: str, dest: Path, name: str) -> str | None:
+    """Write the sequence's dot plot to *dest* (dotplot.svg) and return its name; None when
+    there is nothing to draw (a sequence too short or too repetitive) or it can't be made."""
+    try:
+        from . import dotplot
+        path = repeats_path(run_dir, barcode)
+        text = dotplot.svg(dotplot.for_report(seq, dotplot.read_arrays(path) if path else []),
+                           name)
+        if text is None:
+            return None
+        Path(dest).write_text(text, encoding="utf-8")
+    except Exception as exc:            # it draws; never lose the export to it
+        log.warning("%s: dot plot not written: %s", barcode, exc)
+        return None
+    return Path(dest).name
 
 
 def provenance_path(run_dir: Path, barcode: str) -> Path | None:

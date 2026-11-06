@@ -6592,6 +6592,8 @@ _ARTIFACTS = {
     "provenance": lambda s: f"{_alias_stem(s)}.provenance.json",
     # the insert between the run's primers (primers.py)
     "insert": lambda s: f"{_alias_stem(s)}.insert.fasta",
+    # the report's dot plot as a file (validation_engine.export.write_dotplot)
+    "dotplot": lambda s: f"{_alias_stem(s)}.dotplot.svg",
 }
 
 

@@ -146,7 +146,8 @@ class ExportFastqTest(_Tmp):
         out = self.root / "out"
         out.mkdir()
         res = export_barcode(self.root, BC, "s", out)
-        self.assertEqual(res.files, ["s.final.fasta"])
+        self.assertEqual(res.files[0], "s.final.fasta")
+        self.assertNotIn("s.final.fastq", res.files)         # (its dot plot may follow)
         self.assertFalse((out / "s.final.fastq").exists())
 
 

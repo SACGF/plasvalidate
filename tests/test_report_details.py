@@ -195,10 +195,16 @@ class TestReportData(unittest.TestCase):
         (tmp / "13_support").mkdir()
         (tmp / "13_support" / "bc.repeats.tsv").write_text(
             "start\tend\tperiod\tcopies\treads\tlengths\n2001\t3500\t150\t10.0\t5\t1500:5\n")
-        data = {}
+        data = {"deliverables": {"ready": True, "files": []}}
         gr._details(tmp, "bc", data, stem="bc", ready=True)
         self.assertTrue(data["dotplot"]["open"])
         self.assertEqual(data["dotplot"]["n_direct"], 9)
+        # and its file among the deliverables (#49), linked on the portal by its key
+        self.assertEqual(data["deliverables"]["files"],
+                         [{"ext": "SVG", "key": "dotplot", "name": "bc.dotplot.svg",
+                           "desc": "dot plot: the sequence against itself"}])
+        reporting.add_download_urls(data, 7)
+        self.assertEqual(data["deliverables"]["files"][0]["url"], "/samples/7/download/dotplot")
 
 
 if __name__ == "__main__":

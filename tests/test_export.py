@@ -21,7 +21,9 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from validation_engine import export as export_mod
 from validation_engine.export import (
     ExportResult,
     _final_fasta,
@@ -29,6 +31,8 @@ from validation_engine.export import (
     export_barcode,
     run,
 )
+
+from tests._support import requires_numpy
 
 RND = random.Random(1789)
 
@@ -38,10 +42,17 @@ def _dna(n: int) -> str:
 
 
 class _TmpMixin(unittest.TestCase):
+    # the dot plot (<alias>.dotplot.svg) has its own tests below; these are about the rest
+    DOTPLOT = False
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
+        if not self.DOTPLOT:
+            p = mock.patch.object(export_mod, "write_dotplot", return_value=None)
+            p.start()
+            self.addCleanup(p.stop)
 
     def _mk(self, rel: str) -> Path:
         """Create (and return) a subdirectory of the temp root."""
@@ -277,6 +288,50 @@ class TestExportProvenance(_TmpMixin):
         out_dir = self._mk("export")
         res = export_barcode(self.root, "bc", "bc", out_dir)
         self.assertEqual(res.files, ["bc.final.fasta"])
+
+
+@requires_numpy
+class TestExportDotplot(_TmpMixin):
+    """<alias>.dotplot.svg: the report's dot plot as a file, for a report or an ELN (#49)."""
+    DOTPLOT = True
+
+    def test_written_with_the_arrays_the_support_step_found(self):
+        unit = _dna(150)
+        seq = _dna(2000) + unit * 10 + _dna(2000)
+        self._mk("10_reorient").joinpath("bc.fasta").write_text(f">c\n{seq}\n")
+        self._mk("13_support").joinpath("bc.repeats.tsv").write_text(
+            "start\tend\tperiod\tcopies\treads\tlengths\n2001\t3500\t150\t10.0\t5\t1500:5\n")
+        out_dir = self._mk("export")
+        res = export_barcode(self.root, "bc", "My Sample", out_dir)
+        self.assertEqual(res.files, ["My_Sample.final.fasta", "My_Sample.dotplot.svg"])
+        svg = (out_dir / "My_Sample.dotplot.svg").read_text()
+        self.assertTrue(svg.startswith('<svg xmlns="http://www.w3.org/2000/svg"'))
+        self.assertIn("<title>Dot plot of the 5,500 bp sequence My Sample against itself: "
+                      "9 direct repeats, 0 inverted repeats, 1 repeat array</title>", svg)
+        self.assertIn("repeat array</text>", svg)
+        self.assertNotIn("<script", svg)
+
+    def test_the_same_sequence_gives_the_same_file(self):
+        seq = _dna(3000)
+        self._mk("09_polish").joinpath("bc.fasta").write_text(f">c\n{seq}\n")
+        a, b = self._mk("a"), self._mk("b")
+        export_barcode(self.root, "bc", "s", a)
+        export_barcode(self.root, "bc", "s", b)
+        self.assertEqual((a / "s.dotplot.svg").read_bytes(), (b / "s.dotplot.svg").read_bytes())
+
+    def test_none_for_a_sequence_too_short_to_draw(self):
+        self._mk("09_polish").joinpath("bc.fasta").write_text(">c\nACGTACGT\n")
+        out_dir = self._mk("export")
+        res = export_barcode(self.root, "bc", "s", out_dir)
+        self.assertEqual(res.files, ["s.final.fasta"])
+
+    def test_a_failure_never_loses_the_export(self):
+        self._mk("09_polish").joinpath("bc.fasta").write_text(f">c\n{_dna(500)}\n")
+        out_dir = self._mk("export")
+        with mock.patch("validation_engine.dotplot.for_report", side_effect=RuntimeError("x")), \
+                self.assertLogs(export_mod.log, level="WARNING"):
+            res = export_barcode(self.root, "bc", "s", out_dir)
+        self.assertEqual(res.files, ["s.final.fasta"])
 
 
 class TestRun(_TmpMixin):
