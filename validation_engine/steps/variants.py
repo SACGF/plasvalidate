@@ -433,7 +433,11 @@ def call_variants(
 
 
 SEAM_GAP_MAX = 0.05     # an unaligned stretch longer than this share of the reference is a
-                        # structural difference, left to the coverage statuses
+                        # structural difference: compare() cuts the circles again elsewhere
+RECUT_WHOLE = 0.98      # ... and takes that comparison when it covers both sequences this far
+RECUT_MAX_CHANGE = 0.25  # and its insertions and deletions add or remove at most this share of
+                         # the plasmid: past it the design more likely leaves part of the
+                         # plasmid out (or the plasmid is cut short), which the coverage says
 
 
 def _iupac_equalities() -> list[tuple[str, str]]:
@@ -786,6 +790,7 @@ def compare(
     features=None,
     insert: bool = False,
     design_features=None,
+    _recut: bool = False,
 ) -> Comparison:
     """Compare the delivered *assembly* with *reference*: the differences, each with its
     context, its position on the plasmid and the feature it falls in (*features*, see
@@ -859,6 +864,28 @@ def compare(
 
     status = _classify_variant_status(ref_covered, bool(deduped), asm_len, reflen, min_coverage)
     plasmid_covered = min((hit.q_en - hit.q_st) / asm_len, 1.0) if asm_len else 0.0
+
+    # A long stretch left unaligned at the cut (the reference's base 1), too long for the
+    # seam calls: an insertion or deletion of more than SEAM_GAP_MAX of the reference near
+    # base 1 read as "does not cover the whole reference" or as extra sequence, where the
+    # same change elsewhere is one difference. Cut both circles again in the middle of the
+    # aligned stretch, so the change falls inside the alignment, and take that comparison
+    # when it covers both sequences whole. It changes how the difference is described, not
+    # that the plasmid differs.
+    q_gap, ref_gap = asm_len - (q_end - q_start), reflen - (r_en - r_st)
+    if not _recut and max(q_gap, ref_gap) > SEAM_GAP_MAX * reflen:
+        h = (r_st + (r_en - r_st) // 2) % reflen
+        again = compare(assembly, reference[h:] + reference[:h], min_coverage=min_coverage,
+                        features=features, _recut=True)
+        changed = sum(abs(len(v.alt) - len(v.ref)) for v in again.variants)
+        if (again.status in ("ok", "identical") and again.ref_covered >= RECUT_WHOLE
+                and again.plasmid_covered >= RECUT_WHOLE
+                and changed <= RECUT_MAX_CHANGE * len(assembly)):
+            for v in again.variants:
+                v.pos = (v.pos - 1 + h) % reflen + 1          # back to the reference's own
+            again.variants.sort(key=lambda v: v.pos)
+            _name_removed(again.variants, design_features, reflen)
+            return again
 
     annotate_variants(deduped, reference)
     minus = getattr(hit, "strand", 1) == -1
