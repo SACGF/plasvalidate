@@ -12,6 +12,9 @@ With a cache (``validation_engine.annotate_cache``), a sequence pLannotate has a
 annotated, with the same pLannotate, databases and options, is copied from the cache instead
 of annotated again; the summary's ``source`` column says which.
 
+The map's Bokeh ids are rewritten from its content (``steady_map_ids``), so the same sequence
+gives the same map file in every run, as every other delivered file is.
+
 NOTE: annotation reflects whatever sequence it is given. If an assembly is still a
 concatemer/dimer (de-concatenation not yet applied), every feature will appear
 duplicated — that's a signal of the assembly, not an annotation error.
@@ -20,9 +23,11 @@ duplicated — that's a signal of the assembly, not an annotation error.
 from __future__ import annotations
 
 import atexit
+import hashlib
 import logging
 import multiprocessing as mp
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -182,6 +187,63 @@ def _own_output(out_dir: Path, barcode: str, suffix: str) -> Path | None:
     return hits[0] if hits else None
 
 
+# Bokeh names a map's document, its root <div> and the <script> holding its JSON with random
+# UUIDs, and its models p1000, p1001, ... from a counter that runs on for the life of the
+# process (pLannotate's helper process annotates several sequences). So two runs on the same
+# sequence wrote different maps. The ids only tie the page's parts together.
+_UUID = re.compile(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+# a model's id where the page names one: its own and references to it ("id":"p1009"), the
+# root <div>'s data-root-id, and the render items' roots and root_ids (nowhere else, so a
+# feature labelled "p1009" keeps its label)
+_MODEL_REF = re.compile(rb'("id":"|data-root-id=")(p\d+)(?=")')
+_ROOT_LISTS = re.compile(rb'("roots":\{|"root_ids":\[)([^}\]]*)')
+_QUOTED_MODEL = re.compile(rb'"(p\d+)"')
+
+
+def steady_map_ids(html: bytes) -> bytes:
+    """pLannotate's map with Bokeh's ids made from its content: the models numbered from p1000
+    in the order they first appear, and the UUIDs drawn from a hash of the page without them.
+    Only the page's body is touched (the BokehJS library before it is left alone), and the
+    map draws the same. The same map always gives the same bytes; a map passed through again
+    is unchanged."""
+    at = html.find(b"<body")
+    if at < 0:
+        return html
+    head, body = html[:at], html[at:]
+    models = list(dict.fromkeys(m.group(2) for m in _MODEL_REF.finditer(body)))
+    if models:
+        ids = {old: b"p%d" % (1000 + i) for i, old in enumerate(models)}
+        body = _MODEL_REF.sub(lambda m: m.group(1) + ids.get(m.group(2), m.group(2)), body)
+        body = _ROOT_LISTS.sub(lambda m: m.group(1) + _QUOTED_MODEL.sub(
+            lambda q: b'"' + ids.get(q.group(1), q.group(1)) + b'"', m.group(2)), body)
+    uuids = list(dict.fromkeys(_UUID.findall(body)))
+    if uuids:
+        seed = hashlib.sha256(head + _UUID.sub(b"-", body)).digest()
+        new = {}
+        for i, old in enumerate(uuids):
+            h = hashlib.sha256(seed + i.to_bytes(4, "big")).hexdigest()
+            h = "abcdef"[int(h[0], 16) % 6] + h[1:]       # starts with a letter: CSS-safe
+            new[old] = f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}".encode()
+        body = _UUID.sub(lambda m: new[m.group(0)], body)
+    return head + body
+
+
+def _steady_map(html_path: Path | None) -> None:
+    """Rewrite a map file with steady ids (steady_map_ids); left as it is on any error."""
+    if html_path is None:
+        return
+    try:
+        data = html_path.read_bytes()
+        steady = steady_map_ids(data)
+        if steady != data:
+            tmp = html_path.with_name(html_path.name + ".tmp")
+            tmp.write_bytes(steady)
+            os.replace(tmp, html_path)
+    except (OSError, ValueError) as exc:
+        log.warning("%s: couldn't make the map's ids steady (%s); kept as written",
+                    html_path.name, exc)
+
+
 def _error_line(output: str) -> str:
     lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
     errors = [ln for ln in lines if "error" in ln.lower() or "traceback" in ln.lower()]
@@ -245,6 +307,7 @@ def annotate_barcode(
     if status == "ok" and gbk is None:
         status = "failed"
     n_features = _count_features(gbk) if gbk else None
+    _steady_map(html)                 # before it is stored: an entry holds the steady map
     if key is not None and not hit and status == "ok":
         annotate_cache.store(cache, key, out_dir, barcode)
     if key is not None and status == "ok":

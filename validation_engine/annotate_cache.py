@@ -21,8 +21,9 @@ An entry is keyed on everything that decides pLannotate's output:
 
 Two things in pLannotate's files change from run to run on their own: the GenBank LOCUS line
 carries the day it was written, and the map HTML carries random Bokeh element ids. A hit
-rewrites the date to today, so the GenBank is the file pLannotate would write today; the map
-keeps the ids it was stored with, which is no more different than a second pLannotate run.
+rewrites the date to today, so the GenBank is the file pLannotate would write today; the
+annotate step gives the map steady ids from its content (``steps.annotate.steady_map_ids``),
+on a hit as after pLannotate, so an entry stored before 1.3.2 gives the same map as a new one.
 
 Layout: ``<root>/v1/<key[:2]>/<key>/`` holds the files, named by what follows the barcode in
 pLannotate's names (``file_pLann.gbk`` for ``barcode01_pLann.gbk``), and ``entry.json``
