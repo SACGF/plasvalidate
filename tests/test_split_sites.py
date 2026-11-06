@@ -424,19 +424,20 @@ class TestBothStrands(unittest.TestCase):
         self.ref = self.seq[200]
         self.alt = next(b for b in "ACGT" if b != self.ref)
 
-    def _strand(self, share, kind="sub"):
-        counts, dels = _counts(self.seq, 50)
+    def _strand(self, share, kind="sub", depth=50):
+        counts, dels = _counts(self.seq, depth)
         ins = [0] * len(self.seq)
         if kind == "sub":
-            _substitute(counts, 200, self.ref, self.alt, share, 50)
+            _substitute(counts, 200, self.ref, self.alt, share, depth)
         elif kind == "del":
-            _delete(counts, dels, 200, self.ref, share, 50)
+            _delete(counts, dels, 200, self.ref, share, depth)
         else:
-            ins[200] = round(50 * share)
+            ins[200] = round(depth * share)
         return counts, dels, ins
 
-    def _sites(self, fwd, rev, kind="sub"):
-        f, r = self._strand(fwd, kind), self._strand(rev, kind)
+    def _sites(self, fwd, rev, kind="sub", depth=50, rev_depth=None):
+        f = self._strand(fwd, kind, depth)
+        r = self._strand(rev, kind, depth if rev_depth is None else rev_depth)
         counts = [[x + y for x, y in zip(a, b)] for a, b in zip(f[0], r[0])]
         dels = [x + y for x, y in zip(f[1], r[1])]
         ins = [x + y for x, y in zip(f[2], r[2])]
@@ -465,8 +466,10 @@ class TestBothStrands(unittest.TestCase):
         self.assertEqual(site.alt, "+")
 
     def test_the_line_is_ten_percent_of_a_strand(self):
-        self.assertEqual(len(self._sites(0.36, 0.10)), 1)
-        self.assertEqual(self._sites(0.36, 0.08), [])
+        # 25 reads a strand: too few for the strands' difference to be more than chance, so
+        # the strand balance (below) keeps both and the 10% line decides
+        self.assertEqual(len(self._sites(0.40, 0.12, depth=25)), 1)
+        self.assertEqual(self._sites(0.40, 0.08, depth=25), [])
 
     def test_a_strand_with_too_few_reads_does_not_vote(self):
         f = self._strand(0.4)
@@ -527,6 +530,99 @@ class TestBothStrands(unittest.TestCase):
         counts, dels = _counts(self.seq)
         _substitute(counts, 200, self.ref, self.alt, 0.3)
         self.assertEqual(len(support.split_sites(self.seq, counts, dels)), 1)
+
+
+class TestStrandBalance(unittest.TestCase):
+    """A real second version is a share of the molecules, so each strand's reads carry it at
+    about the same share. On the ELP plasmids (PRJNA1372713) two read errors in p08's backbone
+    passed the 10% line on both strands and warned: the T after a GATC site, missing in 33% of
+    reverse reads and 14% of forward ones, and a base of a GGG run, 35% against 17%. A possible
+    second version now also needs the weaker strand at three quarters of the pooled share or
+    more, unless chance explains the strands' difference (Fisher's exact test, p >= 0.01). Most
+    reads disagreeing (a FAIL) is judged as before."""
+
+    setUp = TestBothStrands.setUp
+    _strand = TestBothStrands._strand
+    _sites = TestBothStrands._sites
+
+    def _counted(self, fwd, rev, kind="del"):
+        """Sites from exact strand counts: *fwd*, *rev* = (reads carrying it, reads)."""
+        strands = [self._strand(n / depth, kind, depth) for n, depth in (fwd, rev)]
+        f, r = strands
+        counts = [[x + y for x, y in zip(a, b)] for a, b in zip(f[0], r[0])]
+        dels = [x + y for x, y in zip(f[1], r[1])]
+        ins = [x + y for x, y in zip(f[2], r[2])]
+        return support.split_sites(self.seq, counts, dels, ins, [0] * len(self.seq),
+                                   strands=(f, r))
+
+    def test_p08s_read_errors_no_longer_warn(self):
+        # p08's two counts: base 5,934 (after GATC) and base 5,090 (a GGG run's base), each
+        # 23-26% overall and over 10% of each strand
+        self.assertEqual(self._counted((20, 145), (44, 135)), [])
+        self.assertEqual(self._counted((25, 145), (49, 139)), [])
+
+    def test_a_one_strand_substitution_over_the_ten_percent_line_does_not_warn(self):
+        self.assertEqual(self._sites(0.15, 0.40, depth=150), [])
+
+    def test_a_one_strand_insertion_does_not_warn(self):
+        self.assertEqual(self._sites(0.40, 0.14, "ins", depth=150), [])
+
+    def test_a_real_second_version_on_both_strands_still_warns(self):
+        for kind in ("sub", "del", "ins"):
+            with self.subTest(kind=kind):
+                (site,) = self._sites(0.24, 0.20, kind, depth=150)
+                self.assertFalse(site.most_reads_disagree())
+
+    def test_a_real_one_at_high_depth_with_some_extra_errors_on_one_strand_warns(self):
+        # 1,000 reads a strand, 25% against 33%: the difference is more than chance, but the
+        # weaker strand still carries 86% of the pooled share
+        (site,) = self._counted((250, 1000), (330, 1000), "sub")
+        self.assertEqual(site.start, 200)
+
+    def test_a_difference_chance_explains_still_warns(self):
+        # 100x a strand at a 22% second version: 13 and 31%, p = 0.20 at 50 reads a strand
+        self.assertEqual(len(self._counted((7, 50), (16, 52), "sub")), 1)
+
+    def test_a_strand_with_too_few_reads_does_not_vote_on_the_balance(self):
+        # 15 reverse reads, none carrying it: under 20 reads, so the forward strand alone
+        self.assertEqual(len(self._sites(0.30, 0.0, depth=100, rev_depth=15)), 1)
+
+    def test_a_small_strand_is_compared_for_what_its_reads_can_show(self):
+        # 20 reverse reads at 10% beside 100 forward at 30%: under three quarters of the
+        # pooled share, but 20 reads can't tell (p = 0.09)
+        self.assertEqual(len(self._counted((30, 100), (2, 20), "sub")), 1)
+
+    def test_most_reads_disagreeing_unevenly_still_fails(self):
+        # 90% of forward reads and 55% of reverse: unbalanced, but most reads disagree, which
+        # is the sequence being wrong there, not a second version, and stays a FAIL
+        (site,) = self._sites(0.90, 0.55, depth=100)
+        self.assertTrue(site.most_reads_disagree())
+
+    def test_a_large_insertion_at_a_methylation_site_needs_balance_too(self):
+        # the insertion of BIG_INDEL bases or more at a methylation site is judged on its large
+        # insertions: unbalanced, it no longer warns; balanced, it does
+        seq = self.seq[:198] + "GATC" + self.seq[202:]
+        L = len(seq)
+        for (fn, rn), want in (((15, 60), 0), ((36, 36), 1)):
+            strands = []
+            for n in (fn, rn):
+                counts, dels = _counts(seq, 150)
+                ins, big = [0] * L, [0] * L
+                ins[199] = big[199] = n
+                strands.append((counts, dels, ins, big))
+            f, r = strands
+            counts = [[x + y for x, y in zip(a, b)] for a, b in zip(f[0], r[0])]
+            sites = support.split_sites(seq, counts, [0] * L, [x + y for x, y in zip(f[2], r[2])],
+                                        [x + y for x, y in zip(f[3], r[3])], strands=(f, r))
+            with self.subTest(fwd=fn, rev=rn):
+                self.assertEqual(len([s for s in sites if s.alt == "+"]), want)
+
+    def test_the_test_matches_fishers(self):
+        from validation_engine.split_sites import _fisher_two_sided
+        # Fisher's tea-tasting table (3 of 4 against 1 of 4): p = 0.4857, two-sided
+        self.assertAlmostEqual(_fisher_two_sided(3, 4, 1, 4), 0.4857, places=4)
+        self.assertAlmostEqual(_fisher_two_sided(10, 25, 2, 25), 0.01808, places=4)
+        self.assertEqual(_fisher_two_sided(0, 30, 0, 30), 1.0)
 
 
 class TestHomopolymersExemptOnlySmallEvents(unittest.TestCase):
