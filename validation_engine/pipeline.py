@@ -623,6 +623,7 @@ def run_barcode(
                         selection=config.refine_selection,
                         strand_x=config.refine_strand_x,
                         s4=config.refine_s4,
+                        threads=config.threads,
                     )
 
             # Medaka polishes the read-anchored consensus (or the raw reconcile draft if
