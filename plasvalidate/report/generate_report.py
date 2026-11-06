@@ -704,6 +704,11 @@ def _details(run_dir: Path, barcode: str, data: dict, *, stem: str, ready: bool)
             data["dotplot"] = dotplot.for_report(seq, arrays)
     except Exception:
         data.pop("dotplot", None)
+    # export writes it as a file too (export.write_dotplot) whenever there is one to draw
+    d = data.get("deliverables") or {}
+    if d.get("ready") and (data.get("dotplot") or {}).get("ready"):
+        d["files"].append({"ext": "SVG", "key": "dotplot", "name": f"{stem}.dotplot.svg",
+                           "desc": "dot plot: the sequence against itself"})
 
 
 def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:

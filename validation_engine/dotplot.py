@@ -236,3 +236,79 @@ def for_report(seq: str, arrays: list[dict] | None = None) -> dict:
     d["open"] = bool(why)
     d["open_why"] = why
     return d
+
+
+# -- the dot plot as a file (<alias>.dotplot.svg, export) ---------------------------------
+
+_DIRECT = 'stroke="#0B6E64" stroke-width="1.6" stroke-linecap="round"'
+_INVERTED = 'stroke="#B7791F" stroke-width="1.6" stroke-dasharray="4 2"'
+_BAND = 'fill="#7A4FB0" fill-opacity="0.09"'
+_FONT = 'font-family="Menlo, Consolas, monospace" font-size="9" fill="#5B6B67"'
+
+
+def _k_label(v: int) -> str:
+    """As the report labels its axes: 7.2k, or the number under 1,000."""
+    return f"{int(v / 100 + 0.5) / 10:g}k" if v >= 1000 else str(int(v + 0.5))
+
+
+def svg(d: dict, name: str = "") -> str | None:
+    """*d* (for_report's) drawn as a standalone SVG, as the report draws it: the square of the
+    sequence against itself, the repeat arrays as bands, a line for each repeat, and a key
+    below. None when there is nothing to draw (too short, or too repetitive)."""
+    if not d.get("ready"):
+        return None
+    from xml.sax.saxutils import escape
+    L = d["length"]
+    S, m = 320, 26
+    w = S - m - 6
+    sc = w / L
+    xy = lambda v: f"{m + v * sc:.1f}"                       # noqa: E731
+    arrays = d.get("arrays") or []
+    key_h = 44 if arrays else 30                             # a second key row for the arrays
+    nd, ni = d.get("n_direct", 0), d.get("n_inverted", 0)
+    label = (f"Dot plot of the {L:,} bp sequence{' ' + name if name else ''} against itself: "
+             f"{nd:,} direct repeat{'' if nd == 1 else 's'}, {ni:,} inverted repeat"
+             f"{'' if ni == 1 else 's'}"
+             + (f", {len(arrays):,} repeat array{'' if len(arrays) == 1 else 's'}" if arrays
+                else ""))
+    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {S} {S + key_h}" '
+         f'width="{S * 2}" height="{(S + key_h) * 2}" role="img" '
+         f'aria-label="{escape(label, {chr(34): "&quot;"})}">',
+         f"<title>{escape(label)}</title>",
+         f'<rect width="{S}" height="{S + key_h}" fill="#fff"/>',
+         f'<rect x="{m}" y="{m}" width="{w}" height="{w}" fill="#fff" stroke="#C7D6D2"/>']
+    for a in arrays:
+        x = xy(a["start"] - 1)
+        wd = f"{max(1.0, (a['end'] - a['start'] + 1) * sc):.1f}"
+        o.append(f'<rect x="{x}" y="{m}" width="{wd}" height="{w}" {_BAND}/>')
+        o.append(f'<rect x="{m}" y="{x}" width="{w}" height="{wd}" {_BAND}/>')
+    o.append(f'<line x1="{m}" y1="{m}" x2="{m + w}" y2="{m + w}" stroke="#C7D6D2" '
+             'stroke-width="1.2"/>')
+    for a, b, k, inv in (d.get("segments") or [])[:MAX_SEGMENTS]:
+        a -= 1
+        style = _INVERTED if inv else _DIRECT
+        ends = (((a, b, a + k, b - k), (b, a, b - k, a + k)) if inv else
+                ((a, b - 1, a + k, b - 1 + k), (b - 1, a, b - 1 + k, a + k)))
+        for x1, y1, x2, y2 in ends:
+            o.append(f'<line x1="{xy(x1)}" y1="{xy(y1)}" x2="{xy(x2)}" y2="{xy(y2)}" {style}/>')
+    o.append(f'<text x="{xy(0)}" y="{m - 8}" text-anchor="start" {_FONT}>1</text>')
+    o.append(f'<text x="{xy(L)}" y="{m - 8}" text-anchor="end" {_FONT}>{_k_label(L)}</text>')
+    o.append(f'<text x="{m - 4}" y="{xy(L)}" text-anchor="end" {_FONT}>{_k_label(L)}</text>')
+    # the key under the square: a mark, then its words (about 5.4 px a character), on a new
+    # row when it would run past the edge
+    ky, x = S + 12, m
+    keys = [("line", _DIRECT, "direct repeat"), ("line", _INVERTED, "inverted repeat")]
+    if arrays:
+        keys.append(("band", _BAND, "repeat array"))
+    for kind, style, words in keys:
+        if x + 21 + len(words) * 5.4 > S - 4:
+            ky, x = ky + 14, m
+        if kind == "line":
+            o.append(f'<line x1="{x}" y1="{ky}" x2="{x + 16}" y2="{ky}" {style}/>')
+        else:
+            o.append(f'<rect x="{x + 2}" y="{ky - 5}" width="12" height="10" {style} '
+                     'stroke="#7A4FB0" stroke-opacity="0.4"/>')
+        o.append(f'<text x="{x + 21}" y="{ky + 3}" {_FONT}>{words}</text>')
+        x += 21 + round(len(words) * 5.4) + 14
+    o.append("</svg>")
+    return "\n".join(o) + "\n"
