@@ -142,6 +142,9 @@ class AnnotateResult:
     n_features: int | None      # None when pLannotate did not complete (unknown, not zero)
     status: str = "ok"          # "ok" | "failed"
     seconds: float = 0.0
+    # "cache": the cache held this annotation before the run began; "plannotate": pLannotate
+    # made it in this run, for this sample or an identical one (whose cache entry this sample
+    # then took). Which of two identical samples ran first changes neither (#57).
     source: str = "plannotate"  # "plannotate" | "cache"
 
 
@@ -197,9 +200,12 @@ def annotate_barcode(
     cache: "annotate_cache.AnnotateCache | None" = None,
     fast: bool = False,
     rfam: bool = False,
+    run_started: float | None = None,
 ) -> AnnotateResult:
     """Annotate one barcode's plasmid with pLannotate, or copy the annotation from *cache*
-    (*fast*: pLannotate's own fast mode; *rfam*: the full search includes Rfam)."""
+    (*fast*: pLannotate's own fast mode; *rfam*: the full search includes Rfam).
+    *run_started* (seconds since the epoch) is when the run began: an entry stored since then
+    was made by pLannotate in this run, so its source is "plannotate" (AnnotateResult)."""
     if progress is not None:
         progress.start(barcode, 0)
     start = time.perf_counter()
@@ -221,10 +227,16 @@ def annotate_barcode(
                     barcode)
         options = tuple(o for o in options if o != NO_RFAM)
     key = annotate_cache.key_for(cache, fasta_path, options) if cache is not None else None
-    source = "plannotate"
+    source, hit = "plannotate", False
     if key is not None and annotate_cache.fetch(cache, key, out_dir, barcode):
-        log.info("%s: annotation taken from the cache (entry %s)", barcode, key[:12])
-        status, source = "ok", "cache"
+        hit, status = True, "ok"
+        stored = annotate_cache.stored_at(cache, key)
+        if run_started is not None and stored is not None and stored >= run_started:
+            log.info("%s: annotation taken from the cache entry an identical sample of this "
+                     "run stored (entry %s)", barcode, key[:12])
+        else:
+            log.info("%s: annotation taken from the cache (entry %s)", barcode, key[:12])
+            source = "cache"
     else:
         status = _run_plannotate(barcode, fasta_path, out_dir, options, threads)
 
@@ -233,7 +245,7 @@ def annotate_barcode(
     if status == "ok" and gbk is None:
         status = "failed"
     n_features = _count_features(gbk) if gbk else None
-    if key is not None and source == "plannotate" and status == "ok":
+    if key is not None and not hit and status == "ok":
         annotate_cache.store(cache, key, out_dir, barcode)
     if key is not None and status == "ok":
         # which cache entry this annotation is (hit or stored), so the portal can remove the
@@ -324,9 +336,9 @@ def _run_plannotate(barcode: str, fasta_path: Path, out_dir: Path, options, thre
 
 
 def _annotate_worker(task) -> AnnotateResult:
-    barcode, fasta_path, out_dir, threads, cache, fast, rfam = task
+    barcode, fasta_path, out_dir, threads, cache, fast, rfam, run_started = task
     return annotate_barcode(barcode, fasta_path, out_dir, threads=threads, progress=None,
-                            cache=cache, fast=fast, rfam=rfam)
+                            cache=cache, fast=fast, rfam=rfam, run_started=run_started)
 
 
 def write_summary(path: Path, results: list[AnnotateResult]) -> None:
@@ -349,8 +361,10 @@ def run(
     cache: "annotate_cache.AnnotateCache | None" = None,
     fast: bool = False,
     rfam: bool = False,
+    run_started: float | None = None,
 ) -> list[AnnotateResult]:
-    """Annotate every FASTA in *input_dir* with pLannotate (through *cache*, when given)."""
+    """Annotate every FASTA in *input_dir* with pLannotate (through *cache*, when given).
+    *run_started*: when the run began (annotate_barcode); None counts every hit as "cache"."""
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
     processes = max(1, processes)
@@ -364,13 +378,14 @@ def run(
         write_summary(output_dir / SUMMARY_FILENAME, [])   # marker so the stage reads 'done'
         return []
 
-    tasks = [(fasta.stem, fasta, output_dir, threads, cache, fast, rfam) for fasta in fastas]
+    tasks = [(fasta.stem, fasta, output_dir, threads, cache, fast, rfam, run_started)
+             for fasta in fastas]
 
     results: list[AnnotateResult] = []
     if processes == 1:
-        for bc, fasta, od, th, ch, fa, rf in tasks:
+        for bc, fasta, od, th, ch, fa, rf, rs in tasks:
             results.append(annotate_barcode(bc, fasta, od, threads=th, progress=progress,
-                                            cache=ch, fast=fa, rfam=rf))
+                                            cache=ch, fast=fa, rfam=rf, run_started=rs))
     else:
         with mp.Pool(processes=processes) as pool:
             for result in pool.imap_unordered(_annotate_worker, tasks):

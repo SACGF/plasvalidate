@@ -1878,6 +1878,7 @@ def cmd_annotate(args: argparse.Namespace) -> int:
     progress = None if args.no_progress else BarcodeProgress(
         verb_ing="Annotating", verb_ed="Annotated"
     )
+    run_started = time.time()
     results = annotate_step.run(
         args.input, args.output,
         processes=args.processes,
@@ -1885,6 +1886,7 @@ def cmd_annotate(args: argparse.Namespace) -> int:
         cache=annotate_cache.make(not args.no_annotate_cache, args.annotate_cache_dir,
                                   args.annotate_cache_max_gb,
                                   max_age_days=args.annotate_cache_max_days),
+        run_started=run_started,
     )
     _print_annotate_summary(results, args.output)
     return 0
@@ -2224,7 +2226,8 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
 
     out.mkdir(parents=True, exist_ok=True)
     # Start marker so a live report can time the stages.
-    (out / "_start.json").write_text(json.dumps({"t": time.time()}), encoding="utf-8")
+    run_started = time.time()
+    (out / "_start.json").write_text(json.dumps({"t": run_started}), encoding="utf-8")
     approx = samplesheet_mod.read_approx_sizes(sheet) if sheet else {}
 
     design = designs.get(args.barcode)
@@ -2236,7 +2239,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
         alias=_sheet_aliases(sheet).get(args.barcode),
         reference_name=_sheet_references(sheet).get(args.barcode),
         role=(samplesheet_mod.read_roles(sheet) if sheet else {}).get(args.barcode, ""),
-        primers=getattr(args, "primers", None),
+        primers=getattr(args, "primers", None), run_started=run_started,
     )
     _write_run_inserts(out, getattr(args, "primers", None))
     if res.status == "error":
@@ -2502,6 +2505,7 @@ def _lineups(out: Path, *, inserts: bool, plasmids: bool) -> None:
 
 def cmd_auto(args: argparse.Namespace) -> int:
     start = time.perf_counter()
+    run_started = time.time()         # an annotation cached since then was made in this run
     out = args.output
 
     config = PipelineConfig.from_args(args)
@@ -2529,15 +2533,15 @@ def cmd_auto(args: argparse.Namespace) -> int:
 
     # One task per barcode:
     # (barcode, raw_dir, subtree, config, host, refs, approx, start, alias, sheet reference,
-    #  sheet role, and with --primers the primers file)
+    #  sheet role, the primers file (--primers) and when the run began)
     primers = getattr(args, "primers", None)
     tasks = [
         (
             bc, raw, out / "barcodes" / bc, _design_config(config, designs.get(bc)),
             args.host_reference, designs[bc].path if bc in designs else args.references,
             approx.get(bc), args.start,
-            aliases.get(bc), sheet_refs.get(bc), roles.get(bc, ""),
-        ) + ((primers,) if primers is not None else ())
+            aliases.get(bc), sheet_refs.get(bc), roles.get(bc, ""), primers, run_started,
+        )
         for bc, raw in barcodes
     ]
     # Longest expected first (longest-processing-time first): the pool hands tasks out in

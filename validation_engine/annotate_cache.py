@@ -309,6 +309,17 @@ def fetch(cache: AnnotateCache, key: str, out_dir: Path, barcode: str) -> bool:
     return False
 
 
+def stored_at(cache: AnnotateCache, key: str) -> float | None:
+    """When the entry *key* was stored (seconds since the epoch), or None when that can't be
+    read. Never raises."""
+    try:
+        manifest = json.loads((_entry_dir(cache, key) / MANIFEST).read_text(encoding="utf-8"))
+        stored = manifest.get("stored") if isinstance(manifest, dict) else None
+        return float(stored) if isinstance(stored, (int, float)) else None
+    except (OSError, ValueError):
+        return None
+
+
 # -- writing an entry ---------------------------------------------------------------------
 
 def _own_outputs(out_dir: Path, barcode: str) -> list[Path]:
