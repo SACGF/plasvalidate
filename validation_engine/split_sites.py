@@ -55,12 +55,27 @@ of each strand with ``SPLIT_MIN_DEPTH`` reads or more, as the mixed-clone check 
 with fewer reads doesn't vote. That clears 33 correct hac clones and leaves every wrong one
 flagged.
 
+Some read errors pass that line on both strands, though far more on one. On the eight ELP
+plasmids (PRJNA1372713) p08 matches its design but warned at two backbone bases: the T after
+a GATC site, missing in 33% of reverse reads and 14% of forward ones (23% pooled), and a base
+of a GGG run, 35% against 17% (26%). A real second version is a share of the molecules, so
+both strands carry it at about the same share. So a possible second version (not a site most
+reads disagree with, which is judged as before) also needs the weaker voting strand at
+``STRAND_BALANCE`` of the pooled share or more, unless the strands' difference is one chance
+gives (two-sided Fisher's exact test, p of ``STRAND_ALPHA`` or more). Both parts are needed:
+at 100x (50 reads a strand) chance alone puts a strand under three quarters of a real 22%
+share in about one run in ten, and at 2,000x a real version with a few extra errors on one
+strand (25% against 33%) differs by more than chance. p08's two are at 0.66 and 0.60 of the
+pooled share, p = 0.0007 and 0.0002. In the limits-of-detection mixtures (the one-base version
+at 20-50%, 100x-2,000x, piled up against the design) no run's strands come under both lines.
+
 Pure Python, so QC can read the sites without the pileup's dependencies.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import exp, lgamma
 
 SPLIT_MIN_FRACTION = 0.20       # the mixed-clone check's lower bound too (het_minor_lo)
 SPLIT_MIN_DEPTH = 20            # fewer reads can't give a share worth reporting
@@ -69,6 +84,8 @@ HOMOPOLYMER_MIN = 4
 BIG_INDEL = 3                   # at a methylation site, indels this long or longer still count
 EXCUSED_MAX = 0.8               # above this share of the reads, no context excuses a change
 STRAND_MIN_FRACTION = 0.10      # of each strand's reads (heterogeneity's min_strand_frac)
+STRAND_BALANCE = 0.75           # a second version: the weaker strand's share, of the pooled one
+STRAND_ALPHA = 0.01             # ... unless chance explains the strands' difference this often
 _METHYLATION_MOTIFS = ("GATC", "CCAGG", "CCTGG")    # Dam; Dcm (CCWGG). All palindromic.
 
 
@@ -146,14 +163,28 @@ def error_prone(seq: str, i: int) -> bool:
     return _homopolymer_prone(seq, i) or _methylation_site(seq, i)
 
 
-def _on_both_strands(strands, i: int, alt: str, ref: str, min_depth: int,
-                     any_other: bool = False, big_only: bool = False) -> bool:
-    """Whether each strand with *min_depth* reads at *i* carries *alt* ("+" an insertion after
-    it, "-" a deletion) in STRAND_MIN_FRACTION of them. With *any_other*, any call but *ref*
-    counts: a site where most reads disagree, whose most common other base can differ between
-    the strands or reach no line of its own. With
-    *big_only*, only insertions of BIG_INDEL bases or more count (each strand's fourth array)."""
+def _fisher_two_sided(a: int, n: int, b: int, m: int) -> float:
+    """Fisher's exact test, two-sided: is *a* of *n* a different share from *b* of *m*?"""
+    def log_p(x: int) -> float:       # the table with x of the first n carrying it
+        y = c - x
+        return (fixed - lgamma(x + 1) - lgamma(n - x + 1) - lgamma(y + 1)
+                - lgamma(m - y + 1))
+    c = a + b
+    fixed = (lgamma(n + 1) + lgamma(m + 1) + lgamma(c + 1) + lgamma(n + m - c + 1)
+             - lgamma(n + m + 1))
+    seen = log_p(a) + 1e-9            # (ties within rounding count as as extreme)
+    p = sum(exp(q) for q in map(log_p, range(max(0, c - m), min(n, c) + 1)) if q <= seen)
+    return min(p, 1.0)
+
+
+def _strand_counts(strands, i: int, alt: str, ref: str, min_depth: int,
+                   any_other: bool = False, big_only: bool = False) -> list[tuple[int, int]]:
+    """``(reads carrying *alt*, reads)`` at *i* of each strand with *min_depth* reads there
+    ("+" an insertion after it, "-" a deletion). With *any_other*, any call but *ref* counts.
+    With *big_only*, only insertions of BIG_INDEL bases or more count (each strand's fourth
+    array)."""
     idx = {"A": 0, "C": 1, "G": 2, "T": 3}
+    out = []
     for counts, dels, ins, *big in strands:
         depth = sum(counts[i]) + int(dels[i])
         if depth < min_depth:
@@ -165,9 +196,37 @@ def _on_both_strands(strands, i: int, alt: str, ref: str, min_depth: int,
             n = depth - counts[i][idx[ref]]
         else:
             n = int(dels[i]) if alt == "-" else counts[i][idx[alt]]
-        if n / depth < STRAND_MIN_FRACTION:
-            return False
-    return True
+        out.append((n, depth))
+    return out
+
+
+def _balanced(voting: list[tuple[int, int]]) -> bool:
+    """Whether the two strands carry the other version at shares a real minority gives: not
+    the weaker strand under STRAND_BALANCE of the pooled share *and* a difference between
+    the strands that chance gives less often than STRAND_ALPHA. With one strand voting there
+    is nothing to compare."""
+    if len(voting) < 2:
+        return True
+    (a, n), (b, m) = voting
+    pooled = (a + b) / (n + m)
+    return (min(a / n, b / m) >= STRAND_BALANCE * pooled
+            or _fisher_two_sided(a, n, b, m) >= STRAND_ALPHA)
+
+
+def _on_both_strands(strands, i: int, alt: str, ref: str, min_depth: int,
+                     any_other: bool = False, big_only: bool = False,
+                     balance: bool = False) -> bool:
+    """Whether each strand with *min_depth* reads at *i* carries *alt* ("+" an insertion after
+    it, "-" a deletion) in STRAND_MIN_FRACTION of them. With *any_other*, any call but *ref*
+    counts: a site where most reads disagree, whose most common other base can differ between
+    the strands or reach no line of its own. With
+    *big_only*, only insertions of BIG_INDEL bases or more count (each strand's fourth array).
+    With *balance* (a possible second version, not most reads disagreeing), the two strands
+    must also carry it at a balanced share (:func:`_balanced`)."""
+    voting = _strand_counts(strands, i, alt, ref, min_depth, any_other, big_only)
+    if any(n / depth < STRAND_MIN_FRACTION for n, depth in voting):
+        return False
+    return not balance or _balanced(voting)
 
 
 def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
@@ -204,7 +263,8 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
             big_only = (at_meth or at_run) and big >= min_fraction and not beyond
             if (depth >= min_depth and share >= min_fraction and run_ok and meth_ok
                     and (strands is None or _on_both_strands(strands, i, "+", seq[i], min_depth,
-                                                             big_only=big_only))):
+                                                             big_only=big_only,
+                                                             balance=share <= MOST_READS))):
                 # the share itself is the disagreement, kept to 4 decimals as below
                 sites.append(SplitSite(i, i, seq[i], "+", round(share, 3), round(share, 4)))
                 methylated.append(False)
@@ -231,8 +291,9 @@ def split_sites(seq: str, counts, dels, ins=None, big_ins=None, *, strands=None,
             continue                  # a single-base miscall at a methylation site
         if strands is not None and not _on_both_strands(
                 strands, i, alt, ref, min_depth,
-                any_other=fraction < min_fraction or disagree > MOST_READS):
-            continue                  # one strand only: a basecalling artefact
+                any_other=fraction < min_fraction or disagree > MOST_READS,
+                balance=disagree <= MOST_READS):
+            continue                  # one strand only, or mostly: a basecalling artefact
         last = next((s for s in reversed(sites) if s.alt != "+"), None)
         # 4 decimals: at the 2,000-read cap, 1,001 disagreeing is 0.5005, which 3 rounded to
         # 0.5 and so to a possible second version rather than most reads disagreeing

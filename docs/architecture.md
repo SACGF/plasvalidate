@@ -65,7 +65,8 @@ the same answer in any order. Stages worth knowing about:
   also places every plasmid-length read on the delivered sequence: reads it does not explain
   but that overlap one another are a second plasmid, and above 10% of those reads the sample
   fails. A second version at only one or two positions, which this test can't see, is flagged
-  from the base-support pileup (`split_sites.py`). Where more than half the reads disagree
+  from the base-support pileup (`split_sites.py`), when both strands carry it at about the
+  same share (a read error is often far commoner on one). Where more than half the reads disagree
   with the delivered sequence, the reads do not support the sequence there, and the sample
   fails.
 - **Cross-check** (`crosscheck.py`) runs once every barcode of a run has finished. Each
