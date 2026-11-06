@@ -1,9 +1,10 @@
 """Unit tests for the de-concatenation step (validation_engine/steps/deconcat.py).
 
 These are pure-stdlib tests: they run under a bare Python (no mappy, Flye, medaka,
-etc.) by monkeypatching the two module-level seams that would import mappy --
-``deconcat._identity`` and ``deconcat._trim_terminal_redundancy`` -- with plain
-lambdas (the house monkeypatch style from test_fallback_assembly.py). The pure
+etc.) by monkeypatching the module-level seams that would import mappy --
+``deconcat._identity``, ``deconcat._trim_terminal_redundancy`` and
+``deconcat._self_offsets`` -- with plain lambdas (the house monkeypatch style from
+test_fallback_assembly.py); only the synthetic-contig class needs mappy. The pure
 classifier short-circuits (predicted None/0, empty seq) need no patch, and the
 file-writing / FASTA helpers are exercised directly against tmpdir FASTAs.
 
@@ -18,6 +19,9 @@ Covered:
                       the parallel (processes>1) branch with sorted output
   * _longest_seq   -- picks the longer record; '' when there are no records
   * DeconcatResult -- the .status property mirrors .action
+  * the measured period -- the cut chooser on given offsets, the branch rules, and
+                      (with mappy) synthetic contigs: whole multimers cut as before,
+                      1.8 copies, and spirals with an extra repeat copy
 
 Run:  python -m unittest tests.test_deconcat -v
 """
@@ -64,10 +68,15 @@ class TestDeconcatenate(unittest.TestCase):
         # Preserve the real seams so an accidental mappy import can never happen.
         self._orig_identity = deconcat._identity
         self._orig_trim = deconcat._trim_terminal_redundancy
+        # Nothing recurs at the predicted size -> the equal split, as before the
+        # measured period (tested on its own below); keeps these tests free of mappy.
+        self._orig_offsets = deconcat._self_offsets
+        deconcat._self_offsets = lambda seq, predicted, size_tol: []
 
     def tearDown(self):
         deconcat._identity = self._orig_identity
         deconcat._trim_terminal_redundancy = self._orig_trim
+        deconcat._self_offsets = self._orig_offsets
 
     # --- 1. short-circuits (no patch needed: never reach the seams) ---------
     def test_predicted_none_is_unchanged(self):
@@ -178,10 +187,15 @@ class TestDeconcatSubassembly(unittest.TestCase):
         # Preserve the real seams so an accidental mappy import can never happen.
         self._orig_identity = deconcat._identity
         self._orig_trim = deconcat._trim_terminal_redundancy
+        # Nothing recurs at the predicted size -> the equal split, as before the
+        # measured period (tested on its own below); keeps these tests free of mappy.
+        self._orig_offsets = deconcat._self_offsets
+        deconcat._self_offsets = lambda seq, predicted, size_tol: []
 
     def tearDown(self):
         deconcat._identity = self._orig_identity
         deconcat._trim_terminal_redundancy = self._orig_trim
+        deconcat._self_offsets = self._orig_offsets
 
     def test_collapse_writes_shorter_unit_not_input(self):
         # Drive the collapse-write integration: the SHORTER collapsed unit must be
@@ -321,10 +335,15 @@ class TestRun(unittest.TestCase):
         # Preserve the real seams so an accidental mappy import can never happen.
         self._orig_identity = deconcat._identity
         self._orig_trim = deconcat._trim_terminal_redundancy
+        # Nothing recurs at the predicted size -> the equal split, as before the
+        # measured period (tested on its own below); keeps these tests free of mappy.
+        self._orig_offsets = deconcat._self_offsets
+        deconcat._self_offsets = lambda seq, predicted, size_tol: []
 
     def tearDown(self):
         deconcat._identity = self._orig_identity
         deconcat._trim_terminal_redundancy = self._orig_trim
+        deconcat._self_offsets = self._orig_offsets
 
     @staticmethod
     def _write_summary(assemble_dir: Path, rows: list[tuple[str, int, str]]) -> None:
@@ -427,6 +446,171 @@ class TestRun(unittest.TestCase):
                 "sampleB\t1\t3200\tno",
             ],
         )
+
+
+# --------------------------------------------------------------------------
+# 7. The measured period: the cut chooser and the branch rules (no mappy)
+# --------------------------------------------------------------------------
+class TestMeasuredCuts(unittest.TestCase):
+    def test_commonest_spacing_wins_and_cuts_come_earliest_first(self):
+        offsets = [(6000, 3000), (6002, 500), (6001, 1000), (5500, 0), (5501, 200)]
+        self.assertEqual(deconcat._measured_cuts(offsets, 5600),
+                         [(6002, 500), (6001, 1000), (6000, 3000)])
+
+    def test_a_tie_goes_to_the_spacing_nearest_the_predicted_size(self):
+        offsets = [(5000, 0), (5001, 500), (6000, 1000), (6001, 1500)]
+        self.assertEqual(deconcat._measured_cuts(offsets, 5900), [(6000, 1000), (6001, 1500)])
+
+    def test_one_cut_per_start(self):
+        self.assertEqual(deconcat._measured_cuts([(6000, 10), (6003, 10)], 6000), [(6000, 10)])
+
+    def test_no_offsets_no_cuts(self):
+        self.assertEqual(deconcat._measured_cuts([], 6000), [])
+
+
+class TestMeasuredBranch(unittest.TestCase):
+    def setUp(self):
+        self._orig = (deconcat._identity, deconcat._trim_terminal_redundancy,
+                      deconcat._self_offsets)
+        deconcat._trim_terminal_redundancy = lambda s, p, **kw: None
+
+    def tearDown(self):
+        (deconcat._identity, deconcat._trim_terminal_redundancy,
+         deconcat._self_offsets) = self._orig
+
+    def test_start_recurring_at_an_equal_share_keeps_the_equal_split(self):
+        # 13,000 bp, predicted 6,000: k = 2, share 6,500. The start recurs at 6,500, so the
+        # first share is cut, as before, although another spacing is commoner elsewhere.
+        deconcat._identity = lambda a, b: 1.0
+        deconcat._self_offsets = lambda s, p, t: [(6500, 0)] + [(6000, x) for x in range(500, 4000, 500)]
+        seq = _dna(13000, 40)
+        self.assertEqual(deconcatenate(seq, 6000), (seq[:6500], 2, "collapsed"))
+
+    def test_spacing_off_the_equal_share_cuts_one_measured_turn(self):
+        deconcat._identity = lambda a, b: 1.0
+        deconcat._self_offsets = lambda s, p, t: [(7000, 900), (7001, 1400), (4500, 0)]
+        seq = _dna(16000, 41)
+        self.assertEqual(deconcatenate(seq, 6800), (seq[900:7900], 2, "collapsed"))
+
+    def test_a_failed_measured_cut_never_falls_back_to_the_equal_split(self):
+        seen = []
+
+        def ident(a, b):
+            seen.append(len(a))
+            return 0.0
+
+        deconcat._identity = ident
+        deconcat._self_offsets = lambda s, p, t: [(7000, 0), (7000, 300)]
+        seq = _dna(13000, 42)
+        self.assertEqual(deconcatenate(seq, 6800), (seq, 1, "unchanged"))
+        self.assertNotIn(6500, seen)       # the off-size equal share is never tried
+        self.assertEqual(len(seen), 2)     # one try per measured cut
+
+    def test_a_partial_next_copy_is_compared_over_what_overlaps(self):
+        pairs = []
+
+        def ident(a, b):
+            pairs.append((len(a), len(b)))
+            return 1.0
+
+        deconcat._identity = ident
+        deconcat._self_offsets = lambda s, p, t: [(3631, 0)]
+        seq = _dna(6588, 43)               # 1.8 copies of 3,631
+        self.assertEqual(deconcatenate(seq, 3624), (seq[:3631], 2, "collapsed"))
+        self.assertEqual(pairs, [(2957, 2957)])
+
+
+# --------------------------------------------------------------------------
+# 8. The measured period on synthetic contigs (real mappy)
+# --------------------------------------------------------------------------
+try:
+    import mappy  # noqa: F401
+    HAVE_MAPPY = True
+except ImportError:  # pragma: no cover - the conda env has it
+    HAVE_MAPPY = False
+
+
+def _mutate(seq: str, n: int, seed: int) -> str:
+    """*n* scattered substitutions, as polished copies of one plasmid differ."""
+    rng = random.Random(seed)
+    s = list(seq)
+    for i in rng.sample(range(len(s)), n):
+        s[i] = "ACGT"[("ACGT".index(s[i]) + 1) % 4]
+    return "".join(s)
+
+
+def _legacy(seq: str, predicted: int):
+    """The 1.3.1 rule for a whole multimer: the first of k equal shares."""
+    k = round(len(seq) / predicted)
+    return seq[: round(len(seq) / k)], k, "collapsed"
+
+
+@unittest.skipUnless(HAVE_MAPPY, "mappy not installed")
+class TestSyntheticContigs(unittest.TestCase):
+    """A = 3,000 bp of backbone, R = a 1,500 bp direct repeat: the plasmid is A R R
+    (6,000 bp). A turn with an extra R is 7,500 bp, outside the 20% size tolerance."""
+
+    A = _dna(3000, 50)
+    R = _dna(1500, 51)
+    P = A + R + R
+    EXTRA = A + R + R + R
+
+    def assertIsRotation(self, unit, plasmid):
+        self.assertEqual(len(unit), len(plasmid))
+        self.assertIn(unit, plasmid + plasmid)
+
+    def test_whole_dimer_is_cut_as_before(self):
+        seq = self.P * 2
+        self.assertEqual(deconcatenate(seq, 6000), _legacy(seq, 6000))
+        self.assertEqual(deconcatenate(seq, 5900), _legacy(seq, 5900))
+
+    def test_whole_trimer_with_differing_copies_is_cut_as_before(self):
+        seq = self.P + _mutate(self.P, 20, 1) + _mutate(self.P, 20, 2)
+        self.assertEqual(deconcatenate(seq, 6100), _legacy(seq, 6100))
+
+    def test_plain_multimer_without_repeats_is_cut_as_before(self):
+        plasmid = _dna(4000, 52)
+        for copies in (2, 3, 5):
+            seq = plasmid * copies
+            self.assertEqual(deconcatenate(seq, 3950), _legacy(seq, 3950))
+
+    def test_one_point_eight_copies_gives_the_whole_plasmid(self):
+        # The barcode56 case: 1.8 copies were halved to a unit 10% short.
+        plasmid = _dna(3631, 53)
+        seq = plasmid + plasmid[:2957]
+        self.assertEqual(len(_legacy(seq, 3624)[0]), 3294)
+        unit, copies, action = deconcatenate(seq, 3624)
+        self.assertEqual((unit, action), (plasmid, "collapsed"))
+        self.assertEqual(copies, 2)
+
+    def test_spiral_with_an_extra_repeat_copy_gives_one_plain_turn(self):
+        # The barcode37 case: two turns, one carrying an extra R (13,500 bp). The equal
+        # split gives 6,750 bp, 12.5% over the plasmid.
+        seq = self.P + self.EXTRA
+        unit, copies, action = deconcatenate(seq, 6000)
+        self.assertEqual(action, "collapsed")
+        self.assertIsRotation(unit, self.P)
+        self.assertEqual(copies, 2)
+
+    def test_spiral_starting_on_the_extra_turn_gives_one_plain_turn(self):
+        seq = self.EXTRA + self.P + self.P
+        unit, _copies, action = deconcatenate(seq, 6000)
+        self.assertEqual(action, "collapsed")
+        self.assertIsRotation(unit, self.P)
+
+    def test_three_turn_spiral_with_noise_gives_one_plain_turn(self):
+        seq = self.P + _mutate(self.EXTRA, 15, 3) + _mutate(self.P, 15, 4)
+        unit, copies, action = deconcatenate(seq, 6050)
+        self.assertEqual(action, "collapsed")
+        self.assertEqual(len(unit), 6000)
+        self.assertEqual(copies, 3)
+
+    def test_monomer_with_its_own_repeat_is_unchanged(self):
+        self.assertEqual(deconcatenate(self.P, 6000), (self.P, 1, "unchanged"))
+
+    def test_unrelated_sequence_twice_the_size_is_unchanged(self):
+        seq = _dna(12000, 54)
+        self.assertEqual(deconcatenate(seq, 6000), (seq, 1, "unchanged"))
 
 
 if __name__ == "__main__":

@@ -6,11 +6,14 @@ Guided by the predicted plasmid size, this detects when an assembly is ~k x the
 expected size AND is a genuine tandem repeat, and collapses it to one unit. Runs
 between assemble and reconcile so the consensus is built from monomers.
 
-Conservative on purpose: only collapses when the implied unit length
-(assembly_len / k) is within tolerance of the predicted size AND the first unit
-aligns to the next at high identity (mappy). Messy/mis-assemblies (implied unit
-doesn't match the expected size — e.g. barcode01's ~5.7kb period) are left
-UNCHANGED rather than mangled.
+Conservative on purpose: only collapses when the unit length is within tolerance of
+the predicted size AND the unit aligns to the next copy at high identity (mappy). The
+unit length is assembly_len / k when the contig's start recurs one such share later (a
+whole multimer); otherwise it is the spacing measured between the contig's own copies,
+because a repeat plasmid's spiral (1.8 copies, or turns holding different numbers of an
+internal repeat) is not k equal shares and length / k would cut an off-size unit.
+Messy/mis-assemblies (no copy spacing near the expected size — e.g. barcode01's
+~5.7kb period) are left UNCHANGED rather than mangled.
 """
 
 from __future__ import annotations
@@ -114,6 +117,73 @@ def _trim_terminal_redundancy(
     return None
 
 
+_PROBE = 1000          # bp per probe of the contig mapped back to itself
+_PROBE_MIN = 200
+_PERIOD_CLUSTER = 0.005   # offsets within 0.5% of each other measure the same period
+_EQUAL_SPLIT_TOL = 0.005  # the start recurring this close to length / k = a whole multimer
+_MAX_CUTS = 4             # measured cuts tried before giving up on a collapse
+
+
+def _probe_len(predicted: int) -> int:
+    return max(_PROBE_MIN, min(_PROBE, predicted // 4))
+
+
+def _self_offsets(seq: str, predicted: int, size_tol: float) -> list[tuple[int, int]]:
+    """Where the contig's own sequence recurs one plasmid length further down it.
+
+    Probes of ``_probe_len(predicted)`` bp, half a probe apart, are mapped back to the
+    contig (forward strand). Each hit at a spacing within *size_tol* of *predicted* gives
+    ``(period, start)``: the base at *start* (where the probe's alignment begins) recurs
+    *period* bases later. The probe at the contig's start gives the starts below half a
+    probe. Sorted, so the result does not depend on mappy's hit order.
+    """
+    import mappy
+
+    n = len(seq)
+    plen = _probe_len(predicted)
+    if n < 2 * plen:
+        return []
+    aligner = mappy.Aligner(seq=seq, preset="map-ont", best_n=int(4 * n / predicted) + 20)
+    if not aligner:
+        return []
+    lo, hi = predicted * (1 - size_tol), predicted * (1 + size_tol)
+    found = set()
+    for s in range(0, n - plen + 1, plen // 2):
+        for hit in aligner.map(seq[s:s + plen]):
+            if hit.strand != 1 or (hit.q_en - hit.q_st) < 0.8 * plen:
+                continue
+            start = s + hit.q_st
+            period = hit.r_st - start
+            if lo <= period <= hi:
+                found.add((period, start))
+    return sorted(found)
+
+
+def _measured_cuts(offsets: list[tuple[int, int]], predicted: int) -> list[tuple[int, int]]:
+    """The ``(period, start)`` cuts of the contig's commonest copy spacing, earliest first.
+
+    Offsets within ``_PERIOD_CLUSTER`` of each other are one period. The period seen most
+    often wins (ties: nearest *predicted*, then the shorter), and its cuts are returned in
+    order of start, one per start. A spiral (turns holding different numbers of repeat
+    copies) has several spacings; its plain turn, the plasmid, is the common one.
+    """
+    if not offsets:
+        return []
+    ds = sorted(offsets)
+    best: list[tuple[int, int]] = []
+    best_key = None
+    for i, (d, _s) in enumerate(ds):
+        group = [x for x in ds[i:] if x[0] <= d * (1 + _PERIOD_CLUSTER)]
+        mid = sorted(x[0] for x in group)[(len(group) - 1) // 2]
+        key = (-len(group), abs(mid - predicted), mid)
+        if best_key is None or key < best_key:
+            best, best_key = group, key
+    cuts: dict[int, int] = {}
+    for d, s in sorted(best, key=lambda x: (x[1], x[0])):
+        cuts.setdefault(s, d)
+    return [(d, s) for s, d in sorted(cuts.items())]
+
+
 def deconcatenate(
     seq: str,
     predicted_size: int | None,
@@ -126,15 +196,34 @@ def deconcatenate(
     if not predicted_size or predicted_size <= 0 or length == 0:
         return seq, 1, "unchanged"
 
-    # 1) Clean tandem repeat (integer multiple of the predicted size).
+    # 1) Tandem copies (about an integer multiple of the predicted size). Where the contig's
+    #    start recurs one equal share (length / k) later, or nothing recurs at about the
+    #    predicted size, it is a whole multimer: cut its first share, as always. Otherwise the
+    #    copies are not equal shares (1.8 copies, or a spiral whose turns hold different
+    #    numbers of an internal repeat), and length / k would give an off-size unit: cut one
+    #    turn at the spacing measured between the contig's own copies instead.
     k = round(length / predicted_size)
     if k >= 2:
         period = round(length / k)
-        if abs(period - predicted_size) / predicted_size <= size_tol:
-            unit = seq[:period]
-            nxt = seq[period : 2 * period]
-            if len(nxt) >= period * 0.8 and _identity(unit, nxt) >= min_identity:
-                return unit, k, "collapsed"
+        offsets = _self_offsets(seq, predicted_size, size_tol)
+        head_step = _probe_len(predicted_size) // 2
+        whole = not offsets or any(
+            abs(d - length / k) <= _EQUAL_SPLIT_TOL * length / k
+            for d, s in offsets if s < head_step)
+        if whole:
+            if abs(period - predicted_size) / predicted_size <= size_tol:
+                unit = seq[:period]
+                nxt = seq[period : 2 * period]
+                if len(nxt) >= period * 0.8 and _identity(unit, nxt) >= min_identity:
+                    return unit, k, "collapsed"
+        else:
+            for period, start in _measured_cuts(offsets, predicted_size)[:_MAX_CUTS]:
+                unit = seq[start : start + period]
+                nxt = seq[start + period : start + 2 * period]
+                # The next copy may be partial (1.8 copies): compare what overlaps.
+                if (len(nxt) >= period * 0.8
+                        and _identity(unit[: len(nxt)], nxt) >= min_identity):
+                    return unit, max(2, round(length / period)), "collapsed"
 
     # 2) Terminal redundancy / partial overshoot (un-circularised assembly).
     trimmed = _trim_terminal_redundancy(
