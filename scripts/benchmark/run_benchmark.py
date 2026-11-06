@@ -13,8 +13,10 @@ and writes everything under OUT:
   run.log                     one line per step, with wall time
   summary.tsv                 correct-vs-design totals per preset
 
-The run uses the code in this checkout (the repo root is put first on PYTHONPATH), so an
-environment with some other PlasValidate installed can't quietly score a different version.
+The run uses the code in this checkout: the engine runs in the repo root, which is also first
+on PYTHONPATH (`python -m` puts the working folder first, so started from inside another
+checkout it ran that checkout's code). The log names the engine folder and commit the runs
+load, and the script stops if that isn't this checkout's.
 See scripts/benchmark/README.md for the exact settings behind the published numbers.
 
 usage:
@@ -99,12 +101,25 @@ def _children_cpu() -> float:
     return r.ru_utime + r.ru_stime
 
 
-def _commit() -> str:
-    if not (REPO / ".git").exists():
+def _commit(repo: Path = REPO) -> str:
+    """The checkout's short commit, with "+changes" when its tracked files differ from it."""
+    if not (repo / ".git").exists():
         return "unknown"
-    r = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
+    r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"],
                        capture_output=True, text=True)
-    return r.stdout.strip() or "unknown"
+    if not r.stdout.strip():
+        return "unknown"
+    changed = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=no"],
+                             capture_output=True, text=True).stdout.strip()
+    return r.stdout.strip() + ("+changes" if changed else "")
+
+
+def engine_loaded(py: str, env: dict) -> Path:
+    """The validation_engine folder the runs load, asked the way they run (in the repo root,
+    with their environment)."""
+    r = subprocess.run([py, "-c", "import validation_engine; print(validation_engine.__file__)"],
+                       cwd=REPO, env=env, capture_output=True, text=True, check=True)
+    return Path(r.stdout.strip()).resolve().parent
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -126,6 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="print the commands, run nothing")
     ap.add_argument("extra", nargs="*", help="after --: extra arguments for auto")
     a = ap.parse_args(argv)
+    a.data, a.out = a.data.resolve(), a.out.resolve()   # the engine runs in the repo root
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import score_design                                  # the scorer beside this script
@@ -146,7 +162,12 @@ def main(argv: list[str] | None = None) -> int:
             with open(log, "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
 
-    note(f"START benchmark on {_commit()} (assembler={a.assembler or 'default'}, "
+    engine = engine_loaded(py, env)
+    if engine != REPO / "validation_engine":
+        print(f"the engine loads from {engine}, not this checkout ({REPO}): stopping",
+              file=sys.stderr)
+        return 2
+    note(f"START benchmark on {_commit()} (engine {engine}, assembler={a.assembler or 'default'}, "
          f"workers={a.workers}, threads={a.threads})")
     totals: dict[str, list[int]] = {}
     for fc in fcs:
@@ -163,10 +184,11 @@ def main(argv: list[str] | None = None) -> int:
             with open(a.out / f"log_{fc}_{preset}.log", "a", encoding="utf-8") as lf:
                 note(f"{fc}/{preset} START")
                 t0, c0 = time.time(), _children_cpu()
-                rc = subprocess.run(auto, env=env, stdout=lf, stderr=subprocess.STDOUT).returncode
+                rc = subprocess.run(auto, cwd=REPO, env=env, stdout=lf,
+                                    stderr=subprocess.STDOUT).returncode
                 wall, cpu = time.time() - t0, _children_cpu() - c0
                 note(f"{fc}/{preset} done rc={rc} in {wall:.0f} s wall, {cpu:.0f} s CPU")
-                subprocess.run(bench, env=env, stdout=lf, stderr=subprocess.STDOUT)
+                subprocess.run(bench, cwd=REPO, env=env, stdout=lf, stderr=subprocess.STDOUT)
             text = score_design.score(run, p["epi2me"], p["sheet"], p["refs"], label=a.basecalls)
             (a.out / f"design_{fc}_{preset}.txt").write_text(text, encoding="utf-8")
             ours = next(ln for ln in text.splitlines() if ln.startswith("PlasValidate CORRECT"))

@@ -86,6 +86,10 @@ To score an existing run on its own:
         <root>/analysis/inputs/sample_sheet.csv <root>/analysis/inputs/references/full_reference
 
 Both scripts use the `validation_engine` in this checkout, not whatever else is installed.
+`run_benchmark.py` runs the engine from the repo root, whatever folder it is started in
+(`python -m` reads the working folder's code first), writes the engine folder and commit it
+loaded at the top of `run.log` ("+changes" when files differ from the commit), and stops if
+that engine isn't this checkout's.
 
 ## Inserts against EPI2ME's
 
