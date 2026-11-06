@@ -14,6 +14,16 @@ start and at its peak during the span). The peak comes from Linux's VmHWM, reset
 start of every span, so it is only recorded where that reset works. None of this can fail a
 run: any error just leaves the fields out.
 
+``cpu_helpers`` is the CPU of the long-lived helper processes (the Medaka and pLannotate
+helpers, with the tools they ran) during the span. ``cpu_children`` counts only children
+reaped during the span, and a helper lives across many spans, so its work used to go
+unrecorded: annotate and reorient showed about 0 CPU-s and polish missed the Medaka model's
+share. A helper registers itself (:func:`helper_started`) and is read from /proc at each
+span's start and end; when it is stopped (:func:`helper_ended`, between its kill and its
+reaping) its last reading is banked, and the total it adds to ``cpu_children`` on being
+reaped is taken back out of that field, so each helper CPU-second is counted once, under
+``cpu_helpers``.
+
 Uses a ``ContextVar`` so it's process/task-local (each barcode in the pool has its own
 recorder) with zero signature churn through the stage functions.
 """
@@ -22,6 +32,8 @@ from __future__ import annotations
 
 import contextvars
 import json
+import os
+import threading
 import time
 from contextlib import contextmanager
 
@@ -42,6 +54,62 @@ def _cpu() -> tuple[float, float]:
     own = resource.getrusage(resource.RUSAGE_SELF)
     kids = resource.getrusage(resource.RUSAGE_CHILDREN)
     return own.ru_utime + own.ru_stime, kids.ru_utime + kids.ru_stime
+
+
+# Live helpers: pid -> the pid of the process that started it (a forked child must not count
+# its parent's). _banked: CPU of the helpers stopped so far, all of it, and the part of it
+# that was reaped (so is also in RUSAGE_CHILDREN).
+_helpers: dict[int, int] = {}
+_banked = [0.0, 0.0]
+_lock = threading.Lock()
+try:
+    _TICK = float(os.sysconf("SC_CLK_TCK"))
+except (AttributeError, ValueError, OSError):   # pragma: no cover - non-Linux
+    _TICK = 100.0
+
+
+def _proc_cpu(pid: int) -> float | None:
+    """CPU seconds of process *pid* and of the children it reaped (utime, stime, cutime,
+    cstime from /proc/<pid>/stat; a zombie still has them), or None when unreadable."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as fh:
+            data = fh.read()
+        fields = data[data.rfind(")") + 2:].split()
+        return sum(int(v) for v in fields[11:15]) / _TICK
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def helper_started(pid: int) -> None:
+    """Count long-lived helper *pid*'s CPU in the spans (``cpu_helpers``). Never raises."""
+    with _lock:
+        _helpers[pid] = os.getpid()
+
+
+def helper_ended(pid: int, reaped: bool = True) -> None:
+    """Helper *pid* has stopped (call it after the kill and before the reaping wait, while
+    /proc still has its totals): bank its CPU. *reaped* False when it will not be reaped
+    here, so that RUSAGE_CHILDREN will not count it. Never raises."""
+    with _lock:
+        if _helpers.pop(pid, None) is None:
+            return
+        cpu = _proc_cpu(pid)
+        if cpu is not None:
+            _banked[0] += cpu
+            if reaped:
+                _banked[1] += cpu
+
+
+def _helper_cpu() -> tuple[float, float]:
+    """(CPU of this process's helpers so far, live and stopped, the stopped part that was
+    reaped)."""
+    me = os.getpid()
+    with _lock:
+        live = [pid for pid, owner in _helpers.items() if owner == me]
+        total, reaped = _banked
+    for pid in live:
+        total += _proc_cpu(pid) or 0.0
+    return total, reaped
 
 
 def _status_kb(key: str) -> int:
@@ -69,7 +137,7 @@ class Recorder:
 
     def _open_telemetry(self, entry: dict, parents: list[int]) -> tuple | None:
         try:
-            cpu = _cpu()
+            cpu = _cpu() + _helper_cpu()
         except Exception:
             cpu = None
         peak_ok = False
@@ -90,8 +158,10 @@ class Recorder:
         try:
             if cpu0 is not None:
                 own, kids = _cpu()
+                helpers, reaped = _helper_cpu()
                 entry["cpu_self"] = round(own - cpu0[0], 3)
-                entry["cpu_children"] = round(kids - cpu0[1], 3)
+                entry["cpu_children"] = round(max(0.0, kids - cpu0[1] - (reaped - cpu0[3])), 3)
+                entry["cpu_helpers"] = round(max(0.0, helpers - cpu0[2]), 3)
         except Exception:
             pass
         if not peak_ok:

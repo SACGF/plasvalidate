@@ -162,6 +162,17 @@ class Reuse(HelperOn, unittest.TestCase):
             pids.append(infer["pid"])
         self.assertEqual(pids[0], pids[1])
 
+    def test_its_cpu_is_in_the_spans_it_works_in(self):
+        from validation_engine import timing
+        rec = timing.Recorder()
+        with timing.use(rec), timing.span("polish"):
+            self._polish(self._reads(), out="o1", bacteria=True)
+        pid = self._calls("medaka")[-1]["pid"]
+        self.assertIn(pid, timing._helpers)
+        self.assertGreater(rec.spans[0]["cpu_helpers"], 0.0)
+        P._stop_helper()
+        self.assertNotIn(pid, timing._helpers)
+
     def test_a_changed_environment_starts_a_new_helper(self):
         self._polish(self._reads(), out="o1", bacteria=True)
         first = self._calls("medaka")[-1]["pid"]

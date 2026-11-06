@@ -183,6 +183,18 @@ class TestHelper(_Fake):
         _, _, b = self._annotate("b")
         self.assertNotEqual(a, b)                  # a process each
 
+    def test_its_cpu_is_in_the_spans_it_works_in(self):
+        from validation_engine import timing
+        rec = timing.Recorder()
+        with timing.use(rec), timing.span("annotate"):
+            _, _, pid = self._annotate("a")          # starts it: its imports count here
+        self.assertIn(int(pid), timing._helpers)
+        self.assertGreater(rec.spans[0]["cpu_helpers"], 0.0)
+        with timing.use(rec), timing.span("stop"):
+            plannotate_helper.stop_all()             # banked, and reaped: counted once
+        self.assertNotIn(int(pid), timing._helpers)
+        self.assertLess(rec.spans[1]["cpu_children"], rec.spans[0]["cpu_helpers"])
+
     def test_switched_off(self):
         with mock.patch.dict(os.environ, {"PLASVALIDATE_PLANNOTATE_HELPER": "0"}):
             _, _, a = self._annotate("a")
