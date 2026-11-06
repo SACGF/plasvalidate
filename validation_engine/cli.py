@@ -1336,7 +1336,8 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
     )
     run_bc.add_argument(
         "-r", "--host-reference", type=Path, default=None,
-        help="host genome FASTA; enables host filtering. Skipped if omitted.",
+        help="host genome FASTA; enables host filtering. Skipped if omitted, unless the "
+             "sample sheet's host_reference column names one for the barcode (which wins).",
     )
     run_bc.add_argument(
         "-s", "--start", choices=AUTO_STAGES, default="concat", metavar="STAGE",
@@ -1372,7 +1373,9 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
     )
     auto.add_argument(
         "-r", "--host-reference", type=Path, default=None,
-        help="host genome FASTA; enables host filtering (Step 2). Skipped if omitted.",
+        help="host genome FASTA; enables host filtering (Step 2). Skipped if omitted. A "
+             "barcode whose sample-sheet row names one (host_reference) is filtered against "
+             "that instead.",
     )
     auto.add_argument(
         "-s", "--start", choices=AUTO_STAGES, default="concat", metavar="STAGE",
@@ -1405,8 +1408,8 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
 # Command handlers
 # --------------------------------------------------------------------------
 
-_IGNORE_SHEET_HELP = ("don't read the sample sheet's full_reference and insert_reference "
-                      "columns (as before 1.3.1)")
+_IGNORE_SHEET_HELP = ("don't read the sample sheet's full_reference, insert_reference and "
+                      "host_reference columns (as before 1.3.1)")
 
 
 def cmd_concat(args: argparse.Namespace) -> int:
@@ -2220,6 +2223,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
     _check_primers(args)
     sheet = _sheet_for_run(args.sample_sheet, [args.barcode], out, single=True)
     designs = _sheet_designs(sheet, [args.barcode], args)
+    hosts = _sheet_hosts(sheet, [args.barcode], args)
     _check_basecaller(config)
     _offline_preflight(args, config, [(args.barcode, raw_dir if args.start == "concat"
                                        else out / "03_trim")])
@@ -2233,7 +2237,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
     design = designs.get(args.barcode)
     res = pipeline_mod.run_barcode(
         args.barcode, raw_dir, out, _design_config(config, design),
-        host_reference=args.host_reference,
+        host_reference=hosts.get(args.barcode, args.host_reference),
         references=design.path if design else args.references,
         approx_size=approx.get(args.barcode), start=args.start,
         alias=_sheet_aliases(sheet).get(args.barcode),
@@ -2385,12 +2389,8 @@ def _sheet_designs(sheet: Path | None, barcodes: list[str],
     if sheet is None:
         return {}
     for col, n in samplesheet_mod.unused_columns(args.sample_sheet or sheet).items():
-        if col == "host_reference":
-            print(f"warning: the sample sheet's host_reference column is not read per sample "
-                  f"({n} rows); give --host-reference for the run")
-        else:
-            print(f"warning: the sample sheet's {col} column is not used by PlasValidate "
-                  f"({n} rows)")
+        print(f"warning: the sample sheet's {col} column is not used by PlasValidate "
+              f"({n} rows)")
     designs, problems = samplesheet_mod.sheet_designs(
         sheet, barcodes, ignore=bool(getattr(args, "ignore_sheet_references", False)))
     if problems:
@@ -2407,6 +2407,25 @@ def _sheet_designs(sheet: Path | None, barcodes: list[str],
         print(f"{len(named)} barcode(s) are checked against the design file their sample "
               f"sheet names, not --references: {', '.join(named)}")
     return designs
+
+
+def _sheet_hosts(sheet: Path | None, barcodes: list[str], args: argparse.Namespace) -> dict:
+    """{barcode: host genome file} from the sheet's host_reference column (none with
+    --ignore-sheet-references): that barcode's reads are filtered against it, in place of
+    --host-reference. Raises ValueError, before -o is made, listing every path that can't be
+    found."""
+    if sheet is None:
+        return {}
+    hosts, problems = samplesheet_mod.sheet_hosts(
+        sheet, barcodes, ignore=bool(getattr(args, "ignore_sheet_references", False)))
+    if problems:
+        raise ValueError("".join(f"{p}.\n" for p in problems)
+                         + f"Fix the path{'s' if len(problems) > 1 else ''}, or give "
+                         "--ignore-sheet-references to run without the sheet's files.")
+    if hosts and getattr(args, "host_reference", None) is not None:
+        print(f"{len(hosts)} barcode(s) are filtered against the host genome their sample "
+              f"sheet names, not --host-reference: {_preview(sorted(hosts))}")
+    return hosts
 
 
 def _design_config(config: PipelineConfig, design) -> PipelineConfig:
@@ -2515,6 +2534,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     _check_primers(args)
     sheet = _sheet_for_run(args.sample_sheet, [bc for bc, _ in barcodes], out)
     designs = _sheet_designs(sheet, [bc for bc, _ in barcodes], args)
+    hosts = _sheet_hosts(sheet, [bc for bc, _ in barcodes], args)
     any_references = args.references is not None or bool(designs)
     _check_basecaller(config)
     _offline_preflight(args, config, [(bc, raw if args.start == "concat"
@@ -2538,7 +2558,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
     tasks = [
         (
             bc, raw, out / "barcodes" / bc, _design_config(config, designs.get(bc)),
-            args.host_reference, designs[bc].path if bc in designs else args.references,
+            hosts.get(bc, args.host_reference),
+            designs[bc].path if bc in designs else args.references,
             approx.get(bc), args.start,
             aliases.get(bc), sheet_refs.get(bc), roles.get(bc, ""), primers, run_started,
         )

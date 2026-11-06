@@ -304,14 +304,15 @@ def sheet_column_notes(run: models.Run) -> list[str]:
     """What the configure screen says about an EPI2ME sheet's columns the portal doesn't
     use: its design columns name files on another computer (the portal never reads a path
     from a sheet), and three more aren't read at all. Nothing for a sheet without them."""
-    from validation_engine.samplesheet import (DESIGN_COLUMNS, UNUSED_COLUMNS, _delimiter,
-                                               _read_text)
+    from validation_engine.samplesheet import (DESIGN_COLUMNS, HOST_COLUMN, UNUSED_COLUMNS,
+                                               _delimiter, _read_text)
     if not run.sample_sheet_path or not Path(run.sample_sheet_path).is_file():
         return []
     try:
         text = _read_text(Path(run.sample_sheet_path))
         reader = csv.DictReader(io.StringIO(text, newline=None), delimiter=_delimiter(text))
-        filled = dict.fromkeys(DESIGN_COLUMNS + UNUSED_COLUMNS, 0)
+        # the command line reads host_reference (1.3.2); the portal doesn't
+        filled = dict.fromkeys(DESIGN_COLUMNS + (HOST_COLUMN,) + UNUSED_COLUMNS, 0)
         for row in reader:
             norm = {(k or "").strip().lower(): v for k, v in row.items()}
             for col in filled:

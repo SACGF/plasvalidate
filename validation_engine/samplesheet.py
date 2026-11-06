@@ -17,8 +17,9 @@ barcode. A path is looked up as written, then beside the sheet, then (EPI2ME wri
 inside its container, ``/wf-clone-validation/...``) as the longest trailing part of it that
 exists beside the sheet. ``sheet_designs`` gives each barcode's design and every path that
 can't be found; the command line checks the barcode against it (the portal never reads a path
-from a sheet). ``regions_bedfile``, ``cut_site`` and ``host_reference`` are not read
-(``unused_columns``).
+from a sheet). Its ``host_reference`` column (1.3.2) names a host genome per barcode, found the
+same way (``sheet_hosts``): the command line filters that barcode's reads against it.
+``regions_bedfile`` and ``cut_site`` are not read (``unused_columns``).
 """
 
 from __future__ import annotations
@@ -60,6 +61,7 @@ class SampleEntry:
     # it can't be found (sheet_designs says so)
     full_reference: str = ""
     insert_reference: str = ""
+    host_reference: str = ""          # EPI2ME's host genome column, resolved the same way
 
 
 ROLE_NEGATIVE = "negative_control"
@@ -150,9 +152,11 @@ def _delimiter(text: str) -> str:
     return best if counts[best] else ","
 
 
-# EPI2ME's per-sample design columns, and the ones PlasValidate doesn't read
+# EPI2ME's per-sample design columns, its host genome column, and the ones PlasValidate
+# doesn't read
 DESIGN_COLUMNS = ("full_reference", "insert_reference")
-UNUSED_COLUMNS = ("regions_bedfile", "cut_site", "host_reference")
+HOST_COLUMN = "host_reference"
+UNUSED_COLUMNS = ("regions_bedfile", "cut_site")
 
 
 def _trailing_parts(cell: str) -> list[Path]:
@@ -216,7 +220,8 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
         entries.append(SampleEntry(barcode, alias, approx, ref,
                                    parse_role(norm.get("type") or norm.get("role") or ""),
                                    _resolved_cell(norm.get("full_reference") or "", path),
-                                   _resolved_cell(norm.get("insert_reference") or "", path)))
+                                   _resolved_cell(norm.get("insert_reference") or "", path),
+                                   _resolved_cell(norm.get(HOST_COLUMN) or "", path)))
         rows_by_key.setdefault(barcode_key(barcode), []).append(barcode)
     dupes = {k: v for k, v in rows_by_key.items() if len(v) > 1}
     if dupes:
@@ -226,23 +231,28 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
         folder_for = {barcode_key(b): b for b in barcodes}
         entries = [SampleEntry(folder_for.get(barcode_key(e.barcode), e.barcode),
                                e.alias, e.approx_size, e.reference, e.role,
-                               e.full_reference, e.insert_reference) for e in entries]
+                               e.full_reference, e.insert_reference, e.host_reference)
+                   for e in entries]
     return entries
 
 
 def write_sample_sheet(path: Path, entries: list[SampleEntry]) -> None:
     """Write *entries* as a plain UTF-8 ``barcode,alias,approx_size,reference,type`` CSV, with
     ``full_reference,insert_reference`` (the resolved paths) after them only when an entry has
-    one, so a sheet without them writes as before 1.3.1."""
+    one, so a sheet without them writes as before 1.3.1, and ``host_reference`` after those only
+    when an entry has one."""
     designs = any(e.full_reference or e.insert_reference for e in entries)
+    hosts = any(e.host_reference for e in entries)
     with open(path, "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["barcode", "alias", "approx_size", "reference", "type"]
-                   + (list(DESIGN_COLUMNS) if designs else []))
+                   + (list(DESIGN_COLUMNS) if designs else [])
+                   + ([HOST_COLUMN] if hosts else []))
         for e in entries:
             w.writerow([e.barcode, e.alias, "" if e.approx_size is None else e.approx_size,
                         e.reference, e.role or "test_sample"]
-                       + ([e.full_reference, e.insert_reference] if designs else []))
+                       + ([e.full_reference, e.insert_reference] if designs else [])
+                       + ([e.host_reference] if hosts else []))
 
 
 @dataclass(frozen=True)
@@ -305,6 +315,30 @@ def sheet_designs(path: Path, barcodes: Iterable[str] | None = None, *,
             file, insert=col == "insert_reference", records=records,
             insert_ignored=bool(e.full_reference and e.insert_reference))
     return designs, problems
+
+
+def sheet_hosts(path: Path, barcodes: Iterable[str] | None = None, *,
+                ignore: bool = False) -> tuple[dict[str, Path], list[str]]:
+    """``({barcode: host genome file}, problems)`` from the sheet's host_reference column, for
+    the barcodes being run (all when None). A problem is a path that can't be found or isn't a
+    file. *ignore* reads none (as before 1.3.2)."""
+    if ignore:
+        return {}, []
+    wanted = None if barcodes is None else set(barcodes)
+    hosts: dict[str, Path] = {}
+    problems: list[str] = []
+    for e in load_sample_sheet(path, barcodes):
+        if (wanted is not None and e.barcode not in wanted) or not e.host_reference:
+            continue
+        file = Path(e.host_reference)
+        if not file.is_absolute() or not file.exists():
+            problems.append(_missing(path, e.barcode, HOST_COLUMN, e.host_reference))
+        elif not file.is_file():
+            problems.append(f"sample sheet {Path(path).name}: {e.barcode}'s {HOST_COLUMN} "
+                            f"{e.host_reference} is a folder, not a genome file")
+        else:
+            hosts[e.barcode] = file
+    return hosts, problems
 
 
 def unused_columns(path: Path) -> dict[str, int]:

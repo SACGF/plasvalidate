@@ -4,7 +4,8 @@
 without a word, so a sample was run unchecked. Now a path is found as written, beside the
 sheet, or (EPI2ME's container paths) as its longest trailing part beside the sheet; a path that
 can't be found stops the run before -o is made; ``--ignore-sheet-references`` gives 1.3.0's
-behaviour. regions_bedfile, cut_site and host_reference are named as not used.
+behaviour. regions_bedfile and cut_site are named as not used. host_reference (1.3.2, #42)
+names a host genome per barcode, found the same way, in place of --host-reference.
 
 Run:  python -m unittest tests.test_sheet_designs -v
 """
@@ -102,7 +103,7 @@ class ParseTest(_Tmp):
     def test_unused_columns_are_counted_when_filled(self):
         sheet = self.write("sheet.csv", "barcode,alias,regions_bedfile,cut_site,host_reference\n"
                            "barcode01,s1,a.bed,,host.fa\nbarcode02,s2,b.bed,,\n")
-        self.assertEqual(S.unused_columns(sheet), {"regions_bedfile": 2, "host_reference": 1})
+        self.assertEqual(S.unused_columns(sheet), {"regions_bedfile": 2})
 
 
 class DesignsTest(_Tmp):
@@ -234,6 +235,89 @@ class AutoTest(_Tmp):
         self.assertEqual(rc, 0, text)
         self.assertTrue(all(t[5] is None for t in self.tasks))
         self.assertNotIn("sample sheet's", text)
+
+
+class HostTest(AutoTest):
+    """A sheet's host_reference column: the barcode's reads are filtered against that genome
+    (task[4], run_barcode's host_reference), in place of --host-reference (#42)."""
+
+    def _hosts(self):
+        self.write("inputs/references/host/ecoli.fasta", ">chr\nACGT\n")
+        self.write("inputs/references/host/yeast.fasta", ">chr\nTTGA\n")
+        return self.write("inputs/sample_sheet.csv",
+                          "alias,barcode,host_reference\n"
+                          "s1,barcode01,/wf-clone-validation/references/host/ecoli.fasta\n"
+                          "s2,barcode02,references/host/yeast.fasta\n"
+                          "s3,barcode03,\n")
+
+    def test_each_barcode_gets_its_sheets_host(self):
+        rc, text = self._auto(self._hosts())
+        self.assertEqual(rc, 0, text)
+        by = {t[0]: t[4] for t in self.tasks}
+        host = self.tmp / "inputs" / "references" / "host"
+        self.assertEqual(by, {"barcode01": (host / "ecoli.fasta").resolve(),
+                              "barcode02": (host / "yeast.fasta").resolve(),
+                              "barcode03": None})
+        self.assertNotIn("host_reference", text)          # read, so no "not used" warning
+
+    def test_host_reference_fills_in_and_the_sheet_wins(self):
+        run_host = self.write("k12.fasta", ">k12\nACGT\n")
+        rc, text = self._auto(self._hosts(), "--host-reference", str(run_host))
+        self.assertEqual(rc, 0, text)
+        by = {t[0]: t[4] for t in self.tasks}
+        self.assertEqual(by["barcode01"].name, "ecoli.fasta")
+        self.assertEqual(by["barcode03"], run_host)
+        self.assertIn("2 barcode(s) are filtered against the host genome their sample sheet "
+                      "names, not --host-reference: barcode01, barcode02", text)
+
+    def test_a_missing_host_stops_before_the_output_folder_is_made(self):
+        sheet = self.write("sheet.csv", "barcode,host_reference\nbarcode01,/nowhere/h.fasta\n")
+        rc, text = self._auto(sheet)
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.tasks, [])
+        self.assertFalse((self.tmp / "out").exists())
+        self.assertIn("error: sample sheet sheet.csv: barcode01's host_reference /nowhere/h.fasta "
+                      "was not found (nor h.fasta beside the sheet).\n", text)
+
+    def test_a_folder_is_not_a_host(self):
+        (self.tmp / "hostdir").mkdir()
+        sheet = self.write("sheet.csv", f"barcode,host_reference\nbarcode01,{self.tmp / 'hostdir'}\n")
+        rc, text = self._auto(sheet)
+        self.assertEqual(rc, 1)
+        self.assertIn("is a folder, not a genome file", text)
+
+    def test_ignore_sheet_references_leaves_the_host_out(self):
+        sheet = self.write("sheet.csv", "barcode,host_reference\nbarcode01,/nowhere/h.fasta\n")
+        rc, text = self._auto(sheet, "--ignore-sheet-references")
+        self.assertEqual(rc, 0, text)
+        self.assertTrue(all(t[4] is None for t in self.tasks))
+
+    def test_run_barcode_takes_its_rows_host(self):
+        sheet = self._hosts()
+        seen = {}
+
+        def fake_run(barcode, raw, out, config, **kw):
+            seen.update(kw)
+            return BarcodeResult(barcode, out, produced=True, length=4000, circular=True)
+
+        out = io.StringIO()
+        with mock.patch.object(cli.pipeline_mod, "run_barcode", fake_run), \
+                mock.patch.object(cli.qc_mod, "run", lambda run, sample_sheet=None: []), \
+                mock.patch.object(cli, "_report_reference_problems", lambda o: None), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            cli.main(["run-barcode", "barcode02", "-i", str(self.tmp / "in"),
+                      "-o", str(self.tmp / "rb"), "--sample-sheet", str(sheet)])
+        self.assertEqual(seen.get("host_reference"),
+                         (self.tmp / "inputs/references/host/yeast.fasta").resolve(), out.getvalue())
+
+    def test_the_used_copy_keeps_the_resolved_host(self):
+        sheet = self._hosts()
+        out = self.tmp / "used.csv"
+        S.write_sample_sheet(out, S.load_sample_sheet(sheet))
+        lines = out.read_text().splitlines()
+        self.assertEqual(lines[0], "barcode,alias,approx_size,reference,type,host_reference")
+        self.assertEqual(lines[1], "barcode01,s1,,,test_sample,"
+                         f"{(self.tmp / 'inputs/references/host/ecoli.fasta').resolve()}")
 
 
 if __name__ == "__main__":
