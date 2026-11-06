@@ -18,6 +18,7 @@ import io
 import json
 import multiprocessing as mp
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -495,6 +496,62 @@ class TestHitAndMiss(_CacheCase):
             results = annotate.run(self.fasta.parent, out, processes=2, cache=self.cache)
         self.assertEqual([(r.barcode, r.status, r.source) for r in results],
                          [("bc01", "ok", "cache"), ("bc02", "ok", "cache")])
+
+    def test_identical_samples_have_one_source_whichever_ran_first(self):
+        # #57: with the entry made in this run, both read "plannotate" in either order; with
+        # it in the cache before the run began, both read "cache"
+        second = self.tmp / "in" / "bc02.fasta"
+        second.write_text(f">bc02\n{SEQ}\n")
+
+        def run_in(order, started, popen=None):
+            out = {}
+            for bc in order:
+                with mock.patch.object(annotate.subprocess, "Popen", side_effect=popen or _writer()):
+                    out[bc] = annotate.annotate_barcode(
+                        bc, self.tmp / "in" / f"{bc}.fasta", self.tmp / f"o_{started}_{bc}",
+                        cache=self.cache, run_started=started).source
+            return out
+
+        t0 = time.time() - 1
+        self.assertEqual(run_in(["bc01", "bc02"], t0), {"bc01": "plannotate", "bc02": "plannotate"})
+        for p in self.entries():
+            shutil.rmtree(p)
+        self.assertEqual(run_in(["bc02", "bc01"], t0), {"bc01": "plannotate", "bc02": "plannotate"})
+        # a later run, the entry now held from before it began
+        later = time.time() + 1
+        self.assertEqual(run_in(["bc02", "bc01"], later, _must_not_run),
+                         {"bc01": "cache", "bc02": "cache"})
+
+    def test_a_hit_on_an_entry_made_in_this_run_is_not_stored_again(self):
+        started = time.time() - 1
+        self.annotate(_writer(), out=self.tmp / "seed")
+        with mock.patch.object(ac, "store", side_effect=AssertionError("a hit is not stored")), \
+                mock.patch.object(annotate.subprocess, "Popen", side_effect=_must_not_run):
+            r = annotate.annotate_barcode("bc01", self.fasta, self.tmp / "again", cache=self.cache,
+                                          run_started=started)
+        self.assertEqual((r.status, r.source), ("ok", "plannotate"))
+
+    def test_an_entry_without_its_stored_time_counts_as_cached(self):
+        self.annotate(_writer(), out=self.tmp / "seed")
+        (entry,) = self.entries()
+        m = json.loads((entry / ac.MANIFEST).read_text())
+        del m["stored"]
+        (entry / ac.MANIFEST).write_text(json.dumps(m))
+        self.assertIsNone(ac.stored_at(self.cache, entry.name))
+        with mock.patch.object(annotate.subprocess, "Popen", side_effect=_must_not_run):
+            r = annotate.annotate_barcode("bc01", self.fasta, self.tmp / "again", cache=self.cache,
+                                          run_started=1e12)
+        self.assertEqual(r.source, "cache")
+
+    def test_the_summary_with_the_run_start(self):
+        second = self.tmp / "in" / "bc02.fasta"
+        second.write_text(f">bc02\n{SEQ}\n")
+        out = self.tmp / "run_out"
+        with mock.patch.object(annotate.subprocess, "Popen", side_effect=_writer()):
+            annotate.run(self.fasta.parent, out, cache=self.cache, run_started=time.time() - 1)
+        rows = [r.split("\t") for r in (out / annotate.SUMMARY_FILENAME).read_text().splitlines()]
+        self.assertEqual([(r[0], r[-1]) for r in rows[1:]],
+                         [("bc01", "plannotate"), ("bc02", "plannotate")])
 
     def test_a_hit_is_logged(self):
         self.annotate(_writer())

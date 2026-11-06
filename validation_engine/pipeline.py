@@ -429,6 +429,7 @@ def run_barcode(
     role: str = "",
     primers: Path | None = None,
     insert_references: Path | None = None,
+    run_started: float | None = None,
 ) -> BarcodeResult:
     """Run every active stage for a single barcode inside its own subtree.
 
@@ -444,6 +445,9 @@ def run_barcode(
     ``primers`` is a primers file (``--primers``): each pair's insert is then found on the
     final sequence (``12b_inserts``), a label only; ``insert_references`` a FASTA of the
     designs' own inserts by design name, placed beside it. Without primers nothing of it runs.
+    ``run_started`` is when the whole run began (seconds since the epoch): an annotation
+    another barcode of this run put in the cache is reported as made in this run, not as
+    taken from the cache, so which of two identical samples ran first changes nothing.
     """
     if reference_name and reference_name.strip().lower() in reference_match.NO_REFERENCE:
         references = None                     # the sheet asks for no check of this barcode
@@ -740,7 +744,7 @@ def run_barcode(
                         final_dir, d("annotate"),
                         processes=1, threads=config.threads, progress=None,
                         cache=annotate_cache.from_config(config), fast=config.annotate_fast,
-                        rfam=config.annotate_rfam,
+                        rfam=config.annotate_rfam, run_started=run_started,
                     )
 
             # -- variants (vs reference, optional) --------------------------------
@@ -926,17 +930,19 @@ def _run_barcode_task(task: tuple) -> BarcodeResult:
     """Picklable process-pool entry point (spawn-safe on Windows). The task is
     ``(barcode, raw_dir, subtree, config, host_reference, references, approx, start)``
     with an optional ninth element, the barcode's sample-sheet alias, tenth, its sheet's
-    reference cell, eleventh, its sheet's role, and twelfth, the primers file."""
+    reference cell, eleventh, its sheet's role, twelfth, the primers file, and thirteenth,
+    when the run began."""
     barcode, raw_dir, subtree, config, host_reference, references, approx, start = task[:8]
     alias = task[8] if len(task) > 8 else None
     ref_name = task[9] if len(task) > 9 else None
     role = task[10] if len(task) > 10 else ""
     primers = task[11] if len(task) > 11 else None
+    run_started = task[12] if len(task) > 12 else None
     return run_barcode(
         barcode, raw_dir, subtree, config,
         host_reference=host_reference, references=references,
         approx_size=approx, start=start, alias=alias, reference_name=ref_name, role=role or "",
-        primers=primers,
+        primers=primers, run_started=run_started,
     )
 
 

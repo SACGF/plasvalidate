@@ -108,7 +108,11 @@ the same answer in any order. Stages worth knowing about:
   pLannotate install and databases, and its options. On the command line the cache is
   `~/.cache/plasvalidate/plannotate`, capped at 2 GB with the least recently used entries going
   first; `--no-annotate-cache` turns it off and `--annotate-cache-dir` / `--annotate-cache-gb`
-  move and size it. `annotation_summary.tsv` says where each annotation came from.
+  move and size it. `annotation_summary.tsv` says where each annotation came from: `source`
+  is `cache` when the cache held it before the run began, and `plannotate` when pLannotate
+  made it in this run, for that sample or an identical one whose entry it then took. So two
+  identical samples read the same whichever ran first, and a run's file is the same between
+  runs that start from the same cache (from 1.3.2; before, the one that ran second read `cache`).
 - **Provenance** (`pipeline._write_provenance`, 1.3.1). Each barcode's subtree holds
   `provenance.json`, written as the barcode starts (so an errored sample has it too), and
   export delivers it as `<alias>.provenance.json`. Schema 1:
