@@ -197,5 +197,5 @@ p12.epi2me.status	Completed successfully	manuscript v5, Results
 p12.autocycler	no assembly	manuscript v5, Results
 p12.autocycler.wall	27 min	bench_ms RESULTS_TABLE, update 15 Oct
 p12.plascat	no assembly	manuscript v5, Results
-lod.table3	4,410 runs	manuscript v5, Results and Table 3	limits of detection: scorer not in the repository
+lod.table3	4,410 runs	manuscript v5, Results and Table 3	limits of detection: scored by scripts/benchmark/lod/score_lod.py from lod/archive/995edd2.jsonl.gz (--check lod/expected_995edd2.tsv), not by paper_numbers.py
 elp.exact	5 of 8	manuscript v5, Results	ELP plasmids: scorer not in the repository
