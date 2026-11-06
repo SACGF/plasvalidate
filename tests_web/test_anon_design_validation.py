@@ -51,6 +51,8 @@ class _Anon(PortalTest):
             return f"rq-val-{vid}"
 
         self._patch(jobs, "enqueue_reference_validation", enqueue)
+        self._patch(webapp, "_MAX_DISK_PCT", 90)        # the defaults, whatever the shell sets
+        self._patch(webapp, "_ANON_MAX_DISK_PCT", 75)
         self._disk(10)
 
     def _disk(self, pct: int):

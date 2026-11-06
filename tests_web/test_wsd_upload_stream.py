@@ -127,6 +127,7 @@ class UploadStreamingTest(PortalTest):
         user = self._sign_in()
         token = self.client.post("/runs/upload").json()["token"]
         # 1 MiB of headroom left under the 90% ceiling: the 6 MiB file can't fit
+        self._patch(webapp, "_MAX_DISK_PCT", 90)        # the default, whatever the shell sets
         total = 1000 * 1024**3
         du = namedtuple("usage", "total used free")(total, int(total * 0.9) - 1024**2, 0)
         self._patch(shutil, "disk_usage", lambda _p: du)
