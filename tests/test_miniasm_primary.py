@@ -77,8 +77,11 @@ class TestMiniasmCaps(_Base):
         self.assertTrue(self.calls, "no subprocess was started")
 
     def test_configured_timeout_reaches_miniasm_tools(self):
+        # one budget for the assembly: each tool gets what is left of the 5 s
         self._run()
-        self.assertEqual([c["timeout"] for c in self.calls], [5] * len(self.calls))
+        given = [c["timeout"] for c in self.calls]
+        self.assertTrue(4 < given[0] <= 5, given)
+        self.assertEqual(given, sorted(given, reverse=True))
 
     def test_memory_cap_reaches_miniasm_tools(self):
         self._run()
@@ -87,7 +90,8 @@ class TestMiniasmCaps(_Base):
     def test_without_caps_the_fallback_timeout_applies(self):
         S.assemble_barcode("bc.sub1", self.reads, self.out, assembler="miniasm",
                            predicted=None, deconcat_reads=False)
-        self.assertTrue(all(c["timeout"] == A._fallback_timeout() for c in self.calls))
+        cap = A._fallback_timeout()
+        self.assertTrue(all(cap - 60 < c["timeout"] <= cap for c in self.calls))
         self.assertTrue(all(c["preexec_fn"] is None for c in self.calls))
 
 

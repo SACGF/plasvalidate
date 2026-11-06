@@ -123,7 +123,7 @@ def run_adaptive(
 
     # 1. Draw the FULL candidate pool up front in one call (cheap — it's just read
     #    selection). Writing the subsample summary once, here, keeps this stage's
-    #    timing honest: it no longer absorbs the slow Flye assembly that used to be
+    #    timing honest: it no longer absorbs the slow assemblies that used to be
     #    interleaved between draws (which made "Subsample" wrongly show ~2m).
     with timing.span("subsample.draw"):
         pool = subsample_step.subsample_barcode(
@@ -214,7 +214,7 @@ def run_adaptive(
     rec = _flush_and_reconcile()
 
     # 5. Hard-case retry: the consensus genuinely matched NO size anchor (size_conflict)
-    #    — make ONE extra high-coverage attempt (Flye sometimes needs more reads to
+    #    — make ONE extra high-coverage attempt (the assembler sometimes needs more reads to
     #    resolve a difficult plasmid), then reconcile once more with it included.
     if (rec.status == "size_conflict" and config.hard_retry and (predicted or expected)
             and pool.status == "ok" and pool.outputs):
@@ -229,12 +229,12 @@ def run_adaptive(
             log.info("%s: hard-retry produced a %s bp assembly", barcode, sub.length)
             rec = _flush_and_reconcile()
 
-    # 6. Fallback assembler: Flye (even after the hard-retry) still couldn't produce an
-    #    on-size assembly (size_conflict) or produced nothing usable (failed) — try a
-    #    DIFFERENT assembler that circularises where Flye collapses (miniasm+minipolish),
-    #    feed its contig through the same de-concat -> reconcile path so the size anchor
-    #    can pick it. Fires only on failure, so the common Flye path is untouched and
-    #    fast; a missing fallback tool is a non-fatal no-op (rec stays as-is).
+    # 6. Fallback assembler: the primary (miniasm by default, even after the hard-retry)
+    #    still couldn't produce an on-size assembly (size_conflict) or produced nothing
+    #    usable (failed) — try a DIFFERENT assembler (Flye by default: a repeat graph rather
+    #    than overlap-layout), feed its contig through the same de-concat -> reconcile path
+    #    so the size anchor can pick it. Fires only on failure, so the common path is
+    #    untouched and fast; a missing fallback tool is a non-fatal no-op (rec stays as-is).
     if (config.fallback_assembler and config.fallback_assembler != "none"
             and rec.status in ("size_conflict", "failed")
             and pool.status == "ok" and pool.outputs):
@@ -251,8 +251,8 @@ def run_adaptive(
             rec = _flush_and_reconcile()
 
     # 7. Read-guided consensus (Feature 13): the assemblers STILL can't produce an on-size
-    #    contig (size_conflict), but the reads may themselves be full-length (Flye collapsed
-    #    a repeat/dimer). Build an abPOA consensus of the oriented full-length reads and feed
+    #    contig (size_conflict), but the reads may themselves be full-length (the assembler
+    #    collapsed a repeat/dimer). Build an abPOA consensus of the oriented full-length reads and feed
     #    it through the same reconcile → anchor check: it recovers the molecule or stays
     #    honestly size_conflict. Last resort, so the common path is untouched; needs a size
     #    anchor to know what "full-length" is.
@@ -360,7 +360,8 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
         subsamples=1, seed=config.seed + 997, index_offset=index_offset,
         window_low=config.read_window_low, window_high=config.read_window_high,
         # Strong length bias here: a size_conflict is very likely a large-repeat collapse,
-        # so front-load the longest (repeat-spanning) reads to give Flye its best chance.
+        # so front-load the longest (repeat-spanning) reads to give the assembler its best
+        # chance.
         length_bias=max(config.length_bias, config.hard_retry_length_bias),
         max_read_multiple=config.max_read_multiple,
         compress=config.compress, progress=None,
@@ -391,9 +392,9 @@ def _hard_retry_assembly(barcode, in_path, config, predicted, min_coverage,
 
 def _fallback_assembly(barcode, in_path, config, predicted, min_coverage,
                        subsample_dir, assemble_dir, deconcat_dir, *, index_offset):
-    """One high-coverage subsample assembled with the FALLBACK assembler (miniasm+
-    minipolish), then de-concatenated. Mirrors :func:`_hard_retry_assembly` but swaps
-    the assembler. Returns ``(AssembleResult, DeconcatResult, SubAssembly)`` or None if
+    """One high-coverage subsample assembled with the FALLBACK assembler
+    (``config.fallback_assembler``: Flye by default, behind the miniasm primary), then
+    de-concatenated. Mirrors :func:`_hard_retry_assembly` but swaps the assembler. Returns ``(AssembleResult, DeconcatResult, SubAssembly)`` or None if
     nothing assembled (including the fallback tool being unavailable)."""
     hi_cov = config.target_coverage * config.hard_retry_coverage
     sres = subsample_step.subsample_barcode(
@@ -442,8 +443,7 @@ def _sketch_length(barcode, in_path, config, predicted, min_coverage,
                    subsample_dir, assemble_dir, *, index_offset):
     """Feature 11: cheap miniasm sketch -> estimated plasmid length (bp), or None.
 
-    Draws ONE low-coverage subsample and assembles it with the lean miniasm+minipolish
-    fallback, returning the primary contig length. Any missing tool / failure -> None, so
+    Draws ONE low-coverage subsample and assembles it with miniasm+minipolish, returning the primary contig length. Any missing tool / failure -> None, so
     the caller safely falls back to the read-length ``predicted`` size. This is a length
     estimate for the COVERAGE BUDGET only — it never becomes the reconcile/anchor prior
     (a miniasm contig can be a dimer; the tall read-length peak is the true monomer)."""

@@ -1,11 +1,10 @@
 """Shared assembly helpers.
 
 Overlap-layout assembly via minimap2 all-vs-all overlaps + miniasm, base-polished
-by minipolish. Used by the fallback path in the `assemble` stage
-(``steps.assemble.assemble_barcode_fallback``), which retries a barcode with this
-non-Flye assembler when the primary Flye assembly is unsatisfactory — miniasm
-circularises tandem-repeat plasmids that Flye collapses. The primary `assemble`
-pass uses Flye.
+by minipolish: the primary assembler of the `assemble` stage since 1.2 (miniasm
+circularises tandem-repeat plasmids that Flye collapses), run through
+``steps.assemble.assemble_barcode_fallback``, the path every non-Flye assembler takes.
+Flye is the fallback after a size conflict; Canu is selectable.
 
 ``minimap2``, ``miniasm`` and ``minipolish`` are subprocesses and must be on PATH:
 ``conda install -c bioconda minimap2 miniasm minipolish``.
@@ -16,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,15 +31,15 @@ class Contig:
 
 
 def _fallback_timeout() -> float | None:
-    """Seconds after which an overlap-layout tool is killed, or None for no cap.
+    """Seconds after which a miniasm or Canu assembly is killed when no per-assembly timeout
+    was passed (the configured one, 600 s by default, otherwise holds it), or None for no cap.
 
-    Applies to minimap2, miniasm, minipolish and Canu when no per-assembly timeout was passed
-    (the configured one, 600 s by default, otherwise holds them): a pathological subsample can
-    wedge one of them for hours and block the whole batch. Defaults to 1800 s, which only
-    fires on a tool that has already wedged well past any real runtime; on a timeout the tool's
-    whole process tree is killed and the assembly counts as failed (empty), so the adaptive
-    loop moves on to the next subsample or the fallback assembler.
-    PLASVALIDATE_FALLBACK_TIMEOUT overrides it; 0 disables the cap.
+    A pathological subsample can wedge minimap2, miniasm, minipolish or Canu for hours and
+    block the whole batch. Defaults to 1800 s, which only fires on an assembly that has
+    already wedged well past any real runtime; on a timeout the running tool's whole process
+    tree is killed and the assembly counts as failed (empty), so the adaptive loop moves on to
+    the next subsample or the fallback assembler. PLASVALIDATE_FALLBACK_TIMEOUT overrides it;
+    0 disables the cap.
     """
     try:
         secs = float(os.environ.get("PLASVALIDATE_FALLBACK_TIMEOUT", "1800") or "0")
@@ -48,16 +48,21 @@ def _fallback_timeout() -> float | None:
     return secs if secs > 0 else None
 
 
+class ToolTimeout(RuntimeError):
+    """A tool ran out of the time it was given and was killed with everything it started."""
+
+
 def run_tool(cmd: list[str], stdout, *, timeout: float | None = None,
              max_gb: float = 0.0) -> None:
     """Run a subprocess, raising a clear error if the binary is missing.
 
     stderr is captured and surfaced in the raised error (never discarded) so a non-zero exit is
     diagnosable; the timeout kills a runaway tool AND its children (subprocess's own timeout
-    kills only the direct child, leaving e.g. minimap2 running). *timeout* (seconds) is the
-    caller's per-assembly cap, e.g. a primary miniasm run held to the same cap as Flye; without
-    one the fallback timeout applies. *max_gb* caps the tool's address space, as Flye's is. A
-    missing binary, a timeout and a non-zero exit are all raised as RuntimeError, which every
+    kills only the direct child, leaving e.g. minimap2 running). *timeout* (seconds) is what
+    the caller has left of its assembly's cap (one budget for all of an assembly's tools, see
+    :func:`miniasm_minipolish_assemble`); without one the fallback timeout applies. *max_gb*
+    caps the tool's address space, as Flye's is. A missing binary, a timeout
+    (:class:`ToolTimeout`) and a non-zero exit are all raised as RuntimeError, which every
     caller already treats as a failed (empty) assembly.
     """
     from .steps.assemble import _flye_mem_preexec, _kill_proc_tree
@@ -79,8 +84,8 @@ def run_tool(cmd: list[str], stdout, *, timeout: float | None = None,
             proc.communicate(timeout=30)
         except subprocess.TimeoutExpired:
             pass
-        raise RuntimeError(
-            f"'{cmd[0]}' exceeded the fallback timeout ({timeout:g}s); killed"
+        raise ToolTimeout(
+            f"'{cmd[0]}' ran out of the assembly's timeout ({timeout:.0f}s left); killed"
         ) from None
 
     if proc.returncode != 0:
@@ -153,12 +158,16 @@ def miniasm_minipolish_assemble(
 ) -> tuple[list[Contig], dict[str, str]]:
     """Overlap-layout assembly (minimap2 -> miniasm) base-polished by minipolish/racon.
 
-    The lean **fallback** assembler for the adaptive pipeline (Feature 01): miniasm
-    circularises tandem-repeat plasmids where Flye collapses them, and minipolish
-    corrects the raw unitig sequence. Returns ``(contigs, seqs)``; **empty** if any
-    required tool is missing or assembly fails — the fallback is optional, so a missing
-    tool is non-fatal and the caller keeps the original Flye result. If minipolish alone
-    is unavailable the raw miniasm graph is used (Medaka polishes downstream regardless).
+    The primary assembler of the adaptive pipeline (since 1.2): miniasm circularises
+    tandem-repeat plasmids where Flye collapses them, and minipolish corrects the raw unitig
+    sequence. Returns ``(contigs, seqs)``; **empty** if a required tool is missing or the
+    assembly fails or runs out of time, which the adaptive loop counts as a subsample with no
+    assembly. If minipolish alone fails (racon gives no output for a segment, or it runs out
+    of time) the raw miniasm graph is used (Medaka polishes downstream regardless).
+
+    *timeout* (seconds; None = the fallback timeout) is ONE budget for the whole assembly,
+    shared by minimap2, miniasm and minipolish: each gets what is left of it, so an assembly
+    is killed at *timeout*, not at three times it. *max_gb* caps each tool's address space.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     paf = workdir / f"{name}.ovlp.paf"
@@ -167,31 +176,44 @@ def miniasm_minipolish_assemble(
 
     contigs: list[Contig] = []
     seqs: dict[str, str] = {}
-    caps = {"timeout": timeout, "max_gb": max_gb}
+    budget = timeout if timeout else _fallback_timeout()
+    deadline = None if budget is None else time.monotonic() + budget
+
+    def caps() -> dict:
+        """What the next tool gets: the rest of the assembly's budget, and the memory cap."""
+        if deadline is None:
+            return {"timeout": None, "max_gb": max_gb}
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise ToolTimeout(f"no time left of the assembly's {budget:g}s timeout")
+        return {"timeout": left, "max_gb": max_gb}
+
     span = []
     if predicted and predicted // 2 < _MINIASM_DEFAULT_OVERLAP:
         span = ["-s", str(predicted // 2), "-o", str(predicted // 2)]
     try:
         with open(paf, "wb") as pafout:
             run_tool(["minimap2", "-x", "ava-ont", "-t", str(threads),
-                      str(reads_path), str(reads_path)], pafout, **caps)
+                      str(reads_path), str(reads_path)], pafout, **caps())
         with open(gfa, "w") as gfaout:
-            run_tool(["miniasm", *span, "-f", str(reads_path), str(paf)], gfaout, **caps)
+            run_tool(["miniasm", *span, "-f", str(reads_path), str(paf)], gfaout, **caps())
         if gfa.stat().st_size == 0:
             return [], {}          # no overlaps -> empty graph; nothing to polish
         src = gfa
         try:
             with open(polished, "w") as polout:
                 run_tool(["minipolish", "-t", str(threads),
-                          str(reads_path), str(gfa)], polout, **caps)
+                          str(reads_path), str(gfa)], polout, **caps())
             if polished.stat().st_size > 0:
                 src = polished
         except (RuntimeError, subprocess.CalledProcessError) as exc:
-            log.warning("%s: minipolish unavailable/failed (%s); using raw miniasm graph",
-                        name, exc)
+            log.warning("%s: minipolish failed (%s); using the raw miniasm graph", name, exc)
         contigs, seqs = parse_gfa(src)
     except (RuntimeError, subprocess.CalledProcessError) as exc:
-        log.warning("%s: miniasm fallback assembly failed: %s", name, exc)
+        if isinstance(exc, ToolTimeout):
+            log.warning("%s: miniasm assembly ran out of its %gs timeout: %s", name, budget, exc)
+        else:
+            log.warning("%s: miniasm assembly failed: %s", name, exc)
     finally:
         try:
             paf.unlink()
@@ -241,13 +263,13 @@ def canu_assemble(
     genome_size: int, threads: int = 1, fast: bool = True,
     timeout: float | None = None, max_gb: float = 0.0,
 ) -> tuple[list[Contig], dict[str, str]]:
-    """Assemble one read set with Canu, an alternative to the miniasm fallback.
+    """Assemble one read set with Canu, an alternative to miniasm.
 
     Canu is the other assembler EPI2ME ``wf-clone-validation`` offers; like miniasm it
     circularises small plasmids that Flye can collapse. Returns ``(contigs, seqs)`` in
     the same shape as :func:`miniasm_minipolish_assemble`, and is **empty** if canu is
-    missing or fails, so the optional fallback stays non-fatal and the caller keeps
-    Flye's result. ``genome_size`` (bp, the pipeline's predicted plasmid length) sets
+    missing or fails, which the caller counts as a subsample with no assembly (a missing
+    tool is non-fatal). ``genome_size`` (bp, the pipeline's predicted plasmid length) sets
     canu's ``genomeSize``; the low-coverage guards let canu run on a single
     high-coverage plasmid subsample without aborting.
 
@@ -288,5 +310,5 @@ def canu_assemble(
         if contigs_fa.exists() and contigs_fa.stat().st_size > 0:
             contigs, seqs = _parse_canu_contigs(contigs_fa)
     except (RuntimeError, subprocess.CalledProcessError) as exc:
-        log.warning("%s: canu fallback assembly failed: %s", name, exc)
+        log.warning("%s: canu assembly failed: %s", name, exc)
     return contigs, seqs
