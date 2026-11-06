@@ -123,8 +123,12 @@ The 12 that cannot be worked out:
   for these instead (353; 369, 365 and 361), and those reproduce.
 - The hac polishing rule on the two halves of the designs (+6/−0 of 180, +3/−0 of 204): this
   needs the runs polished with one model only, which are not among these roots.
-- The limits of detection (Table 3, 4,410 runs) and the ELP plasmids (5 of 8, Supplementary
-  Table S2): their scorers are kept with those runs and are not in the repository yet.
+- The limits of detection (Table 3, 4,410 runs): their scorer is
+  `scripts/benchmark/lod/score_lod.py`, which reproduces the table cell for cell from the
+  runs archived beside it (`lod/archive/995edd2.jsonl.gz`, checked against
+  `lod/expected_995edd2.tsv`; see `scripts/benchmark/lod/README.md`), not this script.
+- The ELP plasmids (5 of 8, Supplementary Table S2): their scorer is kept with those runs
+  and is not in the repository yet.
 
 Not checked at all: the Autocycler stall-stop counts in `RESULTS_TABLE_14oct.md` (they are in
 its `watchdog.log`), and the Medaka CPU and GPU spot check in the Methods.
