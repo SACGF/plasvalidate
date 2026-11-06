@@ -111,16 +111,21 @@ class _Harness:
                                outputs=outs, reads_per_subsample=[100] * subsamples)
 
     def _assemble(self, subname, reads_path, out_dir, **kw):
+        self.asm_calls = getattr(self, "asm_calls", 0) + 1
         L = self.lengths.pop(0) if self.lengths else 2345
         d = Path(out_dir) / subname
         d.mkdir(parents=True, exist_ok=True)
         f = d / "assembly.fasta"
+        if L is None:                        # the assembler produced nothing
+            return AssembleResult(subname, None, [], 0.0)
         f.write_text(f">{subname}\n{_ASM[:L]}\n")
         return AssembleResult(subname, f, [Contig(subname, L, True)], 0.0)
 
     def _deconcat(self, subname, fasta_path, predicted, circular, out_dir, **kw):
         d = Path(out_dir) / subname
         d.mkdir(parents=True, exist_ok=True)
+        if not Path(fasta_path).exists():
+            return DeconcatResult(subname, None, None, 1, "unchanged", circular, None)
         seq = "".join(ln.strip() for ln in Path(fasta_path).read_text().splitlines()[1:])
         (d / "assembly.fasta").write_text(f">{subname}\n{seq}\n")
         return DeconcatResult(subname, len(seq), len(seq), 1, "unchanged", circular, None)
@@ -128,6 +133,8 @@ class _Harness:
     def _read_consensus(self, barcode, reads_path, predicted, params=None, **kw):
         self.rc_calls += 1
         self.rc_anchor = predicted
+        if self.rc_len is None:              # too few full-length reads: the gate refuses
+            return ReadConsensusResult(barcode, None, None, False, 3, 0, "too_few_full_length")
         return ReadConsensusResult(barcode, _RC[:self.rc_len], self.rc_len, False,
                                    7000, 60, "ok")
 
@@ -153,8 +160,12 @@ class _Harness:
          adaptive.read_consensus_step.build_read_consensus) = self._orig
 
 
-def _run(harness, approx_size=None, **cfg_over):
+def _run(harness, approx_size=None, hist=None, **cfg_over):
     root = Path(tempfile.mkdtemp())
+    if hist is not None:                     # 03_trim/length_hist.tsv (trim_dir is root)
+        (root / "length_hist.tsv").write_text(
+            "barcode\tbin_start\tcount\n"
+            + "".join(f"barcode\t{b}\t{n}\n" for b, n in sorted(hist.items())))
     dirs = {k: root / k for k in ("subsample", "assemble", "deconcat", "reconcile", "predict")}
     for d in dirs.values():
         d.mkdir(parents=True, exist_ok=True)
@@ -240,6 +251,124 @@ class TestCollapseRoutesToReadConsensus(unittest.TestCase):
         h = _Harness([2345, 2345, 4690, 2345])
         _run(h, approx_size=4920)
         self.assertEqual(h.rc_anchor, 4650)
+
+
+def _hist(**peaks):
+    """A read-length histogram in 100 bp bins: a low fragment floor up to 5.5 kb, plus a
+    peak of n reads at each named size (``at4600=7000``)."""
+    h = {b: 20 for b in range(0, 5600, 100)}
+    for key, n in peaks.items():
+        h[int(key[2:])] = n
+    return h
+
+
+_COLLAPSE_READS = _hist(at4600=7000)                 # barcode75: one peak, at full length
+_MIXTURE_READS = _hist(at4600=7000, at2300=3000)     # a real 2.3 kb molecule as well
+
+
+class TestEarlyVoteOnACollapse(unittest.TestCase):
+    """The first batch agreeing on a collapsed unit takes the read consensus at once, instead
+    of draining the pool, the hard retry and the fallback assembler first."""
+
+    def test_a_unanimous_collapse_stops_at_the_first_batch(self):
+        h = _Harness([2345] * 12)
+        rec, emitted = _run(h, hist=_COLLAPSE_READS, max_subsamples=12)
+        self.assertEqual(h.asm_calls, 4)             # no drain, no hard retry
+        self.assertEqual(h.rc_calls, 1)
+        self.assertEqual(rec.status, "ok")
+        self.assertEqual(rec.assembler, "read-poa")
+        self.assertEqual(rec.agreement, "1/5")
+        self.assertEqual(rec.repeat_collapse, "rescued")
+        self.assertEqual(emitted, _RC[:4693])
+
+    def test_it_ships_what_the_drain_would_have_shipped(self):
+        # without the read-length histogram there is no early vote: the drain, the hard
+        # retry and the last-resort read consensus run as before, and end on the same draft
+        early, early_seq = _run(_Harness([2345] * 12), hist=_COLLAPSE_READS, max_subsamples=12)
+        h = _Harness([2345] * 12)
+        late, late_seq = _run(h, max_subsamples=12)
+        self.assertEqual(h.asm_calls, 13)
+        self.assertEqual(h.rc_calls, 1)
+        self.assertEqual(early_seq, late_seq)
+        self.assertEqual((early.status, early.assembler, early.repeat_collapse,
+                          early.consensus_length),
+                         (late.status, late.assembler, late.repeat_collapse,
+                          late.consensus_length))
+
+    def test_a_majority_collapse_with_one_stray_fires(self):
+        h = _Harness([2345, 2345, 3100, 2345] + [2345] * 8)
+        rec, _ = _run(h, hist=_COLLAPSE_READS, max_subsamples=12)
+        self.assertEqual(h.asm_calls, 4)
+        self.assertEqual(rec.assembler, "read-poa")
+
+    def test_the_fast_preset_batch_of_three_fires(self):
+        h = _Harness([2345] * 12)
+        rec, _ = _run(h, hist=_COLLAPSE_READS, subsamples=3, max_subsamples=12)
+        self.assertEqual(h.asm_calls, 3)
+        self.assertEqual(rec.assembler, "read-poa")
+
+    def test_a_third_length_unit_fires(self):
+        h = _Harness([2455] * 12, rc_len=7360, predicted=7365)
+        rec, _ = _run(h, hist=_hist(at7300=5000), max_subsamples=12)
+        self.assertEqual(h.asm_calls, 4)
+        self.assertEqual(rec.assembler, "read-poa")
+
+    # -- when it must not fire ---------------------------------------------------------
+    def test_a_normal_plasmid_never_builds_a_read_consensus(self):
+        h = _Harness([4690] * 12)
+        rec, emitted = _run(h, hist=_COLLAPSE_READS, max_subsamples=12)
+        self.assertEqual(h.rc_calls, 0)
+        self.assertEqual(rec.assembler, "miniasm")
+        self.assertEqual(emitted, _ASM[:4690])
+
+    def test_an_on_size_member_in_the_first_batch_lets_the_drain_decide(self):
+        # (with a collapsed majority beside it, the loop already stops at the batch today)
+        h = _Harness([2345, 4690, 2345, 3100, 4690, 4690])
+        rec, emitted = _run(h, hist=_COLLAPSE_READS, max_subsamples=6)
+        self.assertEqual(h.asm_calls, 6)             # drained to the anchor confirmation
+        self.assertEqual(h.rc_calls, 0)              # 3 of 6 on size: not a minority
+        self.assertEqual(rec.assembler, "miniasm")
+        self.assertEqual(emitted, _ASM[:4690])
+
+    def test_a_mixture_with_a_real_unit_sized_molecule_does_not_fire(self):
+        h = _Harness([2345] * 12)
+        rec, _ = _run(h, hist=_MIXTURE_READS, max_subsamples=12)
+        self.assertEqual(h.asm_calls, 13)            # drain + hard retry, as before
+        self.assertEqual(h.rc_calls, 1)              # the last resort still runs
+
+    def test_a_split_first_batch_does_not_fire(self):
+        h = _Harness([2345, 2345, 3100, 3100] + [2345] * 8)
+        _run(h, hist=_COLLAPSE_READS, max_subsamples=12)
+        self.assertGreater(h.asm_calls, 4)
+
+    def test_too_few_contigs_in_the_first_batch_does_not_fire(self):
+        h = _Harness([2345, 2345, None, None] + [2345] * 8)
+        _run(h, hist=_COLLAPSE_READS, max_subsamples=12)
+        self.assertGreater(h.asm_calls, 4)
+
+    def test_disabled_read_consensus_does_not_fire(self):
+        h = _Harness([2345] * 12)
+        _run(h, hist=_COLLAPSE_READS, max_subsamples=12, read_consensus_enabled=False)
+        self.assertEqual(h.rc_calls, 0)
+        self.assertEqual(h.asm_calls, 13)
+
+    def test_a_refused_read_consensus_drains_as_before_and_is_not_rebuilt(self):
+        h = _Harness([2345] * 12, rc_len=None)
+        rec, _ = _run(h, hist=_COLLAPSE_READS, max_subsamples=12)
+        self.assertEqual(h.asm_calls, 13)
+        self.assertEqual(h.rc_calls, 1)
+        self.assertEqual(rec.repeat_collapse, "unrescued")
+
+    def test_an_off_size_read_consensus_drains_as_before_and_is_not_rebuilt(self):
+        h = _Harness([2345] * 12, rc_len=6161)
+        rec, _ = _run(h, hist=_COLLAPSE_READS, max_subsamples=12)
+        self.assertEqual(h.asm_calls, 13)
+        self.assertEqual(h.rc_calls, 1)
+        self.assertEqual(rec.subsample_names.count("barcode.readpoa"), 1)
+        h2 = _Harness([2345] * 12, rc_len=6161)
+        rec2, _ = _run(h2, max_subsamples=12)
+        self.assertEqual((rec.status, rec.assembler, rec.agreement),
+                         (rec2.status, rec2.assembler, rec2.agreement))
 
 
 if __name__ == "__main__":

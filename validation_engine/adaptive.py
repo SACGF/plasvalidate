@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import statistics
 from pathlib import Path
 
 from . import timing
@@ -35,6 +36,7 @@ from .config import PipelineConfig
 from .fastq import find_barcode_files
 from .steps import assemble as assemble_step
 from .steps import deconcat as deconcat_step
+from .steps import predict as predict_step
 from .steps import read_consensus as read_consensus_step
 from .steps import reconcile as reconcile_step
 from .steps import subsample as subsample_step
@@ -142,6 +144,11 @@ def run_adaptive(
     asm_results: list = []            # AssembleResult per assembled subsample
     dec_results: list = []            # DeconcatResult per assembled subsample
     subassemblies: list[SubAssembly] = []
+    # The read consensus is built at most once: early, when the first batch agrees on a
+    # collapsed repeat unit (below), or as the last resort in step 7.
+    rc_tried = False
+    rc_sub: SubAssembly | None = None
+    early_vote: str | None = None     # the read-poa member taken in place of the drain
 
     if pool.status == "ok" and pool.outputs:
         # 2. Rank the pool best-first (most reads -> most reliable assembly) so the
@@ -197,6 +204,28 @@ def run_adaptive(
                     or _anchor_confirmed(subassemblies, config, predicted, expected)):
                 stopped = True
                 break
+            # 4. Early vote on a repeat collapse. When the first batch agrees on one unit of
+            #    a long repeat (a 1/2, 1/3 or 1/4 sub-multiple of the read-length peak, none of
+            #    them on size) and the reads show no molecule of the unit's own length, the
+            #    rest of the pool, the hard retry and the fallback assembler only collapse it
+            #    again (FBC27737 barcode75: 14 assemblies at 2,345 bp of a 4,690 bp plasmid),
+            #    and step 7 then prefers the read consensus anyway. Build it now and, if it
+            #    passes the usual read-consensus gates and lands on size, stop here.
+            if (assembled == batch and config.read_consensus_enabled
+                    and _first_batch_collapse(barcode, subassemblies, config, predicted,
+                                              expected, trim_dir)):
+                rc_tried = True
+                rc_sub = _read_consensus_fallback(barcode, in_path, config,
+                                                  predicted or expected, deconcat_dir)
+                if rc_sub is not None and reconcile_step.size_matches_anchor(
+                        rc_sub.length, expected, predicted, config.size_anchor_tol):
+                    subassemblies.append(rc_sub)
+                    early_vote = rc_sub.subname
+                    log.info("%s: the first %d assemblies agree on a collapsed repeat unit; "
+                             "taking the %s bp read consensus instead of draining the pool",
+                             barcode, assembled, rc_sub.length)
+                    stopped = True
+                    break
 
         if assembled > batch:
             log.info(
@@ -212,7 +241,7 @@ def run_adaptive(
         return _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
                           predicted=predicted, expected=expected, prefer=prefer)
 
-    rec = _flush_and_reconcile()
+    rec = _flush_and_reconcile(prefer=early_vote)
 
     # 5. Hard-case retry: the consensus genuinely matched NO size anchor (size_conflict)
     #    — make ONE extra high-coverage attempt (the assembler sometimes needs more reads to
@@ -272,14 +301,17 @@ def run_adaptive(
     # Only for a barcode the draw accepted: one it refused (too little coverage, or below the
     # minimum plasmid size) is skipped on purpose, and a few crosstalk reads in an unused
     # barcode must not come back as a plausible plasmid.
+    # An early vote already built it (step 4): it is reused, not built again, so the draft is
+    # the one step 4 built and the member list holds it once.
     if (config.read_consensus_enabled
             and (rec.status in ("size_conflict", "failed") or collapsed)
             and (predicted or expected)
             and pool.status == "ok"):
-        sub = _read_consensus_fallback(barcode, in_path, config,
-                                       predicted or expected, deconcat_dir)
+        sub = rc_sub if rc_tried else _read_consensus_fallback(
+            barcode, in_path, config, predicted or expected, deconcat_dir)
         if sub is not None:
-            subassemblies.append(sub)
+            if sub not in subassemblies:
+                subassemblies.append(sub)
             log.info("%s: read-guided consensus produced a %s bp draft (%s)%s",
                      barcode, sub.length, "circular" if sub.circular else "linear",
                      "; replicates show a repeat collapse" if collapsed else "")
@@ -314,6 +346,69 @@ def _read_consensus_fallback(barcode, in_path, config, anchor, deconcat_dir):
         for i in range(0, len(seq), 80):
             fh.write(seq[i:i + 80] + "\n")
     return SubAssembly(subname, result.length, result.circular, 1, assembler="read-poa")
+
+
+# The unit of a collapsed repeat is one copy of the molecule, not a molecule of its own, so
+# the reads show no peak there: reads within this fraction of the unit's length must number
+# under _UNIT_READ_SHARE of those within the same fraction of the full length (the share
+# find_candidate_peaks needs to call a smaller read-length peak a real molecule).
+_UNIT_READ_WINDOW = 0.05
+_UNIT_READ_SHARE = 0.25
+
+
+def _first_batch_collapse(barcode, subassemblies, config, predicted, expected,
+                          trim_dir) -> bool:
+    """The first batch agrees on one unit of a collapsed repeat, and the reads say so too.
+
+    All of these must hold:
+
+    * at least 3 assemblies produced a contig, and none of them is on size (within
+      ``size_anchor_tol`` of an anchor). An on-size member could be the assembler resolving
+      the repeat, and the drain would then decide;
+    * one length cluster holds a strict majority of them, and its median times 2, 3 or 4
+      matches the read consensus's anchor (the read-length peak, else the operator size), as
+      :func:`reconcile.has_repeat_collapse` defines a collapse;
+    * the reads have no molecule at the unit's length: fewer reads there than a quarter of
+      those at full length (``03_trim/length_hist.tsv``). A real plasmid of that size, as in
+      a mixture, would show its own peak. No histogram, no early vote.
+    """
+    anchor = predicted or expected
+    if not anchor:
+        return False
+    produced = [s for s in subassemblies if s.length]
+    if len(produced) < 3:
+        return False
+    if any(reconcile_step.size_matches_anchor(s.length, expected, predicted,
+                                              config.size_anchor_tol) for s in produced):
+        return False
+    best = max(reconcile_step.cluster_lengths(produced, config.reconcile_tolerance), key=len)
+    if len(best) * 2 <= len(produced):
+        return False
+    unit = statistics.median(m.length for m in best)
+    if not reconcile_step.has_repeat_collapse(best, config.reconcile_tolerance, predicted=anchor):
+        return False
+    hist_path = trim_dir / predict_step.LENGTH_HIST_FILENAME
+    if not hist_path.exists():
+        return False
+    try:
+        hist = predict_step.read_length_hist(hist_path).get(barcode) or {}
+    except (OSError, ValueError):
+        return False
+    if not hist:
+        return False
+    bin_size = predict_step._infer_bin_size(sorted(hist))
+
+    def reads_near(length: float) -> int:
+        lo, hi = length * (1 - _UNIT_READ_WINDOW), length * (1 + _UNIT_READ_WINDOW)
+        return sum(n for b, n in hist.items() if lo <= b + bin_size / 2 <= hi)
+
+    at_unit, at_full = reads_near(unit), reads_near(anchor)
+    if at_full <= 0 or at_unit >= _UNIT_READ_SHARE * at_full:
+        log.info("%s: the first batch agrees on a %d bp unit of the %d bp anchor, but the "
+                 "reads show a molecule there too (%d reads against %d at full length); no "
+                 "early vote", barcode, unit, anchor, at_unit, at_full)
+        return False
+    return True
 
 
 def _anchor_confirmed(subassemblies, config, predicted, expected) -> bool:
