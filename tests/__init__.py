@@ -26,3 +26,15 @@ atexit.register(shutil.rmtree, SESSION_TMP, True)
 # pLannotate as a process per call: the tests fake that process (subprocess.Popen) to stand in
 # for pLannotate. tests/test_plannotate_helper.py turns the helper on for its own tests.
 os.environ.setdefault("PLASVALIDATE_PLANNOTATE_HELPER", "0")
+
+# Rfam (1.3.2): annotation without Rfam runs pLannotate's own databases.yml less its Rfam block.
+# Where pLannotate isn't installed (CI, the 3.11 and 3.12 test environments) that file can't be
+# found and annotation falls back to the full search, so the tests take a fixed one: the same
+# options and cache keys on every Python. tests/test_annotate.RfamTest patches it for its own.
+from pathlib import Path as _Path                                    # noqa: E402
+from validation_engine.steps import annotate as _annotate           # noqa: E402
+
+_SOURCES = _Path(SESSION_TMP) / "plannotate_databases.yml"
+_SOURCES.write_text("---\nRfam:\n  method: infernal\n  parameters: []\n\n"
+                    "snapgene:\n  method: blastn\n", encoding="utf-8")
+_annotate._packaged_sources = lambda python: _SOURCES

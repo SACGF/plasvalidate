@@ -1,5 +1,69 @@
 # Changelog
 
+## 1.3.2
+
+- **A repeat plasmid's multimer is cut at its real period.** A multimer contig is now cut at the
+  period measured between its own copies instead of at its length divided by a whole number: on a
+  plasmid with a long direct repeat, miniasm builds spiral contigs whose turns hold different
+  numbers of copies (1.8 copies, or an extra repeat copy), and the old cut gave units hundreds of
+  bases off that still counted as votes (47 of 78 such cuts in the 1.3.1 benchmark runs; within 1%
+  of the consensus 107 of 116 now, against 48 of 104). FBC27737 barcode34 now needs 5 assemblies
+  instead of 12, and is still exact. On the four flow cells' 384 samples, 372 are exact as before,
+  no verdict changed and no wrong sequence passes; PICARD-seq's 25 plasmids with sizes, 24 exact as
+  before.
+- **A collapsed repeat goes to the read consensus at once.** When the first batch of assemblies
+  all collapse to one repeat unit (a unit 2, 3 or 4 times over makes the reads' length, and few
+  reads are unit-length, so it isn't a second molecule), the read consensus is built straight away
+  and, if it meets its usual rules, ships, instead of after the rest of the pool, the hard retry
+  and Flye. FBC27737 barcode75 (a 2,345 bp unit in two copies) now needs 4 assemblies instead of
+  14 and 52 CPU-s instead of 188, with the same sequence; on the 384 benchmark samples it fires
+  only on barcode75, where the read consensus shipped anyway.
+- **Junk reads no longer stall an assembly.** A read carrying kilobases of (GA)n, (GT)n or poly-A
+  from basecalling, after its plasmid, passes the quality filter and the length cap, and when a
+  subsample draw picks it up, minimap2's all-against-all overlap step aligns it with itself at
+  every shift of the repeat: one overlap step took 79 CPU-s against 0.6 s for the others
+  (FBC27737 barcode56). Runs of a 1-6 bp unit 500 bp or longer are now masked in the copy of the
+  reads that step uses; miniasm and minipolish still read the reads as they are. A repeat that 20%
+  or more of a draw's reads carry is never masked, since it belongs to the plasmid.
+  `PLASVALIDATE_AVA_MASK=0` turns it off. The delivered sequences are unchanged. FBC27737 barcode56 went from 109 to 23 CPU-s, barcode53 from 80 to 22, barcode31
+  from 106 to 63 and barcode37 from 128 to 86, every delivered file the same.
+- **Rfam is left out of the annotation by default** (`--rfam`, or the configuration setting
+  "Annotation: Rfam RNA search", searches it). pLannotate's Rfam search kept no feature on the
+  benchmark's clones (its one hit, RNAI, always loses to SnapGene's ori) yet cost about 11-13% of
+  a run, and up to a minute on an insert that folds into hairpins. The annotations were the same
+  on 102 of 102 distinct plasmids. The choice is in the annotation cache's key, so cached
+  annotations made with Rfam are not reused; the methods text says when Rfam was left out.
+- **Faster read checks, the same results.** The mixed-clone check counts its k-mer overlaps with
+  numpy; reads mapped one by one reuse one mappy buffer; the second plasmid takes its reads'
+  placements from the support pass instead of mapping them again, and its 600x early stop works
+  from disk too, above the 150 Mb held in memory; refine maps its reads across `--threads` in the
+  same order. Every delivered file is the same, on mixtures (FBC24981 barcodes 11 and 17,
+  FBC27737 barcode11), a clean sample and hac reads.
+- **One timeout per assembly.** The miniasm path's 600 s timeout applied to each of its three
+  tools, so one assembly could run 30 minutes (two FBC27737 samples took about 28 in the 1.3.0
+  benchmark); it is now one budget across the three. Logs no longer call miniasm the fallback.
+- **Fast annotates a design as it annotates the samples.** With `--preset fast` and a FASTA
+  design, the design was annotated in full (SwissProt and Rfam), a second search that never hit
+  the samples' cache entry: about 50 CPU-s more per sample with a design.
+- **The run page's Reference column counts the differences by kind**: "99.97% · 0 ins · 1 sub ·
+  1 del", before the differences in words, on the owner's page, its live poll and the shared run
+  page. A 10-base deletion counts once. A check stored before 1.3.2 keeps its old line.
+- **A long insertion near the design's base 1 reads as an insertion** with its position and
+  length (#4), not "the assembly does not cover the whole reference". Still a FAIL.
+- **A repeat array's WARN says the copy number the whole reads support**, with their share (#10).
+- **The dot plot as a file**: `<alias>.dotplot.svg` among the deliverables (#49).
+- **`host_reference` per sample on the command line** (#42): the sample sheet's genome wins over
+  `--host-reference` for that barcode. The portal still uses the bundled E. coli K-12.
+- **The ⋯ menu on the run page is whole** on short runs and last rows (#60): it opens upward when
+  there is more room above.
+- **The plasmid map is the same file in every run** (#56): its element ids come from its content.
+- **Annotation summaries mark `source=cache` only for entries the cache held when the run began**
+  (#57), so the column no longer depends on the order samples ran.
+- **Tooling.** `run_benchmark.py` runs the engine of its own checkout and logs its commit (#58);
+  the portal tests pass whatever the developer's disk holds (#55); the paper's Table 3 row points
+  at the LoD scorer now in the repository (#52); stage timings count the Medaka and pLannotate
+  helpers' CPU; de-concatenated read copies follow `--compress` and are freed after assembly.
+
 ## 1.3.1
 
 - **The Fast preset.** `--preset fast` on `auto` and `run-barcode`, and a built-in, read-only **Fast**
