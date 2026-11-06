@@ -112,9 +112,14 @@ without the sheet's designs, as before 1.3.1. Per barcode, the most specific win
 | both | `full_reference`, with a warning that `insert_reference` is not checked (one design per sample) |
 | neither | `--references` and the `reference` cell |
 
-With `--references` too, the run says which barcodes take their sheet's design instead. The
-`regions_bedfile`, `cut_site` and `host_reference` columns are not read, and the run says so
-when they are filled; give `--host-reference` for the run.
+With `--references` too, the run says which barcodes take their sheet's design instead.
+
+The sheet's `host_reference` column (1.3.2) names a host genome for that row's barcode, found
+the same way: its reads are filtered against that genome, and `--host-reference` is the genome
+for every barcode whose row names none (the run says which barcodes take their sheet's). A path
+that can't be found stops the run before it starts, and `--ignore-sheet-references` leaves the
+column out too. The portal doesn't read it. The `regions_bedfile` and `cut_site` columns are not
+read, and the run says so when they are filled.
 
 Every pipeline setting and its flag is in [Pipeline settings](pipeline-settings.md);
 `validation-engine auto --help` gives the same with each flag's default.

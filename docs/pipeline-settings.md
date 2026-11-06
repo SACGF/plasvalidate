@@ -144,7 +144,8 @@ doesn't take, or assembly details the A/B of every setting found nothing in:
 
 Run options of `auto`: the run folder, `-o/--output`, `-r/--host-reference` (turns host
 filtering on), `-s/--start` (resume at a stage), `--sample-sheet` (alias and `approx_size` per
-barcode, and EPI2ME's `full_reference` and `insert_reference` designs), `--ignore-sheet-references` (don't read those two columns, as before 1.3.1),
+barcode, EPI2ME's `full_reference` and `insert_reference` designs, and its `host_reference`
+host genome, which a barcode's row sets in place of `--host-reference`), `--ignore-sheet-references` (don't read those three columns, as before 1.3.1),
 `--include-unclassified`, `--no-crosscheck` and `--no-progress`. A few knobs are
 set by the pipeline itself and offered nowhere (the hard retry's own length bias, the
 homopolymer re-call that lost exact matches at scale, the minority band a variable position must
