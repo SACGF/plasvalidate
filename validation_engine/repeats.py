@@ -122,10 +122,18 @@ class ArrayCheck:
             more = "more" if self.modal_diff > 0 else "fewer"
             n = abs(self.modal_diff)
             # no ";" inside a reason: QC joins the reasons with "; "
-            return (f"{where}: most reads ({self.modal_share * 100:.0f}%) carry {n} {more} "
-                    f"cop{'y' if n == 1 else 'ies'} than the sequence (only "
+            # and the number they carry, with its share (#10)
+            return (f"{where}: most reads ({self.modal_share * 100:.0f}% of the {self.reads} "
+                    f"whole reads across it) carry {n} {more} cop{'y' if n == 1 else 'ies'} "
+                    f"than the sequence, {self.supported_copies} copies (only "
                     f"{self.same_share * 100:.0f}% carry its number)")
         return None
+
+    @property
+    def supported_copies(self) -> int:
+        """The copy number most whole reads across the array carry: the sequence's, as its
+        WARN counts it, plus the commonest difference. A label: it changes no verdict."""
+        return round(self.array.copies) + self.modal_diff
 
 
 def check(array: Array, lengths: Counter) -> ArrayCheck:
