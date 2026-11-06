@@ -73,6 +73,63 @@ class TestDriverCommands(unittest.TestCase):
         self.assertEqual(p["refs"], Path("/d/analysis/inputs/references/full_reference"))
 
 
+class TestRunsThisCheckout(unittest.TestCase):
+    """`python -m` puts the working folder first on sys.path, so a benchmark started from
+    inside another checkout ran that checkout's engine (#58)."""
+
+    def setUp(self):
+        self.rb = _load("run_benchmark")
+
+    def _other_checkout(self, d: Path) -> Path:
+        (d / "validation_engine").mkdir()
+        (d / "validation_engine" / "__init__.py").write_text("")
+        return d
+
+    def test_the_engine_is_this_checkouts_from_inside_another(self):
+        import os
+        import sys
+        other = self._other_checkout(temp_dir(self))
+        here = os.getcwd()
+        os.chdir(other)
+        try:
+            env = dict(os.environ, PYTHONPATH="")
+            self.assertEqual(self.rb.engine_loaded(sys.executable, env),
+                             ROOT / "validation_engine")
+        finally:
+            os.chdir(here)
+
+    def test_the_runs_start_in_the_repo_root_and_the_log_names_the_engine(self):
+        import contextlib
+        import io
+        import os
+        other = self._other_checkout(temp_dir(self))
+        here = os.getcwd()
+        os.chdir(other)
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = self.rb.main(["--data", "data", "--out", "out", "--flow-cell", "FBC1",
+                                   "--dry-run"])
+        finally:
+            os.chdir(here)
+        self.assertEqual(rc, 0)
+        text = out.getvalue()
+        self.assertIn(f"(engine {ROOT / 'validation_engine'},", text)
+        # the relative folders were made absolute, as the engine runs elsewhere
+        self.assertIn(f" {other.resolve() / 'data' / 'basecalls' / 'sup' / 'FBC1'} ", text)
+        self.assertIn(f"-o {other.resolve() / 'out' / 'out_FBC1_default'} ", text)
+
+    def test_another_engine_stops_it(self):
+        import contextlib
+        import io
+        self.rb.engine_loaded = lambda py, env: Path("/elsewhere/validation_engine")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = self.rb.main(["--data", "/d", "--out", "/o", "--dry-run"])
+        self.assertEqual(rc, 2)
+        self.assertIn("not this checkout", err.getvalue())
+
+
 @requires_mappy
 class TestScorer(unittest.TestCase):
     def test_counts_only_exact_designs(self):

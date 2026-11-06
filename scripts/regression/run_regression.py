@@ -181,6 +181,18 @@ def tool_env() -> dict:
     return dict(os.environ, PATH=bindir + os.pathsep + path if path else bindir)
 
 
+def engine_note(cwd: Path) -> str:
+    """Which validation_engine the runs load (they run in *cwd*), and its commit."""
+    r = subprocess.run([sys.executable, "-c", "import validation_engine; print(validation_engine.__file__)"],
+                       cwd=cwd, env=tool_env(), capture_output=True, text=True)
+    where = Path(r.stdout.strip()).resolve().parent if r.returncode == 0 else None
+    if where is None:
+        return "engine: not importable"
+    c = subprocess.run(["git", "-C", str(where), "rev-parse", "--short", "HEAD"],
+                       capture_output=True, text=True)
+    return f"engine: {where} ({c.stdout.strip() or 'not a checkout'})"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", type=Path, required=True, help="work folder (runs go here)")
@@ -198,8 +210,11 @@ def main(argv=None) -> int:
                     help="compare the delivered sequences only, not verdicts or reasons (CI, "
                          "which has no pLannotate database, so annotates nothing)")
     args = ap.parse_args(argv)
+    args.out = args.out.resolve()               # the runs start in the repo root
     if args.cpu:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    args.out.mkdir(parents=True, exist_ok=True)
+    print(engine_note(args.out if args.installed else REPO), flush=True)
     be = backend()
     groups: dict[str, list[str]] = {}
     for row in read_panel():
