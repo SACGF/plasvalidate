@@ -139,6 +139,17 @@ the same answer in any order. Stages worth knowing about:
   depth. The mean is taken over error probabilities, as for the reads. It is not Medaka's
   quality, so it can't be compared number for number with EPI2ME's mean quality. The FASTQ is
   written only when the track is of the delivered bases and the support step used reads.
+- **Kept read alignments** (`read_alignments.py`, #7). The support pileup also writes where
+  each read it used aligned to the delivered sequence (start on the doubled sequence, strand,
+  CIGAR; no bases) as `13_support/<bc>.read_alignments.tsv.gz`, about 0.1 MB a sample at the
+  2,000x the pileup samples to (with `--support-max-depth 0`, the first 2,000x of reads). The
+  portal keeps it in the deliverables' `support/`, so it counts in the owner's disk use and
+  goes with the run's results. A design given after the run (the portal's Validate, the
+  command line's `validate`) and Compare measure an insertion or deletion from it by the
+  run's own rule: its length in each read between the bases either side of all of the
+  stretch it could sit at (`reference_support.indel_spans`), so the share is the one the
+  same design given with the run reports. A sample run before it was kept has none: its
+  insertions and deletions outside a measured run show no share.
 - **Origin rotation** (`steps/reorient.py`) starts each plasmid at its highest-ranked origin
   of replication on the forward strand, found with pLannotate, or in a fixed sequence-based
   frame when no origin is recognised. With `--references` it rotates to the design instead:

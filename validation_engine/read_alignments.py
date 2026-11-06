@@ -19,6 +19,7 @@ from __future__ import annotations
 import gzip
 import re
 import zlib
+from array import array
 from bisect import bisect_right
 from collections import Counter
 from pathlib import Path
@@ -81,9 +82,9 @@ def _header(line: str) -> dict:
     return out
 
 
-def load(path: Path, seq: str) -> list[tuple[int, list[tuple[int, str]]]] | None:
-    """The alignments kept in *path*, ``[(start, [(length, op), ...])]``, or None when there is
-    no such file or it was made on another sequence than *seq*."""
+def _read(path: Path, seq: str, each):
+    """``[each(start, [(length, op), ...])]`` for the alignments kept in *path*, or None when
+    there is no such file or it was made on another sequence than *seq*."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -99,10 +100,16 @@ def load(path: Path, seq: str) -> list[tuple[int, list[tuple[int, str]]]] | None
             out = []
             for line in fh:
                 start, _strand, cigar = line.rstrip("\n").split("\t")
-                out.append((int(start), [(int(n), op) for n, op in _CIGAR.findall(cigar)]))
+                out.append(each(int(start), [(int(n), op) for n, op in _CIGAR.findall(cigar)]))
             return out
     except (OSError, ValueError, EOFError):
         return None
+
+
+def load(path: Path, seq: str) -> list[tuple[int, list[tuple[int, str]]]] | None:
+    """The alignments kept in *path*, ``[(start, [(length, op), ...])]``, or None when there is
+    no such file or it was made on another sequence than *seq*."""
+    return _read(path, seq, lambda start, ops: (start, ops))
 
 
 def _blocks(start: int, ops, L: int):
@@ -110,7 +117,7 @@ def _blocks(start: int, ops, L: int):
     them (support._pileup_chunk): ``(reference starts, query starts, lengths)``."""
     cap = min(sum(n for n, op in ops if op != "I"), L)
     r, qi = start, 0
-    rs, qs, ns = [], [], []
+    rs, qs, ns = array("l"), array("l"), array("l")
     for n, op in ops:
         if r - start >= cap:
             break
@@ -139,12 +146,16 @@ def measure(alignments, L: int, spans) -> list[Counter]:
     """For each stretch in *spans* (0-based, inclusive; empty when lo == hi + 1) a Counter of
     its length in each read, between the bases either side of it, by support._pileup_chunk's
     rule: both flanks matched, the one before met first, within one pass over the circle."""
+    return _measure([_blocks(start, ops, L) for start, ops in alignments], L, spans)
+
+
+def _measure(reads, L: int, spans) -> list[Counter]:
+    """:func:`measure` on each read's matched stretches (:func:`_blocks`)."""
     out = [Counter() for _ in spans]
     if not L:
         return out
     flanks = [((lo - 1) % L, (hi + 1) % L) for lo, hi in spans]
-    for start, ops in alignments:
-        blocks = _blocks(start, ops, L)
+    for blocks in reads:
         if not blocks[0]:
             continue
         for k, (a, b) in enumerate(flanks):
@@ -172,20 +183,24 @@ class ReadRuns(dict):
     def __init__(self, measured=(), *, path: Path | None = None, seq: str = ""):
         super().__init__(measured)
         self._path, self._seq = (Path(path) if path else None), seq.upper()
-        self._alignments = None
+        self._reads = None
         self._loaded = False
 
     @property
-    def alignments(self):
+    def _matched(self):
+        """Each kept read's matched stretches (read once, held as arrays: a 7 kb plasmid's
+        2,000x is a few MB), or None without kept alignments."""
         if not self._loaded:
             self._loaded = True
             if self._path is not None and self._seq:
-                self._alignments = load(self._path, self._seq)
-        return self._alignments
+                L = len(self._seq)
+                self._reads = _read(self._path, self._seq,
+                                    lambda start, ops: _blocks(start, ops, L))
+        return self._reads
 
     @property
     def has_alignments(self) -> bool:
-        return self.alignments is not None
+        return self._matched is not None
 
     def __bool__(self) -> bool:
         return bool(len(self)) or self.has_alignments
@@ -193,8 +208,8 @@ class ReadRuns(dict):
     def get(self, key, default=None):
         if key in self:
             return self[key]
-        if self.alignments is None or not isinstance(key, tuple) or len(key) != 2:
+        if self._matched is None or not isinstance(key, tuple) or len(key) != 2:
             return default
-        (counts,) = measure(self.alignments, len(self._seq), [(key[0] - 1, key[1] - 1)])
+        (counts,) = _measure(self._matched, len(self._seq), [(key[0] - 1, key[1] - 1)])
         self[key] = (sum(counts.values()), dict(counts))
         return self[key]
