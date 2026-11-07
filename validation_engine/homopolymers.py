@@ -5,7 +5,7 @@ Nanopore reads miscount long runs (a poly-A tail of 20+ is read anywhere over a 
 so two clones of one plasmid can come out a base or two apart in a long run, and their
 recovered sizes differ although the plasmids may not. Users saw a 24-A tail called 22 to 28
 across clones and asked whether that could be fixed. It can't be from the reads, but it can be
-shown: the support step measures every run of 6 or more in every read (13_support/<barcode>.
+shown: the support step measures every run of 4 or more in every read (13_support/<barcode>.
 homopolymers.tsv); this reads that table back as, for each long run, the length in the
 sequence, the lengths most reads show, the reference's length when a reference covers it, and
 whether the reads back the sequence's length (QC's own test, qc.uncertain_homopolymers). The

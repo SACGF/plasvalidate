@@ -43,12 +43,21 @@ TRACK_SUFFIX = "base_support.tsv"
 RUNS_SUFFIX = "indel_runs.tsv"     # per-read lengths of the stretches differences sit in
 HOMOPOLYMER_SUFFIX = "homopolymers.tsv"   # per-read lengths of every long homopolymer
 REPEATS_SUFFIX = "repeats.tsv"     # per-read lengths of every tandem repeat array (repeats.py)
-# Runs this long or longer are measured read by read: where nanopore reads (hac above all)
-# miscount a run, and a consensus one base off can otherwise pass unseen.
+# Runs this long or longer are measured read by read, for QC's run-length check: where
+# nanopore reads (hac above all) miscount a run, and a consensus one base off can otherwise
+# pass unseen. From 4 since 1.3.3 (6 before): a run of 5 or 6 delivered a base short was
+# never measured (scripts/benchmark/homopolymer).
+HOMOPOLYMER_CHECK_MIN = 4
+# The long runs: those the size range allows a miscount of (homopolymers.size_range), as
+# measured up to 1.3.2.
 HOMOPOLYMER_MEASURE_MIN = 6
+# Each run is also measured with this many bases either side (the wide_ columns): a base lost
+# or gained just beside a run, where reads of the run blur into its neighbours (FBC27737
+# barcode90's ATCTCCCCCC delivered as ATTCCCCCC), shows there and not in the run alone.
+HOMOPOLYMER_WIDE_PAD = 2
 
 
-def _homopolymer_spans(seq: str, min_run: int = HOMOPOLYMER_MEASURE_MIN):
+def _homopolymer_spans(seq: str, min_run: int = HOMOPOLYMER_CHECK_MIN):
     """Every run of *min_run* or more identical bases in *seq*, as (lo, hi, base), 0-based and
     inclusive. The plasmid is circular: a run across base 1 (lo > hi) is one run, the last
     one listed. A plasmid with no origin is turned to start at its longest A or T run
@@ -323,8 +332,10 @@ def pileup_barcode(
     homopolymers = _homopolymer_spans(seq)
     from ..repeats import find_arrays
     arrays = find_arrays(seq)
+    pad = HOMOPOLYMER_WIDE_PAD
+    wide = [((lo - pad) % L, (hi + pad) % L) for lo, hi, _ in homopolymers]
     measured = (spans + [(lo, hi) for lo, hi, _ in homopolymers]
-                + [(a.start, a.end) for a in arrays])
+                + [(a.start, a.end) for a in arrays] + wide)
     runs = [Counter() for _ in measured]            # each span's length, read by read
     reads_sampled = reads_used = 0
     nthreads = max(1, threads)
@@ -471,17 +482,24 @@ def pileup_barcode(
             for (lo, hi), c in zip(spans, runs):
                 fh.write(f"{lo + 1}\t{hi + 1}\t{sum(c.values())}\t"
                          + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
+    hp_at, arrays_at = len(spans), len(spans) + len(homopolymers)
+    wide_at = arrays_at + len(arrays)
     with open(out_dir / f"{barcode}.{HOMOPOLYMER_SUFFIX}", "w", encoding="utf-8") as fh:
-        fh.write("start\tend\tbase\tlength\treads\tlengths\n")
-        for (lo, hi, base), c in zip(homopolymers, runs[len(spans):len(spans) + len(homopolymers)]):
-            # (end before start: the run crosses base 1)
+        fh.write("start\tend\tbase\tlength\treads\tlengths"
+                 "\twide_start\twide_end\twide_reads\twide_lengths\n")
+        for (lo, hi, base), c, (wlo, whi), w in zip(homopolymers, runs[hp_at:arrays_at], wide,
+                                                     runs[wide_at:]):
+            # (end before start: the run crosses base 1); wide_: the run and
+            # HOMOPOLYMER_WIDE_PAD bases either side
             fh.write(f"{lo + 1}\t{hi + 1}\t{base}\t{(hi - lo) % L + 1}\t{sum(c.values())}\t"
-                     + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
+                     + ";".join(f"{k}:{v}" for k, v in sorted(c.items()))
+                     + f"\t{wlo + 1}\t{whi + 1}\t{sum(w.values())}\t"
+                     + ";".join(f"{k}:{v}" for k, v in sorted(w.items())) + "\n")
 
     if arrays:
         with open(out_dir / f"{barcode}.{REPEATS_SUFFIX}", "w", encoding="utf-8") as fh:
             fh.write("start\tend\tperiod\tcopies\treads\tlengths\n")
-            for a, c in zip(arrays, runs[len(spans) + len(homopolymers):]):
+            for a, c in zip(arrays, runs[arrays_at:wide_at]):
                 fh.write(f"{a.start + 1}\t{a.end + 1}\t{a.period}\t{a.copies:.1f}\t"
                          f"{sum(c.values())}\t"
                          + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")

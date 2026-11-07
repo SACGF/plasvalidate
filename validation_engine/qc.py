@@ -456,7 +456,12 @@ class QCThresholds:
         )
 
 
-HOMOPOLYMER_RATIO = 0.7     # another length with this share of the delivered length's reads
+# A run's length is uncertain when a longer length has this share of the delivered length's
+# reads or more, or a shorter length this share (1.3.3, #8; one 0.7 either way before): reads
+# undercount runs, so a shorter length needs more reads before it says the run is too long.
+# Set on one-base errors planted in the benchmark's runs (scripts/benchmark/homopolymer).
+HOMOPOLYMER_LONGER = 0.7
+HOMOPOLYMER_SHORTER = 0.9
 HOMOPOLYMER_MIN_READS = 20
 
 
@@ -465,16 +470,26 @@ class UncertainRun:
     start: int            # 1-based, on the delivered sequence
     base: str
     length: int
-    alt_length: int       # the other length the most reads show
+    alt_length: int       # the other length the most reads show (of the stretch, if wide)
     here: float           # share of reads showing the delivered length
     alt: float            # share showing the other one
+    wide: int = 0         # the run and the bases either side: this stretch's length, else 0
 
     def label(self) -> str:
+        if self.wide:
+            return (f"base {self.start:,}: the sequence has {self.length} {self.base}, but the "
+                    f"reads disagree on the bases around it ({self.alt * 100:.0f}% show the "
+                    f"{self.wide} bases from {self.start - (self.wide - self.length) // 2:,} as "
+                    f"{self.alt_length}, {self.here * 100:.0f}% as {self.wide})")
         return (f"base {self.start:,}: the sequence has {self.length} {self.base}, but the reads "
                 f"disagree ({self.alt * 100:.0f}% show {self.alt_length}, {self.here * 100:.0f}% "
                 f"show {self.length})")
 
     def short(self) -> str:
+        if self.wide:
+            return (f"base {self.start:,} ({self.length} {self.base}; {self.alt * 100:.0f}% of "
+                    f"reads show the {self.wide} bases around it as {self.alt_length}, "
+                    f"{self.here * 100:.0f}% as {self.wide})")
         return (f"base {self.start:,} ({self.length} {self.base}; {self.alt * 100:.0f}% of reads "
                 f"show {self.alt_length}, {self.here * 100:.0f}% show {self.length})")
 
@@ -489,29 +504,59 @@ def _at_origin(row: dict, length: int | None) -> bool:
     return end < start or start == 1 or (length is not None and end == length)
 
 
-def uncertain_homopolymers(rows: list[dict]) -> list[UncertainRun]:
-    """Runs whose delivered length the reads don't back: another length has at least
-    HOMOPOLYMER_RATIO of the delivered length's reads. *rows* are the support step's
-    homopolymers.tsv. Calibrated on 384 sup and 384 hac clones: it catches all 49 hac runs
-    that are one base off, and warns on 26 correct hac and 23 sup clones."""
+def _counts(text: str) -> dict[int, int]:
+    return {int(k): int(v) for k, v in (x.split(":") for x in (text or "").split(";") if x)}
+
+
+def _disputed(counts: dict[int, int], length: int) -> tuple[int, int] | None:
+    """(reads, length) of the other length that says *length* is wrong, or None: a longer
+    length with HOMOPOLYMER_LONGER of its reads or more, or a shorter one with
+    HOMOPOLYMER_SHORTER; the one with more reads when both do, the nearer on a tie."""
+    here = counts.get(length, 0)
+    hits = []
+    for side, share in ((1, HOMOPOLYMER_LONGER), (-1, HOMOPOLYMER_SHORTER)):
+        alts = [(v, -abs(k - length), k) for k, v in counts.items()
+                if v and (k - length) * side > 0]
+        if alts and max(alts)[0] >= share * here:
+            hits.append(max(alts))
+    if not hits:
+        return None
+    alt_n, _, alt_len = max(hits)
+    return alt_n, alt_len
+
+
+def uncertain_homopolymers(rows: list[dict], length: int | None = None) -> list[UncertainRun]:
+    """Runs whose delivered length the reads don't back (_disputed), judged on the run and on
+    the run with HOMOPOLYMER_WIDE_PAD bases either side (the wide_ columns, when the stretch
+    lies inside the sequence of *length*). *rows* are the support step's homopolymers.tsv.
+    Set on the benchmark's runs with one-base errors planted, tuned on half of the designs and
+    tested on the other half (scripts/benchmark/homopolymer): on that half it caught 350 of
+    350 hac and 362 of 364 sup wrong runs (1.3.2's rule 260 and 255) and warned 16 of 193
+    correct hac and 8 of 200 sup clones (23 and 9)."""
     out: list[UncertainRun] = []
     for r in rows:
         try:
-            n, length = int(r["reads"]), int(r["length"])
-            counts = {int(k): int(v) for k, v in
-                      (x.split(":") for x in (r.get("lengths") or "").split(";") if x)}
+            n, run_len = int(r["reads"]), int(r["length"])
+            counts = _counts(r.get("lengths"))
         except (KeyError, ValueError):
             continue
-        if n < HOMOPOLYMER_MIN_READS:
+        hit = _disputed(counts, run_len) if n >= HOMOPOLYMER_MIN_READS else None
+        if hit:
+            out.append(UncertainRun(int(r["start"]), r.get("base", ""), run_len, hit[1],
+                                    counts.get(run_len, 0) / n, hit[0] / n))
             continue
-        here = counts.get(length, 0)
-        others = [(v, -abs(k - length), k) for k, v in counts.items() if k != length]
-        if not others:
+        try:
+            ws, we, wn = int(r["wide_start"]), int(r["wide_end"]), int(r["wide_reads"])
+            wide = _counts(r.get("wide_lengths"))
+        except (KeyError, ValueError, TypeError):
             continue
-        alt_n, _, alt_len = max(others)
-        if alt_n >= HOMOPOLYMER_RATIO * here:
-            out.append(UncertainRun(int(r["start"]), r.get("base", ""), length, alt_len,
-                                    here / n, alt_n / n))
+        if wn < HOMOPOLYMER_MIN_READS or not 1 < ws <= we or (length and we >= length):
+            continue
+        hit = _disputed(wide, we - ws + 1)
+        if hit:
+            out.append(UncertainRun(int(r["start"]), r.get("base", ""), run_len, hit[1],
+                                    wide.get(we - ws + 1, 0) / wn, hit[0] / wn,
+                                    wide=we - ws + 1))
     return out
 
 
@@ -1176,7 +1221,7 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
                 # a run at or across base 1 is measured for the report, not judged (yet):
                 # only runs inside the sequence were judged before
                 rec.uncertain_homopolymers = uncertain_homopolymers(
-                    [r for r in _read_rows(hp) if not _at_origin(r, rec.length)])
+                    [r for r in _read_rows(hp) if not _at_origin(r, rec.length)], rec.length)
                 break
         for rp in (subtrees / bc / "13_support" / f"{bc}.repeats.tsv",
                    run_dir / "13_support" / f"{bc}.repeats.tsv"):
