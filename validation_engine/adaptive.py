@@ -587,6 +587,13 @@ def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
                               subsample_names=names)
     else:
         consensus_len, rep, agreement, size_ok = chosen
+        if rep.subname != prefer:
+            other = reconcile_step.avoid_misjoin(rep, subassemblies,
+                                                 config.reconcile_tolerance, deconcat_dir)
+            if other is not rep:
+                log.info("%s: %s carries a stretch the other assemblies don't (a misjoin); "
+                         "using %s", barcode, rep.subname, other.subname)
+                rep, consensus_len = other, other.length
         out_path = reconcile_dir / f"{barcode}.fasta"
         src = deconcat_dir / rep.subname / "assembly.fasta"
         circular = rep.circular
