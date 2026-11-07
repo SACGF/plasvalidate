@@ -16,13 +16,14 @@ run keep no read share ("-").
 
 from __future__ import annotations
 
-import gzip
 import re
 import zlib
 from array import array
 from bisect import bisect_right
 from collections import Counter
 from pathlib import Path
+
+from .fastq import ZLIB_ERRORS, gzip_open
 
 SUFFIX = "read_alignments.tsv.gz"
 # With an uncapped pileup (--support-max-depth 0) only this many x are kept (the read checks'
@@ -50,27 +51,40 @@ def path_for(folder: Path, barcode: str) -> Path:
 class Writer:
     """Writes one barcode's alignments as the pileup takes reads: ``add`` takes
     ``(start, strand, cigar)`` for each read used, *start* on the doubled sequence and
-    *cigar* mappy's. Stops keeping reads once *cap_bp* aligned bases are held (0: every read)."""
+    *cigar* mappy's. Holds them until ``close``, which writes them sorted, so the file does not
+    depend on the order the reads came in (a walk shared with the read checks and the
+    pileup's own see them in different orders). Over *cap_bp* aligned bases (0: no cap) it
+    keeps the reads a hash of each alignment ranks first, again whatever their order."""
 
     def __init__(self, path: Path, seq: str, cap_bp: float = 0.0):
         self.path = Path(path)
         self.cap_bp = cap_bp
         self.kept = 0
         self.bases = 0
-        self._fh = gzip.open(self.path, "wt", encoding="ascii", compresslevel=6)
-        self._fh.write(f"{_MAGIC}\tlength={len(seq)}\tcrc32={checksum(seq)}\n"
-                       "start\tstrand\tcigar\n")
+        self._head = f"{_MAGIC}\tlength={len(seq)}\tcrc32={checksum(seq)}\nstart\tstrand\tcigar\n"
+        self._rows: list[tuple[int, str, str, int]] = []
 
     def add(self, rows) -> None:
         for start, strand, cigar in rows:
-            if self.cap_bp and self.bases >= self.cap_bp:
-                return
-            self._fh.write(f"{start}\t{'+' if strand == 1 else '-'}\t{cigar_text(cigar)}\n")
-            self.kept += 1
-            self.bases += sum(n for n, op in cigar if op in (0, 2, 3))
+            self._rows.append((start, "+" if strand == 1 else "-", cigar_text(cigar),
+                               sum(n for n, op in cigar if op in (0, 2, 3))))
 
     def close(self) -> None:
-        self._fh.close()
+        rows = self._rows
+        if self.cap_bp and sum(r[3] for r in rows) > self.cap_bp:
+            ranked = sorted(rows, key=lambda r: (zlib.crc32(f"{r[0]}{r[1]}{r[2]}".encode()), r))
+            rows, held = [], 0
+            for r in ranked:
+                if held >= self.cap_bp:
+                    break
+                rows.append(r)
+                held += r[3]
+        rows = sorted(rows)
+        self.kept, self.bases = len(rows), sum(r[3] for r in rows)
+        with gzip_open(self.path, "wt", encoding="ascii", compresslevel=6) as fh:
+            fh.write(self._head)
+            fh.writelines(f"{start}\t{strand}\t{cigar}\n" for start, strand, cigar, _ in rows)
+        self._rows = []
 
 
 def _header(line: str) -> dict:
@@ -89,7 +103,7 @@ def _read(path: Path, seq: str, each):
     if not path.is_file():
         return None
     try:
-        with gzip.open(path, "rt", encoding="ascii") as fh:
+        with gzip_open(path, "rt", encoding="ascii") as fh:
             head = fh.readline()
             if not head.startswith(_MAGIC):
                 return None
@@ -102,7 +116,7 @@ def _read(path: Path, seq: str, each):
                 start, _strand, cigar = line.rstrip("\n").split("\t")
                 out.append(each(int(start), [(int(n), op) for n, op in _CIGAR.findall(cigar)]))
             return out
-    except (OSError, ValueError, EOFError):
+    except (OSError, ValueError, EOFError, *ZLIB_ERRORS):
         return None
 
 
