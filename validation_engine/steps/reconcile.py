@@ -291,6 +291,76 @@ def choose_consensus(
     return consensus_len, rep, agreement, size_ok
 
 
+# Bases of the chosen member's sequence that most other members of its length cluster don't
+# carry, from which it is a misjoin, not read noise: FBC24981
+# barcode34's hac sub12 began with 305 bp of the plasmid's other strand from elsewhere, the
+# same length as the right unit, and the length rules above chose it (1.3.3).
+MISJOIN_GAP = 50
+
+
+def _disagreement(ref: str, query: str) -> tuple[int, int]:
+    """``(uncovered, edits)``: bases of *query* that no alignment to the circular *ref* on the
+    strand of its longest alignment covers, and the edits in the alignments that do. A piece
+    of the other strand (a fold-back misjoin) counts as uncovered."""
+    import mappy
+
+    aligner = mappy.Aligner(seq=ref + ref, preset="asm5")
+    hits = list(aligner.map(query)) if aligner else []
+    if not hits:
+        return len(query), 0
+    strand = max(hits, key=lambda h: h.q_en - h.q_st).strand
+    covered = bytearray(len(query))
+    edits = 0
+    for hit in hits:
+        if hit.strand == strand:
+            covered[hit.q_st:hit.q_en] = b"\x01" * (hit.q_en - hit.q_st)
+            edits += hit.NM
+    return len(query) - sum(covered), edits
+
+
+def avoid_misjoin(rep: SubAssembly, subs: list[SubAssembly], tolerance: float,
+                  unit_dir: Path) -> SubAssembly:
+    """*rep*, or when the rest of its length cluster leave ``MISJOIN_GAP`` bp or more of it
+    uncovered (most of them: the lower median), the member the others but *rep* cover that has the
+    fewest edits against all the others (ties by the representative's own preference:
+    monomer, circular, nearest the cluster's median). *rep* still counts in the edits: away
+    from its misjoin it is a vote like any other. *unit_dir* holds each member's
+    ``<subname>/assembly.fasta``. With fewer than three members, or none the others cover,
+    *rep* stands."""
+    cluster = next((cl for cl in cluster_lengths([s for s in subs if s.length], tolerance)
+                    if rep in cl), [])
+    if len(cluster) < 3:
+        return rep
+    seqs = {}
+    for m in cluster:
+        path = unit_dir / m.subname / "assembly.fasta"
+        if not path.exists():
+            return rep
+        seqs[m.subname] = _read_single_fasta(path)[1].upper()
+
+    def against(i: int) -> list[tuple[int, int, int]]:
+        """``(other's position, uncovered, edits)`` of member *i* against each other one."""
+        return [(j, *_disagreement(seqs[o.subname], seqs[cluster[i].subname]))
+                for j, o in enumerate(cluster) if j != i]
+
+    r = next(i for i, m in enumerate(cluster) if m is rep)
+    if statistics.median_low(u for _, u, _ in against(r)) < MISJOIN_GAP:
+        return rep
+    cluster_median = round(statistics.median(m.length for m in cluster))
+    best, best_key = rep, None
+    for i, m in enumerate(cluster):
+        if i == r:
+            continue
+        d = against(i)
+        if statistics.median_low(u for j, u, _ in d if j != r) >= MISJOIN_GAP:
+            continue
+        key = (statistics.median(e for _, _, e in d), 0 if m.copies == 1 else 1,
+               0 if m.circular else 1, abs(m.length - cluster_median))
+        if best_key is None or key < best_key:
+            best, best_key = m, key
+    return best
+
+
 _OVERLAP_CAP = 300      # bp; a wrap-around seam on a linear-reported circular contig
 
 
@@ -375,6 +445,9 @@ def run(assemble_dir: Path, output_dir: Path, *, tolerance: float = 0.1) -> list
             continue
 
         consensus_len, rep, agreement, size_ok = chosen
+        other = avoid_misjoin(rep, subs, tolerance, assemble_dir)
+        if other is not rep:                     # no size anchors here: size_ok stays True
+            rep, consensus_len = other, other.length
         out_path = output_dir / f"{barcode}.fasta"
         src = assemble_dir / rep.subname / "assembly.fasta"
         circular = rep.circular
