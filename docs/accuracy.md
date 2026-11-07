@@ -60,9 +60,9 @@ Agreement with the design and the verdict are separate outcomes:
 
 | Basecalls | Agreement with the design | PASS | WARN | FAIL | Total |
 |---|---|---|---|---|---|
-| SUP | exact | 338 | 26 | 8 | 372 |
+| SUP | exact | 346 | 18 | 8 | 372 |
 | SUP | differs | 0 | 4 | 0 | 4 |
-| HAC | exact | 300 | 46 | 7 | 353 |
+| HAC | exact | 310 | 36 | 7 | 353 |
 | HAC | differs | 0 | 22 | 1 | 23 |
 
 Among the scored samples, no assembly that differed from the design received a PASS. The
@@ -78,10 +78,13 @@ of these samples and lists the difference with the reads behind it: 68% of reads
 designs, barcode02's base is carried by 99.7% of reads, and barcode19's shorter run by 97% (a
 homopolymer, which the report marks as a place nanopore reads can miscount).
 
-Flags also fall on assemblies that match the design, which adds review work. On SUP, 34 of
-the 372 (9%) were flagged: 16 for mixtures and second versions present in their reads, and 18
-for homopolymer lengths the reads disagree on (barcodes 20, 21, 22, 24, 25 and 91, on some
-flow cells). On HAC, 53 of the 353 (15%) were flagged, mostly for homopolymer lengths.
+Flags also fall on assemblies that match the design, which adds review work. On SUP, 26 of
+the 372 (7%) were flagged: 16 for mixtures and second versions present in their reads, and 10
+for homopolymer lengths the reads disagree on (barcodes 22 and 25 on every flow cell, 91 on
+two). On HAC, 43 of the 353 (12%) were flagged, 28 of them for homopolymer lengths. These are
+1.3.3's verdicts: its homopolymer rule flags fewer correct clones (18 on SUP and 35 on HAC
+before; `scripts/benchmark/homopolymer/`). The match counts and timings on this page are 1.3.1's;
+1.3.3 matches the same numbers (372 SUP, 353 HAC).
 
 The benchmark holds preparations a single consensus can hide, and PlasValidate flagged every
 one above its detection floor:
