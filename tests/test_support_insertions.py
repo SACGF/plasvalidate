@@ -87,8 +87,8 @@ class TestInsertionCounts(unittest.TestCase):
         self.assertEqual(rows[0]["lengths"], "6:70;7:30")
 
 
-    def test_every_homopolymer_of_six_or_more_is_measured(self):
-        # no reference needed: every run of 6+ identical bases in the delivered plasmid gets
+    def test_every_homopolymer_of_four_or_more_is_measured(self):
+        # no reference needed: every run of 4+ identical bases in the delivered plasmid gets
         # each read's length, so QC can see whether the reads back it (hac reads miscount
         # long runs, and a consensus one base off used to PASS)
         from validation_engine.fastq import FastqRecord, open_text, write_record
@@ -109,11 +109,16 @@ class TestInsertionCounts(unittest.TestCase):
                 write_record(fh, FastqRecord(f"@r{i}", read, "+", "I" * len(read)))
         support.pileup_barcode("bc", d / "final.fasta", d / "reads.fastq", d / "out")
         rows = list(csv.DictReader(open(d / "out" / "bc.homopolymers.tsv"), delimiter="\t"))
-        self.assertEqual(len(rows), 1)                            # the 5 C run is too short
-        r = rows[0]
+        rows = [r for r in rows if int(r["length"]) >= 5]        # the plain parts' own runs of 4
+        self.assertEqual(len(rows), 2)                            # from 1.3.3 a 5 C run is too
+        r, c5 = rows
         self.assertEqual((r["start"], r["end"], r["base"], r["length"], r["reads"]),
                          (str(len(a) + 1), str(len(a) + 7), "G", "7", "100"))
         self.assertEqual(r["lengths"], "6:40;7:60")
+        # and with two bases either side, where a base lost beside the run shows
+        self.assertEqual((r["wide_start"], r["wide_end"], r["wide_lengths"]),
+                         (str(len(a) - 1), str(len(a) + 9), "10:40;11:60"))
+        self.assertEqual((c5["base"], c5["length"], c5["lengths"]), ("C", "5", "5:100"))
 
 
 if __name__ == "__main__":

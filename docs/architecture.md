@@ -175,7 +175,7 @@ support).
 | Second version | | one position (outside a homopolymer or a Dam or Dcm site) where 20% or more of the reads carry another base |
 | Deletion or insertion in part of the molecules | carried by 20% or more of the reads that could show it, 10 or more, with each strand carrying a fifth | from 15% |
 | Reads disagree with the sequence | more than half the reads | |
-| Homopolymer of 6 or more | | another length has at least 0.7 times the reads of the delivered one |
+| Homopolymer of 4 or more, alone or with two bases either side | | a longer length has at least 0.7 times the reads of the delivered one, or a shorter length 0.9 times |
 | Repeat artefact (copies within 5 bases or 0.1%) | a concatemer, or copies no full-length read confirms | at least 5 reads run across the whole molecule and agree with it |
 | Depth | below 60x consensus depth (the target coverage) | |
 
