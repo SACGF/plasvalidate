@@ -10,6 +10,11 @@ of the designs and tested once on the other half, as K1's low-depth rule was
 |---|---|
 | `measure.py` | the harness: each sample's runs measured read by read, as delivered and with errors planted |
 | `score.py` | the rules, the tuning grid, the pre-registered choice and the scoring |
+| `engine_check.py` | the changed engine's own support step and QC against `score.py`'s prediction |
+
+The rule chosen is in `validation_engine/qc.py` (`HOMOPOLYMER_LONGER`, `HOMOPOLYMER_SHORTER`,
+`uncertain_homopolymers`); the support step measures runs from 4 and writes each run's
+two-bases-wider stretch in `homopolymers.tsv`'s `wide_` columns (`steps/support.py`).
 
 ## The data
 
@@ -85,6 +90,47 @@ length `k`.
 **A re-call** (correcting the run instead of warning): change a run to D - 1 or D + 1 where the
 reads fit it better than D by more than t per read (0.25, 0.5, 1.0) and each strand's reads
 most often show it.
+
+## Result (scored once on the held-out half, 7 Nov 2026)
+
+    python scripts/benchmark/homopolymer/score.py --data $O/hac.jsonl $O/sup.jsonl \
+        $O/tiers_sup.jsonl --set test --rule 'asym(a=0.7,b=0.9;min4;pad0+2)'
+
+| held-out half | hac: correct clones warned | hac: wrong runs caught | sup: correct clones warned | sup: wrong runs caught |
+|---|---|---|---|---|
+| 1.3.2's rule | 23 / 193 | 260 / 350 (planted 251 / 341, real 9 / 9) | 9 / 200 | 255 / 364 (planted 254 / 360, real 1 / 4) |
+| chosen | **16 / 193** | **350 / 350** (planted 341 / 341, real 9 / 9) | **8 / 200** | **362 / 364** (planted 360 / 360, real 2 / 4) |
+
+**The gate passes** on both basecallers: more wrong runs caught, fewer correct clones warned, no
+wrong run 1.3.2 caught is missed (0 lost), and no sequence is changed (the rule warns; the
+re-call was not adopted). Over both halves, correct clones warned: hac **28 of 353** (1.3.2: 36),
+sup **10 of 372** (18). At 100x (sup) 7 of 194 held-out correct clones warn (1.3.2: 12).
+
+- **Planted**: 1.3.2's rule caught every planted run of 7 to 12 bar one (sup, a 7-8 run a base
+  short), and none of the runs of 5 or 6 made a base short (it doesn't measure runs under 6:
+  2 of 197 by a neighbour). The chosen rule catches all 701.
+- **Real errors**: the 9 held-out hac errors are long C runs (barcodes 22, 23, 25 and 90) whose
+  reads are split; both rules catch them. Of the 4 sup errors (100x), the new rule adds
+  FBC27807 barcode90's ATCTCCCCCC delivered as ATTCCCCCC (on the wider stretch, 11:37 against
+  10:31); both rules miss barcode22's C9 delivered as C8 on two flow cells, where the reads
+  favour the wrong length (8:56, 9:23): no rule on these reads can see it.
+- **The re-call** would have repaired 668 planted errors and one real one on the held-out half,
+  changing no right run, but it repaired none of the engine's own on the tuning half, so as
+  pre-registered it is not adopted.
+- **barcode90** (the 1.3.2 candidate run, FBC27737 and FBC27848, 5,164 of 5,165 bp, PASS):
+  caught on both. 1.3.2's rule sees nothing (the 6 C run reads `6:1611 7:191`); the 10 bases
+  around it read `10:691 11:922` and `10:658 11:891`. Re-run through the changed engine (its
+  support step and QC, in place on that run's barcode90), both are WARN: "homopolymer length
+  uncertain at base 2,336: the sequence has 6 C, but the reads disagree on the bases around it
+  (44% show the 10 bases from 2,334 as 11, 33% as 10)".
+
+**The engine gives the offline prediction.** `engine_check.py` runs the changed support step and
+QC's `uncertain_homopolymers` on every sample of hac FBC27807 and sup FBC27848 (both halves), as
+delivered and planted: 373 sequences, the runs flagged identical to `score.py`'s in every one.
+
+**CPU.** Measuring runs from 4 and the wider stretches adds 2-4% to the support pileup (best of
+three, four hac samples of FBC27807: 5.98 to 6.13 s, 11.21 to 11.66 s, 14.99 to 15.28 s, 15.13 to
+15.62 s), under 1% of a sample.
 
 ## Pre-registration
 

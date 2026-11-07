@@ -26,7 +26,6 @@ import hashlib
 import json
 import math
 import subprocess
-import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
