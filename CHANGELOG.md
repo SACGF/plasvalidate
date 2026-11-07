@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.3.3
+
+- **A misjoined assembly is no longer the draft for being the right length** (fixes a 1.3.2
+  regression). The draft was chosen by length alone; on FBC24981 barcode34 (hac) one of three
+  on-size assemblies began with 305 bp of the plasmid's other strand from elsewhere, and once
+  1.3.2's measured-period cut moved another assembly out of the group it was chosen, leaving
+  2 bp wrong (FAIL; exact in 1.3.1). When most of the group leave 50 bp or more of the choice
+  uncovered, the member they agree with best is used. Of the 768 benchmark samples it changes
+  two drafts: barcode34, exact and PASS again, and FBC24981 barcode37 (hac), the same sequence.
+- **Homopolymer lengths are judged from runs of 4, and with the bases around them** (#8). A run's
+  length is uncertain (WARN) when a longer length has 70% of the delivered length's reads or more,
+  or a shorter one 90% (reads undercount runs, so a shorter length needs more reads to say the run
+  is too long); before, one 70% either way, and only runs of 6 or more. A run and the 2 bases
+  either side are also measured as one stretch, so a length miscalled across the run's edge is
+  seen: FBC27807 barcode90's ATCTCCCCCC, delivered as ATTCCCCCC and passed by 1.3.2, now WARNs.
+  Set on one-base errors planted in the benchmark's runs, chosen on one half of the samples and
+  scored once on the other (`scripts/benchmark/homopolymer/`): on the held-out half, wrong runs
+  caught 260 → 350 of 350 on hac and 255 → 362 of 364 on sup, correct clones warned 23 → 16 of
+  193 (hac) and 9 → 8 of 200 (sup); none 1.3.2 caught is missed. Over both halves, correct
+  clones warned: hac 28 of 353 (1.3.2: 36), sup 10 of 372 (18). The rule warns; no sequence is
+  changed. Still missed: barcode22's C9 delivered as C8, where the reads favour the wrong length.
+  On the 384 benchmark samples, 372 (SUP) and 353 (HAC) are exact, as before, and no wrong
+  sequence passes; correct clones flagged fall from 34 to 26 of 372 (SUP) and 53 to 43 of 353
+  (HAC). PICARD-seq: 24 of 25 exact, as before.
+- **A possible second version needs both strands** (#6). A site where 20-50% of reads carry
+  another base is no longer called a possible second version when its weaker strand holds under
+  0.75 of the pooled share and a two-sided Fisher exact test puts the strands' difference at
+  p < 0.01 (both strands with 20 or more reads). Read errors that follow one strand, such as the
+  T after a GATC site, no longer warn: ELP p08 matched its design but warned at two (33% of
+  reverse reads, 14% of forward); both are gone, and four other ELP plasmids lose one false flag
+  each. No verdict or sequence changed on the eight ELP plasmids or FBC24981's 96, and the
+  one-base limits of detection are unchanged (sup 100x 30%, 500x 22%; hac 100x 25%, 500x 22%).
+  By chance it drops about 0.4% of real second versions at 100x and 0.2% at 500x.
+- **Each sample keeps its read alignments** (#7), as `support/<alias>.read_alignments.tsv.gz`
+  (start, strand and matched stretches of each read, no bases; about 0.1 MB a sample). A design
+  given after the run (a reference validation, Compare or the command line's `validate`) now
+  reports each insertion's and deletion's read share by the run's own rule, as the same design
+  given with the run would. Samples run before 1.3.3 show no share, as before, and say why.
+- **An insertion or deletion in a short repeat is measured over every place it could sit** (CAT
+  into TCATC), so reads the aligner placed elsewhere in the repeat count: a design where a quarter
+  of the reads carried one read 0%. A design on the plasmid's other strand no longer misplaces its
+  edge indels, and Compare finds the shares when sample B runs the other way round.
+
 ## 1.3.2
 
 - **A repeat plasmid's multimer is cut at its real period.** A multimer contig is now cut at the

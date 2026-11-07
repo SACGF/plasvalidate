@@ -1,5 +1,5 @@
-LOCUS       barcode01               6361 bp    DNA     circular SYN 06-NOV-2026
-DEFINITION  barcode01, PlasValidate 1.3.2 consensus, QC FAIL, vs demo_design
+LOCUS       barcode01               6361 bp    DNA     circular SYN 07-NOV-2026
+DEFINITION  barcode01, PlasValidate 1.3.3 consensus, QC FAIL, vs demo_design
             99.98%.
 ACCESSION   .
 VERSION     .
@@ -8,7 +8,7 @@ SOURCE      .
   ORGANISM  .
             .
 COMMENT     Annotated with pLannotate v2.0.0
-            Assembled from the reads of barcode01 by PlasValidate 1.3.2; QC
+            Assembled from the reads of barcode01 by PlasValidate 1.3.3; QC
             verdict FAIL; checked against demo_design.
 FEATURES             Location/Qualifiers
      rep_origin      complement(253..798)
