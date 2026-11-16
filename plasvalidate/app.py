@@ -5793,7 +5793,7 @@ def _ref_live_shell(sample_id: int, validation_id: int, alias: str, barcode: str
     # values inside the script below are JS string literals, not HTML
     st_js, url_js = reporting.js_literal(status_), reporting.js_literal(data_url)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Validating · {escape(alias)}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>PlasValidate · Validating · {escape(alias)}</title>
 <style>body{{margin:0;background:#F5F8F7;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#12201E}}
 .wrap{{max-width:640px;margin:0 auto;padding:40px 24px}}
 .card{{background:#fff;border:1px solid #DBE6E3;border-radius:14px;padding:28px 30px;box-shadow:0 18px 44px -28px #0b201c26}}
@@ -6443,7 +6443,7 @@ def _export_index_html(run: models.Run, folders: list[tuple]) -> str:
         f"<td>{escape(s.alias or '')}</td><td>{escape((s.job.verdict if s.job else '') or '')}</td>"
         f"<td>{escape((s.job.verdict_reason if s.job else '') or '')}</td></tr>"
         for s, folder in folders)
-    title = escape(run.name or f"run {run.id}")
+    title = "PlasValidate · " + escape(run.name or f"run {run.id}")
     return ("<!doctype html><html><head><meta charset='utf-8'><title>" + title + "</title>"
             "<style>body{font:14px system-ui,sans-serif;margin:24px}table{border-collapse:"
             "collapse}td,th{border-bottom:1px solid #ddd;padding:6px 10px;text-align:left}"

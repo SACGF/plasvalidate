@@ -1322,7 +1322,7 @@
         if(fe===sq&&qs)try{sq.setSelectionRange(qs[0],qs[1]);}catch(_){}}}
     // the tab's title names the sample and its verdict
     var vword=msRun?'In progress':(D.error?'Error':(v.ready?(v.status||'-'):'In progress'));
-    document.title=(s.alias||s.barcode||'Sample')+' · '+vword+' · Plasmid validation report';
+    document.title='PlasValidate · '+(s.alias||s.barcode||'Sample')+' · '+vword;
     // a screen reader hears the live report move on: the step it is on, then the verdict
     var stEl=document.getElementById('pv-status'),act=(D.progress||[]).filter(function(p){return !p.done;})[0];
     var said=msRun?'Validating several sizes':(D.error?'The run stopped with an error':(v.ready?'Verdict: '+(v.status||'-'):

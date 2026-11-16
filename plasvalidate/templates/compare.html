@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {#- Two clones of a run side by side (#25, compare.py): B relative to A. -#}
-{% block title %}{{ (result.a.name ~ ' and ' ~ result.b.name) if result else 'Compare' }} · PlasValidate{% endblock %}
+{% block title %}PlasValidate · {{ (result.a.name ~ ' and ' ~ result.b.name) if result else 'Compare' }}{% endblock %}
 {% block head %}{% if public %}<meta name="robots" content="noindex, nofollow">{% endif %}{% endblock %}
 {% block content %}
 <div class="head">

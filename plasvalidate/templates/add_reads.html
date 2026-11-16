@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {#- More reads for one finished sample (#19): a second flow cell, or a top-up. They go into
     the sample's own folder beside its first reads, and the sample runs again on all of them. -#}
-{% block title %}Add reads to {{ s.alias or s.barcode }} · PlasValidate{% endblock %}
+{% block title %}PlasValidate · Add reads to {{ s.alias or s.barcode }}{% endblock %}
 {% block content %}
 <div class="head">
   <h1>Add reads to <span class="mono">{{ s.alias or s.barcode }}</span></h1>
