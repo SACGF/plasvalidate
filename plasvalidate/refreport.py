@@ -503,7 +503,7 @@ def build_ref_report(ctx: dict) -> str:
     body = "".join(secs)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Validation report · {escape(alias)}</title>
+<title>PlasValidate · Validation report · {escape(alias)}</title>
 <style>
 :root{{--ground:#F5F8F7;--panel:#fff;--ink:#12201E;--muted:#5C6E6B;--line:#DBE6E3;
 --accent:#0B6E64;--accent-soft:#E4EEEC;--accent-ink:#0A544C;--pass:#1E8A5A;--pass-soft:#E7F3EC;

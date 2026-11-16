@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {#- The audit trail (audit.py): an owner's Activity page, or every account's on /admin/audit. -#}
-{% block title %}{{ 'Deletion records' if admin else 'Activity' }} · PlasValidate{% endblock %}
+{% block title %}PlasValidate · {{ 'Deletion records' if admin else 'Activity' }}{% endblock %}
 {% block content %}
 <div class="head">
   <h1>{{ 'Deletion records' if admin else 'Activity' }}</h1>

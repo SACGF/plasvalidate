@@ -3,7 +3,7 @@
     family of them, and only where a member differs. A list, not a matrix, so it reads on a
     phone; the whole alignment is in the FASTA and the TSV. -#}
 {%- set what = ('inserts (' ~ set ~ ')') if kind == 'insert' else 'plasmids without a design' %}
-{% block title %}Line-up of {{ what }} · PlasValidate{% endblock %}
+{% block title %}PlasValidate · Line-up of {{ what }}{% endblock %}
 {% block content %}
 <div class="head">
   <h1>Line-up: {{ what }}</h1>
