@@ -293,10 +293,7 @@ def choose_consensus(
 
     # Representative selection is UNCHANGED (monomer, then circular, then nearest the cluster
     # median), so the emitted sequence is byte-identical to before.
-    cluster_median = round(med(best))
-    rep = min(best, key=lambda m: (0 if m.copies == 1 else 1,
-                                   0 if m.circular else 1,
-                                   abs(m.length - cluster_median)))
+    rep = representative(best)
     # Feature 14: report the length of the member we ACTUALLY emit, not the cluster median
     # (they differ for a multi-member cluster, e.g. bc37 median 7358 vs rep 7365), and derive
     # ``size_ok`` from that same emitted length — so ``consensus_length`` equals the length of
@@ -305,6 +302,109 @@ def choose_consensus(
     size_ok = _score_len(rep.length, anchor_tol) > 0 if anchors else True
     agreement = f"{len(best)}/{len(valid)}"
     return consensus_len, rep, agreement, size_ok
+
+
+def representative(cluster: list[SubAssembly]) -> SubAssembly:
+    """The member a length cluster is emitted as: a direct monomer before a de-concatenated
+    multimer, then a circular contig, then the one nearest the cluster's median."""
+    cluster_median = round(statistics.median([m.length for m in cluster]))
+    return min(cluster, key=lambda m: (0 if m.copies == 1 else 1,
+                                       0 if m.circular else 1,
+                                       abs(m.length - cluster_median)))
+
+
+def passed_over(
+    subs: list[SubAssembly],
+    tolerance: float,
+    *,
+    predicted: int | None = None,
+    expected: int | None = None,
+    anchor_tol: float = 0.03,
+    tight_anchor_tol: float = 0.015,
+    fragment_floor: float = 0.6,
+    collapse_tol: float = 0.06,
+):
+    """``(chosen, rival)`` length clusters when choose_consensus's "prefer the longer" tie-break
+    took *chosen* over *rival*, a cluster with MORE members that is as close to the size anchors
+    on both of its tests (within ``anchor_tol`` and within ``tight_anchor_tol``); else None.
+
+    Mis-assemblies mostly err short, which is why the longer one wins such a tie (Feature 03),
+    but they can err long: ELP p07 (4,976 bp) in 1.3.3 drew a lone 5,089 bp assembly, a repeat
+    copy no read has, over three that agreed at 4,976-4,984 bp, both within 1.5% of the
+    read-length estimate (5,040). The caller lets the reads decide (read_vote). Across every
+    1.3.3 benchmark run this tie arose twice: p07, and FBC27737 barcode17 at 30-fold."""
+    valid = [s for s in subs if s.length]
+    anchors = [a for a in (expected, predicted) if a]
+    if not valid or not anchors:
+        return None
+    clusters = cluster_lengths(valid, tolerance)
+
+    def med(cl):
+        return statistics.median([m.length for m in cl])
+
+    def score(length, tol):
+        return ((2 if expected and abs(length - expected) / expected <= tol else 0)
+                + (1 if predicted and abs(length - predicted) / predicted <= tol else 0))
+
+    basis = expected or predicted
+    eligible = [cl for cl in clusters if med(cl) >= fragment_floor * basis
+                and not _is_collapse_length(med(cl), anchors, collapse_tol)]
+    candidates = eligible or clusters
+
+    def tie_key(cl):
+        return (score(med(cl), anchor_tol), score(med(cl), tight_anchor_tol))
+
+    def full_key(cl):                 # choose_consensus's ranking, up to the vote count
+        t = score(med(cl), tight_anchor_tol)
+        return (*tie_key(cl), med(cl) if t else 0.0, len(cl))
+
+    chosen = max(candidates, key=lambda cl: (*full_key(cl),
+                                             -min(abs(med(cl) - a) / a for a in anchors),
+                                             med(cl)))
+    if not tie_key(chosen)[1]:
+        return None
+    rivals = [cl for cl in candidates if cl is not chosen and tie_key(cl) == tie_key(chosen)
+              and len(cl) > len(chosen)]
+    if not rivals:
+        return None
+    return chosen, max(rivals, key=lambda cl: (len(cl), med(cl)))
+
+
+READ_VOTE_READS = 200       # reads drawn for the vote, in a fixed order: their names' md5
+READ_VOTE_MIN = 20          # reads that must tell the two apart for the vote to count
+
+
+def read_vote(reads_path: Path, seq_a: str, seq_b: str, *,
+              n_reads: int = READ_VOTE_READS) -> tuple[int, int]:
+    """``(for_a, for_b)``: of up to *n_reads* reads at least half the shorter sequence's length
+    (taken by the md5 of their names, so the same reads whatever the file order or threads),
+    how many match circular *seq_a* better than *seq_b*, and the other way round. A read's
+    cost against a sequence is its best alignment's edits plus the read bases left out of it;
+    reads that cost the same against both are not counted."""
+    import mappy
+
+    from ..fastq import iter_records, read_hash
+
+    floor = min(len(seq_a), len(seq_b)) / 2
+    drawn = sorted(((read_hash(r), r.seq) for r in iter_records(Path(reads_path))
+                    if len(r.seq) >= floor), key=lambda x: x[0])[:n_reads]
+    aligners = [mappy.Aligner(seq=s + s, preset="map-ont") for s in (seq_a, seq_b)]
+
+    def cost(aligner, seq: str) -> int:
+        hits = list(aligner.map(seq)) if aligner else []
+        if not hits:
+            return len(seq)
+        best = max(hits, key=lambda h: (h.q_en - h.q_st, -h.NM))
+        return best.NM + len(seq) - (best.q_en - best.q_st)
+
+    for_a = for_b = 0
+    for _, seq in drawn:
+        ca, cb = cost(aligners[0], seq), cost(aligners[1], seq)
+        if ca < cb:
+            for_a += 1
+        elif cb < ca:
+            for_b += 1
+    return for_a, for_b
 
 
 # Bases of the chosen member's sequence that most other members of its length cluster don't
