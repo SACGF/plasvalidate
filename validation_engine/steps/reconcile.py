@@ -149,6 +149,22 @@ def on_size_minority(subs: list[SubAssembly], *, predicted: int | None = None,
     return on * 2 < len(produced)
 
 
+def no_two_agree(subs: list[SubAssembly], tolerance: float, *, min_produced: int = 3) -> bool:
+    """At least *min_produced* assemblies produced a contig and no two of them agree on a
+    length (each is a length cluster of its own). The assemblies then carry no consensus, and
+    the size anchors alone pick one of them; for a long repeat that is often a mis-assembled
+    multimer cut to size. ELP p12 (22,256 bp) on 4 threads (1.3.3): eight assemblies from
+    19.6 to 44 kb, and a 44 kb dimer halved to 22,096 bp became the draft, delivered at
+    22,012 bp. On one thread miniasm timed out on every subsample and the read consensus,
+    exact, was the draft. Across the 1.3.3 benchmark (SUP x3, HAC, sizes, Flye first, the
+    depth tiers and the ELP set) this holds on p12 at 4 threads and on p11, which already
+    takes the read consensus, and nowhere else. The read-guided consensus is not counted."""
+    produced = [s for s in subs if s.length and s.assembler != "read-poa"]
+    if len(produced) < min_produced:
+        return False
+    return max(len(cl) for cl in cluster_lengths(produced, tolerance)) == 1
+
+
 def size_matches_anchor(length: float, expected=None, predicted=None, tol: float = 0.03) -> bool:
     """True if *length* is within *tol* of a size anchor (expected/predicted), or if no
     anchor was supplied. Mirrors choose_consensus's ``size_ok`` gate so the caller can

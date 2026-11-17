@@ -293,18 +293,25 @@ def run_adaptive(
     #    it. When most replicates are on size the assembler resolved the repeat, and stands.
     #    The full-length window is anchored on the reads' own peak first: an operator's size
     #    that is a little off must not move it off the molecules.
+    #    It also runs when no two of the assemblies agree on a length, after the whole pool:
+    #    the size anchors then pick one at random (ELP p12 on 4 threads took a 44 kb dimer
+    #    halved), and the read consensus, when it lands on size, is the better draft. Checked
+    #    only here, not after the first batch: a first batch that scatters but a pool that
+    #    converges (barcode11, a mixture, on most flow cells) must keep its assembly.
     collapsed = (reconcile_step.has_repeat_collapse(
         subassemblies, config.reconcile_tolerance, predicted=predicted, expected=expected)
         and reconcile_step.on_size_minority(
             subassemblies, predicted=predicted, expected=expected,
             anchor_tol=config.size_anchor_tol))
+    scattered = (rec.assembler != "read-poa"
+                 and reconcile_step.no_two_agree(subassemblies, config.reconcile_tolerance))
     # Only for a barcode the draw accepted: one it refused (too little coverage, or below the
     # minimum plasmid size) is skipped on purpose, and a few crosstalk reads in an unused
     # barcode must not come back as a plausible plasmid.
     # An early vote already built it (step 4): it is reused, not built again, so the draft is
     # the one step 4 built and the member list holds it once.
     if (config.read_consensus_enabled
-            and (rec.status in ("size_conflict", "failed") or collapsed)
+            and (rec.status in ("size_conflict", "failed") or collapsed or scattered)
             and (predicted or expected)
             and pool.status == "ok"):
         sub = rc_sub if rc_tried else _read_consensus_fallback(
@@ -314,8 +321,9 @@ def run_adaptive(
                 subassemblies.append(sub)
             log.info("%s: read-guided consensus produced a %s bp draft (%s)%s",
                      barcode, sub.length, "circular" if sub.circular else "linear",
-                     "; replicates show a repeat collapse" if collapsed else "")
-            rec = _flush_and_reconcile(prefer=sub.subname if collapsed else None)
+                     "; replicates show a repeat collapse" if collapsed
+                     else "; no two assemblies agree on a length" if scattered else "")
+            rec = _flush_and_reconcile(prefer=sub.subname if (collapsed or scattered) else None)
     if collapsed:
         # Record whether the collapse was rescued, so QC can warn when it was not (the read
         # consensus switched off, failed, or came back off size).
