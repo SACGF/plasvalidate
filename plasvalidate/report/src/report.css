@@ -64,6 +64,10 @@
   .svbanner.fail b{color:var(--fail)}
   .infobanner{margin:0;padding:16px 34px;background:var(--accent-soft);color:var(--accent-ink);
     border-bottom:1px solid #0b6e6433;font-size:13px;line-height:1.55}.infobanner b{color:var(--accent-ink)}
+  .verbanner{margin:0;padding:16px 34px;background:var(--accent-soft);color:var(--accent-ink);
+    border-bottom:1px solid #0b6e6433;font-size:13px;line-height:1.55}.verbanner b{color:var(--accent-ink)}
+  .vershare{display:flex;flex-wrap:wrap;gap:6px 22px;margin:8px 0 2px}.vershare .verof{color:var(--muted)}
+  .vertbl{margin-top:10px;background:#fff}
   .tan-rerun{margin-left:6px;border:1px solid #A16B1B;background:#A16B1B;color:#fff;border-radius:7px;
     padding:5px 12px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}.tan-rerun:hover{opacity:.9}
   .candtbl{width:auto;min-width:360px;border-collapse:collapse;margin-top:10px;font-size:12.5px;background:#fff;border-radius:8px;overflow:hidden}
