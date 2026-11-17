@@ -183,7 +183,8 @@ def reference_verdict(assembly: str, reference: str, *, features=None,
     *support_rows* its per-base read support track (13_support base_support.tsv rows) and
     *runs* its per-read run-length counts, used only when they were made on this sequence,
     to give each difference the share of reads carrying each version. *insert* checks the
-    reference as an insert (a region of the plasmid) whatever its length. *design_features*
+    reference as an insert (a region of the plasmid) unless it is about the plasmid's own
+    length (steps.variants.checks_region). *design_features*
     (the reference's own, in its positions) name what a long deletion removes."""
     from .reference_support import describe, interpret, summarise
     from .steps.variants import compare
@@ -269,6 +270,7 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
     the command line, so they all say the same."""
     from .reference_match import read_match
     from .reference_support import briefs, describe_differences, signature, unresolved_run
+    from .steps.variants import checks_region
 
     run_dir = Path(run_dir)
     row = _summary_row(run_dir, barcode)
@@ -318,8 +320,10 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
         "differences": briefs(diffs) if aligned else None,
         "difference_key": signature(diffs) if aligned else None,
         "ref_len": ref_len, "plasmid_len": plasmid_len,
-        "insert": ((row or {}).get("insert") == "yes") or status == "region"
-                  or bool((match or {}).get("insert")),
+        # marked as an insert, and checked as one (not when about the plasmid's own length)
+        "insert": status == "region" or (
+            ((row or {}).get("insert") == "yes" or bool((match or {}).get("insert")))
+            and checks_region(ref_len or 0, plasmid_len, True)),
         "plasmid_covered": pc / 100 if pc is not None else None,
         "plasmid_span": [int(x) for x in span.split("-")] if "-" in span else None,
         "verdict": "FAIL" if fail else ("WARN" if warn else "PASS"),

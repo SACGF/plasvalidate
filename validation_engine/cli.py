@@ -555,8 +555,9 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
     reorient_opt.add_argument(
         "--insert-reference", action="append", default=None, metavar="NAME",
         help="check the reference NAME (its header's first word) as an insert, a region of "
-             "the plasmid, whatever its length. Repeat for several. Otherwise a reference "
-             "under half the plasmid's length is an insert.",
+             "the plasmid, unless it is within 5%% of the plasmid's own length (then it is "
+             "the whole design). Repeat for several. Otherwise a reference under half the "
+             "plasmid's length is an insert.",
     )
     reorient_opt.add_argument(
         "--reorient-min-coverage", type=float, default=PipelineConfig.reorient_min_coverage, metavar="F",

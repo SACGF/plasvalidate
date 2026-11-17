@@ -10,7 +10,8 @@ The closest is the design the plasmid differs from least: substitutions, inserte
 missing bases, and (for a whole-plasmid design) plasmid bases the design doesn't hold.
 Whole-plasmid designs that align are preferred to inserts, and both to designs that don't
 align at all. A design marked as an insert (``--insert-reference``), or shorter than half
-the plasmid, is an insert: only the stretch it covers counts.
+the plasmid, is an insert: only the stretch it covers counts. One marked as an insert but
+within 5% of the plasmid's own length is the whole design (steps.variants.checks_region).
 
 The chosen design is written to ``10a_reference/<barcode>.reference.fasta``, so the
 reorient and variants steps both use the same one, and every candidate's score to
@@ -70,10 +71,12 @@ def score(assembly: str, name: str, seq: str, *, insert: bool = False) -> Candid
     """How far *assembly* (the plasmid) is from the design *seq*, circular-aware and on
     either strand. An IUPAC code in the design matches any base it stands for."""
     from .benchmark import compare_detail
-    from .steps.variants import _base_matches
+    from .steps.variants import _base_matches, checks_region
 
     seq = seq.upper()
-    insert = insert or len(seq) < INSERT_FRACTION * len(assembly)
+    # marked as an insert but about the plasmid's own length, it is the whole design (#61)
+    insert = (checks_region(len(seq), len(assembly), insert) if assembly
+              else insert or len(seq) < INSERT_FRACTION * len(assembly))
     cand = Candidate(name=name, length=len(seq), insert=insert,
                      ambiguous=sum(1 for b in seq if b not in "ACGT"))
     if not assembly or not seq:

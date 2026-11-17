@@ -416,6 +416,21 @@ class Comparison:
 
 
 REGION_FRACTION = 0.5   # a reference under half the plasmid's length checks a region of it
+# A reference marked as an insert but within this share of the plasmid's own length is the
+# whole design: it is compared as one, so an exact clone PASSes and no stretch is left
+# unchecked (1.3.4; it was a region check that WARNed "covers the whole plasmid").
+WHOLE_FRACTION = 0.05
+
+
+def checks_region(reflen: int, plasmid_len: int | None, insert: bool = False) -> bool:
+    """Whether a reference *reflen* bp long is compared as a region of a *plasmid_len* bp
+    plasmid: under half its length, or marked as an insert (*insert*) and not within
+    ``WHOLE_FRACTION`` of its length."""
+    if not plasmid_len:
+        return insert
+    if reflen < REGION_FRACTION * plasmid_len:
+        return True
+    return insert and abs(reflen - plasmid_len) > WHOLE_FRACTION * plasmid_len
 
 
 def call_variants(
@@ -795,8 +810,9 @@ def compare(
     """Compare the delivered *assembly* with *reference*: the differences, each with its
     context, its position on the plasmid and the feature it falls in (*features*, see
     _place), the aligned-block identity, and how much of each sequence the alignment covers.
-    *insert* checks the reference as an insert (a region of the plasmid) whatever its
-    length; otherwise a reference under half the plasmid's length is one.
+    *insert* checks the reference as an insert (a region of the plasmid) unless it is about
+    the plasmid's own length; a reference under half the plasmid's length is one anyway
+    (checks_region).
     *design_features* (the reference's own, in its positions) name what a long deletion
     removes; to name the feature a change falls in, put them, lifted onto the plasmid
     (design_features.lift), in *features*.
@@ -817,7 +833,7 @@ def compare(
 
     # An insert on its own: the result is about that region, checked end to end.
     region = (_region_calls(query, reference)
-              if insert or reflen < REGION_FRACTION * len(query) else None)
+              if checks_region(reflen, len(query), insert) else None)
     if region is not None:
         variants, walk_query, minus, identity, plasmid_covered, (w0, wlen) = region
         _finish(variants, reference, walk_query)
@@ -1162,7 +1178,8 @@ def variant_barcode(
         n_likely_artifact=n_artifact,
         ref_covered=cmp.ref_covered, plasmid_covered=cmp.plasmid_covered,
         ref_name=ref_name, plasmid_span=cmp.plasmid_span,
-        insert=insert or cmp.status == "region",
+        insert=(insert and checks_region(len(reference), len(assembly), True))
+               or cmp.status == "region",
     )
 
 
