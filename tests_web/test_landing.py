@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from tests_web.harness import PortalTest
 
 from plasvalidate import app as webapp, auth, models
+from plasvalidate import headline as H
 
 
 class LandingTest(PortalTest):
@@ -72,7 +73,8 @@ class LandingTest(PortalTest):
     def test_the_guide_has_the_full_method(self):
         html = " ".join(self.client.get("/guide").text.split())
         self.assertIn('id="benchmark"', html)
-        for fact in ("21.6", "3.6", "16.7", "348", "345", "353", "332", "byte-identical"):
+        for fact in (str(H.WALL_MIN), str(H.CPU_HOURS), str(H.EPI2ME_CPU_HOURS), "348", "345", "353", "332",
+                     "byte-identical"):
             self.assertIn(fact, html, fact)
 
     def test_it_keeps_the_licence_and_research_use_notice(self):

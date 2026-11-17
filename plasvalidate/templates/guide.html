@@ -437,19 +437,18 @@
         97% of their reads carry a difference from the published design at one position (barcode19's is a
         homopolymer one base shorter), so no tool can reproduce the design from these reads, and neither tool does.
         We did not make or sequence these clones, so we cannot say whether the clone or the published design is wrong. Everything else counts, including the mixed prep below.</li>
-      <li><b>PlasValidate 1.0,</b> given only the reads: 372 of 376 exact (372 of all 384). All four flow cells took 21.6
-        minutes and 3.6 CPU-hours (the mean of three timed runs from a cold cache, within 5 seconds of each other,
-        with byte-identical output), about 15 times faster than EPI2ME with a fifth of its CPU time. Given each clone's expected size it delivers
-        the same sequences.</li>
+      <li><b>PlasValidate 1.3.4,</b> given only the reads: 372 of 376 exact (372 of all 384). All four flow cells took 17.9
+        minutes and 3.4 CPU-hours (the mean of three timed runs, within 3 seconds of each other, with byte-identical
+        output), about 19 times faster than EPI2ME with a fifth of its CPU time. Given each clone's expected size it
+        delivers the same sequences.</li>
       <li><b>EPI2ME wf-clone-validation</b> v1.8.4, in Oxford Nanopore's published configuration (Canu) and given every
         clone's expected size: 348 of 376 exact when we reran it, 345 in Oxford Nanopore's own published results. It
         took 5.6 hours and 16.7 CPU-hours.</li>
       <li><b>Same machine.</b> Both ran on the same workstation with the same 12 CPU threads and nothing else running. Wall time
         differs more than CPU time because the two tools use the CPUs differently. PlasValidate's polishing used the
-        machine's GPU, which EPI2ME's does not, and CPU-hours leave GPU time out; on 3 hac samples, Medaka on the
-        CPU gave the same sequence in about the same time (8-11 s each). In the timed runs each sample's annotation
-        was copied from a cache filled by earlier runs of the same sequences; annotating afresh adds about 6 to 9
-        seconds a sample.</li>
+        machine's GPU, which EPI2ME's does not, and CPU-hours leave GPU time out; without the GPU, PlasValidate took
+        18.1 minutes and gave the same sequences and verdicts. In the timed runs every sample was annotated afresh,
+        with nothing carried over from earlier runs, and every sample's report was built inside the time.</li>
       <li><b>The 4 that differ from the design</b> are barcode51 on all four flow cells: a mixture in which about 70% of the reads carry a
         one-base variant and 30% the design. PlasValidate delivers the majority version and warns that the sample holds
         both, naming the position; EPI2ME's sequence is byte-identical to PlasValidate's. Among the 376 scored
