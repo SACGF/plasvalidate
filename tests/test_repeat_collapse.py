@@ -27,8 +27,8 @@ from validation_engine.steps.subsample import SubsampleResult
 
 
 _RND = random.Random(75)
-_ASM = "".join(_RND.choice("ACGT") for _ in range(8000))     # a fake assembly, any length
-_RC = "".join(_RND.choice("ACGT") for _ in range(8000))      # a fake read consensus
+_ASM = "".join(_RND.choice("ACGT") for _ in range(30000))    # a fake assembly, any length
+_RC = "".join(_RND.choice("ACGT") for _ in range(30000))     # a fake read consensus
 
 
 def _subs(*lengths, assembler="miniasm"):
