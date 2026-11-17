@@ -910,32 +910,36 @@ def run_barcode(
             # the other version is built from the reads that carry it, in 16_second. Labels
             # only. A sample none of the checks flagged gets no files.
             if active("support") and config.het_enabled and config.assembly_needed:
-                final = final_dir / f"{barcode}.fasta"
-                reads = next(iter(sorted(d("trim").glob(f"{barcode}.fastq*"))), None)
-                het = next((h for h in het_results or [] if h.barcode == barcode), None)
-                sv = next((s for s in sv_results or [] if s.barcode == barcode), None)
-                seq = support_step._load_single_fasta(final) if final.is_file() else ""
-                # the split sites as QC reads them, from the support summary
-                split = ""
-                summary = d("support") / support_step.SUMMARY_FILENAME
-                if summary.is_file():
-                    header, rows = read_tsv(summary)
-                    if "split_sites" in header:
-                        col = header.index("split_sites")
-                        split = next((r[col] for r in rows if r and r[0] == barcode
-                                      and col < len(r)), "")
-                sites = version_step.sites_from(
-                    seq, support_step.decode_sites(split), het=het,
-                    het_walk=het_walks.get(barcode), het_params=hp, reads_path=reads,
-                    structural=sv) if seq and reads is not None else []
-                if sites:
-                    with timing.span("second_version"):
-                        version_step.run(
-                            barcode, final, reads, d("second"), config, sites=sites,
-                            max_depth=qc_pileup_depth(config.support_max_depth,
-                                                      config.support_check_depth),
-                            sv_params=sp,
-                            features=variants_step.load_features(d("annotate"), barcode))
+                try:                                  # labels only: never fail the barcode
+                    final = final_dir / f"{barcode}.fasta"
+                    reads = next(iter(sorted(d("trim").glob(f"{barcode}.fastq*"))), None)
+                    het = next((h for h in het_results or [] if h.barcode == barcode), None)
+                    sv = next((s for s in sv_results or [] if s.barcode == barcode), None)
+                    seq = support_step._load_single_fasta(final) if final.is_file() else ""
+                    # the split sites as QC reads them, from the support summary
+                    split = ""
+                    summary = d("support") / support_step.SUMMARY_FILENAME
+                    if summary.is_file():
+                        header, rows = read_tsv(summary)
+                        if "split_sites" in header:
+                            col = header.index("split_sites")
+                            split = next((r[col] for r in rows if r and r[0] == barcode
+                                          and col < len(r)), "")
+                    sites = version_step.sites_from(
+                        seq, support_step.decode_sites(split), het=het,
+                        het_walk=het_walks.get(barcode), het_params=hp, reads_path=reads,
+                        structural=sv) if seq and reads is not None else []
+                    if sites:
+                        with timing.span("second_version"):
+                            version_step.run(
+                                barcode, final, reads, d("second"), config, sites=sites,
+                                max_depth=qc_pileup_depth(config.support_max_depth,
+                                                          config.support_check_depth),
+                                sv_params=sp,
+                                features=variants_step.load_features(d("annotate"), barcode))
+                except Exception as exc:
+                    log.warning("%s: second version not built (%s: %s)", barcode,
+                                type(exc).__name__, exc)
 
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(
