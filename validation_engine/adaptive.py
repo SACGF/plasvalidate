@@ -239,7 +239,8 @@ def run_adaptive(
         assemble_step.write_summary(assemble_dir / assemble_step.SUMMARY_FILENAME, asm_results)
         deconcat_step.write_summaries(deconcat_dir, dec_results)
         return _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
-                          predicted=predicted, expected=expected, prefer=prefer)
+                          predicted=predicted, expected=expected, prefer=prefer,
+                          reads=in_path)
 
     rec = _flush_and_reconcile(prefer=early_vote)
 
@@ -581,9 +582,43 @@ def _sketch_length(barcode, in_path, config, predicted, min_coverage,
     return ares.length
 
 
+def _read_tie_break(barcode, subassemblies, config, deconcat_dir, reads, rep, consensus_len,
+                    agreement, *, predicted=None, expected=None):
+    """``(rep, consensus_len, agreement)``: the length rules' choice, or the representative of
+    the bigger cluster they passed over on a tie (reconcile.passed_over) when more of the reads
+    match it better (reconcile.read_vote, at least READ_VOTE_MIN of them telling the two
+    apart). A tied or thin vote, or a sequence that can't be read, keeps the rules' choice."""
+    tie = reconcile_step.passed_over(
+        subassemblies, config.reconcile_tolerance, predicted=predicted, expected=expected,
+        anchor_tol=config.size_anchor_tol)
+    if tie is None or rep not in tie[0]:
+        return rep, consensus_len, agreement
+    rival = reconcile_step.representative(tie[1])
+    paths = [deconcat_dir / m.subname / "assembly.fasta" for m in (rep, rival)]
+    if not all(p.is_file() for p in paths):
+        return rep, consensus_len, agreement
+    seqs = [reconcile_step._read_single_fasta(p)[1].upper() for p in paths]
+    try:
+        with timing.span("reconcile:read_vote:" + barcode):
+            for_rep, for_rival = reconcile_step.read_vote(reads, *seqs)
+    except Exception as exc:                  # mappy missing or the reads unreadable
+        log.warning("%s: read vote between %s and %s not taken (%s)", barcode, rep.subname,
+                    rival.subname, exc)
+        return rep, consensus_len, agreement
+    produced = sum(1 for s in subassemblies if s.length)
+    log.info("%s: %s (%s bp, %d of the assemblies) and %s (%s bp, %d) are as close to the size; "
+             "%d reads match the first better, %d the second", barcode, rep.subname, rep.length,
+             len(tie[0]), rival.subname, rival.length, len(tie[1]), for_rep, for_rival)
+    if for_rival > for_rep and for_rep + for_rival >= reconcile_step.READ_VOTE_MIN:
+        return rival, rival.length, f"{len(tie[1])}/{produced}"
+    return rep, consensus_len, agreement
+
+
 def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
-               *, predicted=None, expected=None, prefer=None) -> ReconcileResult:
-    """Choose the consensus over all assembled subsamples and copy it out."""
+               *, predicted=None, expected=None, prefer=None, reads=None) -> ReconcileResult:
+    """Choose the consensus over all assembled subsamples and copy it out. When the length
+    rules' "prefer the longer" tie-break passed over a cluster with more members that is as
+    close to the size anchors, the barcode's *reads* decide between the two (1.3.4)."""
     lengths = [s.length for s in subassemblies]
     names = [s.subname for s in subassemblies]
     chosen = reconcile_step.choose_consensus(
@@ -595,6 +630,10 @@ def _reconcile(barcode, subassemblies, config, deconcat_dir, reconcile_dir,
                               subsample_names=names)
     else:
         consensus_len, rep, agreement, size_ok = chosen
+        if rep.subname != prefer and reads is not None:
+            rep, consensus_len, agreement = _read_tie_break(
+                barcode, subassemblies, config, deconcat_dir, reads, rep, consensus_len,
+                agreement, predicted=predicted, expected=expected)
         if rep.subname != prefer:
             other = reconcile_step.avoid_misjoin(rep, subassemblies,
                                                  config.reconcile_tolerance, deconcat_dir)
