@@ -575,5 +575,104 @@ class TestAdaptivePassesMaxReadMultiple(unittest.TestCase):
             self.assertEqual(call["max_read_multiple"], 3.3, call)
 
 
+def _varied_reads(path: Path, n: int = 400, seed: int = 5) -> None:
+    rng = random.Random(seed)
+    recs = []
+    for i in range(n):
+        length = rng.randint(300, 3000)
+        recs.append(FastqRecord(f"@r{i} ch={i % 7}", "".join(rng.choice("ACGT")
+                                                             for _ in range(length)),
+                                "+", "".join(rng.choice("5?I") for _ in range(length))))
+    write_fastq(path, recs)
+
+
+class TestDrawsWrittenWhenAssembled(_Tmp):
+    """The adaptive pool is still drawn whole up front, and ranked by read count, but a draw's
+    FASTQ is written only when it is about to be assembled (1.3.4): most barcodes assemble 4 of
+    the 12. A draw written then holds the same reads, in the same order, as one written up
+    front, and the subsample summary is unchanged."""
+
+    def _pool(self, name: str, *, write: bool, compress: bool, bias: float):
+        in_path = self.tmp / "bc.fastq"
+        if not in_path.exists():
+            _varied_reads(in_path)
+        out = self.tmp / name
+        out.mkdir()
+        res = subsample_barcode("bc", in_path, out, predicted_size=1000, target_coverage=30.0,
+                                min_coverage=5.0, subsamples=12, seed=3, length_bias=bias,
+                                compress=compress, write=write)
+        subsample_step.write_summary(out / SUMMARY_FILENAME, [res])
+        return res, out
+
+    def test_a_draw_written_later_holds_the_same_reads_as_one_written_up_front(self):
+        for compress in (False, True):
+            for bias in (0.0, 2.0):
+                tag = f"{int(compress)}{int(bias)}"
+                eager, e_dir = self._pool("eager" + tag, write=True, compress=compress,
+                                          bias=bias)
+                lazy, l_dir = self._pool("lazy" + tag, write=False, compress=compress,
+                                         bias=bias)
+                self.assertFalse(any(p.exists() for p in lazy.outputs))
+                self.assertEqual((l_dir / SUMMARY_FILENAME).read_text(),
+                                 (e_dir / SUMMARY_FILENAME).read_text())
+                self.assertEqual([p.name for p in lazy.outputs],
+                                 [p.name for p in eager.outputs])
+                order = list(range(len(lazy.outputs)))
+                random.Random(len(tag)).shuffle(order)
+                for k in order[:5]:                 # some, in any order; the rest never
+                    subsample_step.write_draws(lazy, [lazy.outputs[k]])
+                    with open_text(lazy.outputs[k]) as a, open_text(eager.outputs[k]) as b:
+                        self.assertEqual(a.read(), b.read(), (tag, k))
+                subsample_step.write_draws(lazy, [lazy.outputs[order[0]]])   # once only
+                self.assertEqual(sorted(p.name for p in l_dir.glob("bc.sub*")),
+                                 sorted(lazy.outputs[k].name for k in order[:5]))
+
+    def test_the_adaptive_loop_writes_only_the_draws_it_assembles(self):
+        from tests._support import FakeAdaptiveRun
+
+        real = subsample_barcode
+        assembled: list = []
+
+        class Real(FakeAdaptiveRun):
+            """The real draws, on real reads; each draw must be on disk when it is assembled."""
+
+            def _subsample(self, barcode, in_path, subsample_dir, predicted, **kw):
+                if not self.subsample_calls:
+                    self.dirs = (Path(in_path), Path(subsample_dir))
+                    _varied_reads(Path(in_path), n=600)
+                self.subsample_calls.append(kw)
+                return real(barcode, in_path, subsample_dir, 1000, **kw)
+
+            def _primary(self, subname, reads_path, out_dir, **kw):
+                assembled.append((subname, list(iter_records(reads_path))))
+                return super()._primary(subname, reads_path, out_dir, **kw)
+
+            def _fallback(self, subname, reads_path, out_dir, assembler, **kw):
+                assembled.append((subname, list(iter_records(reads_path))))
+                return super()._fallback(subname, reads_path, out_dir, assembler, **kw)
+
+        for length, n_pool in ((1000, 4), (2345, 12)):    # agrees at once / drains the pool
+            assembled.clear()
+            fake = Real(self, primary_len=length, fallback_len=1000, predicted=1000)
+            fake.run(assembler="miniasm", fallback_assembler="flye", hard_retry=True,
+                     read_consensus_enabled=False, target_coverage=30.0, compress=False)
+            in_path, sub_dir = fake.dirs
+            pool_call = fake.subsample_calls[0]
+            self.assertIs(pool_call["write"], False)
+            written = sorted(p.name[:-len(".fastq")] for p in sub_dir.glob("barcode.sub*.fastq"))
+            self.assertEqual(written, sorted(s for s, _ in assembled), length)
+            pooled = [(s, recs) for s, recs in assembled if int(s.rsplit("sub", 1)[1]) <= 12]
+            self.assertEqual(len(pooled), n_pool, length)
+            self.assertEqual(len(assembled), n_pool + (2 if length != 1000 else 0))
+            # each pooled draw holds what the same draw written up front holds
+            eager_dir = self.tmp / f"eager{length}"
+            eager_dir.mkdir()
+            real("barcode", in_path, eager_dir, 1000, **dict(pool_call, write=True))
+            for subname, recs in pooled:
+                want = list(iter_records(eager_dir / f"{subname}.fastq"))
+                self.assertEqual([(r.header, r.seq, r.qual) for r in recs],
+                                 [(r.header, r.seq, r.qual) for r in want], subname)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

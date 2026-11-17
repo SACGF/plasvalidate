@@ -104,7 +104,7 @@ doesn't take, or assembly details the A/B of every setting found nothing in:
 
 | Flag | Default | What it does |
 |---|---|---|
-| `--threads` | 1 | assembler and Medaka threads per barcode (with `-p` barcodes in parallel) |
+| `--threads` | 1 | assembler and Medaka threads per barcode (with `-p` barcodes in parallel); once no barcode is left to start, the last ones' support pileup and annotation also take the threads of the workers left idle |
 | `--compress` | auto | gzip intermediate read files: `auto` from half full, `on`, `off` (`--uncompressed` is `off`) |
 | `--medaka-cmd` | `medaka_consensus` | how to invoke Medaka |
 | `--no-annotate-cache` | cache on | run pLannotate on every plasmid |
