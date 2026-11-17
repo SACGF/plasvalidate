@@ -100,6 +100,8 @@ class SubsampleResult:
     reads_windowed: int = 0             # reads inside the size window that were used
     windowed: bool = False              # True if the length window was applied
     seconds: float = 0.0
+    # With write=False: each output not written yet, and its reads in draw order (write_draws)
+    unwritten: dict = field(default_factory=dict, repr=False)
 
     @property
     def sufficient(self) -> bool:
@@ -154,6 +156,7 @@ def subsample_barcode(
     max_read_multiple: float = 0.0,
     compress: bool = True,
     progress: "BarcodeProgress | None" = None,
+    write: bool = True,
 ) -> SubsampleResult:
     """Draw *subsamples* independent coverage-targeted subsamples of one barcode.
 
@@ -166,6 +169,11 @@ def subsample_barcode(
     ``<barcode>.sub{index_offset + k + 1}`` with seed ``seed + index_offset + k``.
     The adaptive controller uses this to append fresh, independent subsamples
     (sub4, sub5, …) across rounds without redrawing or overwriting earlier ones.
+
+    With *write* False every draw is made, and counted in the result, as before, but no file
+    is written: ``outputs`` names them and :func:`write_draws` writes the ones asked for, the
+    same reads in the same order. The adaptive controller draws a pool of 12 and assembles 4
+    of them on most barcodes, so the other 8 were written for nothing.
     """
     if progress is not None:
         progress.start(barcode, 0)
@@ -294,17 +302,16 @@ def subsample_barcode(
             first_bases = bases
 
     # Pass 2: re-read the file, keeping ONLY the records some subsample drew, then write each
-    # subsample in its own draw order (as before).
+    # subsample in its own draw order (as before), now or when write_draws asks for it.
     wanted = {keep_index[i] for i in used_indices}
     records: dict[int, "FastqRecord"] = {}
     if wanted:
         for pos, rec in enumerate(iter_records(in_path)):
             if pos in wanted:
                 records[pos] = rec
-    for out_path, kept in zip(outputs, draws):
-        with open_text(out_path, "wt") as out:
-            for i in kept:
-                write_record(out, records[keep_index[i]])
+    unwritten = {out_path: [records[keep_index[i]] for i in kept]
+                 for out_path, kept in zip(outputs, draws)}
+    del records
 
     denom = predicted_size if (predicted_size and predicted_size > 0) else 0
     achieved = first_bases / denom if denom else 0.0
@@ -314,15 +321,31 @@ def subsample_barcode(
     # hides.
     unique_bases = sum(reads[i].length for i in used_indices)
     unique_cov = unique_bases / denom if denom else 0.0
-    elapsed = time.perf_counter() - start
-    if progress is not None:
-        progress.finish()
-    return SubsampleResult(
+    result = SubsampleResult(
         barcode, predicted_size, reads_in, available, "ok",
         outputs, per_subsample, achieved,
         unique_coverage=unique_cov, unique_reads=len(used_indices),
-        reads_windowed=reads_used, windowed=windowed, seconds=elapsed,   # reads actually drawn from
+        reads_windowed=reads_used, windowed=windowed,   # reads actually drawn from
+        unwritten=unwritten,
     )
+    if write:
+        write_draws(result, outputs)
+    result.seconds = time.perf_counter() - start
+    if progress is not None:
+        progress.finish()
+    return result
+
+
+def write_draws(result: SubsampleResult, paths) -> None:
+    """Write each draw of *result* among *paths* that is not written yet (see
+    :func:`subsample_barcode`'s *write*); one already written, or never drawn, is left alone."""
+    for out_path in paths:
+        records = result.unwritten.pop(out_path, None)
+        if records is None:
+            continue
+        with open_text(out_path, "wt") as out:
+            for rec in records:
+                write_record(out, rec)
 
 
 def _error_result(barcode: str, predicted_size: int | None, exc: Exception) -> SubsampleResult:

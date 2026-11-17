@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import signal
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -33,6 +34,22 @@ def _task_fn(task):
 
 def _pid_fn(task):
     return pipeline_mod.BarcodeResult(barcode=task[0], subtree=task[2], error=str(os.getpid()))
+
+
+def _threads_fn(task):
+    """A barcode's stage threads at --threads 2 (pipeline.stage_threads): "slow" waits up to
+    20 s for the other workers to run out of barcodes and says the most it was given; "die" is
+    killed; the rest return at once."""
+    name = task[0]
+    if name == "die":
+        os.kill(os.getpid(), signal.SIGKILL)
+    seen = pipeline_mod.stage_threads(2)
+    if name == "slow":
+        end = time.monotonic() + 20
+        while time.monotonic() < end and seen < 2 * 3:
+            time.sleep(0.02)
+            seen = max(seen, pipeline_mod.stage_threads(2))
+    return pipeline_mod.BarcodeResult(barcode=name, subtree=task[2], error=str(seen))
 
 
 class TestBarcodeWorkers(unittest.TestCase):
@@ -68,6 +85,40 @@ class TestBarcodeWorkers(unittest.TestCase):
         got = []
         cli._run_barcodes(tasks, 2, _pid_fn, got.append)
         self.assertLessEqual(len({r.error for r in got}), 2)      # two worker processes
+
+    def test_once_no_barcode_is_left_the_last_one_takes_the_idle_workers_cores(self):
+        tasks, _ = self._tasks(["slow", "a", "b", "c", "d"])
+        got = []
+        cli._run_barcodes(tasks, 3, _threads_fn, got.append)
+        seen = {r.barcode: int(r.error) for r in got}
+        self.assertEqual(seen["slow"], 6)            # 3 workers x 2 threads, for one barcode
+        self.assertTrue(all(2 <= n <= 6 for n in seen.values()), seen)
+
+    def test_a_dead_workers_cores_are_shared_when_no_barcode_is_left(self):
+        tasks, _ = self._tasks(["slow", "die", "x"])
+        got = []
+        cli._run_barcodes(tasks, 3, _threads_fn, got.append)
+        self.assertEqual(int(next(r for r in got if r.barcode == "slow").error), 6)
+
+    def test_workers_with_no_barcode_from_the_start_share_their_cores(self):
+        tasks, _ = self._tasks(["a"])
+        got = []
+        cli._run_barcodes(tasks, 3, _threads_fn, got.append)
+        self.assertEqual(int(got[0].error), 6)
+
+    def test_stage_threads_shares_out_the_runs_cores(self):
+        import multiprocessing as mp
+        idle = mp.Value("i", 0)
+        try:
+            pipeline_mod.share_idle_cores(idle, 3)
+            for n, want in ((0, 4), (1, 6), (2, 12)):
+                idle.value = n
+                self.assertEqual(pipeline_mod.stage_threads(4), want)
+            idle.value = 3                           # a count past the workers: never below 1
+            self.assertEqual(pipeline_mod.stage_threads(4), 12)
+        finally:
+            pipeline_mod._IDLE_WORKERS = None
+        self.assertEqual(pipeline_mod.stage_threads(4), 4)
 
     def test_an_exception_in_a_task_is_that_barcodes_error(self):
         tasks, _ = self._tasks(["bc01", "raise", "bc02"])

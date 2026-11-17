@@ -15,7 +15,9 @@ Design contract (built for Celery, CLI for now):
   out across machines.
 * Every stage runs with ``processes=1`` (no inner ``mp.Pool``). The only
   parallelism handed downward is ``config.threads``, and only to the external
-  tools that genuinely thread — Flye (assemble) and Medaka (polish).
+  tools that genuinely thread — Flye (assemble) and Medaka (polish). At the end
+  of a run of many barcodes the support pileup and pLannotate may be given more,
+  the cores of workers left without a barcode (:func:`stage_threads`).
 * :func:`publish` collects the isolated per-barcode outputs back into the
   canonical top-level layout (merged summary TSVs + copied final artifacts) that
   ``qc`` / ``export`` / ``benchmark`` already read, so nothing downstream changes.
@@ -765,7 +767,7 @@ def run_barcode(
                 with timing.span("annotate"):
                     annotate_step.run(
                         final_dir, d("annotate"),
-                        processes=1, threads=config.threads, progress=None,
+                        processes=1, threads=stage_threads(config.threads), progress=None,
                         cache=annotate_cache.from_config(config), fast=config.annotate_fast,
                         rfam=config.annotate_rfam, run_started=run_started,
                     )
@@ -873,7 +875,7 @@ def run_barcode(
                                      min_mapq=config.align_min_mapq,
                                      min_identity=config.support_min_identity,
                                      min_read_frac=config.support_min_read_frac,
-                                     threads=config.threads,
+                                     threads=stage_threads(config.threads),
                                      max_depth=qc_pileup_depth(config.support_max_depth,
                                                                config.support_check_depth),
                                      # where the reads end, with a cut site (information only)
@@ -991,6 +993,35 @@ def run_barcode(
 # --------------------------------------------------------------------------
 # Pool entry point + finalisation ("publish" the isolated subtrees).
 # --------------------------------------------------------------------------
+
+# Cores a run of many barcodes leaves idle at its end (cli._run_barcodes). Each worker runs one
+# barcode at a time on --threads; once no barcode is left to hand out, a worker that finishes
+# has nothing more to do, and its cores are shared out among the barcodes still running. Only
+# the stages whose output is the same at any thread count take them: the support pileup (it
+# adds up each thread's counts, and its read checks meet the reads in the same order) and
+# pLannotate's searches (diamond, blastn and, with Rfam, cmscan, whose hits don't depend on
+# their threads). The threads setting provenance.json records stays --threads, as asked for.
+_IDLE_WORKERS = None          # (count of the run's workers left without a barcode, workers)
+
+
+def share_idle_cores(idle, workers: int) -> None:
+    """In each worker of a run of many barcodes: *idle* (a shared ``multiprocessing.Value``)
+    counts the run's *workers* left without a barcode, for :func:`stage_threads`."""
+    global _IDLE_WORKERS
+    _IDLE_WORKERS = (idle, max(1, int(workers)))
+
+
+def stage_threads(threads: int) -> int:
+    """Threads for a stage whose output is the same at any thread count: *threads* (--threads),
+    or, once workers have run out of barcodes, this barcode's share of the run's cores
+    (workers x threads over the barcodes still running), as it stands when the stage starts."""
+    threads = max(1, int(threads))
+    if _IDLE_WORKERS is None:
+        return threads
+    idle, workers = _IDLE_WORKERS
+    running = max(1, workers - int(idle.value))
+    return max(threads, threads * workers // running)
+
 
 def _run_barcode_task(task: tuple) -> BarcodeResult:
     """Picklable process-pool entry point (spawn-safe on Windows). The task is
