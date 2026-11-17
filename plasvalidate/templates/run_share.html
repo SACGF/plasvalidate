@@ -305,7 +305,8 @@
       var td = tr.lastElementChild;
       // the files, once finished (as the owner's Deliverables cell), and the report's link
       if (r.fasta_url && !td.querySelector('.dlf')){
-        [['FASTA', r.fasta_url], ['GBK', r.gbk_url], ['Export', r.export_url]].forEach(function(p){
+        [['FASTA', r.fasta_url], ['GBK', r.gbk_url], ['Second version', r.second_version_url],
+         ['Export', r.export_url]].forEach(function(p){
           if (!p[1]) return;
           var a = document.createElement('a'); a.className = 'dlf'; a.href = p[1]; a.textContent = p[0];
           td.appendChild(document.createTextNode(' · ')); td.appendChild(a);

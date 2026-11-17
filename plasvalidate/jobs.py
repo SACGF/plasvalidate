@@ -425,6 +425,21 @@ def _keep_second(subtree: Path, sample: "models.Sample", deliv: Path) -> None:
         shutil.copyfile(summary, deliv / "support" / summary.name)
 
 
+VERSION_SUFFIX = ".second_version.fasta"
+
+
+def _keep_second_version(subtree: Path, deliv: Path) -> None:
+    """Keep the second-version summary (1.3.4: the sites, the reads used, the share, and why
+    none was delivered) in ``support/``, for the run page and the export zip; the FASTA,
+    ``<alias>.second_version.fasta``, is the exporter's. An earlier run's goes first."""
+    from validation_engine.steps import second_version
+    (deliv / "support" / second_version.SUMMARY_FILENAME).unlink(missing_ok=True)
+    summary = subtree / "16_second" / second_version.SUMMARY_FILENAME
+    if summary.is_file():
+        (deliv / "support").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(summary, deliv / "support" / summary.name)
+
+
 def _support_for(sample: "models.Sample", assembly_path: Path):
     """``(support rows, run-length counts, features)`` kept for *sample*, each empty when
     missing. The rows are used by the engine only if they were made on this sequence. The
@@ -822,6 +837,10 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
     deliv = settings.user_deliverables_dir(sample.run.owner_id) / f"run{sample.run_id}" / sample.barcode
     deliv.mkdir(parents=True, exist_ok=True)
 
+    # an earlier run's second version goes first (its alias may have changed): the exporter
+    # writes this run's, when it has one
+    for old in deliv.glob(f"*{VERSION_SUFFIX}"):
+        old.unlink()
     # alias-named final.fasta + annotations (.gbk/.csv/.plasmid_map.html) + provenance.json
     res = export_mod.export_barcode(subtree, sample.barcode, sample.alias, deliv,
                                     verdict=verdict)
@@ -855,6 +874,7 @@ def _flush_deliverables(subtree: Path, sample: "models.Sample", sheet: Path | No
 
     _keep_support(subtree, sample.barcode, deliv)
     _keep_second(subtree, sample, deliv)
+    _keep_second_version(subtree, deliv)
 
     # baked, self-contained report (works after the scratch subtree is reaped)
     try:

@@ -713,6 +713,37 @@
       '</div><div style="align-self:center"><div class="verify '+(ok?'pass':'')+'"><div><div style="font-weight:640;font-size:14px;margin-bottom:5px;color:'+tone+'">'+head+'</div><p style="margin:0;font-size:12.5px;color:var(--muted);line-height:1.55">'+sub+'</p></div></div></div></div>'+tbl;
   }
 
+  /* ---------- the second version (1.3.4) ---------- */
+  // A sample holding two versions of its plasmid: the other one, built from the reads that
+  // carry it. Each version's share of the reads that match one better, its download (the file
+  // beside the report in an export, the portal's link otherwise), and where the two differ, in
+  // the design-differences table's form. One not delivered says why.
+  function versionPanel(D){
+    var V=D.second_version;if(!V)return '';
+    var sites=(V.sites||[]).join('; ');
+    if(!V.built)return '<div class="verbanner"><b>Second version not delivered.</b> '+
+      (sites?'The reads at '+esc(sites)+' were checked: ':'')+esc(V.note||V.status||'not built')+'.</div>';
+    var f=((D.deliverables&&D.deliverables.files)||[]).filter(function(x){return x.key==='second_version';})[0];
+    var href=f?(window.PV_BUNDLE?encodeURIComponent(f.name):f.url):null;
+    var name=V.file||(f&&f.name)||'';
+    var link=href?' <a href="'+esc(href)+'">'+esc(name)+'</a>':(name?' It is '+esc(name)+' in the run\'s export.':'');
+    var pct=function(x){return x==null?'-':Math.round(x*100)+'%';};
+    var told=(V.reads_second||0)+(V.reads_delivered||0);
+    var rows=(V.differences||[]).map(function(d){
+      var where=d.feature?esc(d.feature)+(d.frame?' ('+esc(d.frame)+')':''):'-';
+      var go=d.pos?' class="dfrow" tabindex="0" title="Show the reads at base '+n(d.pos)+'" onclick="pvGoto('+(d.pos-1)+','+(d.length||1)+')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();pvGoto('+(d.pos-1)+','+(d.length||1)+');}"':'';
+      return '<tr'+go+'><td style="text-align:right">'+n(d.pos)+'</td><td>'+esc(d.change)+'</td><td>'+where+'</td></tr>';
+    }).join('');
+    return '<div class="verbanner"><b>Second version of the plasmid.</b> The reads hold two versions'+
+      (sites?' (flagged at '+esc(sites)+')':'')+'. The second was built from the reads that carry it'+
+      (V.length?' ('+n(V.length)+' bp)':'')+'.'+link+
+      '<div class="vershare"><span><b>'+pct(V.share==null?null:1-V.share)+'</b> of the reads match the delivered sequence ('+n(V.reads_delivered||0)+')</span>'+
+      '<span><b>'+pct(V.share)+'</b> match the second version ('+n(V.reads_second||0)+')</span>'+
+      '<span class="verof">of the '+n(told)+' reads that match one version better</span></div>'+
+      (rows?'<div style="overflow-x:auto"><table class="ftbl dftbl vertbl"><thead><tr><th style="text-align:right">Base</th><th>Change</th><th>Where</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'')+
+      '</div>';
+  }
+
   /* ---------- long homopolymers, read by read ---------- */
   // Each run of 8 or more: its length here, the lengths most reads show, the reference's
   // length, and whether the reads back the sequence's length. Nanopore reads miscount long
@@ -1022,6 +1053,7 @@
           ?' on both strands, so the sample holds a second molecule (a recombinant, or a shorter plasmid sharing the backbone) that this single consensus does not represent.</div>'
           :', so a recombinant/rearranged molecule is present that this single consensus does not represent.</div>');
     }
+    html+=versionPanel(D);
     // polish failure - Medaka failed, so we delivered the un-polished read-anchored draft.
     // Say so loudly: the sequence may carry residual basecalling errors (fail-loud polish).
     var pol=D.polish;
