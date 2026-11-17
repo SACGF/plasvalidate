@@ -9,7 +9,7 @@ for every sample, with the reason. No command line, design or expected size need
 Free for research use, and no account needed. You only need this repository to run your own
 copy or to see how it works.
 
-![PlasValidate in one picture. A run's FASTQ reads, one run with many barcodes, go through five steps: size, assemble, consensus, annotate and checks, with no design, expected size or command line needed. Out comes a report per sample: the sequence, a PASS, WARN or FAIL verdict and the reason. On the benchmark, 372 of 376 samples were exact (EPI2ME 348), and 384 samples took 22 minutes (EPI2ME 5.6 hours).](docs/images/graphical_abstract.png)
+![PlasValidate in one picture. A run's FASTQ reads, one run with many barcodes, go through five steps: size, assemble, consensus, annotate and checks, with no design, expected size or command line needed. Out comes a report per sample: the sequence, a PASS, WARN or FAIL verdict and the reason. On the benchmark, 372 of 376 samples were exact (EPI2ME 348), and 384 samples took 18 minutes (EPI2ME 5.6 hours).](docs/images/graphical_abstract.png)
 
 ## What it does
 
@@ -29,7 +29,8 @@ base, and FASTA and GenBank files.
   of the plasmid-length reads FAILs the sample, and so does a mixed clone (differences at
   three or more positions that travel together on the same reads). A second version at one or
   two positions, in 20% or more of the reads, WARNs. So does a deletion or insertion carried
-  by part of the molecules; from 20% of the reads it FAILs.
+  by part of the molecules; from 20% of the reads it FAILs. The other version of a mixed
+  clone, and a second plasmid, each come as a sequence of their own.
 - **Every check explains itself.** Each QC check shows the value it measured beside its
   threshold.
 - **Inserts, line-ups and a dot plot, as labels.** Give a primers file (EPI2ME's format) and
@@ -37,7 +38,8 @@ base, and FASTA and GenBank files.
   Inserts with no insert reference, and plasmids with no design, that are within 2% of each
   other are lined up, listing only where they differ. Each report has a dot plot of the
   sequence against itself, which opens by itself when it holds a repeat array or an inverted
-  repeat. None of them changes a verdict.
+  repeat. Give a cut site (or an enzyme) and the report says how much of the sample was
+  linearised there. None of them changes a verdict.
 
 ![A PlasValidate report: barcode01, a 6,361 bp circular plasmid, PASS on 15 of 15 QC checks](docs/images/report.png)
 
@@ -54,23 +56,25 @@ scored.
 
 | | Exact to the design, SUP | Exact, HAC | Wall time, all 384 SUP samples |
 |---|---|---|---|
-| PlasValidate, from the reads alone | **372 of 376** | **353 of 376** | **21.6 min** |
+| PlasValidate, from the reads alone | **372 of 376** | **353 of 376** | **17.9 min** |
 | EPI2ME wf-clone-validation, given each expected size | 348 of 376 | 332 of 376 | 5.6 hours |
 
 Times are wall-clock on one workstation, each tool on 12 CPU threads; PlasValidate also
-polished on the workstation's GPU. EPI2ME's SUP result is its published configuration rerun
-on the same machine; its HAC result is Oxford Nanopore's published outputs. The 4 SUP samples
-that differed from the design are barcode51 on each flow cell, a mixed prep in which the design
-is the minority version; all 4 WARN. Among the scored samples, no assembly that differed from
-the design received a PASS.
+polished on the workstation's GPU, and its time includes every sample's report, with each flow
+cell annotated from scratch (without the GPU: 18.1 min). EPI2ME's SUP result is its published
+configuration rerun on the same machine; its HAC result is Oxford Nanopore's published
+outputs. The 4 SUP samples that differed from the design are barcode51 on each flow cell, a
+mixed prep in which the design is the minority version; all 4 WARN, and the second version
+delivered with each is exactly the design. Among the scored samples, no assembly that differed
+from the design received a PASS.
 
 **Known limitations, in brief.** It is tested on R10.4.1 reads of plasmids grown in E. coli.
-Tested on plasmids up to 22 kb; above 30 kb a sample WARNs.
-A minority under about 15-30% of the molecules, depending on the problem, can pass. Below 60x
-consensus depth every sample FAILs. Without a design, a sample whose reads all agree passes
-even if it differs from its design. Mixtures are failed, not separated. The full results and
-every limit are in [docs/accuracy.md](docs/accuracy.md#known-limits), with the evidence for
-each in the [CHANGELOG](CHANGELOG.md).
+Tested on plasmids up to 22 kb; above 30 kb a sample WARNs. A minority under about 15-30% of
+the molecules, depending on the problem, can pass. Below 60x consensus depth every sample
+FAILs. Without a design, a sample whose reads all agree passes even if it differs from its
+design. Mixtures are failed, and both plasmids (or both versions) are delivered. The full results
+and every limit are in [docs/accuracy.md](docs/accuracy.md#known-limits), with the evidence
+for each in the [CHANGELOG](CHANGELOG.md).
 
 ## Quick start
 

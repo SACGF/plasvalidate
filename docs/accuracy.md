@@ -28,7 +28,7 @@ sequences, so its lead does not come from working without them.
 
 | 376 samples, SUP | Exact to the design | Wall time, all 384 samples | CPU time |
 |---|---|---|---|
-| PlasValidate, from the reads alone | **372** (98.9%) | **21.6 min** | **3.6 CPU-hours** |
+| PlasValidate, from the reads alone | **372** (98.9%) | **17.9 min** | **3.4 CPU-hours** |
 | EPI2ME v1.8.4, published configuration (Canu, given each size) | 348 (92.6%) | 5.6 hours | 16.7 CPU-hours |
 | EPI2ME, Oxford Nanopore's published outputs | 345 | - | - |
 | EPI2ME v1.8.4, default configuration (Flye, given each size) | 292 (77.7%) | - | - |
@@ -37,18 +37,17 @@ PlasValidate was exact on every sample EPI2ME matched, and on 24 more, from 10 c
 clone was seen on four flow cells, and those are not independent replicates, so the two are
 compared per clone, counting the flow cells on which each matched the design: PlasValidate
 matched on more flow cells than EPI2ME for 10 of the 94 clones, and EPI2ME on more for none
-(two-sided sign test, P = 0.002). With Flye as its first assembler (measured on the release
-candidate), PlasValidate matched 371; the one sample that changed, a mixture, was FAILed.
+(two-sided sign test, P = 0.002). With Flye as its first assembler, PlasValidate matched 371 of
+384; the sample that changed (FBC27737 barcode89) was FAILed.
 
-On the same reads basecalled with the faster HAC model, PlasValidate matched 353 of 376
-(93.9%) and EPI2ME's published outputs 332 (88.3%). PlasValidate alone matched 27 samples and
-EPI2ME alone 6; per clone, PlasValidate matched on more flow cells for 16 clones and EPI2ME
-for 4 (sign test, P = 0.012). PlasValidate took 20.7 minutes. It recognises HAC reads from
-their headers, polishes them with both Medaka's HAC model and its bacterial model, and where
-the two differ lets the reads decide, strand by strand. That rule was chosen on half of the
-designs and then scored once on the other half (3 samples gained, none lost, of 200). It also
-warns where the reads don't settle a homopolymer's length. For the most exact sequences,
-basecall with SUP.
+On the same reads basecalled with the faster HAC model, PlasValidate matched 353 of 376 (93.9%)
+and EPI2ME's published outputs 332 (88.3%). PlasValidate alone matched 27 samples and EPI2ME
+alone 6; per clone, PlasValidate matched on more flow cells for 16 clones and EPI2ME for 4
+(sign test, P = 0.012). It recognises HAC reads from their headers, polishes them with both
+Medaka's HAC model and its bacterial model, and where the two differ lets the reads decide,
+strand by strand. That rule was chosen on half of the designs and then scored once on the other
+half (3 samples gained, none lost, of 200). It also warns where the reads don't settle a
+homopolymer's length. For the most exact sequences, basecall with SUP.
 
 Every sample got a sequence. The read-guided consensus was needed for one clone (barcode75, a
 plasmid built from two identical 2,325 bp copies), and the Flye fallback for one of its
@@ -72,19 +71,21 @@ for sample purity, so this is not a diagnostic confusion matrix.
 The 4 SUP samples that differed from the design are barcode51 on each flow cell, a mixed prep
 in which about 70% of the reads carry a one-base variant and 30% the design's base.
 PlasValidate delivers the majority version, as EPI2ME does (the two sequences are
-byte-identical), and WARNs on all four, naming the position. Given the design
-(**Validate against a design** in the portal, or `--references` on the command line), it FAILs each
-of these samples and lists the difference with the reads behind it: 68% of reads carry barcode51's variant and 31% the design's base. Against their
-designs, barcode02's base is carried by 99.7% of reads, and barcode19's shorter run by 97% (a
-homopolymer, which the report marks as a place nanopore reads can miscount).
+byte-identical), and WARNs on all four, naming the position. Given the design (**Validate
+against a design** in the portal, or `--references` on the command line), it FAILs each of
+these samples and lists the difference with the reads behind it: 68% of reads carry barcode51's
+variant and 31% the design's base. From 1.3.4 it also delivers the other version, built from
+the reads that carry it (`<alias>.second_version.fasta`): on all four it is exactly the design.
+Against their designs, barcode02's base is carried by 99.7% of reads, and barcode19's shorter
+run by 97% (a homopolymer, which the report marks as a place nanopore reads can miscount).
 
-Flags also fall on assemblies that match the design, which adds review work. On SUP, 26 of
-the 372 (7%) were flagged: 16 for mixtures and second versions present in their reads, and 10
-for homopolymer lengths the reads disagree on (barcodes 22 and 25 on every flow cell, 91 on
-two). On HAC, 43 of the 353 (12%) were flagged, 28 of them for homopolymer lengths. These are
-1.3.3's verdicts: its homopolymer rule flags fewer correct clones (18 on SUP and 35 on HAC
-before; `scripts/benchmark/homopolymer/`). The match counts and timings on this page are 1.3.1's;
-1.3.3 matches the same numbers (372 SUP, 353 HAC).
+Flags also fall on assemblies that match the design, which adds review work. On SUP, 26 of the
+372 (7%) were flagged: 16 for mixtures and second versions present in their reads, and 10 for
+homopolymer lengths the reads disagree on (barcodes 22 and 25 on every flow cell, 91 on two).
+On HAC, 43 of the 353 (12%) were flagged, 28 of them for homopolymer lengths. 1.3.3's
+homopolymer rule flags fewer correct clones than 1.3.2's did (18 on SUP and 35 on HAC;
+`scripts/benchmark/homopolymer/`). The match counts, verdicts and timings on this page are
+1.3.4's.
 
 The benchmark holds preparations a single consensus can hide, and PlasValidate flagged every
 one above its detection floor:
@@ -106,24 +107,24 @@ Across the 384 SUP samples, a median of 6% of the reads checked barely aligned t
 ## Speed
 
 Times are wall-clock on one workstation (an 8-core, 16-thread Xeon w3-2435) with nothing else
-running, each tool on the same 12 CPU threads. PlasValidate took 21.6 minutes and 3.6
-CPU-hours for all 384 SUP samples (the mean of three timed runs from a cold cache, 1,294 to
-1,299 s, with byte-identical output). EPI2ME, v1.8.4 in Oxford Nanopore's published configuration (Canu, M13 primers,
-expected sizes), rerun once on all four flow cells, took 5.6 hours and 16.7 CPU-hours: about
-15 times longer, with about five times the CPU. It matched 85, 86, 89 and 88 of each flow
-cell's 96.
+running, each tool on the same 12 CPU threads. PlasValidate took 17.9 minutes and 3.4 CPU-hours
+for all 384 SUP samples (the mean of three timed runs, 1,070 to 1,073 s, with byte-identical
+output). Each flow cell started from an empty annotation cache, so every sample was annotated
+afresh, and the times include the step the portal runs as each sample finishes: export, the
+kept read support and the self-contained HTML report (about 1 s per flow cell). EPI2ME, v1.8.4
+in Oxford Nanopore's published configuration (Canu, M13 primers, expected sizes), rerun once on
+all four flow cells, took 5.6 hours and 16.7 CPU-hours: about 19 times longer, with about five
+times the CPU. It matched 85, 86, 89 and 88 of each flow cell's 96.
 
-PlasValidate's polishing used the workstation's GPU when it was free, and EPI2ME ran without
-one, so PlasValidate's CPU-hours leave GPU time out. In a spot check of three HAC samples,
-Medaka on the CPU gave the same sequence as on the GPU in about the same time (8-11 s per
-sample either way). In the timed runs, each sample's annotation came from PlasValidate's
-annotation cache, filled by earlier runs of the same sequences; a fresh annotation adds about
-6-9 s per sample.
+PlasValidate's polishing used the workstation's GPU, and EPI2ME ran without one, so
+PlasValidate's CPU-hours leave GPU time out. Without the GPU, PlasValidate took 18.1 minutes
+for the 384 (one run, the same settings), about 18 times faster than EPI2ME, and every sequence
+and verdict was the same as with it.
 
 Each PlasValidate barcode is its own job, so a sample's report is ready when that sample is,
 not when the run is. On 12 CPU threads, one flow cell of 96 SUP samples gave its first report
-in about 20 seconds, a sample took a median of 29 seconds (11-93 s), and all 96 were done in
-4.5 minutes (annotations from the cache).
+in about 34 seconds, a sample took a median of 30 seconds (10-102 s), and all 96 were done in
+4.2 minutes (each sample annotated afresh).
 
 ## Other data
 
@@ -132,19 +133,22 @@ in about 20 seconds, a sample took a median of 29 seconds (11-93 s), and all 96 
   for homopolymer lengths. This tests the HAC polishing rule only: the rest of the engine was
   shaped by the whole benchmark.
 - **Repeat-rich plasmids from another laboratory.** Of eight elastin-like polypeptide (ELP)
-  plasmids of 4.5 to 22 kb (BioProject PRJNA1372713), five matched the design, including p12,
-  22,256 bp of which 82% is repeat. All eight WARN because their reads name no basecaller
-  model, so Medaka used its default model. p07, a near 50:50 mixture of two repeat lengths,
-  FAILs because most reads disagree with the sequence, and p11, mostly another sample's
-  plasmid, FAILs as a mixture at 5x depth. p10 delivered one 240 bp repeat unit more than its
-  design, which the checks missed: only 3 reads span the whole 11.9 kb plasmid.
+  plasmids of 4.5 to 22 kb (BioProject PRJNA1372713), six matched the design, including p07 and
+  p12, 22,256 bp of which 82% is repeat. All eight WARN because their reads name no basecaller
+  model, so Medaka used its default model. p11, mostly another sample's plasmid, FAILs as a
+  mixture at 5x depth. p10 delivered one 240 bp repeat unit more than its design and WARNs:
+  none of the 50 reads across the array carries the delivered 33 copies, and 60% carry the
+  design's 32. p07's subsample assemblies came out at two lengths that fit the read-length peak
+  equally well, and the reads choose the design's (1.3.4; 1.3.3 kept the longer, delivered a
+  sequence one 46 bp repeat unit longer than the design, which none of the 280 reads spanning
+  the array carries, and FAILed it).
 - **A run can complete and still not match the design.** On p12, on 4 CPU threads each (the
-  fewest Canu accepts; PlasValidate can run on one), EPI2ME in its published configuration
-  took 8.1 hours and delivered 21,954 bp, 302 bp short of the design with 20 further
-  differences, under the status "Completed successfully". PlasValidate delivered the design
-  exactly, the same on every run, in 93 minutes.
-- **Lower depth.** At 100x, 369 of 384 sequences were exact and the 15 that differed from
-  the design warned or failed. At 50x and 30x (365 and 361 exact) every sample FAILed on depth.
+  fewest Canu accepts; PlasValidate can run on one), EPI2ME in its published configuration took
+  8.1 hours and delivered 21,954 bp, 302 bp short of the design with 20 further differences,
+  under the status "Completed successfully". PlasValidate delivered the design exactly on 4
+  threads, in 56 min, and on one, in 2 h 48 min.
+- **Lower depth.** At 100x, 360 of 384 sequences were exact and none that differed from the
+  design passed. At 50x and 30x (367 and 365 exact) every sample FAILed on depth.
 - **Reproducibility.** The three timed runs gave byte-identical sequences for all 384 samples.
   Across the four flow cells, each of the 96 clones came out byte-identical on SUP reads (85 of
   96 on HAC).
@@ -182,14 +186,19 @@ in about 20 seconds, a sample took a median of 29 seconds (11-93 s), and all 96 
   with p10 above.
 - **Below 60x** consensus depth every sample FAILs, most of them correct, and a second plasmid
   seen in fewer than 25 plasmid-length reads is not judged.
-- **Mixtures are failed, not separated**: you get the majority plasmid and the reason. Over
-  the 10% line the reads the majority plasmid leaves are assembled too, and the reason says
-  what they make and which of the run's plasmids (or, with `--references`, which design) it
-  matches; that second sequence is a label, not a delivered result. The cross-check only
-  knows the plasmids of the same run.
-- **Large tandem repeats are slow.** p12 took 93 minutes on 4 CPU threads and 3 h 14 min on
-  one, close to the server's 4-hour limit per sample. The same reads always give the same
-  sequence and verdict.
+- **Mixtures are failed, and both plasmids delivered**: you get the majority plasmid and the
+  reason. Over the 10% line the reads the majority plasmid leaves are assembled too, and the
+  reason says what they make and which of the run's plasmids (or, with `--references`, which
+  design) it matches. A second version of the plasmid is built from the reads that carry it
+  (1.3.4). Each comes as its own file beside the deliverables; neither changes the verdict. The
+  cross-check only knows the plasmids of the same run.
+- **Linearisation** (1.3.4, information only) is measured only while the cut plasmid still
+  assembles across its site: on reads cut in silico the assembly broke there from about 90% cut
+  on the rapid kit and 99% on the ligation kit, and no share was given. Not yet validated on
+  laboratory mixes of cut and uncut plasmid.
+- **Large tandem repeats are slow.** p12 took 56 min on 4 CPU threads and 2 h 48 min on one,
+  within the server's 4-hour limit per sample. The same reads always give the same sequence
+  and verdict.
 
 Limits of detection (LoD95: the lowest share of the molecules flagged in 15 of 15 runs there
 and at every higher share), the range over SUP and HAC reads at 100x, 500x and 2,000x. 995edd2
@@ -263,7 +272,7 @@ What each tool asks of the user, and what it assesses automatically:
 | PlasCAT (Peccoud et al., Bioinformatics 2024) | no | yes, for Nanopore | cloud web app | none; quality judged by the user | none |
 | Circuit-seq (Emiliani et al., ACS Synth Biol 2022)<sup>a</sup> | no | no | command line (Nextflow) | none | contamination level estimated; no threshold |
 | R2C2 with Chopper (Schimke and Vollmers, PLoS One 2026)<sup>a</sup> | no | no | command line (GPU, Linux) | none | none |
-| **PlasValidate** | **no** (optional) | **no** | **web** | **PASS, WARN or FAIL with the reason, each measured value beside its threshold** | **FAIL above 10% of plasmid-length reads from a second plasmid; deletions and insertions in part of the molecules flagged** |
+| **PlasValidate** | **no** (optional) | **no** | **web** | **PASS, WARN or FAIL with the reason, each measured value beside its threshold** | **FAIL above 10% of plasmid-length reads from a second plasmid; deletions and insertions in part of the molecules flagged; both versions delivered** |
 
 <sup>a</sup> Needs its own library preparation: SAVEMONEY planned barcode-free pools of known
 plasmids, Circuit-seq its own tagmentation barcodes, and R2C2 with Chopper rolling-circle

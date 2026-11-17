@@ -1,5 +1,106 @@
 # Changelog
 
+## 1.3.4
+
+- **A draft from the reads when no two assemblies agree** (fixes ELP p12 on 4 threads). On 4 CPU
+  threads miniasm finished on 8 of p12's 12 subsamples, from 19.6 to 44 kb, no two of them
+  agreeing, and the size anchors chose a 44 kb dimer halved to 22,096 bp: 22,012 bp was
+  delivered and FAILed (most reads disagree). On one thread every assembly timed out and the
+  read-guided consensus, exact, was the draft. When three or more assemblies produce a contig
+  and no two agree on a length, the read consensus is now built once the pool is assembled, and
+  taken when it passes its usual gates and lands on size. Across every 1.3.3 benchmark run this
+  holds only on p12 at 4 threads and on p11, which already takes the read consensus. p12 is now
+  exact on 4 threads (56 min) as on one (2 h 48 min).
+- **The reads decide a draft the length rules tie on.** When two length clusters are as close to
+  the size anchors on both tests, the rules take the longer one, as mis-assemblies mostly err
+  short; they can err long. ELP p07 (4,976 bp) in 1.3.3 drew a lone 5,089 bp assembly over three
+  agreeing at 4,976-4,984 bp, and delivered 5,022 bp, one 46 bp repeat unit longer than the
+  design, which none of the 280 reads spanning the array carries (FAIL, most reads disagree).
+  When the longer one wins over a cluster with more members, up to 200 reads (in a fixed order,
+  by the md5 of their names) are mapped to both, and the one more of them match better is the
+  draft; fewer than 20 reads that tell the two apart, or a tie, keep the rules' choice. p07 is
+  now exactly its design (172 of the 178 reads that tell the two apart), on 1 and 4 threads.
+  Re-reconciling every 1.3.3 benchmark output (3,465 barcodes) finds the tie twice: p07, and
+  FBC27737 barcode17 at 30-fold, where the reads back the rules' choice (22 to 3) and it stands.
+- **Both versions of a mixed clone are delivered.** A sample whose reads hold a second version
+  of its plasmid (a possible second version, a site most reads disagree with, a mixed clone, or
+  a deletion or insertion in part of the molecules) was flagged, but only the majority version
+  was delivered. The other is now built from the reads that carry it: those with the other
+  allele at most of the flagged sites they cover, refined on the delivered sequence with their
+  change made at each site, and polished with the same Medaka model. Its share is the reads that
+  match it better, of those that match either version better. It is delivered as
+  `<alias>.second_version.fasta`, whose header names the share, with
+  `support/second_version_summary.tsv` (the sites, the reads used, the share, and why none was
+  delivered: identical to the delivered sequence, or fewer than 10 reads). The report's Second
+  version panel gives each version's share, the file, and where the two differ, in the
+  design-differences table's form. On the benchmark it builds one for barcodes 30, 51 and 69 on
+  every flow cell, SUP and HAC (bases 2,602-2,604 and 834-843 deleted in barcodes 30 and 69,
+  base 1,681 G in barcode51; 28-32% of the reads), and for barcode11, a mixture, on one HAC flow
+  cell. barcode51's design is its minority version, and on all eight its second version is
+  exactly the design. Of the eight ELP plasmids only p10 gets one, without the base after a Dam
+  (GATC) site that 31% of its reads lack on both strands, which may be a read error rather than
+  a second clone; its share is in the file. A sample no check flags gets no files and no extra
+  run time. No verdict, QC reason or existing file changes. `run_lod.py second-version` runs the
+  limits-of-detection mixtures behind it: on its 540 runs (the five edited kinds from 15% to 50%
+  of the molecules, at 100-, 500- and 2,000-fold, SUP and HAC, one seed) every verdict, reason
+  and delivered sequence is 1.3.3's. A second version is written in 410; where the delivered
+  sequence is one of the two versions (389 runs), it is exactly the other in 372, and 16 of the
+  17 misses are on HAC reads. From 25% to 40% of the molecules it is exact in 201 of 216 runs.
+  In the other 21, mostly mixed clones at 50:50, the delivered sequence is itself neither
+  version, and 20 of them FAIL.
+- **Linearisation at a cut site, information only** (#43). Give a cut site and PlasValidate says
+  how much of the sample was cut there: `--cut-site` on the command line, a sample sheet's
+  `cut_site` column (EPI2ME's; it wins for its sample), or "Linearisation: cut site or enzyme"
+  in a portal configuration. The value is an enzyme's name (BsaI, EcoRI; its site from the
+  engine's table) or 5-30 bases. The site is found on the delivered sequence, on both strands
+  and across base 1. Only the reads the read support uses are counted, so host DNA and short
+  fragments are left out. A cut molecule gives two read ends at the site whichever kit was used,
+  and an uncut one a read running through it, so the share is (ends / 2) / (ends / 2 + through),
+  with a 95% interval. A site that is absent or repeated gives no number, and the outputs say
+  which. The result goes to a Linearisation section in the report, a % linearised column on the
+  run page, the results CSV, `<alias>.linearisation.tsv` and provenance.json. No verdict
+  changes, and a run without a cut site writes every output as before. On FBC24981 barcode01's
+  reads cut in silico at EcoRI, the share came within 0.6 points of the truth while the plasmid
+  still assembled (rapid kit 50-80% cut, ligation 50-95%). Cut more heavily, the assembly often
+  broke at the site (rapid from 90%, ligation at 99-100% and once at 80%); the sample then
+  failed or warned on its own checks, and nothing was measured. Not yet validated against
+  laboratory mixes of cut and uncut plasmid.
+- **The same results, sooner, at the end of a run** (#53). Three changes that leave every
+  delivered file byte-identical (gzip files carry the time they were written, as before). The
+  run-level cross-check, which mapped on one thread after the last sample while the run's other
+  cores sat idle, now maps on all of them (`-p` x `--threads`): on FBC24981 47 s became 9 s.
+  Once no sample is left to start, the samples still running take the idle workers' threads for
+  the support pileup and pLannotate's searches (diamond, blastn, and cmscan with Rfam), whose
+  output is the same at any thread count; Flye, miniasm and Medaka keep `--threads`, and
+  provenance.json still records `--threads`. Of the 12 subsamples drawn up front, only those
+  assembled are written: 774 fewer files and 0.2 GB less on FBC24981. Each sample's share of the
+  cross-check is not mapped as it finishes: minimap2 weighs a read against all the run's
+  plasmids at once, and mapping a sample alone changed a count on ELP.
+- **A whole-sized reference marked as an insert is the whole design** (#61). A reference marked
+  as an insert was checked as a region whatever its length, so an exact clone checked against
+  its full design WARNed "covers the whole plasmid, checked as an insert". Within 5% of the
+  plasmid's own length it is now compared as the whole plasmid: an exact clone PASSes, extra
+  plasmid sequence FAILs as it would unmarked, and the closest-reference ranking follows.
+  Shorter marked inserts are checked as regions, as before.
+- **A report on a command-line run is complete.** `generate_report --run` on an `auto -o` folder
+  now reads each barcode's base support, settings and timings from `barcodes/<bc>/`, so the
+  base-support panel, the read-support FASTQ and the timeline are no longer missing.
+- **Browser tab titles start with "PlasValidate"**, as NAR's Web Server issue asks.
+- **Tooling.** `run_benchmark.py --reports N` times the portal's per-sample report step inside
+  each flow cell's wall time, and `--annotate-cache-root DIR` gives every flow cell its own
+  empty annotation cache.
+
+Benchmark (timed runs on a quiet machine): 372 of 376 exact on SUP and 353 on HAC, as 1.3.3,
+every HAC verdict and reason unchanged, and no sequence that differs from its design passes.
+Three timed SUP runs, each flow cell from an empty annotation cache with every sample's report
+built: 17.9 min (1,070-1,073 s) and 3.4 CPU-hours, every output byte-identical; without the GPU
+18.1 min, the same outputs. EPI2ME took 5.6 h: about 19 times longer (18 without PlasValidate's
+GPU). Per flow cell of 96, the first report came after 34 s and all were done after 4.2 min.
+With expected sizes given, every sequence is byte-identical to the reads-only run's (SUP
+384/384, HAC 384/384); Flye first 371 exact, every sequence as 1.3.3's; 100x, 50x and 30x 360,
+367 and 365 of 384 exact, as 1.3.3. ELP: 6 of 8 exact (1.3.3: 5), p07 and p12 among them; p12 on
+4 threads exact in 56 min. The regression panel matches its golden file (26 of 26).
+
 ## 1.3.3
 
 - **A misjoined assembly is no longer the draft for being the right length** (fixes a 1.3.2
