@@ -4,8 +4,9 @@
 without a word, so a sample was run unchecked. Now a path is found as written, beside the
 sheet, or (EPI2ME's container paths) as its longest trailing part beside the sheet; a path that
 can't be found stops the run before -o is made; ``--ignore-sheet-references`` gives 1.3.0's
-behaviour. regions_bedfile and cut_site are named as not used. host_reference (1.3.2, #42)
-names a host genome per barcode, found the same way, in place of --host-reference.
+behaviour. regions_bedfile is named as not used. host_reference (1.3.2, #42) names a host
+genome per barcode, found the same way, in place of --host-reference. cut_site is read since
+1.3.4 (#43; tests.test_linearisation): its barcodes are measured there.
 
 Run:  python -m unittest tests.test_sheet_designs -v
 """
@@ -200,8 +201,9 @@ class AutoTest(_Tmp):
         self.assertEqual(by["barcode03"][3].reference_match, "closest")
         self.assertIn("warning: barcode03: insert_reference is not checked, because its "
                       "full_reference is (PlasValidate checks one design per sample)", text)
-        self.assertIn("warning: the sample sheet's cut_site column is not used by PlasValidate "
-                      "(2 rows)", text)
+        self.assertEqual((by["barcode02"][3].cut_site, by["barcode03"][3].cut_site),
+                         ("EcoRI", "EcoRI"))
+        self.assertNotIn("cut_site column is not used", text)
 
     def test_the_override_of_references_is_said(self):
         other = self.write("other.fasta", DESIGN)

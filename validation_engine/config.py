@@ -449,6 +449,11 @@ class PipelineConfig:
     # -- inserts (--primers): most mismatches allowed in each primer's match, as EPI2ME's
     # primer_mismatch. A label only, so it is in no QC setting and not in qc_config.json.
     primer_mismatches: int = 2
+    # -- linearisation (1.3.4, #43): the site a sample was cut at, an enzyme's name or 5-30
+    # bases; "" = not measured. Giving one turns the measure on: the support step counts the
+    # reads it piles up by where they end (linearisation.py). Information only, so it is in no
+    # QC setting; a sample sheet's cut_site column wins over it for that sample.
+    cut_site: str = ""
 
     # -- annotate (pLannotate) cache ----------------------------------------
     # Copy a sequence's annotation from a cache when the same pLannotate, databases and options

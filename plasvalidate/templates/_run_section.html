@@ -51,6 +51,7 @@
 
 {% macro run_section(run, clients, request, configs=[], proc_label="", readonly=False, expanded=True, selectable=False, configure=False, expires=None, input_expires=None, own_page=False) %}
 {%- set show_ref = run.ref_set_id or (run.samples|selectattr('job')|map(attribute='job')|selectattr('reference_result')|list) -%}
+{%- set show_lin = show_linearised(run) -%}
 {%- set ns = namespace(pass=0, warn=0, fail=0, running=0, queued=0, pending=0, done=0, err=0, lensum=0, lencount=0, subsum=0, inssum=0, delsum=0, statcount=0) -%}
 {%- for s in run.samples -%}
   {%- set j = s.job -%}{%- set stt = j.status if j else 'pending' -%}
@@ -232,6 +233,7 @@
         <th class="sortable" data-sort="num" style="text-align:right" title="The size you gave, or predict">Expected</th>
         <th class="sortable" data-sort="num" style="text-align:right">Recovered size</th>
         {% if show_ref %}<th class="sortable" data-sort="text">Reference</th>{% endif %}
+        {% if show_lin %}<th class="sortable" data-sort="num" style="text-align:right" title="How much of the sample was cut at its cut site, from where its reads end. Information only: no verdict uses it">% linearised</th>{% endif %}
         <th class="sortable" data-sort="status">Status</th><th class="sortable" data-sort="time">Time</th><th>Deliverables</th>
       </tr></thead>
       <tbody>
@@ -263,6 +265,7 @@
           </td>
           <td class="ln mono c-size" id="size-{{ s.id }}">{% if job and job.length %}{{ '{:,}'.format(job.length) }} bp{% if job.refine_subs is not none and (job.refine_subs or job.refine_inserted_bp or job.refine_deleted_bp) %}<div class="bc sub" title="Bases the read-guided polishing changed in the assembly (not differences from the design)">polish: {{ job.refine_inserted_bp or 0 }} ins · {{ job.refine_subs }} sub · {{ job.refine_deleted_bp or 0 }} del</div>{% endif %}{% else %}-{% endif %}</td>
           {% if show_ref %}<td class="c-ref" id="ref-{{ s.id }}">{{ ref_cell(s, configure=configure and not readonly) }}</td>{% endif %}
+          {% if show_lin %}{% set lin = linearised(job) %}<td class="ln mono c-lin" id="lin-{{ s.id }}">{% if lin %}<span title="{{ lin.title }}">{{ lin.text }}</span>{% if lin.sub %}<div class="bc sub">{{ lin.sub }}</div>{% endif %}{% endif %}</td>{% endif %}
           <td class="c-status" id="status-{{ s.id }}" data-status="{{ st }}">{{ status_pill(job, st) }}{% if not readonly and st in ['running','queued'] %}<button type="button" class="killbtn" data-sample="{{ s.id }}" title="Force-kill this pipeline run" aria-label="Force-kill {{ s.alias or s.barcode }}">✕</button>{% endif %}</td>
           <td class="mono time c-time" id="time-{{ s.id }}">-</td>
           <td class="c-deliv" id="deliv-{{ s.id }}">{{ deliv_cell(s, share=not readonly) }}</td>

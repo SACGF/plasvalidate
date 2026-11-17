@@ -19,7 +19,7 @@
       </select></label>
   {% else %}
     <label class="cfgf"><span>{{ f.label }}{{ info(help_text(f)) }}</span>
-      <input name="{{ f.key }}" value="{{ val if val is not none else '' }}" placeholder="default"
+      <input name="{{ f.key }}" value="{{ val if val is not none else '' }}" placeholder="{{ f.placeholder }}"
              inputmode="{{ 'decimal' if f.kind in ('int','float') else 'text' }}"></label>
   {% endif %}
 {% endmacro %}

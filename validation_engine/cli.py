@@ -250,6 +250,15 @@ def _primer_mismatches(text: str) -> int:
     return n
 
 
+def _cut_site(text: str) -> str:
+    """--cut-site: an enzyme's name or 5 to 30 bases (linearisation.parse_cut_site)."""
+    from .linearisation import check_cut_site
+    try:
+        return check_cut_site(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def _het_min_sites(text: str) -> int:
     """--het-min-variable: a whole number no lower than the check can use, up to its range."""
     try:
@@ -940,6 +949,18 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
              "allowed (default: %(default)s, as EPI2ME).",
     )
 
+    # where the sample was cut, to measure how much of it was (validation_engine.linearisation)
+    linear_opt = argparse.ArgumentParser(add_help=False)
+    linear_opt.add_argument(
+        "--cut-site", type=_cut_site, default=PipelineConfig.cut_site, metavar="SITE",
+        help="measure how much of each sample was linearised at this site: an enzyme's name "
+             "(BsaI, EcoRI, ...) or its 5 to 30 bases, as EPI2ME's cut_site. Found on the "
+             "delivered sequence, both strands and across base 1; the reads ending at the "
+             "site are set against those running through it (13_support/<barcode>."
+             "linearisation.tsv). A sample sheet's cut_site column wins for its sample. "
+             "Information only: no verdict changes. Off unless given.",
+    )
+
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # --- Step 1: concat ---------------------------------------------------
@@ -1317,7 +1338,7 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
         parents=[preset_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
                  reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt,
-                 qc_opt, inserts_opt],
+                 qc_opt, inserts_opt, linear_opt],
         help="run the whole pipeline for ONE named barcode into a flat output dir",
         description="Run every stage for a single barcode, isolated and "
                     "single-threaded (external-tool threads via --threads). This is "
@@ -1354,7 +1375,7 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
         parents=[preset_opt, prog_opt, comp_opt, filt_opt, host_opt, hist_opt, predict_opt,
                  subsample_opt, asm_opt, deconcat_opt, reconcile_tol_opt, reconcile_opt, polish_opt,
                  reorient_opt, annotate_cache_opt, refine_opt, het_opt, structural_opt,
-                 qc_opt, inserts_opt],
+                 qc_opt, inserts_opt, linear_opt],
         help="run the whole pipeline on a run folder",
         description="Run every stage for every barcode: concat -> filter (with -r) -> trim -> "
                     "predict -> subsample, assemble, deconcat and reconcile (the adaptive "
@@ -2225,6 +2246,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
     sheet = _sheet_for_run(args.sample_sheet, [args.barcode], out, single=True)
     designs = _sheet_designs(sheet, [args.barcode], args)
     hosts = _sheet_hosts(sheet, [args.barcode], args)
+    cuts = _sheet_cut_sites(sheet, [args.barcode], config)
     _check_basecaller(config)
     _offline_preflight(args, config, [(args.barcode, raw_dir if args.start == "concat"
                                        else out / "03_trim")])
@@ -2237,7 +2259,8 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
 
     design = designs.get(args.barcode)
     res = pipeline_mod.run_barcode(
-        args.barcode, raw_dir, out, _design_config(config, design),
+        args.barcode, raw_dir, out,
+        _cut_site_config(_design_config(config, design), cuts.get(args.barcode)),
         host_reference=hosts.get(args.barcode, args.host_reference),
         references=design.path if design else args.references,
         approx_size=approx.get(args.barcode), start=args.start,
@@ -2261,6 +2284,7 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
     if qc_records:
         qc_mod.write_tsv(out / "qc_summary.tsv", qc_records)
         print(f"QC: {qc_records[0].verdict}  -> {out / 'qc_summary.tsv'}")
+    _print_linearisation([out / pipeline_mod._DIRS["support"]])
     return 0
 
 
@@ -2429,6 +2453,54 @@ def _sheet_hosts(sheet: Path | None, barcodes: list[str], args: argparse.Namespa
     return hosts
 
 
+def _sheet_cut_sites(sheet: Path | None, barcodes: list[str], config: PipelineConfig) -> dict:
+    """{barcode: cut site} from the sheet's cut_site column: that barcode's linearisation is
+    measured there, in place of --cut-site. Raises ValueError, before -o is made, naming every
+    cell that is neither an enzyme the engine knows nor 5 to 30 bases."""
+    if sheet is None:
+        return {}
+    cuts, problems = samplesheet_mod.sheet_cut_sites(sheet, barcodes)
+    if problems:
+        raise ValueError("".join(f"{p}.\n" for p in problems)
+                         + f"Fix the cell{'s' if len(problems) > 1 else ''} (an enzyme's name, "
+                         "such as BsaI, or the site's bases), or clear "
+                         f"{'them' if len(problems) > 1 else 'it'}.")
+    differ = sorted(bc for bc, cut in cuts.items() if config.cut_site and cut != config.cut_site)
+    if differ:
+        print(f"{len(differ)} barcode(s) are measured at the cut site their sample sheet names, "
+              f"not --cut-site: {_preview(differ)}")
+    return cuts
+
+
+def _cut_site_config(config: PipelineConfig, cut_site: str | None) -> PipelineConfig:
+    """The barcode's config with its sample sheet's cut site, which wins over --cut-site.
+    Unchanged (the same object) without one."""
+    if not cut_site or cut_site == config.cut_site:
+        return config
+    import dataclasses
+    return dataclasses.replace(config, cut_site=cut_site)
+
+
+def _print_linearisation(support_dirs: list[Path]) -> None:
+    """Each measured barcode's linearised share (information only), after QC; nothing for a
+    run without a cut site."""
+    from . import linearisation as lin
+    rows = [r for d in support_dirs for p in sorted(Path(d).glob(f"*.{lin.SUFFIX}"))
+            if (r := lin.record(lin.read(p)))]
+    if not rows:
+        return
+    print("\n== linearisation (information only) ==")
+    for r in rows:
+        site = f"{r['enzyme']}, {r['site']}" if r["enzyme"] else r["site"]
+        if r["linearised"] is not None:
+            said = (f"{lin.percent(r)} linearised, from {r['read_ends_at_site']:,} read ends "
+                    f"at the site and {r['reads_through']:,} reads through it")
+        else:
+            said = lin.status_note(r)
+        where = lin.where(r)
+        print(f"  {r['barcode']:<14} {site}{' ' + where if where else ''}: {said}")
+
+
 def _design_config(config: PipelineConfig, design) -> PipelineConfig:
     """The barcode's config for the design its sheet row names: an insert_reference's records
     checked as inserts, and a file of several records matched to the closest. Unchanged (the
@@ -2536,6 +2608,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     sheet = _sheet_for_run(args.sample_sheet, [bc for bc, _ in barcodes], out)
     designs = _sheet_designs(sheet, [bc for bc, _ in barcodes], args)
     hosts = _sheet_hosts(sheet, [bc for bc, _ in barcodes], args)
+    cuts = _sheet_cut_sites(sheet, [bc for bc, _ in barcodes], config)
     any_references = args.references is not None or bool(designs)
     _check_basecaller(config)
     _offline_preflight(args, config, [(bc, raw if args.start == "concat"
@@ -2558,7 +2631,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
     primers = getattr(args, "primers", None)
     tasks = [
         (
-            bc, raw, out / "barcodes" / bc, _design_config(config, designs.get(bc)),
+            bc, raw, out / "barcodes" / bc,
+            _cut_site_config(_design_config(config, designs.get(bc)), cuts.get(bc)),
             hosts.get(bc, args.host_reference),
             designs[bc].path if bc in designs else args.references,
             approx.get(bc), args.start,
@@ -2631,6 +2705,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
             print(f"reference summary -> {out / 'reference_summary.tsv'}")
     _lineups(out, inserts=primers is not None,
              plasmids=bool(getattr(args, "line_up_plasmids", False)))
+    _print_linearisation(sorted((out / "barcodes").glob(f"*/{pipeline_mod._DIRS['support']}")))
 
     print(f"\nDone. Outputs in {out}/  (total runtime {_format_duration(time.perf_counter() - start)})")
     # a sample delivered un-polished, or missing a polish pass, is a failed run too, said at

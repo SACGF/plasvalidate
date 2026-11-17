@@ -116,6 +116,8 @@ FLAGS = [
     (["--rfam"], "annotate_rfam", True),
     (["--no-coseg"], "het_coseg", False),
     (["--support-check-depth", "1000"], "support_check_depth", 1000.0),
+    # 1.3.4: linearisation at a cut site (#43)
+    (["--cut-site", "BsaI"], "cut_site", "BsaI"),
 ]
 
 

@@ -380,9 +380,10 @@ def _reap_scratch(subtree: Path) -> None:
 
 
 # (and each read's alignment to the delivered sequence, read_alignments.SUFFIX: ~0.1 MB, so
-# a design given after the run, or Compare, measures any insertion or deletion, #7)
+# a design given after the run, or Compare, measures any insertion or deletion, #7; and the
+# linearisation at a cut site, only made with one, #43)
 _SUPPORT_KEPT = ("base_support.tsv", "homopolymers.tsv", "indel_runs.tsv",
-                 "read_alignments.tsv.gz")
+                 "read_alignments.tsv.gz", "linearisation.tsv")
 
 
 def _keep_support(subtree: Path, barcode: str, deliv: Path) -> None:
@@ -1755,6 +1756,20 @@ def _length_range(subtree: Path, barcode: str, length: int | None) -> str | None
     return f"{rng[0]}-{rng[1]}" if rng else None
 
 
+def _linearisation(subtree: Path, barcode: str) -> str | None:
+    """How much of the sample was cut at its cut site (validation_engine.linearisation, a
+    record without the per-bin read ends), as JSON for the run page and the results CSV;
+    None without a cut site. Best-effort."""
+    try:
+        from validation_engine import linearisation
+        rec = linearisation.record(linearisation.read(
+            linearisation.path_for(subtree / "13_support", barcode)))
+    except Exception as exc:
+        log.warning("linearisation for %s not read: %s", barcode, exc)
+        return None
+    return json.dumps(rec) if rec else None
+
+
 def _annotate_keys(subtree: Path, barcode: str) -> str | None:
     """The annotation-cache entries this sample's annotation used or made (the annotate step
     writes ``11_annotate/<barcode>.cache_key``), its size candidates' too, space-separated, so
@@ -1880,6 +1895,8 @@ def run_sample_job(sample_id: int) -> str:
         # merge so a stored configuration can't point it elsewhere or into another user's scope.
         _set_annotate_cache(config, run.owner_id)
         _set_offline(config)
+        if sample.cut_site:                     # its sample sheet's, over its configuration's
+            config.cut_site = sample.cut_site
         approx_size = configs.resolve_approx_size(sample, cfg_row)
 
         # Sheet for QC + report: written fresh from the CURRENT DB values (not the run's
@@ -1983,6 +2000,7 @@ def run_sample_job(sample_id: int) -> str:
             _refine_basechanges(eff_subtree, sample.barcode)
         job.reference_result = _reference_result(eff_subtree, sample.barcode)
         job.length_range = _length_range(eff_subtree, sample.barcode, result.length)
+        job.linearisation = _linearisation(eff_subtree, sample.barcode)
         job.annotate_key = _annotate_keys(subtree, sample.barcode)
         # the run page names a preset other than the default, and the checks it did not run
         job.preset = config.preset if config.preset != "default" else None

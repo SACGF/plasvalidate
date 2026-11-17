@@ -165,14 +165,16 @@ def _ensure_columns() -> None:
                 ("reference_result", "TEXT"),      # the check against the run's references
                 ("length_range", "VARCHAR(40)"),   # sizes allowing for miscounted long runs
                 ("annotate_key", "TEXT"),          # its annotation-cache entries (1.3.1)
-                ("preset", "VARCHAR(20)")],        # the engine preset it ran with (1.3.1)
+                ("preset", "VARCHAR(20)"),         # the engine preset it ran with (1.3.1)
+                ("linearisation", "TEXT")],        # linearised share at a cut site (1.3.4)
         "sample": [("configuration_id", "INTEGER"),
                    ("public_id", "VARCHAR(64)"),    # per-report share token (backfilled + uniqued below)
                    ("crosscheck", "TEXT"),          # the run-level second-plasmid source labels
                    # which of the run's references the sample is checked against
                    ("reference_mode", "VARCHAR(10) DEFAULT 'closest'"),
                    ("reference_id", "INTEGER"),
-                   ("role", "VARCHAR(20) DEFAULT ''")],     # a blank well
+                   ("role", "VARCHAR(20) DEFAULT ''"),      # a blank well
+                   ("cut_site", "VARCHAR(40) DEFAULT ''")],  # its sheet's cut site (1.3.4)
         "user": [("is_superuser", "BOOLEAN DEFAULT FALSE"), ("banned", "BOOLEAN DEFAULT FALSE"),
                  ("last_login", ts), ("last_ip", "VARCHAR(64)"),
                  # Social-login identity (nullable): provider name + its stable subject id.
