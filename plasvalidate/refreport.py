@@ -604,8 +604,8 @@ details.whole{{margin-top:12px}}details.whole summary{{cursor:pointer;font-size:
 circular-aware and on either strand (the reference doubled to absorb rotation), as the run's
 own reference check does: substitutions, insertions and deletions placed on the plasmid and
 left-aligned, an IUPAC code in the reference matching any base it stands for. Any difference
-FAILs; a reference under half the plasmid's length, or marked as an insert, is checked as a
-region (a WARN, since the rest of the plasmid isn't). With several references the closest is
+FAILs; a reference under half the plasmid's length, or marked as an insert and not within 5% of
+the plasmid's own length, is checked as a region (a WARN, since the rest of the plasmid isn't). With several references the closest is
 used: fewest differences, whole designs before inserts. The reads behind each difference come
 from the run's own pileup of reads on the delivered plasmid; features are pLannotate's
 annotation of it; the codon, amino acid and frame effects are read from the plasmid's own

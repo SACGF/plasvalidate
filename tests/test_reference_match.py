@@ -4,8 +4,8 @@ A run's references can be a set the samples are drawn from (4 plasmids x 12 clon
 and its mutants, inserts in one backbone). With --reference-match closest, each barcode is
 checked against the design its plasmid differs from least, whatever the records are called,
 and reorient and variants both use that one. A reference marked as an insert is checked as a
-region of the plasmid whatever its length, and the comparison says which stretch of the
-plasmid it covered.
+region of the plasmid unless it is about the plasmid's own length (then it is the whole design),
+and the comparison says which stretch of the plasmid it covered.
 
 Run:  python -m unittest tests.test_reference_match -v
 """
@@ -92,6 +92,12 @@ class RankTest(unittest.TestCase):
         self.assertTrue(c.insert)
         (c,) = rm.rank(plasmid, [("big", plasmid[:3000])])
         self.assertFalse(c.insert)
+
+    def test_a_marked_insert_of_the_plasmids_own_length_is_the_whole_design(self):
+        plasmid = _plain(4000, 6)
+        (c,) = rm.rank(plasmid, [("whole", plasmid)], inserts=["whole"])
+        self.assertFalse(c.insert)
+        self.assertEqual(c.tier, 0)
 
 
 class ResolveTest(unittest.TestCase):

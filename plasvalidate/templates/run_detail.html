@@ -39,7 +39,7 @@
     <summary>Designs</summary>
     <table class="tbl">
       <thead><tr><th>Reference</th><th style="text-align:right">Length</th><th>Insert only
-        <i class="info" onclick="event.preventDefault()" data-tip="Check this reference as an insert: only the stretch of the plasmid it covers is compared, and the rest of the plasmid is not checked. A reference under half the plasmid's length is checked this way anyway." aria-label="What insert only means">i</i></th></tr></thead>
+        <i class="info" onclick="event.preventDefault()" data-tip="Check this reference as an insert: only the stretch of the plasmid it covers is compared, and the rest of the plasmid is not checked. A reference under half the plasmid's length is checked this way anyway, and one within 5% of the plasmid's own length is the whole design, so it is checked as the whole plasmid." aria-label="What insert only means">i</i></th></tr></thead>
       <tbody>
       {% for r in run.ref_set.references %}
         <tr><td class="mono">{{ r.name }}</td><td class="ln mono">{{ '{:,}'.format(r.full_length or 0) }} bp</td>

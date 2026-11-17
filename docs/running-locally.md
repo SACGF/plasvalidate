@@ -91,7 +91,8 @@ the run writes `reference_summary.tsv`, one row per barcode. `validation-engine 
 difference does, against the runner-up design too) and `BC.differences.csv`, against the design
 the run used, or `--references SET` (the closest; `--reference NAME` for one). An export with
 differences adds `<alias>.consequences.tsv`: each difference's codon, amino acid and HGVS.
-`--insert-reference NAME` checks the design NAME as an insert, a region of the plasmid. `-s` resumes a run at a
+`--insert-reference NAME` checks the design NAME as an insert, a region of the plasmid (unless it is within
+5% of the plasmid's own length, when it is the whole design). `-s` resumes a run at a
 stage, reusing the stages before it. `run-barcode` runs one barcode into a flat folder.
 
 An EPI2ME sample sheet's `full_reference` and `insert_reference` columns (1.3.1) name a design
