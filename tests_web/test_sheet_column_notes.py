@@ -3,7 +3,8 @@
 The portal never reads a path from a sample sheet (the engine's per-sample sheet holds only
 barcode, alias, approx_size and client), so a sheet's full_reference and insert_reference
 columns were dropped without a word. The configure screen now says so, and names
-host_reference, regions_bedfile and cut_site as not used.
+host_reference and regions_bedfile as not used. cut_site is read since 1.3.4 (#43:
+tests_web.test_linearisation_portal), so it is no longer named.
 
 Run (web env, repo root):  python -m unittest tests_web.test_sheet_column_notes -v
 """
@@ -51,7 +52,7 @@ class SheetColumnNotesTest(PortalTest):
             "this site can't open, so it isn't used (2 samples). Add the designs to the run on "
             "this page: each sample is checked against the closest, or the one its reference "
             "column names",
-            "The sample sheet's host_reference and cut_site columns are not used by PlasValidate",
+            "The sample sheet's host_reference column is not used by PlasValidate",
         ])
 
     def test_nothing_for_a_sheet_without_them(self):
@@ -68,7 +69,7 @@ class SheetColumnNotesTest(PortalTest):
         self.addCleanup(client.close)
         page = client.get(f"/runs/{self.run_.id}").text
         self.assertIn("full_reference column names files on another computer", page)
-        self.assertIn("host_reference and cut_site columns are not used by PlasValidate.", page)
+        self.assertIn("host_reference column is not used by PlasValidate.", page)
 
 
 if __name__ == "__main__":

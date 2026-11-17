@@ -119,6 +119,50 @@ class ReportScriptTest(unittest.TestCase):
         self.assertNotIn("error", out, out.get("error"))
         return out
 
+    def test_the_linearisation_section_only_with_a_cut_site(self):
+        # 1.3.4 (#43): after the read support, information only, the share shown with the sum
+        # it comes from; no section without a cut site, and words, not a number, without a site
+        from plasvalidate.report.generate_report import _read_linearisation
+        from validation_engine import linearisation as lin
+        probe = """
+          out.secs=[].map.call(document.querySelectorAll('section h2'),function(h){return h.textContent;});
+          var h=[].filter.call(document.querySelectorAll('section h2'),function(x){return x.textContent==='Linearisation';})[0];
+          if(h){var s=h.closest('section');out.text=s.innerText;out.hint=s.querySelector('.hint').textContent;
+            out.bars=s.querySelectorAll('svg rect').length;out.tip=(s.querySelector('svg rect title')||{}).textContent;}"""
+        data = _demo()
+        self.assertNotIn("Linearisation", self._run(data, probe)["secs"])
+        L = len(data["support"]["seq"])
+        t = lin.Tally(L, lin.Site(1000, 6, "both"))
+        t.add([(400, 1, [(603, 0)])] * 60 + [(1003, 1, [(L, 0)])] * 20
+              + [(900, 1, [(300, 0)])] * 50 + [(2000, 1, [(500, 0)])] * 10)
+        d = temp_dir(self)
+        (d / "13_support").mkdir()
+        lin.write(lin.path_for(d / "13_support", "bc"),
+                  lin.finish(lin.Result("bc", lin.parse_cut_site("EcoRI"), sites=[t.site],
+                                        length=L, tally=t)))
+        data["linearisation"] = _read_linearisation(d, "bc")
+        out = self._run(data, probe)
+        i = out["secs"].index("Linearisation")
+        self.assertEqual(out["secs"][i - 1], "Plasmid map, read support & annotation")
+        self.assertIn("information only", out["hint"])
+        self.assertIn("EcoRI, GAATTC, at bases 1,001-1,006", out["hint"])
+        # 100 read ends (60 + 2 x 20): 50 cut molecules to 50 uncut
+        self.assertIn("50% linearised", out["text"])
+        self.assertIn("50 cut molecules ÷ (50 cut + 50 uncut)", out["text"])
+        self.assertIn("Read ends at the site\n100\ntwo per cut molecule, in 80 reads", out["text"])
+        self.assertIn("Reads ending elsewhere\n10\nnot counted", out["text"])
+        self.assertIn("not yet on laboratory mixes of cut and uncut plasmid", out["text"])
+        self.assertGreater(out["bars"], 3)
+        self.assertRegex(out["tip"], r"^Bases [\d,]+-[\d,]+: [\d,]+ read ends$")
+        # the site twice: no number, and why
+        data["linearisation"] = dict(data["linearisation"], status="repeated", sites=2,
+                                     linearised=None, positions="1001-1006:both;3001-3006:both")
+        data["linearisation"]["note"] = lin.status_note(data["linearisation"])
+        out = self._run(data, probe)
+        self.assertIn("The site is in the delivered sequence 2 times (at bases 1,001-1,006 and "
+                      "3,001-3,006)", out["text"])
+        self.assertNotIn("linearised (", out["text"])
+
     def test_a_fast_report_names_its_preset_and_the_checks_it_did_not_run(self):
         # 1.3.1: the header says Fast, and a check Fast skipped is a grey "Not run" row that
         # isn't counted among the checks, so a Fast PASS can't read as a Default one

@@ -277,6 +277,8 @@ def pileup_barcode(
     spans: list[tuple[int, int]] | None = None,
     passes: list = (),
     observers: list = (),
+    cut_site: str | None = None,
+    design_fasta: Path | None = None,
 ) -> SupportResult:
     """Realign **every** read to *final_fasta* and count, per final position, how many reads
     carry each base (+ how many delete it). This is a true pileup — fragment reads are counted
@@ -302,7 +304,12 @@ def pileup_barcode(
     *observers* are told of every read the walk maps, ``observer(record, upper-cased read,
     hits)``, and never make it go further or change what it does with a read: the
     second-plasmid step takes the placements of the reads it meets first from one
-    (second_plasmid.Placements) instead of mapping them again."""
+    (second_plasmid.Placements) instead of mapping them again.
+
+    With a *cut_site* (an enzyme's name or a sequence), the reads piled up are also counted by
+    where their alignments end (linearisation.py, information only) into
+    ``<barcode>.linearisation.tsv``; *design_fasta*, the design the barcode was checked
+    against, says whether a site missing from the delivered sequence is in the design."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     seq = _load_single_fasta(Path(final_fasta))
@@ -337,6 +344,16 @@ def pileup_barcode(
     measured = (spans + [(lo, hi) for lo, hi, _ in homopolymers]
                 + [(a.start, a.end) for a in arrays] + wide)
     runs = [Counter() for _ in measured]            # each span's length, read by read
+    linear = None                                   # the cut site's tally, when one is given
+    if cut_site:
+        from .. import linearisation
+        design = (_load_single_fasta(Path(design_fasta))
+                  if design_fasta is not None and Path(design_fasta).is_file() else None)
+        try:
+            linear = linearisation.measure(barcode, seq, linearisation.parse_cut_site(cut_site),
+                                           design)
+        except ValueError as exc:   # checked where it is given; information only, so never fatal
+            log.warning("%s: linearisation not measured: %s", barcode, exc)
     reads_sampled = reads_used = 0
     nthreads = max(1, threads)
     # With a cap the reads are met in hash order and the pileup stops once it holds max_depth
@@ -419,6 +436,8 @@ def pileup_barcode(
             reads_used += lu
             reads_sampled += lt
         for k in keeps:
+            if linear is not None and linear.tally is not None:
+                linear.tally.add(k)                 # the same reads, by their ends
             aln_writer.add(k)
 
     # where each read used aligned, kept with the results so any stretch can be measured
@@ -504,6 +523,10 @@ def pileup_barcode(
                          f"{sum(c.values())}\t"
                          + ";".join(f"{k}:{v}" for k, v in sorted(c.items())) + "\n")
 
+    if linear is not None:
+        linearisation.write(linearisation.path_for(out_dir, barcode),
+                            linearisation.finish(linear))
+
     return SupportResult(
         barcode, L, reads_total, reads_used,
         round(depth_sum / covered, 1) if covered else 0.0,
@@ -542,13 +565,16 @@ def _difference_spans(differences_dir: Path | None, barcode: str, final_fasta: P
 
 def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
         draft_dir: Path | None = None, differences_dir: Path | None = None,
-        passes_for=None, observers_for=None, **kw) -> list[SupportResult]:
+        passes_for=None, observers_for=None, cut_site: str | None = None,
+        design_dir: Path | None = None, **kw) -> list[SupportResult]:
     """Pileup every final FASTA in *final_dir* against the reads in *reads_dir*. When
     *draft_dir* (the pre-Medaka draft, e.g. the refine/reconcile output) is given, each
     barcode's final bases are also compared to its draft so the report can flag the ones
     Medaka changed. *passes_for(barcode, final_fasta)* gives the read checks to walk the
     reads with (pileup_barcode's ``passes``), *observers_for(barcode, final_fasta)* those
-    to tell of each read mapped (its ``observers``)."""
+    to tell of each read mapped (its ``observers``). *cut_site* measures each barcode's
+    linearisation there (pileup_barcode's), *design_dir* holding the design each was checked
+    against (``<barcode>.reference.fasta``)."""
     final_dir, reads_dir, output_dir = Path(final_dir), Path(reads_dir), Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     reads_by_bc = dict(find_barcode_files(reads_dir))
@@ -566,6 +592,9 @@ def run(final_dir: Path, reads_dir: Path, output_dir: Path, *,
                                       spans=_difference_spans(differences_dir, bc, fa),
                                       passes=passes_for(bc, fa) if passes_for else (),
                                       observers=observers_for(bc, fa) if observers_for else (),
+                                      cut_site=cut_site,
+                                      design_fasta=(Path(design_dir) / f"{bc}.reference.fasta"
+                                                    if design_dir else None),
                                       **kw))
     write_summary(output_dir / SUMMARY_FILENAME, results)
     return results

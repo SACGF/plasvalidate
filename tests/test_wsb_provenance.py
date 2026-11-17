@@ -76,7 +76,9 @@ class TestProvenanceFile(unittest.TestCase):
         import dataclasses
         settings = self._run(30.0)["settings"]
         names = {f.name for f in dataclasses.fields(pipeline.PipelineConfig)}
-        self.assertEqual(set(settings), names - set(pipeline.PROVENANCE_PRIVATE))
+        # (the cut site, 1.3.4, only when one is given: a run without one writes as before)
+        self.assertEqual(set(settings), names - set(pipeline.PROVENANCE_PRIVATE)
+                         - set(pipeline.PROVENANCE_WHEN_SET))
         for private in ("annotate_cache_dir", "annotate_cache_scope", "medaka_cmd"):
             self.assertNotIn(private, settings)
         # schema 1 holds 1.3.1's own settings from the start

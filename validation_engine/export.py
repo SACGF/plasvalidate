@@ -26,7 +26,8 @@ and, for a sample holding two versions of its plasmid (1.3.4):
 
 and, with --primers, <alias>.insert.fasta: the insert between the primers, primers included;
 and <alias>.dotplot.svg, the report's dot plot of the sequence against itself (when there is
-one to draw); and always, when the run recorded it:
+one to draw); with a cut site, <alias>.linearisation.tsv: how much of the sample was cut there
+(linearisation.py, information only); and always, when the run recorded it:
 
   <alias>.provenance.json    what produced it: versions and settings (schema_version 1)
 
@@ -266,6 +267,12 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
     if dot:
         files.append(dot)
 
+    # how much of the sample was cut at its cut site, when it was given one
+    linear = linearisation_path(run_dir, barcode)
+    if linear is not None:
+        shutil.copyfile(linear, out_dir / f"{stem}.linearisation.tsv")
+        files.append(f"{stem}.linearisation.tsv")
+
     prov = copy_provenance(run_dir, barcode, out_dir, stem)
     if prov:
         files.append(prov)
@@ -294,6 +301,17 @@ def second_version_rows(run_dir: Path, barcode: str) -> dict[str, str] | None:
     from .steps import second_version
     return second_version.read_summary(
         Path(run_dir) / "16_second" / second_version.SUMMARY_FILENAME).get(barcode)
+
+
+def linearisation_path(run_dir: Path, barcode: str) -> Path | None:
+    """The barcode's linearisation table (13_support), in *run_dir* itself or in
+    ``barcodes/<barcode>``; None without a cut site."""
+    from .linearisation import SUFFIX
+    for path in (Path(run_dir) / "13_support" / f"{barcode}.{SUFFIX}",
+                 Path(run_dir) / "barcodes" / barcode / "13_support" / f"{barcode}.{SUFFIX}"):
+        if path.is_file():
+            return path
+    return None
 
 
 def repeats_path(run_dir: Path, barcode: str) -> Path | None:

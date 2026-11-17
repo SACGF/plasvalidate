@@ -296,6 +296,9 @@ class Sample(Base):
     # screen): its reads are matched against the run's plasmids, not assembled, and it is
     # judged once the whole run has finished (jobs.run_crosscheck). "" for a sample.
     role: Mapped[str] = mapped_column(String(20), default="")
+    # The site its linearisation is measured at (the sample sheet's cut_site, 1.3.4 #43): an
+    # enzyme's name or 5-30 bases, winning over its configuration's; "" for none.
+    cut_site: Mapped[str] = mapped_column(String(40), default="")
 
     run: Mapped["Run"] = relationship(back_populates="samples")
     client: Mapped[Optional["Client"]] = relationship(back_populates="samples")
@@ -336,6 +339,9 @@ class Job(Base):
     # The engine preset it ran with when not the default ("fast", 1.3.1), so the run page can
     # say a check was not run; NULL for the default.
     preset: Mapped[Optional[str]] = mapped_column(String(20), default=None)
+    # How much of the sample was cut at its cut site, as JSON (validation_engine.linearisation.
+    # record; information only), for the run page and the results CSV. NULL without a cut site.
+    linearisation: Mapped[Optional[str]] = mapped_column(Text, default=None)
     stage: Mapped[Optional[str]] = mapped_column(String(40), default=None)     # furthest stage while running
     worker: Mapped[Optional[str]] = mapped_column(String(100), default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)   # RQ job id (for cancel)

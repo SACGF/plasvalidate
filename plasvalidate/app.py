@@ -203,6 +203,9 @@ templates.env.globals.update(
     shown_error=lambda text, viewer=None: _shown_error(text, viewer),
     # a finished sample's check against the run's references (Job.reference_result)
     ref_result=lambda job: _ref_result(job),
+    # the % linearised column: shown when a sample has a cut site, filled once it has run
+    linearised=lambda job: _linearised(job),
+    show_linearised=lambda run: _show_linearised(run),
     ref_tally=lambda run: services.reference_tally(run),
     ref_tally_text=lambda t: _ref_tally_text(t),
     ref_class_words=[list(c) for c in services.REFERENCE_CLASSES],
@@ -705,6 +708,47 @@ def _elapsed(start, end) -> float | None:
     return max(0.0, (end - start).total_seconds())
 
 
+def _linearised(job) -> dict | None:
+    """The % linearised cell of a finished sample measured at a cut site (Job.linearisation,
+    information only): the share, its 95% interval under it, and the counts in the tooltip;
+    or what stopped the measure. None for a sample without a cut site."""
+    if not job or job.status != models.JOB_DONE or not job.linearisation:
+        return None
+    try:
+        rec = json.loads(job.linearisation)
+    except (TypeError, ValueError):
+        return None
+    from validation_engine import linearisation as lin
+    site = f"{rec.get('enzyme')}, {rec.get('site')}" if rec.get("enzyme") else rec.get("site")
+    if rec.get("linearised") is None:
+        return {"pct": None, "text": lin.percent(rec), "sub": "",
+                "title": f"Cut site {site}. {lin.status_note(rec)} Information only."}
+    share, lo, hi = (rec[k] * 100 for k in ("linearised", "ci_low", "ci_high"))
+    f = ".1f" if hi - lo < 4 else ".0f"
+    return {"pct": round(share, 1), "text": f"{share:{f}}%", "sub": f"95% CI {lo:{f}}-{hi:{f}}%",
+            "title": (f"Linearised at the cut site ({site}, {lin.where(rec)}): "
+                      f"{rec['read_ends_at_site']:,} read ends at the site, two per cut "
+                      f"molecule, and {rec['reads_through']:,} reads running through it, one "
+                      "per uncut molecule. Information only.")}
+
+
+def _cut_site_of(sample: models.Sample) -> str:
+    """The cut site a sample is measured at: its own (its sample sheet's), else its
+    configuration's; "" for none."""
+    if sample.cut_site:
+        return sample.cut_site
+    cfg = sample.configuration
+    if cfg is None or cfg.builtin:
+        return ""
+    return str(configs_mod.overrides_of(cfg).get("cut_site") or "")
+
+
+def _show_linearised(run: models.Run) -> bool:
+    """Whether the run page has a % linearised column: a sample with a cut site, or one
+    already measured."""
+    return any(_cut_site_of(s) or (s.job and s.job.linearisation) for s in run.samples)
+
+
 def _job_row(sample: models.Sample, positions: dict | None = None,
              expiry: "tuple[str | None, str | None] | None" = None, *,
              full_error: bool = False) -> dict:
@@ -739,6 +783,8 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
                         if job and job.status == models.JOB_DONE else ""),
         "length": job.length if job else None,
         "length_range": job.length_range if job else None,
+        # how much of it was cut at its cut site (information only); None without one
+        "linearised": _linearised(job),
         # read-anchored consensus base changes (for the run-average of the 3 stats)
         "subs": job.refine_subs if job else None,
         "ins": job.refine_inserted_bp if job else None,
@@ -5352,11 +5398,15 @@ def _run_results_csv(run: models.Run, *, public: bool = False) -> str:
     safe = services._sheet_safe
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(RESULTS_COLUMNS)
+    # how much of each sample was cut at its cut site, only for a run with one measured, so
+    # the file is as before for every other run
+    measured = any(s.job and s.job.linearisation for s in run.samples)
+    w.writerow(RESULTS_COLUMNS + (LINEARISATION_COLUMNS if measured else []))
     expiry = (_run_expiry_iso(run), _input_expiry_iso(run))
     for s in sorted(run.samples, key=lambda x: x.barcode):
         r = _job_row(s, None, expiry)
         ref = r["ref"] or {}
+        extra = _linearisation_cells(s.job) if measured else []
         w.writerow([
             s.barcode, safe(r["alias"] or s.barcode), "" if public else safe(r["client"] or ""),
             r["status"], r["verdict"] or "", safe(r["reason"] or ""), r["length"] or "",
@@ -5365,8 +5415,29 @@ def _run_results_csv(run: models.Run, *, public: bool = False) -> str:
             "" if ref.get("identity") is None else f"{ref['identity']:.3f}",
             "" if ref.get("n_differences") is None else ref["n_differences"],
             safe(what_differs(ref)), ref.get("verdict", ""), safe(r["error"] or ""),
-        ])
+        ] + extra)
     return buf.getvalue()
+
+
+# The results CSV's linearisation columns (information only): the cut site as given, the
+# share and its 95% interval in percent, and why there is none.
+LINEARISATION_COLUMNS = ["cut_site", "linearised_pct", "linearised_ci_low_pct",
+                         "linearised_ci_high_pct", "linearisation"]
+
+
+def _linearisation_cells(job) -> list:
+    """A sample's LINEARISATION_COLUMNS cells; blank without a cut site."""
+    try:
+        rec = json.loads(job.linearisation) if job and job.linearisation else None
+    except (TypeError, ValueError):
+        rec = None
+    if not rec:
+        return [""] * len(LINEARISATION_COLUMNS)
+    from validation_engine import linearisation as lin
+    pct = ["" if rec.get(k) is None else f"{rec[k] * 100:.1f}"
+           for k in ("linearised", "ci_low", "ci_high")]
+    words = lin.STATUS_WORDS.get(rec.get("status"), rec.get("status") or "")
+    return [services._sheet_safe(rec.get("cut_site") or ""), *pct, words]
 
 
 @app.get("/runs/{run_id}/results.csv")
