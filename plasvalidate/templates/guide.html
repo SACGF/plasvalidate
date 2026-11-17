@@ -192,6 +192,13 @@
         included, and the mismatches in each primer (up to 2). Its FASTA is a download, and the run page has every
         sample's in one table. When a pair isn't found, or binds more than once, it says so. It changes no
         verdict.</li>
+      <li><b>Linearisation.</b> When the sample was given a cut site (an enzyme's name or the site's 5 to 30
+        bases, in its configuration or its sample sheet's <code>cut_site</code> column): how much of it was cut there.
+        The site is found on the delivered sequence, both strands and across base 1. A cut molecule gives two read
+        ends at the site, whichever kit was used, and an uncut one gives one read running through it, so the share
+        is half the read ends over half the read ends plus the reads through it, with a 95% interval and a plot of
+        where the reads end around the plasmid. When the site isn't in the delivered sequence, or is there more than
+        once, it says so and gives no number. It changes no verdict.</li>
       <li><b>Details: dot plot.</b> The sequence against itself: each line is a stretch of 30 bases or more
         found twice, along the diagonal for a direct repeat and across it (dashed) for an inverted one, with the
         longest listed beneath. It opens by itself when the sequence holds a repeat array or an inverted repeat of

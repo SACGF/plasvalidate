@@ -239,6 +239,9 @@ PROVENANCE_SCHEMA = 1
 # cache is kept for, and the Medaka command (a path on some installs). The file can be
 # downloaded through a share link, so it names no server path or account.
 PROVENANCE_PRIVATE = ("annotate_cache_dir", "annotate_cache_scope", "medaka_cmd")
+# Settings added since that are written only when set, so a run without them writes the file
+# byte for byte as before: the cut site (1.3.4), whose result goes in "linearisation".
+PROVENANCE_WHEN_SET = ("cut_site",)
 
 
 def _setting_value(name: str, value):
@@ -254,9 +257,28 @@ def _setting_value(name: str, value):
 
 
 def provenance_settings(config: PipelineConfig) -> dict:
-    """Every pipeline setting the run used, less ``PROVENANCE_PRIVATE``."""
+    """Every pipeline setting the run used, less ``PROVENANCE_PRIVATE`` and any of
+    ``PROVENANCE_WHEN_SET`` left unset."""
     return {f.name: _setting_value(f.name, getattr(config, f.name))
-            for f in dataclasses.fields(config) if f.name not in PROVENANCE_PRIVATE}
+            for f in dataclasses.fields(config) if f.name not in PROVENANCE_PRIVATE
+            and (f.name not in PROVENANCE_WHEN_SET or getattr(config, f.name))}
+
+
+def _record_linearisation(subtree: Path, barcode: str, support_dir: Path) -> None:
+    """Add the barcode's linearisation (linearisation.py, information only) to its
+    provenance.json as a key of its own, after the support step has measured it. Best-effort,
+    as the file is: it never fails the run."""
+    from . import linearisation
+    rec = linearisation.record(linearisation.read(linearisation.path_for(support_dir, barcode)))
+    path = subtree / PROVENANCE_FILENAME
+    if rec is None or not path.is_file():
+        return
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["linearisation"] = rec
+        path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 def _primers_record(primers: Path | None, config: PipelineConfig) -> dict | None:
@@ -852,7 +874,11 @@ def run_barcode(
                                      min_read_frac=config.support_min_read_frac,
                                      threads=config.threads,
                                      max_depth=qc_pileup_depth(config.support_max_depth,
-                                                               config.support_check_depth))
+                                                               config.support_check_depth),
+                                     # where the reads end, with a cut site (information only)
+                                     cut_site=config.cut_site, design_dir=d("reference"))
+                if config.cut_site:
+                    _record_linearisation(subtree, barcode, d("support"))
 
             het_results = []                          # the second-plasmid step reads them
             # -- heterogeneity / mixed-clone verdict (Feature 04) -----------------
@@ -1096,6 +1122,10 @@ def publish(out_dir: Path) -> None:
     for stage_dir, name in _SUMMARY_FILES:
         sources = [st / stage_dir / name for st in subtrees]
         _merge_tsv(sources, out_dir / stage_dir / name)
+    # each barcode's linearisation, one table for the run: none without a cut site
+    from . import linearisation
+    _merge_tsv([linearisation.path_for(st / _DIRS["support"], st.name) for st in subtrees],
+               out_dir / _DIRS["support"] / linearisation.SUMMARY_FILENAME)
 
     # 2. copy per-barcode final artifacts (skip summary TSVs; files only). A barcode's
     # previously published files go first: its stages may no longer produce them (a 10b_polish

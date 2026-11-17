@@ -201,6 +201,21 @@ def _read_agreement_track(run_dir: Path, barcode: str):
     return out
 
 
+def _read_linearisation(run_dir: Path, barcode: str) -> dict | None:
+    """How much of the sample was cut at its cut site (validation_engine.linearisation,
+    information only), for the report's Linearisation section: the record, the read ends in
+    each bin around the plasmid for its plot, and the words for its status. None without a
+    cut site, so the section isn't drawn."""
+    from validation_engine import linearisation as lin
+    row = lin.read(lin.path_for(Path(run_dir) / "13_support", barcode))
+    rec = lin.record(row)
+    if rec is None:
+        return None
+    rec["bins"] = [_to_int(x) or 0 for x in (row.get("read_ends_by_bin") or "").split(",") if x]
+    rec.update(where=lin.where(rec), note=lin.status_note(rec), percent=lin.percent(rec))
+    return rec
+
+
 def _read_base_support(run_dir: Path, barcode: str):
     """Full-resolution per-base read support against the FINAL sequence (from the support
     step): the consensus letters plus, at every position, the depth and the A/C/G/T read
@@ -1085,6 +1100,8 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     # read-support quality (1.3.1): the mean, from PlasValidate's own pileup on the delivered
     # sequence, and export's <stem>.final.fastq is made from the same (None: not made)
     data["read_support_quality"] = _read_support_quality(run_dir, barcode) if support else None
+    # with a cut site: how much of the sample was cut there (1.3.4 #43, information only)
+    data["linearisation"] = _read_linearisation(run_dir, barcode)
 
     # Only show the green identity/variant panel when the assembly actually aligned to the
     # reference. A 'no_alignment' result must NOT render as a certified reference match

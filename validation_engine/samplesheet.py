@@ -19,7 +19,9 @@ exists beside the sheet. ``sheet_designs`` gives each barcode's design and every
 can't be found; the command line checks the barcode against it (the portal never reads a path
 from a sheet). Its ``host_reference`` column (1.3.2) names a host genome per barcode, found the
 same way (``sheet_hosts``): the command line filters that barcode's reads against it.
-``regions_bedfile`` and ``cut_site`` are not read (``unused_columns``).
+Its ``cut_site`` column (1.3.4) gives the site a barcode was cut at, EPI2ME's 5-30 bases of A,
+C, G and T or an enzyme's name (``sheet_cut_sites``): its linearisation is measured there, the
+cell winning over the run's --cut-site. ``regions_bedfile`` is not read (``unused_columns``).
 """
 
 from __future__ import annotations
@@ -62,6 +64,7 @@ class SampleEntry:
     full_reference: str = ""
     insert_reference: str = ""
     host_reference: str = ""          # EPI2ME's host genome column, resolved the same way
+    cut_site: str = ""                # EPI2ME's cut_site column, as written (1.3.4)
 
 
 ROLE_NEGATIVE = "negative_control"
@@ -156,7 +159,8 @@ def _delimiter(text: str) -> str:
 # doesn't read
 DESIGN_COLUMNS = ("full_reference", "insert_reference")
 HOST_COLUMN = "host_reference"
-UNUSED_COLUMNS = ("regions_bedfile", "cut_site")
+CUT_SITE_COLUMN = "cut_site"
+UNUSED_COLUMNS = ("regions_bedfile",)
 
 
 def _trailing_parts(cell: str) -> list[Path]:
@@ -221,7 +225,8 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
                                    parse_role(norm.get("type") or norm.get("role") or ""),
                                    _resolved_cell(norm.get("full_reference") or "", path),
                                    _resolved_cell(norm.get("insert_reference") or "", path),
-                                   _resolved_cell(norm.get(HOST_COLUMN) or "", path)))
+                                   _resolved_cell(norm.get(HOST_COLUMN) or "", path),
+                                   (norm.get(CUT_SITE_COLUMN) or "").strip()))
         rows_by_key.setdefault(barcode_key(barcode), []).append(barcode)
     dupes = {k: v for k, v in rows_by_key.items() if len(v) > 1}
     if dupes:
@@ -231,7 +236,8 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
         folder_for = {barcode_key(b): b for b in barcodes}
         entries = [SampleEntry(folder_for.get(barcode_key(e.barcode), e.barcode),
                                e.alias, e.approx_size, e.reference, e.role,
-                               e.full_reference, e.insert_reference, e.host_reference)
+                               e.full_reference, e.insert_reference, e.host_reference,
+                               e.cut_site)
                    for e in entries]
     return entries
 
@@ -239,20 +245,22 @@ def load_sample_sheet(path: Path, barcodes: Iterable[str] | None = None) -> list
 def write_sample_sheet(path: Path, entries: list[SampleEntry]) -> None:
     """Write *entries* as a plain UTF-8 ``barcode,alias,approx_size,reference,type`` CSV, with
     ``full_reference,insert_reference`` (the resolved paths) after them only when an entry has
-    one, so a sheet without them writes as before 1.3.1, and ``host_reference`` after those only
-    when an entry has one."""
+    one, so a sheet without them writes as before 1.3.1, ``host_reference`` after those only
+    when an entry has one, and ``cut_site`` last, likewise."""
     designs = any(e.full_reference or e.insert_reference for e in entries)
     hosts = any(e.host_reference for e in entries)
+    cuts = any(e.cut_site for e in entries)
     with open(path, "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["barcode", "alias", "approx_size", "reference", "type"]
                    + (list(DESIGN_COLUMNS) if designs else [])
-                   + ([HOST_COLUMN] if hosts else []))
+                   + ([HOST_COLUMN] if hosts else []) + ([CUT_SITE_COLUMN] if cuts else []))
         for e in entries:
             w.writerow([e.barcode, e.alias, "" if e.approx_size is None else e.approx_size,
                         e.reference, e.role or "test_sample"]
                        + ([e.full_reference, e.insert_reference] if designs else [])
-                       + ([e.host_reference] if hosts else []))
+                       + ([e.host_reference] if hosts else [])
+                       + ([e.cut_site] if cuts else []))
 
 
 @dataclass(frozen=True)
@@ -339,6 +347,27 @@ def sheet_hosts(path: Path, barcodes: Iterable[str] | None = None, *,
         else:
             hosts[e.barcode] = file
     return hosts, problems
+
+
+def sheet_cut_sites(path: Path, barcodes: Iterable[str] | None = None
+                    ) -> tuple[dict[str, str], list[str]]:
+    """``({barcode: cut site}, problems)`` from the sheet's cut_site column, for the barcodes
+    being run (all when None). A problem is a cell that is neither an enzyme the engine knows
+    nor 5 to 30 bases of A, C, G and T (linearisation.parse_cut_site)."""
+    from .linearisation import parse_cut_site
+    wanted = None if barcodes is None else set(barcodes)
+    cuts: dict[str, str] = {}
+    problems: list[str] = []
+    for e in load_sample_sheet(path, barcodes):
+        if (wanted is not None and e.barcode not in wanted) or not e.cut_site:
+            continue
+        try:
+            parse_cut_site(e.cut_site)
+        except ValueError as exc:
+            problems.append(f"sample sheet {Path(path).name}: {e.barcode}'s {exc}")
+            continue
+        cuts[e.barcode] = e.cut_site
+    return cuts, problems
 
 
 def unused_columns(path: Path) -> dict[str, int]:

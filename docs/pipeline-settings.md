@@ -16,6 +16,7 @@ setting that differs from its default beside the verdict.
 | Read QC, Assembly & plasmid map, Annotation (features), Base-support viewer | - | on | on / off (the command line writes every output) |
 | Annotation: Rfam RNA search | `--rfam` / `--no-rfam` | off (1.3.2; it ran before) | on / off; ignored with pLannotate's fast mode, which never runs it |
 | Base-support depth limit (×) | `--support-max-depth` | 2000 | 0 (every read) to 100,000 |
+| Linearisation: cut site or enzyme | `--cut-site` | none (not measured) | an enzyme's name from the engine's table, such as BsaI or EcoRI (a maker's -HF or -v2 suffix is fine), or 5 to 30 bases of A, C, G and T, as EPI2ME's `cut_site`; see [Linearisation](#linearisation) |
 | Target coverage (×) | `--target-coverage` | 60 | 0 (keep every read) or 20 to 10,000 |
 | Assemble from (share of target coverage) | `--min-coverage-frac` | 0.4 | 0.2 to 1 |
 | Subsamples per batch | `--subsamples` | 4 | 2 to 24 |
@@ -150,3 +151,43 @@ host genome, which a barcode's row sets in place of `--host-reference`), `--igno
 set by the pipeline itself and offered nowhere (the hard retry's own length bias, the
 homopolymer re-call that lost exact matches at scale, the minority band a variable position must
 fall in); `validation_engine/config.py` lists them with the reason for each.
+
+## Linearisation
+
+A plasmid used as an in-vitro transcription template is cut once to make it linear. Given the
+site it was cut at, PlasValidate says how much of the sample was cut there. It is off unless a
+cut site is given: `--cut-site` on the command line (every sample), a sample sheet's `cut_site`
+column (that sample, winning over `--cut-site`; EPI2ME's sheets work unchanged), or
+**Linearisation: cut site or enzyme** in a portal configuration (the sample sheet's column
+wins there too). The value is an enzyme's name from the engine's table (its recognition
+sequence is used) or the site's 5 to 30 bases.
+
+The site is found on the delivered sequence, on both strands and across base 1, so no design is
+needed. When it isn't there, or is there more than once, nothing is measured and the outputs
+say which; when the sample's design has the site and the delivered sequence doesn't, they say
+that too. The reads counted are those the read support uses, aligned to the delivered sequence,
+so host DNA and short fragments are left out:
+
+- a read **ends at the site** when an end of its alignment is within 10 bases of the site (so
+  the cut on either strand, and a Type IIS enzyme's a few bases beyond its site, all count);
+- a read **runs through it** when its alignment covers the site with 50 bases either side;
+- any other read **ends elsewhere** and is not counted.
+
+A cut molecule gives two read ends at the site whatever the kit: the rapid kit's transposase
+makes it two reads with one end there each, and the ligation kit reads it whole, both ends
+there. An uncut molecule gives one read through it. So the linearised share is
+(ends / 2) / (ends / 2 + reads through), given with a Wilson 95% interval.
+
+It is information only: no verdict or QC reason uses it, and a run without a cut site is
+unchanged. It is written to `13_support/<barcode>.linearisation.tsv` (one row: the site, where
+it is, the counts, the share and its interval, and the read ends in bins around the plasmid),
+to `13_support/linearisation_summary.tsv` for the run, to `<alias>.linearisation.tsv` by
+`validation_engine export`, and to `provenance.json` (a `linearisation` key beside the
+`cut_site` setting). The report has a Linearisation section after the read support, the
+portal's run page a % linearised column, and its results CSV the share and interval.
+
+Tested on one plasmid's real rapid-kit reads cut in silico, not yet on laboratory mixes of cut
+and uncut plasmid. While the plasmid assembled, the share came within a point of the true one.
+A heavily cut sample often no longer assembled as the plasmid (on the rapid model from 90% cut,
+on the ligation model at 99% and 100%, and once at 80%): the delivered sequence, when there was
+one, lacked the site, so nothing was measured, and the sample failed or warned on its own checks.

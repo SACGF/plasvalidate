@@ -167,9 +167,19 @@ def _sheet_size(barcode: str, raw: str) -> int | None:
     return size
 
 
+def _sheet_cut_site(barcode: str, raw: str) -> str:
+    """A cut_site cell as the engine takes it (an enzyme's name or 5-30 bases), or "" for a
+    blank; anything else is refused with the barcode named, before the run is made."""
+    from validation_engine.linearisation import check_cut_site
+    try:
+        return check_cut_site(raw)
+    except ValueError as exc:
+        raise ValueError(f"sample sheet: {barcode}'s {exc}") from None
+
+
 def _read_sheet(path: Path, barcodes=None) -> dict[str, dict]:
-    """Read barcode -> {alias, approx_size, client, config, reference, role} from a sample
-    sheet CSV.
+    """Read barcode -> {alias, approx_size, client, config, reference, role, cut_site} from a
+    sample sheet CSV.
 
     Tolerant of column naming/casing; ``client`` and ``config`` are optional
     (originating-lab grouping label / per-sample pipeline configuration by name).
@@ -210,6 +220,7 @@ def _sheet_rows(text: str, barcodes=None) -> dict[str, dict]:
     cfg_col = lower.get("config") or lower.get("configuration")
     ref_col = lower.get("reference") or lower.get("design") or lower.get("ref")
     type_col = lower.get("type") or lower.get("role")
+    cut_col = lower.get("cut_site")
     if not bc_col:
         return rows
     for r in reader:
@@ -230,6 +241,7 @@ def _sheet_rows(text: str, barcodes=None) -> dict[str, dict]:
             "config": (r.get(cfg_col) or "").strip() if cfg_col else "",
             "reference": (r.get(ref_col) or "").strip() if ref_col else "",
             "role": parse_role((r.get(type_col) or "") if type_col else ""),
+            "cut_site": _sheet_cut_site(bc, r.get(cut_col) or "") if cut_col else "",
         }
     dupes = {k: v for k, v in seen.items() if len(v) > 1}
     if dupes:
@@ -303,7 +315,8 @@ def sheet_reference_problems(run: models.Run) -> list[str]:
 def sheet_column_notes(run: models.Run) -> list[str]:
     """What the configure screen says about an EPI2ME sheet's columns the portal doesn't
     use: its design columns name files on another computer (the portal never reads a path
-    from a sheet), and three more aren't read at all. Nothing for a sheet without them."""
+    from a sheet), and two more aren't read at all (cut_site is, since 1.3.4). Nothing for a
+    sheet without them."""
     from validation_engine.samplesheet import (DESIGN_COLUMNS, HOST_COLUMN, UNUSED_COLUMNS,
                                                _delimiter, _read_text)
     if not run.sample_sheet_path or not Path(run.sample_sheet_path).is_file():
@@ -325,7 +338,7 @@ def sheet_column_notes(run: models.Run) -> list[str]:
              "designs to the run on this page: each sample is checked against the closest, or "
              "the one its reference column names"
              for col in DESIGN_COLUMNS if (n := filled[col])]
-    unused = [col for col in ("host_reference", "regions_bedfile", "cut_site") if filled[col]]
+    unused = [col for col in ("host_reference", "regions_bedfile") if filled[col]]
     if unused:
         cols = (unused[0] if len(unused) == 1 else
                 ", ".join(unused[:-1]) + " and " + unused[-1])
@@ -336,10 +349,12 @@ def sheet_column_notes(run: models.Run) -> list[str]:
 
 def samplesheet_csv(run: models.Run) -> str:
     """Serialise a run's current samples (barcode, alias, approx_size, client, config,
-    reference, type) to CSV text - reflects any inline edits, ready to re-upload."""
+    reference, type, and cut_site when a sample has one) to CSV text - reflects any inline
+    edits, ready to re-upload."""
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(SHEET_COLUMNS)
+    cuts = any(s.cut_site for s in run.samples)
+    w.writerow(SHEET_COLUMNS + (["cut_site"] if cuts else []))
     for s in sorted(run.samples, key=lambda x: x.barcode):
         w.writerow([
             s.barcode, s.alias or s.barcode,
@@ -348,7 +363,7 @@ def samplesheet_csv(run: models.Run) -> str:
             configs_mod.config_name_for_sample(s),
             reference_cell(s) if run.ref_set_id else "",
             s.role or "test_sample",
-        ])
+        ] + ([s.cut_site or ""] if cuts else []))
     return buf.getvalue()
 
 
@@ -540,6 +555,7 @@ def _apply_sheet_row(db: Session, sample: models.Sample, meta: dict, owner_id: i
     sample.alias = meta.get("alias") or sample.barcode
     sample.approx_size = meta.get("approx_size")
     sample.role = meta.get("role") or ""
+    sample.cut_site = meta.get("cut_site") or ""
     client = get_or_create_client(db, meta["client"]) if labels and meta.get("client") else None
     cfg = (configs_mod.get_by_name(db, meta["config"], owner_id)
            if labels and meta.get("config") else None)
@@ -591,6 +607,7 @@ def _reset_results(job: models.Job) -> None:
     job.verdict_reason = None
     job.refine_subs = job.refine_inserted_bp = job.refine_deleted_bp = None
     job.reference_result = job.length_range = None
+    job.linearisation = None
     job.annotate_key = None             # its cache entries stay: a re-run is likely to use them
     job.error = None
     job.started_at = job.finished_at = None
