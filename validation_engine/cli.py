@@ -2493,13 +2493,14 @@ def _report_reference_problems(out: Path) -> None:
                       f"(closest of {rec['n_references']})")
 
 
-def _crosscheck(out: Path, *, enabled: bool) -> None:
-    """The run-level source check (crosscheck.py), before QC reads its table."""
+def _crosscheck(out: Path, *, enabled: bool, threads: int = 1) -> None:
+    """The run-level source check (crosscheck.py), before QC reads its table, on *threads*
+    threads: every barcode is done by then, so it has the run's cores to itself."""
     if not enabled:
         (out / crosscheck_mod.TABLE).unlink(missing_ok=True)
         return
     print("\n== crosscheck ==")
-    results = crosscheck_mod.run(out)
+    results = crosscheck_mod.run(out, threads=threads)
     named = sorted(bc for bc, r in results.items()
                    if not r.control and any(s.level == "mix" for s in r.sources))
     print(f"checked {len(results)} barcode(s) against the run's plasmids; "
@@ -2608,7 +2609,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
         print(f"inserts -> {out / RUN_INSERTS}")
     if any_references:
         _report_reference_problems(out)
-    _crosscheck(out, enabled=config.het_enabled and not args.no_crosscheck)
+    _crosscheck(out, enabled=config.het_enabled and not args.no_crosscheck,
+                threads=workers * config.threads)
 
     errored = [r.barcode for r in results if r.status == "error"]
     produced = sum(1 for r in results if r.produced)

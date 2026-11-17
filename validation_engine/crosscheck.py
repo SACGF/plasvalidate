@@ -59,6 +59,8 @@ import json
 import math
 import statistics
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -167,6 +169,33 @@ def _index(samples: list[Sample]):
     return (aligner if aligner else None), {s.barcode: len(s.plasmid) for s in targets}
 
 
+def _each(fn, items: list, threads: int = 1) -> list:
+    """``[fn(item, buf)]`` in the order of *items*, on up to *threads* threads, each thread with
+    its own ``mappy.ThreadBuffer`` (``mappy.map`` drops the GIL while it aligns, so the threads
+    run at once). Each item is mapped on its own against the same index, so the results, and
+    the tables made from them, are the same on any number of threads.
+
+    The work is not done sample by sample as the samples finish instead: minimap2 weighs each
+    read against the whole index at once (its cut-off for repetitive minimizers, the secondary
+    hits it keeps only within 0.8 of the best, and best_n are all taken over every plasmid of
+    the run), so the hits against the run's plasmids need not be those against each alone."""
+    import mappy  # lazy - worker env only
+
+    if threads <= 1 or len(items) <= 1:
+        buf = mappy.ThreadBuffer()
+        return [fn(item, buf) for item in items]
+    local = threading.local()
+
+    def one(item):
+        buf = getattr(local, "buf", None)
+        if buf is None:
+            buf = local.buf = mappy.ThreadBuffer()
+        return fn(item, buf)
+
+    with ThreadPoolExecutor(max_workers=min(threads, len(items))) as pool:
+        return list(pool.map(one, items))
+
+
 def _best(aligner, lengths, read: str, *, span: float, identity: float, tie: float, buf):
     """The plasmids *read* matches best (a tuple, sorted), or () for none."""
     best: dict[str, int] = {}
@@ -184,12 +213,14 @@ def _best(aligner, lengths, read: str, *, span: float, identity: float, tie: flo
 
 
 def match(samples: list[Sample], *, span: float = 0.8, identity: float = 0.8,
-          tie: float = 0.01) -> dict[str, Result]:
+          tie: float = 0.01, threads: int = 1) -> dict[str, Result]:
     """``{barcode: Result}`` for every sample, naming the run's plasmids its unexplained reads
-    match (see the module docstring)."""
-    import mappy  # lazy - worker env only
-
+    match (see the module docstring). The reads are mapped on *threads* threads (``_each``)."""
     aligner, lengths = _index(samples)
+    checked = [s for s in samples if aligner is not None and s.reads and s.informative]
+    best = iter(_each(lambda r, buf: _best(aligner, lengths, r, span=span, identity=identity,
+                                           tie=tie, buf=buf),
+                      [r for s in checked for r in s.reads], threads))
     counts: dict[str, dict[tuple, int]] = {}
     results: dict[str, Result] = {}
     for s in samples:
@@ -197,9 +228,8 @@ def match(samples: list[Sample], *, span: float = 0.8, identity: float = 0.8,
                                           control=s.control)
         tally: dict[tuple, int] = {}
         if aligner is not None and s.reads and s.informative:
-            buf = mappy.ThreadBuffer()
-            for r in s.reads:
-                hit = _best(aligner, lengths, r, span=span, identity=identity, tie=tie, buf=buf)
+            for _ in s.reads:
+                hit = next(best)
                 if hit and s.barcode not in hit:
                     tally[hit] = tally.get(hit, 0) + 1
         counts[s.barcode] = _groups(tally)
@@ -300,19 +330,16 @@ def control_verdict(reads_long: int, sources: list[Source], typical: float | Non
                     f"{matched:,} of them from the run's plasmids{under})")
 
 
-def same_plasmids(samples: list[Sample]) -> dict[str, list[tuple[str, int]]]:
+def same_plasmids(samples: list[Sample], *, threads: int = 1
+                  ) -> dict[str, list[tuple[str, int]]]:
     """``{barcode: [(other barcode, differences)]}`` for every sample whose delivered plasmid
-    is another sample's (see the module docstring), nearest first."""
-    import mappy  # lazy - worker env only
-
+    is another sample's (see the module docstring), nearest first. The plasmids are mapped on
+    *threads* threads (``_each``)."""
     aligner, lengths = _index(samples)
     if aligner is None:
         return {}
-    buf = mappy.ThreadBuffer()
-    out: dict[str, list[tuple[str, int]]] = {}
-    for s in samples:
-        if not s.plasmid:
-            continue
+
+    def nearest(s: Sample, buf) -> dict[str, int]:
         L = len(s.plasmid)
         allow = max(SAME_MIN_DIFFS, int(SAME_MAX_DIFF_FRAC * L))
         best: dict[str, int] = {}
@@ -322,25 +349,28 @@ def same_plasmids(samples: list[Sample]) -> dict[str, list[tuple[str, int]]]:
             diffs = h.NM + (L - (h.q_en - h.q_st))       # unaligned ends count as different
             if diffs <= allow:
                 best[h.ctg] = min(best.get(h.ctg, diffs), diffs)
+        return best
+
+    delivered = [s for s in samples if s.plasmid]
+    out: dict[str, list[tuple[str, int]]] = {}
+    for s, best in zip(delivered, _each(nearest, delivered, threads)):
         if best:
             out[s.barcode] = sorted(best.items(), key=lambda x: (x[1], x[0]))
     return out
 
 
-def second_matches(samples: list[Sample], seconds: dict[str, str]
+def second_matches(samples: list[Sample], seconds: dict[str, str], *, threads: int = 1
                    ) -> dict[str, tuple[str, int]]:
     """``{barcode: (delivered barcode, differences)}``: the run's delivered plasmid nearest
     each assembled second plasmid in *seconds* (``{barcode: sequence}``), when one aligns over
     at least SECOND_MIN_SPAN of both. Differences are the alignment's edits plus any end
-    left unaligned on either sequence."""
-    import mappy  # lazy - worker env only
-
+    left unaligned on either sequence. Mapped on *threads* threads (``_each``)."""
     aligner, lengths = _index(samples)
     if aligner is None:
         return {}
-    buf = mappy.ThreadBuffer()
-    out: dict[str, tuple[str, int]] = {}
-    for bc, seq in sorted(seconds.items()):
+
+    def nearest(item: tuple[str, str], buf) -> tuple[int, str] | None:
+        bc, seq = item
         n = len(seq)
         best: tuple[int, str] | None = None
         for h in aligner.map(seq, buf=buf):
@@ -354,6 +384,11 @@ def second_matches(samples: list[Sample], seconds: dict[str, str]
             diffs = h.NM + (n - q_span) + max(0, L - r_span)
             if best is None or (diffs, h.ctg) < best:
                 best = (diffs, h.ctg)
+        return best
+
+    items = sorted(seconds.items())
+    out: dict[str, tuple[str, int]] = {}
+    for (bc, _), best in zip(items, _each(nearest, items, threads)):
         if best is not None:
             out[bc] = (best[1], best[0])
     return out
@@ -537,10 +572,11 @@ def _final_seq(run_dir: Path, barcode: str) -> str:
     return final(run_dir, barcode)
 
 
-def run(run_dir: Path) -> dict[str, Result]:
+def run(run_dir: Path, threads: int = 1) -> dict[str, Result]:
     """The run-level pass for a command-line run: every barcode subtree's kept reads against
     every delivered plasmid; writes ``<run>/run_crosscheck.tsv``. A run with no kept reads
-    (the mixed-clone check was off) writes nothing."""
+    (the mixed-clone check was off) writes nothing. It runs once every barcode is done, so it
+    may use the *threads* the whole run had: the tables are the same on any number."""
     run_dir = Path(run_dir)
     (run_dir / TABLE).unlink(missing_ok=True)       # never leave an earlier run's labels
     (run_dir / SAME_TABLE).unlink(missing_ok=True)
@@ -553,10 +589,11 @@ def run(run_dir: Path) -> dict[str, Result]:
             samples.append(s)
     if not samples:
         return {}
-    results = match(samples)
+    results = match(samples, threads=threads)
     write_table(run_dir / TABLE, results)
-    write_same_table(run_dir / SAME_TABLE, same_plasmids(samples))
+    write_same_table(run_dir / SAME_TABLE, same_plasmids(samples, threads=threads))
     seconds = _second_seqs(root)
     if seconds:
-        write_second_table(run_dir / SECOND_TABLE, second_matches(samples, seconds))
+        write_second_table(run_dir / SECOND_TABLE,
+                           second_matches(samples, seconds, threads=threads))
     return results
