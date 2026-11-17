@@ -12,6 +12,12 @@ and writes everything under OUT:
   design_<FC>_<preset>.txt    PlasValidate and EPI2ME vs design, per sample
   run.log                     one line per step, with wall time
   summary.tsv                 correct-vs-design totals per preset
+  reports_<FC>_<preset>/      with --reports: the portal's per-sample deliverables and HTML
+                              reports, timed (report_phase.py) and counted in the wall time
+
+--annotate-cache-root DIR gives every flow cell its own empty annotation cache
+(DIR/<FC>_<preset>), so no flow cell reuses the annotations an earlier one made: every
+sample is annotated afresh. (--annotate-cache-dir after -- is one cache for all four.)
 
 The run uses the code in this checkout: the engine runs in the repo root, which is also first
 on PYTHONPATH (`python -m` puts the working folder first, so started from inside another
@@ -24,7 +30,7 @@ usage:
          [--flow-cell FBC24981 ...] [--preset default] [--preset thorough_legacy]
          [--assembler NAME] [--fallback-assembler NAME] [--workers 12] [--threads 1]
          [--flye-max-gb 16] [--basecalls sup] [--keep-intermediates] [--dry-run]
-         [-- EXTRA AUTO ARGS]
+         [--reports 12] [--annotate-cache-root DIR] [-- EXTRA AUTO ARGS]
 
 ONT_DATA is the dataset root: basecalls/<model>/<flow cell>/ holds the reads,
 analysis/inputs/{sample_sheet.csv,references/full_reference/} the sheet and designs, and
@@ -139,6 +145,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep-intermediates", action="store_true",
                     help="don't prune read copies and Medaka BAMs after scoring")
     ap.add_argument("--dry-run", action="store_true", help="print the commands, run nothing")
+    ap.add_argument("--reports", type=int, default=0, metavar="N",
+                    help="after each flow cell, build the portal's per-sample deliverables and "
+                         "HTML reports in N processes (report_phase.py), counted in its wall time")
+    ap.add_argument("--annotate-cache-root", type=Path, default=None, metavar="DIR",
+                    help="an empty annotation cache per flow cell, DIR/<FC>_<preset> (emptied "
+                         "first), so every sample is annotated afresh")
     ap.add_argument("extra", nargs="*", help="after --: extra arguments for auto")
     a = ap.parse_args(argv)
     a.data, a.out = a.data.resolve(), a.out.resolve()   # the engine runs in the repo root
@@ -175,19 +187,42 @@ def main(argv: list[str] | None = None) -> int:
         for preset in presets:
             run = a.out / f"out_{fc}_{preset}"
             auto = auto_command(py, p["reads"], run, preset, a)
+            cache = None
+            if a.annotate_cache_root:
+                cache = a.annotate_cache_root.resolve() / f"{fc}_{preset}"
+                auto += ["--annotate-cache-dir", str(cache)]
+            reports = a.out / f"reports_{fc}_{preset}"
+            report_cmd = [py, str(Path(__file__).resolve().parent / "report_phase.py"),
+                          str(run), str(reports), str(a.reports)]
             bench = benchmark_command(py, run, p, a.out / f"benchmark_{fc}_{preset}.tsv")
             if a.dry_run:
                 print(" ".join(auto))
+                if a.reports:
+                    print(" ".join(report_cmd))
                 print(" ".join(bench))
                 continue
             shutil.rmtree(run, ignore_errors=True)
+            shutil.rmtree(reports, ignore_errors=True)
+            if cache is not None:
+                shutil.rmtree(cache, ignore_errors=True)
+                cache.mkdir(parents=True)
             with open(a.out / f"log_{fc}_{preset}.log", "a", encoding="utf-8") as lf:
-                note(f"{fc}/{preset} START")
+                note(f"{fc}/{preset} START" + (f" (empty annotation cache {cache})" if cache else ""))
                 t0, c0 = time.time(), _children_cpu()
                 rc = subprocess.run(auto, cwd=REPO, env=env, stdout=lf,
                                     stderr=subprocess.STDOUT).returncode
                 wall, cpu = time.time() - t0, _children_cpu() - c0
-                note(f"{fc}/{preset} done rc={rc} in {wall:.0f} s wall, {cpu:.0f} s CPU")
+                if a.reports:
+                    # the portal builds each sample's report when its job ends; here they are
+                    # built after the whole flow cell, which is slightly pessimistic
+                    rrc = subprocess.run(report_cmd, cwd=REPO, env=env, stdout=lf,
+                                         stderr=subprocess.STDOUT).returncode
+                    rwall, rcpu = time.time() - t0 - wall, _children_cpu() - c0 - cpu
+                    note(f"{fc}/{preset} done rc={rc} in {wall + rwall:.0f} s wall, "
+                         f"{cpu + rcpu:.0f} s CPU (pipeline {wall:.0f} s wall, {cpu:.0f} s CPU; "
+                         f"reports rc={rrc} {rwall:.0f} s wall, {rcpu:.0f} s CPU)")
+                else:
+                    note(f"{fc}/{preset} done rc={rc} in {wall:.0f} s wall, {cpu:.0f} s CPU")
                 subprocess.run(bench, cwd=REPO, env=env, stdout=lf, stderr=subprocess.STDOUT)
             text = score_design.score(run, p["epi2me"], p["sheet"], p["refs"], label=a.basecalls)
             (a.out / f"design_{fc}_{preset}.txt").write_text(text, encoding="utf-8")
