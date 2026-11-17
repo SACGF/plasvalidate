@@ -127,6 +127,8 @@ def run_adaptive(
     #    selection). Writing the subsample summary once, here, keeps this stage's
     #    timing honest: it no longer absorbs the slow assemblies that used to be
     #    interleaved between draws (which made "Subsample" wrongly show ~2m).
+    #    The ranking needs only each draw's read count, so a draw's FASTQ is written just
+    #    before it is assembled (step 3): most barcodes assemble 4 of the 12.
     with timing.span("subsample.draw"):
         pool = subsample_step.subsample_barcode(
             barcode, in_path, subsample_dir, draw_size,
@@ -137,7 +139,7 @@ def run_adaptive(
             window_low=config.read_window_low, window_high=config.read_window_high,
             length_bias=config.length_bias, auto_length_bias=config.auto_length_bias,
             max_read_multiple=config.max_read_multiple,
-        compress=config.compress, progress=None,
+        compress=config.compress, progress=None, write=False,
         )
     subsample_step.write_summary(subsample_dir / subsample_step.SUMMARY_FILENAME, [pool])
 
@@ -169,6 +171,7 @@ def run_adaptive(
         stopped = False
         for out_path in ranked:
             subname = _subname(out_path)
+            subsample_step.write_draws(pool, [out_path])
             with timing.span(f"{config.assembler}:" + subname):
                 ares = assemble_step.assemble_barcode(
                     subname, out_path, assemble_dir,
@@ -232,6 +235,7 @@ def run_adaptive(
                 "%s: adaptive assembly used %d of %d pooled subsamples (%s size-majority)",
                 barcode, assembled, len(ranked), "reached" if stopped else "no",
             )
+    pool.unwritten.clear()            # the draws left unassembled are never written
 
     def _flush_and_reconcile(prefer: str | None = None) -> ReconcileResult:
         # Assembly-stage summaries written here (again after any retry) so their mtime
