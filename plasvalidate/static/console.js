@@ -59,6 +59,8 @@ function delivCell(r) {
     // the Report link opens, so you can grab it without opening.
     h += '<details class="dlmore"><summary title="GenBank, export, validate, copy link" aria-label="More for ' + escAttr(r.alias || r.barcode) + '">⋯</summary><span class="dlmenu">';
     if (!r.control) h += '<a href="/samples/' + r.sample_id + '/download/gbk" title="The annotated plasmid as GenBank">GenBank (GBK)</a>';
+    // a sample holding two versions of its plasmid: the other one, built from its reads
+    if (r.second_version_url) h += '<a href="' + escAttr(r.second_version_url) + '" title="The other version of the plasmid in this sample, built from the reads that carry it">Second version (FASTA)</a>';
     h += '<a href="/samples/' + r.sample_id + '/export" title="The report and every deliverable as one zip">Export (zip)</a>';
     if (!r.control) h += '<a href="/samples/' + r.sample_id + '/reference-validation">Validate against a design</a>';
     h += '<a href="/samples/' + r.sample_id + '/add-reads" title="Reads from another flow cell, or a top-up run: added to this sample, which runs again on all of them">Add reads</a>';

@@ -191,6 +191,7 @@ templates.env.globals.update(
     second_plasmid=lambda sample: _second_plasmid(sample),
     second_text=lambda sample: _crosscheck_label(sample).get("second_text"),
     second_url=lambda sample: (_crosscheck_label(sample).get("second") or {}).get("url"),
+    second_version_url=lambda sample: _second_version_url(sample),
     control_text=lambda sample: _crosscheck_label(sample).get("control_text"),
     mix_tip=lambda sample: _mix_tip(sample),
     mix_summary=lambda sample: _mix_summary(sample),
@@ -771,6 +772,7 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         "second_text": _crosscheck_label(sample).get("second_text"),
         "second_url": (f"/samples/{sample.id}/download/second"
                        if (_crosscheck_label(sample).get("second") or {}).get("url") else None),
+        "second_version_url": _second_version_url(sample),
     }
 
 
@@ -868,6 +870,19 @@ def _second_plasmid(sample: models.Sample) -> str | None:
     ("barcode24 (pUC-GFP) 31%"), for the run pages' MIX flag and cross-contamination card
     (jobs.run_crosscheck), or None."""
     return _crosscheck_label(sample).get("second_plasmid")
+
+
+def _second_version_url(sample: models.Sample, public_id: str | None = None) -> str | None:
+    """The download of the sample's second version (1.3.4: the other version of a sample
+    holding two, built from the reads that carry it), or None when it has none."""
+    job = sample.job
+    if job is None or job.status != models.JOB_DONE:
+        return None
+    ddir = _deliverables_dir(sample)
+    if ddir is None or not (ddir / _ARTIFACTS["second_version"](sample)).is_file():
+        return None
+    return (f"/r/{public_id}/download/second_version" if public_id
+            else f"/samples/{sample.id}/download/second_version")
 
 
 def _mix_tip(sample: models.Sample) -> str | None:
@@ -6339,6 +6354,10 @@ def _add_sample_bundle(zs: ZipStream, sample: models.Sample, folder: str, *,
         for f in sorted(ddir.iterdir()):
             if f.is_file() and f.name != "report.html":
                 zs.add_path(f, f"{folder}/{f.name}")
+        # the one summary of support/ that is a deliverable: the second version's (1.3.4)
+        version = ddir / "support" / "second_version_summary.tsv"
+        if version.is_file():
+            zs.add_path(version, f"{folder}/support/{version.name}")
     if with_validations:
         _add_validations(zs, sample, folder)
 
@@ -6588,6 +6607,8 @@ _ARTIFACTS = {
     "differences": lambda s: f"{_alias_stem(s)}.differences.tsv",
     # the plasmid the reads the delivered one leaves assemble into (a two-plasmid sample)
     "second": lambda s: f"{_alias_stem(s)}{jobs.SECOND_SUFFIX}",
+    # the other version of a sample holding two versions of its plasmid (1.3.4)
+    "second_version": lambda s: f"{_alias_stem(s)}{jobs.VERSION_SUFFIX}",
     # what produced it: versions and settings, no server path or account (pipeline)
     "provenance": lambda s: f"{_alias_stem(s)}.provenance.json",
     # the insert between the run's primers (primers.py)
@@ -6753,6 +6774,8 @@ def _run_share_rows(run: models.Run) -> list[dict]:
             "second_text": _crosscheck_label(s).get("second_text"),
             "second_url": (f"/r/{s.public_id}/download/second"
                            if (_crosscheck_label(s).get("second") or {}).get("url") else None),
+            "second_version_url": (_second_version_url(s, s.public_id) if s.public_id
+                                   else None),
             # the check against the run's designs, and (a no-login run) its validation report
             "ref": _ref_result(j) if st == models.JOB_DONE else None,
             "ref_mode": s.reference_mode if run.ref_set_id else None,

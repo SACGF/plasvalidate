@@ -56,6 +56,7 @@ from .steps import polish as polish_step
 from .steps import predict as predict_step
 from .steps import refine as refine_step
 from .steps import second_plasmid as second_step
+from .steps import second_version as version_step
 from .steps import reorient as reorient_step
 from .steps import support as support_step
 from .steps import stats as stats_step
@@ -878,11 +879,13 @@ def run_barcode(
             # Reuse the read alignment again to cluster LARGE CIGAR indels across reads: a
             # deletion/insertion carried by a subpopulation is a recombinant the consensus
             # averaged away. Reported with an approximate breakpoint + supporting fraction.
+            sv_results: list = []                     # the second-version step reads them
             if active("support") and config.structural_enabled and config.assembly_needed:
                 with timing.span("structural"):
                     # judged at the assembly's own ends (09_polish, before any rotation)
-                    structural_step.run(final_dir, d("trim"), d("structural"), params=sp,
-                                        draft_dir=d("polish"), walked=sv_walks)
+                    sv_results = structural_step.run(final_dir, d("trim"), d("structural"),
+                                                     params=sp, draft_dir=d("polish"),
+                                                     walked=sv_walks)
 
             # -- second plasmid (1.2 #42) -------------------------------------
             # A sample that is two plasmids: the reads the delivered sequence leaves are
@@ -900,6 +903,39 @@ def run_barcode(
                             informative=het.reads_informative, references=references,
                             ecoli_fasta=(hp.ecoli_fasta if config.ecoli_split else None),
                             placements=placements.get(barcode))
+
+            # -- second version (1.3.4) -------------------------------------------
+            # A sample holding two versions of the plasmid (a split site, a site most reads
+            # disagree with, a mixed clone or a structural variant in part of the molecules):
+            # the other version is built from the reads that carry it, in 16_second. Labels
+            # only. A sample none of the checks flagged gets no files.
+            if active("support") and config.het_enabled and config.assembly_needed:
+                final = final_dir / f"{barcode}.fasta"
+                reads = next(iter(sorted(d("trim").glob(f"{barcode}.fastq*"))), None)
+                het = next((h for h in het_results or [] if h.barcode == barcode), None)
+                sv = next((s for s in sv_results or [] if s.barcode == barcode), None)
+                seq = support_step._load_single_fasta(final) if final.is_file() else ""
+                # the split sites as QC reads them, from the support summary
+                split = ""
+                summary = d("support") / support_step.SUMMARY_FILENAME
+                if summary.is_file():
+                    header, rows = read_tsv(summary)
+                    if "split_sites" in header:
+                        col = header.index("split_sites")
+                        split = next((r[col] for r in rows if r and r[0] == barcode
+                                      and col < len(r)), "")
+                sites = version_step.sites_from(
+                    seq, support_step.decode_sites(split), het=het,
+                    het_walk=het_walks.get(barcode), het_params=hp, reads_path=reads,
+                    structural=sv) if seq and reads is not None else []
+                if sites:
+                    with timing.span("second_version"):
+                        version_step.run(
+                            barcode, final, reads, d("second"), config, sites=sites,
+                            max_depth=qc_pileup_depth(config.support_max_depth,
+                                                      config.support_check_depth),
+                            sv_params=sp,
+                            features=variants_step.load_features(d("annotate"), barcode))
 
         produced, length, circular, agreement = _final_stats(subtree, barcode)
         result = BarcodeResult(
@@ -968,6 +1004,7 @@ _SUMMARY_FILES = [
     ("14_heterogeneity", "control_summary.tsv"),
     ("15_structural", "structural_summary.tsv"),
     ("16_second", "second_plasmid_summary.tsv"),
+    ("16_second", "second_version_summary.tsv"),
 ]
 
 # Known summary filenames (excluded when copying per-barcode artifacts).

@@ -711,6 +711,46 @@ def _details(run_dir: Path, barcode: str, data: dict, *, stem: str, ready: bool)
                            "desc": "dot plot: the sequence against itself"})
 
 
+def _version_change(d: dict) -> dict:
+    """One difference between the delivered sequence and the second version, as the
+    design-differences table words one: where on the delivered sequence, what changes, and the
+    feature and protein effect."""
+    from validation_engine.reference_support import _bases
+    kind, ref, alt = d.get("kind", ""), d.get("ref", ""), d.get("alt", "")
+    if kind == "SNP":
+        change = f"{ref} here, {alt} in the second version"
+    elif kind == "DEL":
+        change = (f"{len(ref):,} base{'s' if len(ref) != 1 else ''}{_bases(ref)} here that the "
+                  f"second version lacks")
+    else:
+        change = (f"{len(alt):,} extra base{'s' if len(alt) != 1 else ''}{_bases(alt)} after "
+                  f"this one in the second version")
+    return {"pos": _to_int(d.get("pos")), "kind": kind, "change": change,
+            "length": max(1, len(ref)), "feature": d.get("feature", ""),
+            "frame": d.get("frame", ""), "context": d.get("context", "")}
+
+
+def _second_version(run_dir: Path, barcode: str, stem: str) -> dict | None:
+    """The second version of a sample holding two (1.3.4, steps/second_version): its status,
+    the sites that flagged it, each version's share of the reads, the file and where the two
+    differ; None when no check flagged a second version."""
+    from validation_engine.steps import second_version as V
+    folder = run_dir / "16_second"
+    row = V.read_summary(folder / V.SUMMARY_FILENAME).get(barcode)
+    if row is None:
+        return None
+    built = row.get("status") == "built" and (folder / f"{barcode}{V.FASTA_SUFFIX}").is_file()
+    diffs = V.read_differences(folder / f"{barcode}{V.DIFFERENCES_SUFFIX}") if built else []
+    return {"status": row.get("status", ""), "built": built,
+            "sites": [s for s in (row.get("sites") or "").split("; ") if s],
+            "share": _to_float(row.get("share")), "length": _to_int(row.get("length")),
+            "reads_second": _to_int(row.get("reads_second")),
+            "reads_delivered": _to_int(row.get("reads_delivered")),
+            "note": row.get("note", ""),
+            "file": f"{stem}.second_version.fasta" if built else None,
+            "differences": [_version_change(d) for d in diffs]}
+
+
 def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:
     run_dir = Path(run_dir)
     # matched to the folder name as QC matches it ('Barcode1' is barcode01), so the report
@@ -846,6 +886,9 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                    f"near position {_sv_pos:,}") if (_sv_detected and _sv_len and _sv_pos is not None)
                   else ""),
     }
+    # ---- the second version (1.3.4) ---- a sample holding two versions of its plasmid: the
+    # other one, built from the reads that carry it (None when no check flagged one)
+    data["second_version"] = _second_version(run_dir, barcode, stem)
 
     # ---- polish status ---- Medaka fail-loud: when polishing failed we still deliver the
     # un-polished read-anchored draft, but must say so (it isn't final-polished quality).
@@ -1494,6 +1537,11 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
         if (run_dir / "12_variants" / f"{barcode}.differences.tsv").is_file():
             files.append({"ext": "TSV", "name": f"{stem}.differences.tsv",
                           "desc": "each difference from the reference"})
+        _ver = data.get("second_version") or {}
+        if _ver.get("file"):                 # export writes it beside, named the same
+            files.append({"ext": "FASTA", "key": "second_version", "name": _ver["file"],
+                          "desc": f"the second version · {(_ver['share'] or 0) * 100:.0f}% "
+                                  f"of the reads"})
         if provenance is not None:          # export copies it as <stem>.provenance.json
             files.append({"ext": "JSON", "name": f"{stem}.provenance.json",
                           "desc": "what produced it: versions and settings"})
