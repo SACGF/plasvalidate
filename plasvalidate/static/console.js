@@ -89,6 +89,14 @@ function sizeCell(r) {
   return h;
 }
 
+// the % linearised cell (information only): the share and its interval, or why there is none
+function linCell(r) {
+  var l = r.linearised;
+  if (!l) return '';
+  return '<span title="' + escAttr(l.title) + '">' + escAttr(l.text) + '</span>' +
+    (l.sub ? '<div class="bc sub">' + escAttr(l.sub) + '</div>' : '');
+}
+
 // ---- retention clock: time left before a run's results are auto-deleted ----
 function fmtLeftShort(ms) {
   if (ms <= 0) return 'expiring';
@@ -275,6 +283,7 @@ function applyRows(rows) {
     var rc = document.getElementById('rclock-' + r.run_id);
     if (rc) { if (r.expires) rc.setAttribute('data-expires', r.expires); else rc.removeAttribute('data-expires'); }
     _setCell(document.getElementById('size-' + r.sample_id), sizeCell(r));
+    _setCell(document.getElementById('lin-' + r.sample_id), linCell(r));
     // the Reference column: once the sample is checked, the design, identity and verdict
     // (left alone on the configure screen, where it holds the design picker)
     var rf = document.getElementById('ref-' + r.sample_id);

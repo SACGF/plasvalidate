@@ -741,6 +741,61 @@
   // Each primer pair: where its insert sits on the plasmid (a strip, split across base 1),
   // its length, strand and mismatches, and the insert reference when the design has one.
   // A label only; the verdict doesn't use it.
+  /* ---------- linearisation at a cut site (1.3.4 #43, information only) ---------- */
+  // The read ends around the plasmid, one bar per bin, the cut site marked: a cut molecule's
+  // reads end there, an uncut one's anywhere. Each bar's tooltip gives its bases and count.
+  function linPlot(L,len){
+    var B=L.bins||[],bp=L.end_bin_bp||1; if(!B.length)return '';
+    len=len||B.length*bp;
+    var W=520,HT=150,padL=40,padR=8,padB=22,padT=16,maxC=0;
+    B.forEach(function(c){if(c>maxC)maxC=c;});
+    var yMax=niceCeil(maxC||1),s='';
+    function xx(v){return padL+(v/len)*(W-padL-padR);}
+    function yy(c){return padT+(1-c/yMax)*(HT-padT-padB);}
+    var bw=Math.max((W-padL-padR)*bp/len-1,0.8);
+    for(var i=0;i<=3;i++){var val=yMax*i/3,gy=yy(val);
+      s+='<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+gy.toFixed(1)+'" stroke="#EDF3F1" stroke-width="1"/>'+
+        '<text x="'+(padL-5)+'" y="'+(gy+3).toFixed(1)+'" class="axis" text-anchor="end">'+kLab(val)+'</text>';}
+    var s0=parseInt(((L.positions||'').split(':')[0]||'').split('-')[0],10)||0;
+    B.forEach(function(c,i){if(c<=0)return;var y=yy(c),a=i*bp,b=Math.min(len,(i+1)*bp),
+      at=s0&&s0-1>=a&&s0-1<b;
+      s+='<rect x="'+xx(a).toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+(HT-padB-y).toFixed(1)+
+        '" rx="1" fill="'+(at?'#0B6E64':'#5B9F95')+'"><title>'+esc('Bases '+n(a+1)+'-'+n(b)+': '+n(c)+' read ends')+'</title></rect>';});
+    if(s0){var mx=xx(s0-1),right=mx>W-70;
+      s+='<line x1="'+mx.toFixed(1)+'" y1="'+(padT-6)+'" x2="'+mx.toFixed(1)+'" y2="'+(HT-padB)+'" stroke="#A16B1B" stroke-width="1.6" stroke-dasharray="4 3"/>'+
+        '<text x="'+(mx+(right?-5:5)).toFixed(1)+'" y="'+(padT-2)+'" class="axis" text-anchor="'+(right?'end':'start')+'">cut site</text>';}
+    var step=len<=2500?500:len<=9000?1000:len<=22000?2000:5000;
+    for(var v=step;v<len;v+=step)s+='<text x="'+xx(v).toFixed(1)+'" y="'+(HT-6)+'" class="axis" text-anchor="middle">'+(v/1000)+'k</text>';
+    s+='<line x1="'+padL+'" y1="'+(HT-padB)+'" x2="'+(W-padR)+'" y2="'+(HT-padB)+'" stroke="#C7D6D2" stroke-width="1"/>';
+    var cap='Read ends around the plasmid';
+    return '<div class="chart"><div class="cap"><span>'+cap+'</span><span>bin '+n(bp)+'&nbsp;bp</span></div>'+
+      '<svg viewBox="0 0 '+W+' '+HT+'" role="img" aria-label="'+esc(cap+', in '+bp+' bp bins'+(s0?', the cut site at base '+n(s0):''))+'">'+s+'</svg></div>';
+  }
+  // [hint, body] for the Linearisation section, or null without a cut site. The share is
+  // shown with the sum it comes from: (ends / 2) / (ends / 2 + reads through the site).
+  function linSection(D){
+    var L=D.linearisation; if(!L)return null;
+    var site=(L.enzyme?L.enzyme+', ':'')+L.site;
+    var hint='cut site '+site+(L.where?', '+L.where:'')+' · information only, it changes no verdict';
+    var how='<div class="linfoot">'+(L.reads_used!=null?'Counted on the '+n(L.reads_used)+' reads the read support uses, those aligned to the delivered sequence, so host DNA and short fragments are left out. ':'')+
+      'A read ends at the site when an end of its alignment is within '+esc(L.tolerance_bp)+' bases of it, and runs through the site with '+esc(L.margin_bp)+
+      ' bases aligned either side. A cut molecule gives two read ends at the site, whichever kit was used; an uncut molecule gives one read through it. '+
+      'Tested on reads cut in silico, not yet on laboratory mixes of cut and uncut plasmid.</div>';
+    if(L.linearised==null)return [hint,'<div class="linnote">'+esc(L.note||L.percent)+'</div>'+how];
+    var share=L.percent.split(' (')[0],ci=(L.percent.split(' (')[1]||'').replace(')','');
+    var cut=L.cut_molecules,unc=L.uncut_molecules,len=(D.map&&D.map.length)||(D.support&&D.support.length)||0;
+    var both=L.reads_ending_at_site!==L.read_ends_at_site;
+    var body='<div class="grid2">'+linPlot(L,len)+'<div>'+
+      '<div class="linhead"><span class="big num">'+esc(share)+'</span> linearised <span class="linci">('+esc(ci)+')</span></div>'+
+      '<div class="linsum num">'+n(cut)+' cut molecules ÷ ('+n(cut)+' cut + '+n(unc)+' uncut)</div>'+
+      '<div class="rows">'+
+        row('Read ends at the site',n(L.read_ends_at_site)+'<span class="why">two per cut molecule'+(both?', in '+n(L.reads_ending_at_site)+' reads':'')+'</span>')+
+        row('Reads running through it',n(L.reads_through)+'<span class="why">one per uncut molecule</span>')+
+        row('Reads ending elsewhere',n(L.reads_elsewhere)+'<span class="why">not counted</span>')+
+      '</div></div></div>'+how;
+    return [hint,body];
+  }
+
   function insertSection(D){
     var I=D.inserts;if(!I||!I.sets||!I.sets.length)return '';
     var L=(D.map&&D.map.length)||(D.support&&D.support.length)||(D.glance&&D.glance.length)||0;
@@ -1256,6 +1311,9 @@
         :(SEC.annotation?'pLannotate · SnapGene · hover a row to locate it on the map':'per-base read support across the recovered sequence');
       secs.push([title,hint,mapPart+svPart+tblPart]);
     }
+    // with a cut site: how much of the sample was cut there (information only)
+    var linPart=linSection(D);
+    if(linPart)secs.push(['Linearisation',linPart[0],linPart[1]]);
     // the alignment to the reference - ONLY when a reference was supplied (variants ran)
     if(vf.ready&&vf.has_reference)secs.push(['Alignment to the reference',
       (D.reference&&D.reference.name?esc(D.reference.name)+' · ':'')+'circular-aware alignment · click a difference to see its reads',alignSection(D)]);

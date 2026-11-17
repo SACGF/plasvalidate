@@ -91,6 +91,7 @@ class Field:
     group: str = ""              # heading within the Pipeline section (see GROUPS)
     choice_labels: tuple = ()    # ((value, words shown), ...) for a "choice"
     off_value: float | None = None  # a value outside the range with a meaning of its own (0)
+    placeholder: str = "default"     # what an empty text field shows
 
     def label_of(self, value) -> str:
         """How a value reads on the page: On/Off, a choice's words, or the value."""
@@ -103,6 +104,12 @@ class Field:
 SECTIONS = ["Report", "Pipeline", "QC"]
 GROUPS = ["Reads and sampling", "Assembly", "Consensus", "Polishing", "Read checks",
           "Orientation"]
+
+
+def _cut_site(raw: str) -> str:
+    """A cut site as the engine takes it: an enzyme's name or 5-30 bases (ValueError if not)."""
+    from validation_engine.linearisation import check_cut_site
+    return check_cut_site(raw)
 
 
 def _qc_range(key: str) -> dict:
@@ -148,6 +155,15 @@ FIELDS: list[Field] = [
           "only: the read checks never use fewer than 2,000×, so it never changes the "
           "sequence or the verdict.", section="Report",
           minimum=0, maximum=100_000),
+    Field("cut_site", "Linearisation: cut site or enzyme", "str",
+          "Measure how much of each sample was cut (linearised) at this site: an enzyme's name, "
+          "such as BsaI or EcoRI, or the site's 5 to 30 bases (A, C, G and T), as EPI2ME's "
+          "cut_site. The site is found on the delivered sequence, on both strands and across "
+          "base 1. The reads ending at the site are set against the reads running through it, "
+          "and the report shows the share in a Linearisation section. Information only: it "
+          "changes no verdict. Empty (the default) measures nothing. A sample sheet's "
+          "cut_site column wins for its sample.", section="Report", cast=_cut_site,
+          placeholder="none (e.g. BsaI or GGTCTC)"),
     Field("assembler", "Assembler", "choice",
           "Primary assembly backend for each subsample: miniasm (miniasm+minipolish, the "
           "default; on the benchmark it reproduced more clones than Flye in about a quarter of "
@@ -520,6 +536,11 @@ def coerce(field: Field, raw: str):
             # never echo the value back: a model name may be a path
             raise ValueError(f"{field.label}: that choice isn't available on this server "
                              f"(choose from {', '.join(offered)}).")
+    if field.cast is not None:          # a text setting the engine checks (the cut site)
+        try:
+            return field.cast(raw)
+        except ValueError as exc:
+            raise ValueError(f"{field.label}: {exc}.") from None
     return raw          # str / choice
 
 
