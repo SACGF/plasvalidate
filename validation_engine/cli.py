@@ -61,8 +61,11 @@ _START_HELP = (
 )
 
 
-def _barcode_worker(conn, fn) -> None:
-    """A barcode worker: run each task the parent sends, send back its result, until None."""
+def _barcode_worker(conn, fn, idle=None, workers: int = 1) -> None:
+    """A barcode worker: run each task the parent sends, send back its result, until None.
+    *idle* counts the run's workers left without a barcode (pipeline.share_idle_cores)."""
+    if idle is not None:
+        pipeline_mod.share_idle_cores(idle, workers)
     while True:
         task = conn.recv()
         if task is None:
@@ -89,10 +92,14 @@ def _run_barcodes(tasks: list, workers: int, fn, on_result) -> None:
     ctx = mp.get_context()
     pending = list(tasks)
     slots: dict = {}                         # sentinel -> [process, conn, task, started]
+    # workers left without a barcode once none is left to hand out (and those never started):
+    # the barcodes still running share their cores (pipeline.stage_threads)
+    idle = ctx.Value("i", max(0, workers - len(pending)))
 
     def start_worker() -> None:
         parent, child = ctx.Pipe()
-        proc = ctx.Process(target=_barcode_worker, args=(child, fn), daemon=True)
+        proc = ctx.Process(target=_barcode_worker, args=(child, fn, idle, workers),
+                           daemon=True)
         proc.start()
         child.close()
         slots[proc.sentinel] = [proc, parent, None, 0.0]
@@ -104,6 +111,8 @@ def _run_barcodes(tasks: list, workers: int, fn, on_result) -> None:
         else:
             slot[2] = None
             slot[1].send(None)
+            with idle.get_lock():
+                idle.value += 1
 
     for _ in range(min(workers, len(pending))):
         start_worker()
@@ -137,6 +146,9 @@ def _run_barcodes(tasks: list, workers: int, fn, on_result) -> None:
                 if pending:
                     start_worker()
                     hand_out(slots[list(slots)[-1]])
+                elif task is not None:       # no barcode is left for its cores either
+                    with idle.get_lock():
+                        idle.value += 1
 
 
 def _polish_rows(out: Path, stage: str) -> list[tuple[str, str, str]]:
