@@ -96,6 +96,37 @@ class GridTest(unittest.TestCase):
         self.assertEqual(mix.run_id(rel[0]), mix.run_id(mix.release_jobs()[0]))
         self.assertEqual(len(mix.release_jobs(range(10))), 8820)
 
+    def test_the_second_version_subset(self):
+        jobs = run_lod.jobs_for("second-version", range(5))
+        self.assertEqual(len(jobs), 2700)
+        self.assertEqual({j["kind"] for j in jobs}, set(mix.EDITED))
+        self.assertTrue(all(j["frac"] >= 0.15 for j in jobs))
+        rel = {mix.run_id(j) for j in mix.release_jobs()}
+        self.assertTrue({mix.run_id(j) for j in jobs} <= rel)
+
+    @requires("mappy")
+    def test_a_second_version_is_checked_against_the_other_version(self):
+        from validation_engine.steps import second_version as V
+        rng = random.Random(4)
+        design = "".join(rng.choice("ACGT") for _ in range(3000))
+        edit = design[:1000] + design[1010:]
+        folder = temp_dir(self) / "16_second"
+        folder.mkdir()
+        V.write_summary(folder / V.SUMMARY_FILENAME,
+                        [V.VersionResult("barcode01", status="built", share=0.3)])
+        (folder / f"barcode01{V.FASTA_SUFFIX}").write_text(f">v\n{edit[500:] + edit[:500]}\n")
+        # delivered the design: the other version is the edit
+        got = run_lod.second_version([folder.parent / "none", folder], design, design, edit)
+        self.assertEqual((got["second_version_file"], got["second_version_exact"],
+                          got["second_version_status"], got["second_version_share"]),
+                         (True, True, "built", 0.3))
+        # delivered the edit: the other version is the design, which this isn't
+        self.assertFalse(run_lod.second_version([folder], edit, design, edit)
+                         ["second_version_exact"])
+        # delivered neither: nothing to hold it to
+        self.assertIsNone(run_lod.second_version([folder], design[5:], design, edit)
+                          ["second_version_exact"])
+
     def test_seeds_parse(self):
         self.assertEqual(run_lod.parse_seeds("0-4"), [0, 1, 2, 3, 4])
         self.assertEqual(run_lod.parse_seeds("0-2,7"), [0, 1, 2, 7])

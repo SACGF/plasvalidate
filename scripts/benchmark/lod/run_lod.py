@@ -17,7 +17,15 @@ Medakas on an 8 GB GPU ran out of its memory, and the CPU gives the same sequenc
         [--engine-root DIR] [--scratch DIR] [-j 12] [--seeds 0-4]
     modes: pilot (48 runs, for timing), release (the 4,410 runs behind Table 3),
            extension (snp and mixed3 at 0.5-5%, 720 runs), cli-check (60 release runs
-           through the command line; give --via-cli and a separate --results)
+           through the command line; give --via-cli and a separate --results),
+           second-version (the release runs of the five edited kinds at 15% and up: 2,700)
+
+Every run also records the second version the engine built (1.3.4): whether
+``<barcode>.second_version.fasta`` was written (the file export names
+``<alias>.second_version.fasta``), its status and share, and whether it is exactly, round the
+circle, the other version: the planted edit when the delivered sequence is the design, the
+design when it is the edit (None when the delivered sequence is neither). ``--limit N`` runs only
+the first N still to run, for a smoke test.
 """
 
 from __future__ import annotations
@@ -88,7 +96,36 @@ def jobs_for(mode: str, seeds: list[int]) -> list[dict]:
         return mix.extension_jobs(seeds)
     if mode == "cli-check":
         return random.Random(60).sample(mix.release_jobs(seeds), 60)
+    if mode == "second-version":
+        return [j for j in mix.release_jobs(seeds) if j["kind"] in mix.EDITED
+                and j["frac"] >= 0.15]
     raise ValueError(mode)
+
+
+def second_version(folders: list[Path], final: str, design: str, variant: str | None) -> dict:
+    """What the engine built as the second version (steps/second_version.py), from the first
+    of *folders* (a ``16_second``) that has its summary: the file's existence, the status and
+    share, and whether it is exactly the other version (see the module docstring)."""
+    from validation_engine import benchmark as B
+    from validation_engine.steps import second_version as V
+    out = {"second_version_file": False, "second_version_status": "",
+           "second_version_share": None, "second_version_exact": None}
+    for folder in folders:
+        row = V.read_summary(folder / V.SUMMARY_FILENAME).get("barcode01")
+        if row is None:
+            continue
+        out["second_version_status"] = row.get("status", "")
+        share = row.get("share", "")
+        out["second_version_share"] = float(share) if share else None
+        fa = folder / f"barcode01{V.FASTA_SUFFIX}"
+        out["second_version_file"] = fa.is_file()
+        other = (variant if final and B.exact_match(final, design) else
+                 design if final and variant and B.exact_match(final, variant) else None)
+        if fa.is_file() and other is not None:
+            out["second_version_exact"] = B.exact_match((B._longest_seq(fa) or "").upper(),
+                                                        other)
+        break
+    return out
 
 
 def engine_info(root: Path) -> dict:
@@ -172,6 +209,8 @@ def one(p: dict) -> dict:
                    length=len(final), exact_A=bool(final) and B.exact_match(final, des),
                    exact_variant=bool(final and var) and B.exact_match(final, var),
                    secs=round(time.perf_counter() - t0, 1), **classify(reasons))
+        out.update(second_version([work / "sub" / "16_second", work / "run" / "16_second"],
+                                  final, des, var))
         if failures is not None:
             out.update(classify_fail(failures), n_failures=len(failures))
         out.update({k: _CTX[k] for k in ("engine_commit", "engine_dirty", "engine_version",
@@ -189,7 +228,8 @@ def one(p: dict) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("mode", choices=("pilot", "release", "extension", "cli-check"))
+    ap.add_argument("mode", choices=("pilot", "release", "extension", "cli-check",
+                                     "second-version"))
     ap.add_argument("--data", type=Path, required=True, help="plasmid_2025.04 dataset root")
     ap.add_argument("--out", type=Path, required=True, help="results and progress go here")
     ap.add_argument("--results", type=Path, help="JSONL to append to (default: OUT/results.jsonl)")
@@ -203,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="run python -m validation_engine -p 1 auto, not in-process")
     ap.add_argument("--allow-gpu", action="store_true", help="don't empty CUDA_VISIBLE_DEVICES")
     ap.add_argument("--keep", action="store_true", help="keep each run's working folder")
+    ap.add_argument("--limit", type=int, help="run only the first N still to run (a smoke test)")
     a = ap.parse_args(argv)
     if not a.allow_gpu:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
@@ -223,9 +264,12 @@ def main(argv: list[str] | None = None) -> int:
         with open(results) as fh:
             done = {json.loads(ln)["id"] for ln in fh if ln.strip()}
     todo = [j for j in jobs if mix.run_id(j) not in done]
+    n_done = len(jobs) - len(todo)
+    if a.limit is not None:
+        todo = todo[:a.limit]
     progress = a.out / "progress.log"
     with open(progress, "a") as pl:
-        pl.write(f"[{time.strftime('%F %T')}] {a.mode}: {len(todo)} to run ({len(jobs) - len(todo)}"
+        pl.write(f"[{time.strftime('%F %T')}] {a.mode}: {len(todo)} to run ({n_done}"
                  f" done) on {a.jobs} processes, engine {ctx['engine']} "
                  f"({ctx['engine_version']}{', dirty' if ctx['engine_dirty'] else ''}), "
                  f"Medaka {ctx['medaka_backend']}, {'cli' if a.via_cli else 'in-process'}\n")

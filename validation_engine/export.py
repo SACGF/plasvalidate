@@ -17,6 +17,13 @@ and, when the sample was checked against a reference:
   <alias>.differences.tsv    each difference from that design, on the plasmid
   <alias>.consequences.tsv   what each difference does: codon, amino acid, HGVS, the reads
 
+and, for a sample holding two versions of its plasmid (1.3.4):
+
+  <alias>.second_version.fasta   the other version, built from the reads that carry it, its
+                                 header naming its share of the reads; and in support/, every
+                                 such sample's row of second_version_summary.tsv (the sites,
+                                 the reads used, the share, and why one was not delivered)
+
 and, with --primers, <alias>.insert.fasta: the insert between the primers, primers included;
 and <alias>.dotplot.svg, the report's dot plot of the sequence against itself (when there is
 one to draw); and always, when the run recorded it:
@@ -236,6 +243,12 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
             encoding="utf-8")
         files.append(f"{stem}.insert.fasta")
 
+    # the second version of a mixed clone, built from the reads that carry it (1.3.4)
+    version = second_version_fasta(run_dir, barcode, stem)
+    if version is not None:
+        (out_dir / f"{stem}{SECOND_VERSION_SUFFIX}").write_text(version, encoding="utf-8")
+        files.append(f"{stem}{SECOND_VERSION_SUFFIX}")
+
     # what each of those differences does (the validation report's table, in a spreadsheet)
     if f"{stem}.differences.tsv" in files:
         try:
@@ -258,6 +271,29 @@ def export_barcode(run_dir: Path, barcode: str, alias: str, out_dir: Path,
         files.append(prov)
 
     return ExportResult(barcode, alias, files=files)
+
+
+SECOND_VERSION_SUFFIX = ".second_version.fasta"
+
+
+def second_version_fasta(run_dir: Path, barcode: str, stem: str) -> str | None:
+    """The barcode's second version (steps/second_version, in ``16_second``) as a FASTA named
+    after the sample, its header's share kept; None when none was delivered."""
+    from .steps import second_version
+    src = Path(run_dir) / "16_second" / f"{barcode}{second_version.FASTA_SUFFIX}"
+    if not src.is_file():
+        return None
+    head, _, body = src.read_text(encoding="utf-8").partition("\n")
+    _, _, words = head[1:].partition(" ")
+    return f">{stem}.second_version {words}\n{body}"
+
+
+def second_version_rows(run_dir: Path, barcode: str) -> dict[str, str] | None:
+    """The barcode's row of the second-version summary (its status, sites, reads and share),
+    or None when no check flagged a second version."""
+    from .steps import second_version
+    return second_version.read_summary(
+        Path(run_dir) / "16_second" / second_version.SUMMARY_FILENAME).get(barcode)
 
 
 def repeats_path(run_dir: Path, barcode: str) -> Path | None:
@@ -328,6 +364,7 @@ def run(run_dir: Path, sample_sheet: Path | None, output_dir: Path) -> list[Expo
         ] if polish.is_dir() else []
 
     results: list[ExportResult] = []
+    versions: list[dict] = []       # second-version summary rows of the samples exported
     used: set[str] = set()          # alias stems already written, to avoid silent overwrites
     for barcode, alias in entries:
         stem = sanitize_alias(alias or barcode)
@@ -344,4 +381,15 @@ def run(run_dir: Path, sample_sheet: Path | None, output_dir: Path) -> list[Expo
             continue
         used.add(stem)
         results.append(res)
+        row = second_version_rows(run_dir, barcode)
+        if row is not None:
+            versions.append(row)
+    if versions:
+        from .steps import second_version
+        (output_dir / "support").mkdir(exist_ok=True)
+        with open(output_dir / "support" / second_version.SUMMARY_FILENAME, "w",
+                  encoding="utf-8") as fh:
+            fh.write("\t".join(second_version._COLUMNS) + "\n")
+            for row in versions:
+                fh.write("\t".join(row.get(c, "") for c in second_version._COLUMNS) + "\n")
     return results
