@@ -92,7 +92,7 @@ class FakeStages:
 
     def polish_run(self, drafts_dir, reads_dir, output_dir, **kw):
         self._log("polish", drafts_dir=Path(drafts_dir), output_dir=Path(output_dir),
-                  hac_hybrid=kw.get("hac_hybrid"))
+                  hac_hybrid=kw.get("hac_hybrid"), threads=kw.get("threads"))
         _fasta(Path(output_dir) / f"{BC}.fasta", "P" + _seq(Path(drafts_dir))[1:])
 
     def reorient_canonical(self, polish_dir, output_dir, **kw):
@@ -106,7 +106,7 @@ class FakeStages:
         _fasta(Path(output_dir) / f"{BC}.fasta", s[5:] + s[:5] if self.rotate else s)
 
     def annotate_run(self, final_dir, output_dir, **kw):
-        self._log("annotate", final_dir=Path(final_dir))
+        self._log("annotate", final_dir=Path(final_dir), threads=kw.get("threads"))
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
     def variants_run(self, final_dir, output_dir, references, **kw):
@@ -116,7 +116,7 @@ class FakeStages:
 
     def support_run(self, final_dir, reads_dir, output_dir, **kw):
         self._log("support", final_dir=Path(final_dir), draft_dir=Path(kw.get("draft_dir")),
-                  max_depth=kw.get("max_depth"))
+                  max_depth=kw.get("max_depth"), threads=kw.get("threads"))
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
     def het_run(self, final_dir, reads_dir, output_dir, **kw):
@@ -281,6 +281,35 @@ class TestOptionsOff(_Tmp):
         run_barcode(f, self.sub, PipelineConfig(
             report_assembly=False, report_annotation=False, report_base_support=False))
         self.assertEqual(f.names(), ["concat", "trim", "predict"])
+
+
+class TestIdleCores(_Tmp):
+    """Once a run of many barcodes has none left to hand out, the barcodes still running take
+    the idle workers' cores (1.3.4), in the stages whose output doesn't depend on them only."""
+
+    def _run(self, idle: int):
+        import json
+        import multiprocessing as mp
+        f = FakeStages()
+        with mock.patch.object(pipeline, "_IDLE_WORKERS", (mp.Value("i", idle), 3)):
+            run_barcode(f, self.sub, PipelineConfig(threads=4))
+        settings = json.loads((self.sub / pipeline.PROVENANCE_FILENAME).read_text())["settings"]
+        return f, settings
+
+    def test_support_and_annotation_take_the_cores_other_workers_left(self):
+        for idle, threads in ((0, 4), (1, 6), (2, 12)):
+            f, settings = self._run(idle)
+            self.assertEqual(f.call("support")["threads"], threads, idle)
+            self.assertEqual(f.call("annotate")["threads"], threads, idle)
+            self.assertEqual(f.call("polish")["threads"], 4, idle)     # Medaka: --threads
+            self.assertEqual(settings["threads"], 4, idle)             # as it was set
+
+    def test_a_barcode_run_alone_keeps_its_threads(self):
+        f = FakeStages()
+        run_barcode(f, self.sub, PipelineConfig(threads=4))
+        self.assertEqual(f.call("support")["threads"], 4)
+        self.assertEqual(f.call("annotate")["threads"], 4)
+        self.assertEqual(pipeline.stage_threads(0), 1)
 
 
 class TestResume(_Tmp):
