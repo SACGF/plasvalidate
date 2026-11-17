@@ -33,7 +33,8 @@ published into the run's top-level folders:
   → 12b_inserts (each primer pair's insert, only with --primers)
   → 13_support (per-base pileup) → 14_heterogeneity (mixed-clone and second-plasmid checks)
   → 15_structural (deletions and insertions in part of the molecules, circularity)
-  → 16_second (a sample over the 10% second-plasmid line: the reads left over, assembled)
+  → 16_second (a sample over the 10% second-plasmid line: the reads left over, assembled;
+    a sample holding a second version: that version, built from the reads that carry it)
 ```
 
 Reads are sampled by a hash of their identifier, not by file order, so the same reads give
@@ -45,9 +46,10 @@ the same answer in any order. Stages worth knowing about:
   does the least work.
 - **Size-anchored reconcile** (`steps/reconcile.py`) clusters replicate assemblies and
   ranks them against the size anchors, discarding fragments and collapsed multimers.
-  Mis-assemblies err short, so closeness to the read-length prediction outranks a raw vote
-  count. With no anchors it falls back to the best-supported cluster, which is what lets it
-  work without an expected size.
+  Mis-assemblies mostly err short, so closeness to the read-length prediction outranks a raw
+  vote count, and between two clusters equally close the longer wins; when that passes over a
+  cluster with more members, the reads decide (`read_vote`, 1.3.4). With no anchors it falls
+  back to the best-supported cluster, which is what lets it work without an expected size.
 - **Read-anchored refine** (`steps/refine.py`) realigns a subsample of the reads to the
   draft, whole-plasmid reads first, in a fixed random order (a hash of the read ID), about
   600x from each strand by default (`refine_strand_x`). Each position, including insertions
@@ -100,8 +102,8 @@ the same answer in any order. Stages worth knowing about:
 - **Fallbacks** fire only when miniasm's replicates fail or conflict with the size the reads
   show: Flye assembles a fresh draw, and if that fails too, a read-guided abPOA consensus is
   built from full-length reads (`steps/read_consensus.py`). The read-guided consensus also
-  runs when most replicates collapse a long repeat to one copy. Both are re-checked against
-  the size anchor.
+  runs when most replicates collapse a long repeat to one copy, or when no two replicates
+  agree on a length (1.3.4). Both are re-checked against the size anchor.
 - **Annotation cache** (`annotate_cache.py`). The same sequence gives the same annotation, so a
   plasmid already annotated by the same pLannotate, databases and options is copied from a
   cache instead of annotated again (6-9 s a barcode). The key is the sequence's bases (not the

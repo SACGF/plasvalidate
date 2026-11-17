@@ -48,12 +48,18 @@ name. So a rerun on a new engine uses the same reads, and only the engine differ
     python scripts/benchmark/lod/run_lod.py extension --data $DATA --out $O --engine-root $E -j 8
     python scripts/benchmark/lod/run_lod.py cli-check --data $DATA --out $O --engine-root $E \
         --via-cli --results $O/results_cli.jsonl
+    python scripts/benchmark/lod/run_lod.py second-version --data $DATA --out $O --engine-root $E -j 8
     python scripts/benchmark/lod/score_lod.py --results $O/results.jsonl --cli $O/results_cli.jsonl
 
 - `release` is the 4,410 runs behind Table 3: the clean controls, every share of the unrelated
   second plasmid, and the other kinds from 10% up. `extension` is `snp` and `mixed3` at 0.5% to
   5% (720 runs), where the minority-clone check works. `pilot` is the first 48 release runs, for
-  timing. The results file is resumable.
+  timing. `second-version` (1.3.4) is the release runs of the five edited kinds (`snp`, `del10`,
+  `mixed3`, `sv500`, `ins1k`) from 15% up: 2,700 runs, 540 a seed. The results file is resumable.
+- From 1.3.4 every run also records the second version the engine built: whether
+  `barcode01.second_version.fasta` was written (`second_version_file`), its status and share,
+  and whether it is exactly the other version (`second_version_exact`: the edit when the
+  delivered sequence is the clone, the clone when it is the edit; empty when it is neither).
 - `--engine-root` is the checkout whose `validation_engine` runs (default: this one), for
   example a worktree at a release tag: `git worktree add --detach <dir> v1.3.0`. The engine runs
   in-process (`pipeline.run_barcode` and `qc.run`, which leave out the run-level cross-check);
@@ -69,6 +75,14 @@ name. So a rerun on a new engine uses the same reads, and only the engine differ
 The 1.3.0 rerun (5,130 runs, Medaka on the CPU) took 97.5 run-hours: 29, 68 and 108 s a run
 at 100x, 500x and 2,000x, 130 s for a mixed clone (its co-segregation test), so about 6 hours
 on 16 processes. 995edd2's 4,410 runs, with Medaka on a GPU, took 33.6 run-hours.
+
+`second-version` on 1.3.4 (1c5bfdd, seed 0, 540 runs, 18 Nov 2026): every verdict, reason and
+delivered sequence is as on 1.3.3. A second version is written in 410 runs. Where the delivered
+sequence is one of the two versions (389), it is exactly the other in 372, and 16 of the 17
+misses are on HAC reads; from 25% to 40% of the molecules it is exact in 201 of 216 runs. In the
+other 21, mostly mixed clones at 50%, the delivered sequence is itself neither version (20
+FAIL). At 15% few runs are flagged, so few are built, except the 1.3 kb insertion (16 of 18);
+the one-base change is seldom built below 22% and the 10 bp deletion below 25%.
 
 ## Scoring
 

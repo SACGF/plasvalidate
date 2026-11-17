@@ -49,13 +49,16 @@ then compares the run with EPI2ME (`python -m validation_engine benchmark`) and 
 against the designs.
 
 The published runtimes are wall-clock for `-p 12 --threads 1` (12 CPU threads) on one
-16-thread (8-core) workstation with nothing else running. Medaka polished on the
-workstation's GPU when it was free, and each sample's annotation came from the annotation
-cache, filled by earlier runs of the same sequences (a fresh annotation adds about 6-9 s per
-sample). The engine's defaults are used for everything else, and `--assembler` records which
-primary assembler a set of numbers came from. Read copies and Medaka's alignment files are
-deleted after scoring (about 0.5 GB per flow cell remains); `--keep-intermediates` keeps them.
-`--dry-run` prints the commands instead.
+16-thread (8-core) workstation with nothing else running. Medaka polished on the workstation's
+GPU (one run also without it, `CUDA_VISIBLE_DEVICES=`). From 1.3.4 they are taken with
+`--annotate-cache-root DIR`, which gives every flow cell its own empty annotation cache, so
+every sample is annotated afresh (with one cache for the run, the three later flow cells
+reused the first's annotations), and `--reports 12`, which builds the portal's per-sample
+deliverables and HTML reports after each flow cell (`report_phase.py`) and counts them in its
+wall time, as EPI2ME's run includes its report. The engine's defaults are used for everything
+else, and `--assembler` records which primary assembler a set of numbers came from. Read
+copies and Medaka's alignment files are deleted after scoring (about 0.5 GB per flow cell
+remains); `--keep-intermediates` keeps them. `--dry-run` prints the commands instead.
 
 Results go to `<out dir>`:
 
