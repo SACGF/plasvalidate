@@ -713,6 +713,15 @@ def _details(run_dir: Path, barcode: str, data: dict, *, stem: str, ready: bool)
 
 def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> dict:
     run_dir = Path(run_dir)
+    # The command line's run folder (auto -o) holds the run's merged summaries, but a
+    # barcode's own files (its support track, settings, timings) only in barcodes/<bc>/, a
+    # complete run of that barcode alone: a report on the run folder drew no base support,
+    # no settings and no timeline. Such a barcode is read from its own folder; the verdict
+    # still comes from QC over the whole run, and the run's name from its folder. A
+    # barcodes/<bc>/ that isn't a whole run (a portal sample's salvaged read chunks) is not.
+    whole_run = run_dir
+    if (run_dir / "barcodes" / barcode / "qc_config.json").is_file():
+        run_dir = run_dir / "barcodes" / barcode
     # matched to the folder name as QC matches it ('Barcode1' is barcode01), so the report
     # and the QC verdict read the same row
     entries = load_sample_sheet(sample_sheet, [barcode]) if sample_sheet else []
@@ -744,7 +753,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
     assembled = bool(polish and polish.get("status") in ("ok", "polish_failed") and length)
 
     # QC verdict + checklist (reuse the pipeline's qc module).
-    rec = next((r for r in qc_mod.run(run_dir, sample_sheet) if r.barcode == barcode), None)
+    rec = next((r for r in qc_mod.run(whole_run, sample_sheet) if r.barcode == barcode), None)
     # Topology as QC judged it, so the headline and the checklist can't disagree with the
     # verdict (QC reads the same reconcile summary for runs that predate its own source).
     circular = (bool(rec.circular) if rec is not None
@@ -794,7 +803,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
             "alias": alias, "barcode": barcode,
             "expected_size": approx,
             "client": next((getattr(e, "client", "") for e in entries if e.barcode == barcode), ""),
-            "run": run_dir.name,
+            "run": whole_run.name,
             "finished": _finished_date(run_dir, barcode) if finished else None,
         },
         "progress": progress,
