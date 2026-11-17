@@ -375,5 +375,71 @@ class TestRunLevel(unittest.TestCase):
         self.assertIsNone(rec.second_plasmid_source)
 
 
+def _threaded_run(test, order: list[str]) -> Path:
+    """A finished run of eight barcodes, their subtrees written in *order*: mixes from other
+    wells, two near-identical plasmids, one well's plasmid another's, and a second plasmid."""
+    d = temp_dir(test)
+    b2 = _edit(B, (700, 2100))
+    plasmids = {"barcode01": A, "barcode02": B, "barcode03": C, "barcode04": b2,
+                "barcode05": _edit(A, (10, 20, 30)), "barcode06": _plain(6100, 61),
+                "barcode07": _plain(3900, 71), "barcode08": ""}
+    reads = {"barcode01": _reads_of(B, 30, 81) + _reads_of(C, 4, 82),
+             "barcode03": _reads_of(plasmids["barcode06"], 12, 83) + [_plain(3000, 84)],
+             "barcode06": _reads_of(b2, 9, 85) + _reads_of(A, 2, 86),
+             "barcode08": _reads_of(plasmids["barcode07"], 40, 87)}
+    for bc in order:
+        sub = d / "barcodes" / bc
+        (sub / "09_polish").mkdir(parents=True)
+        if plasmids[bc]:
+            (sub / "09_polish" / f"{bc}.fasta").write_text(f">{bc}\n{plasmids[bc]}\n")
+        got = reads.get(bc, [])
+        X.write_sample(sub / "14_heterogeneity", bc, got, unexplained=len(got),
+                       informative=300, control=not plasmids[bc])
+    (d / "barcodes" / "barcode06" / "16_second").mkdir()
+    (d / "barcodes" / "barcode06" / "16_second" / "barcode06_2.fasta").write_text(
+        f">barcode06_2\n{_edit(C, (5, 900))}\n")
+    return d
+
+
+@requires_mappy
+class TestRunLevelThreads(unittest.TestCase):
+    """The run pass maps on the run's cores once every barcode is done (1.3.4): its tables are
+    the same bytes on any number of threads, whatever order the barcodes finished in."""
+
+    def _tables(self, d: Path) -> dict[str, bytes]:
+        return {name: (d / name).read_bytes()
+                for name in (X.TABLE, X.SAME_TABLE, X.SECOND_TABLE) if (d / name).is_file()}
+
+    def test_the_tables_are_the_same_on_any_number_of_threads_in_any_finishing_order(self):
+        names = [f"barcode{i:02d}" for i in range(1, 9)]
+        serial = _threaded_run(self, names)
+        X.run(serial)
+        want = self._tables(serial)
+        self.assertEqual(sorted(want), sorted([X.TABLE, X.SAME_TABLE, X.SECOND_TABLE]))
+        self.assertIn(b"barcode01\tbarcode02,barcode04\t34\t30\t", want[X.TABLE])   # a mix
+        self.assertIn(b"barcode05\tbarcode01\t3\n", want[X.SAME_TABLE])
+        self.assertIn(b"barcode06\tbarcode03\t2\n", want[X.SECOND_TABLE])
+        rng = random.Random(53)
+        for threads in (2, 3, 8, 32):
+            order = names[:]
+            rng.shuffle(order)
+            d = _threaded_run(self, order)
+            X.run(d, threads=threads)
+            self.assertEqual(self._tables(d), want, (threads, order))
+
+    def test_each_item_keeps_its_place(self):
+        got = X._each(lambda x, buf: (x, buf is not None), list(range(50)), threads=7)
+        self.assertEqual(got, [(i, True) for i in range(50)])
+        self.assertEqual(X._each(lambda x, buf: x, [], threads=4), [])
+
+    def test_the_command_line_gives_it_the_runs_cores(self):
+        from unittest import mock
+        from validation_engine import cli
+        d = _cli_run(self)
+        with mock.patch.object(cli.crosscheck_mod, "run", wraps=X.run) as run:
+            cli._crosscheck(d, enabled=True, threads=12)
+        run.assert_called_once_with(d, threads=12)
+
+
 if __name__ == "__main__":
     unittest.main()
