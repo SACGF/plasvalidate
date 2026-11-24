@@ -160,7 +160,7 @@ in about 34 seconds, a sample took a median of 30 seconds (10-102 s), and all 96
   not make or sequence these clones.
 - **Tested on** Oxford Nanopore R10.4.1 reads of plasmids grown in E. coli. R9.4.1 reads and
   plasmids grown in other hosts are untested.
-- **Size.** Tested on plasmids up to 22 kb (p12, 22,256 bp); above 30 kb a sample WARNs, since
+- **Size.** Tested on plasmids up to 22 kb (p12, 22,256 bp); a larger sample WARNs (above 30 kb before 1.3.5), since
   every check leans on reads that span the whole plasmid, and those are fewer on a large one.
 - **Without a design**, a sample whose reads all agree passes even if its sequence differs
   from the published design, as barcode02 does. Only supplying the design reports the
@@ -185,7 +185,9 @@ in about 34 seconds, a sample took a median of 30 seconds (10-102 s), and all 96
 - **Repeat copy number** can be missed when too few reads span the whole repeat structure, as
   with p10 above.
 - **Below 60x** consensus depth every sample FAILs, most of them correct, and a second plasmid
-  seen in fewer than 25 plasmid-length reads is not judged.
+  seen in fewer than 25 plasmid-length reads is not judged. Below about 120x of plasmid-length
+  reads every sample WARNs for low read diversity, as the 60x replicate assemblies must reuse
+  reads, so aim for at least 120x.
 - **Mixtures are failed, and both plasmids delivered**: you get the majority plasmid and the
   reason. Over the 10% line the reads the majority plasmid leaves are assembled too, and the
   reason says what they make and which of the run's plasmids (or, with `--references`, which

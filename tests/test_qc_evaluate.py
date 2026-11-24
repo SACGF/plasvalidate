@@ -99,20 +99,20 @@ class TestEvaluateNotAssembled(unittest.TestCase):
 
 
 class TestEvaluateUntestedSize(unittest.TestCase):
-    """1.3.1 (7b): above 30 kb a sample WARNs that it is larger than anything tested."""
+    """1.3.1 (7b): above the largest plasmid tested (22,256 bp; 30 kb before 1.3.5) a sample WARNs."""
 
     def _size_warns(self, rec):
         evaluate(rec)
         return [r for r in rec.reasons if "larger than any plasmid" in r]
 
     def test_just_under_the_limit_is_quiet(self):
-        self.assertEqual(self._size_warns(_rec(length=29_999)), [])
-        self.assertEqual(self._size_warns(_rec(length=30_000)), [])
+        self.assertEqual(self._size_warns(_rec(length=22_255)), [])
+        self.assertEqual(self._size_warns(_rec(length=22_256)), [])
 
     def test_just_over_the_limit_warns_with_the_tested_size(self):
-        rec = _rec(length=30_001)
+        rec = _rec(length=22_257)
         self.assertEqual(self._size_warns(rec), [
-            "30,001 bp is larger than any plasmid PlasValidate has been tested on (up to "
+            "22,257 bp is larger than any plasmid PlasValidate has been tested on (up to "
             "22,256 bp); its checks rely on reads that span the whole plasmid, which are "
             "fewer at this size"])
         self.assertEqual(rec.verdict, "WARN")

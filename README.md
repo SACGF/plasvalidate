@@ -69,9 +69,9 @@ delivered with each is exactly the design. Among the scored samples, no assembly
 from the design received a PASS.
 
 **Known limitations, in brief.** It is tested on R10.4.1 reads of plasmids grown in E. coli.
-Tested on plasmids up to 22 kb; above 30 kb a sample WARNs. A minority under about 15-30% of
+Tested on plasmids up to 22 kb (22,256 bp); a larger sample WARNs. A minority under about 15-30% of
 the molecules, depending on the problem, can pass. Below 60x consensus depth every sample
-FAILs. Without a design, a sample whose reads all agree passes even if it differs from its
+FAILs, and below about 120x of reads every sample WARNs for low read diversity, so aim for 120x. Without a design, a sample whose reads all agree passes even if it differs from its
 design. Mixtures are failed, and both plasmids (or both versions) are delivered. The full results
 and every limit are in [docs/accuracy.md](docs/accuracy.md#known-limits), with the evidence
 for each in the [CHANGELOG](CHANGELOG.md).
