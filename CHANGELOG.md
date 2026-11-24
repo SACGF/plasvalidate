@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.5 (unreleased)
+
+- **A WARN above 22,256 bp, the largest plasmid tested** (ELP p12), in place of 30 kb, so a plasmid
+  of 22 to 30 kb is no longer untested without a warning. No sample in the 1.3.4 benchmark, ELP or
+  PICARD-seq outputs (4,437 samples) is longer than 22,256 bp, so no verdict there changes.
+- **The guide's depth advice is 120x.** Below 60x a sample FAILs on depth, and below about 120x of
+  plasmid-length reads every sample WARNs for low read diversity (the 60x replicate assemblies must
+  reuse reads), so the guide, README and docs/accuracy.md now say to aim for 120x, and the guide's
+  pooling calculator takes 120x as its lowest depth.
+
 ## 1.3.4
 
 - **A draft from the reads when no two assemblies agree** (fixes ELP p12 on 4 threads). On 4 CPU

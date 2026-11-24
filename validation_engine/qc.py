@@ -63,9 +63,10 @@ MIN_SPANNING_READS = 5       # whole-molecule reads that resolve near-identical 
 MIN_CALL_READS = 25          # from here a second plasmid is called when clearly above the line
 # The declared size limit (1.3.1): the largest plasmid the benchmarks and the ELP set hold is
 # TESTED_UP_TO_BP (p12); above UNTESTED_ABOVE_BP a sample WARNs, since every check leans on reads
-# that span the whole plasmid, and those thin out as plasmids grow.
+# that span the whole plasmid, and those thin out as plasmids grow. 1.3.5: the line is the tested
+# size itself (it was 30 kb, which left 22-30 kb untested with no warning).
 TESTED_UP_TO_BP = 22_256
-UNTESTED_ABOVE_BP = 30_000
+UNTESTED_ABOVE_BP = TESTED_UP_TO_BP
 
 
 @dataclass

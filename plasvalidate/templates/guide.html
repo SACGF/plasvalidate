@@ -33,14 +33,15 @@
   </div>
 
   <div class="card" id="pooling">
-    <p style="margin:0 0 10px"><b>How many samples per flow cell?</b> A sample needs at least 60x of
-      plasmid-length reads, or it FAILs on depth even when its sequence is right. Barcodes never share a run
+    <p style="margin:0 0 10px"><b>How many samples per flow cell?</b> Aim for at least 120x of
+      plasmid-length reads per sample. Below 60x a sample FAILs on depth even when its sequence is right, and
+      below about 120x it WARNs for low read diversity, as the 60x replicate assemblies must reuse reads. Barcodes never share a run
       evenly, so plan for the leanest one.</p>
     <div class="pool-calc" style="display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end">
       <label>Expected yield (Gb of passing reads)<br><input type="number" id="pc-yield" value="5" min="0.1" step="0.1" style="width:7em"></label>
       <label>Largest plasmid (kb)<br><input type="number" id="pc-size" value="10" min="1" step="0.5" style="width:7em"></label>
       <label>Share of bases in plasmid-length reads (%)<br><input type="number" id="pc-share" value="65" min="1" max="100" step="1" style="width:7em"></label>
-      <label>Depth to aim for (x)<br><input type="number" id="pc-depth" value="200" min="60" step="10" style="width:7em"></label>
+      <label>Depth to aim for (x)<br><input type="number" id="pc-depth" value="200" min="120" step="10" style="width:7em"></label>
       <label>Leanest barcode, against the average (1 in)<br><input type="number" id="pc-uneven" value="4" min="1" step="0.5" style="width:7em"></label>
     </div>
     <p style="margin:10px 0 0" id="pc-out" role="status"></p>
@@ -81,7 +82,7 @@
     <ol class="gsteps">
       <li><b>Upload.</b> On <a href="/runs/new">New run</a>, choose your <code>fastq_pass</code> folder.
         Each <code>barcodeNN</code> sub-folder becomes one sample, and a flat folder of FASTQs is treated
-        as a single barcode. Tested on plasmids up to 22 kb; above 30 kb a sample WARNs. BAM works as well: Dorado writes BAM unless told
+        as a single barcode. Tested on plasmids up to 22 kb (22,256 bp); a larger sample WARNs. BAM works as well: Dorado writes BAM unless told
         <code>--emit-fastq</code>, so you can upload <code>bam_pass</code>, or re-basecalled sup reads, as
         they are. The read tags that name the basecaller model are kept, so Medaka picks the matching
         model. The BAM can be unaligned, or aligned with soft clipping (Dorado's and minimap2's
@@ -328,7 +329,8 @@
         check to judge, or too few span the positions that vary, the report says which check could not be made
         instead of passing it.</li>
       <li><b>Read diversity (WARN).</b> The replicate assemblies reused largely the same reads, so they are less
-        independent than they look.</li>
+        independent than they look: the reads they drew add up to less than twice one assembly's depth. At the
+        default 60x per assembly that happens below about 120x of plasmid-length reads.</li>
       <li><b>Genes annotated (WARN).</b> A plasmid was assembled but pLannotate recognised none of its features.
         A synthetic or unusual backbone can do that while the sequence is right, so check it is the construct
         you expect. Not shown when annotation is switched off.</li>
@@ -473,7 +475,7 @@
       <li><b>Homopolymers in <code>hac</code> reads.</b> Their lengths are flagged, not corrected, and a one-base error in a homopolymer is not always flagged. <code>sup</code> basecalls give the most exact sequences.</li>
       <li><b>Repeat copy number</b> can be missed when few reads span the whole repeat. On a repeat-rich 11.9 kb plasmid from another laboratory, only 3 reads ran across the whole plasmid, and PlasValidate delivered one 240 bp repeat unit more than the design without a check pointing to it. The same reads always give the same sequence and verdict.</li>
       <li><b>Large tandem-repeat plasmids are slow</b>: a 22 kb one took 93 minutes on 4 CPU threads and 3 h 14 min on one, close to the 4-hour limit per sample.</li>
-      <li><b>Below 60x</b> consensus depth every sample FAILs, even one that matches its design, and a second plasmid seen in fewer than 25 plasmid-length reads is not failed.</li>
+      <li><b>Below 60x</b> consensus depth every sample FAILs, even one that matches its design, and a second plasmid seen in fewer than 25 plasmid-length reads is not failed. Below about 120x of plasmid-length reads every sample WARNs for low read diversity, so aim for at least 120x.</li>
       <li><b>Without a design</b>, a clone whose reads all agree passes even if it differs from its design. Only comparing it with the design shows the difference.</li>
       <li><b>Mixtures are failed, not separated</b>: you get the majority plasmid and the reason. Over the 10% line the reads it leaves are assembled too and named, but that second sequence is a label, not a delivered result. The cross-check only knows the plasmids of the same run, and a match names another sample, not where the plasmid came from.</li>
     </ul>
