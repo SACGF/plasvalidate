@@ -37,6 +37,30 @@ def coverage_text(covered: float | None, plasmid_len: int | None) -> tuple[str, 
     if f"{cov * 100:.1f}" != "100.0":
         return f"{cov * 100:.1f}% of the plasmid", rest
     return f"all but {rest} of the plasmid", rest
+def identity_coverage(summary: dict) -> dict | None:
+    """The identity with the share of the reference the plasmid covers, for the run page,
+    its share page and the report (1.3.5, Ashi): ``{"identity": "100%", "coverage": "6%",
+    "bp": "213/3,434 bp"}``. The identity is of the aligned part only, so a small plasmid
+    that covers a fifth of its reference still reads 100%: the coverage says how much was
+    compared. Neither rounds to 100% while a base differs or is missing. None when the summary
+    has no identity, or no reference coverage (one stored before 1.3.5)."""
+    ident, cov, ref_len = summary.get("identity"), summary.get("ref_covered"), summary.get("ref_len")
+    if not summary.get("aligned") or ident is None or cov is None or not ref_len:
+        return None
+    if summary.get("n_differences") or ident < 99.995:
+        ident_s = f"{min(ident, 99.99):.2f}%"
+    else:
+        ident_s = "100%"
+    covered = min(int(ref_len), round(max(0.0, min(1.0, cov)) * ref_len))
+    if covered >= ref_len:
+        cov_s = "100%"
+    elif covered / ref_len >= 0.99:
+        cov_s = f"{min(99.9, int(covered / ref_len * 1000) / 10):.1f}%"
+    else:
+        cov_s = f"{covered / ref_len * 100:.0f}%" if covered / ref_len >= 0.01 else "<1%"
+    return {"identity": ident_s, "coverage": cov_s, "bp": f"{covered:,}/{int(ref_len):,} bp"}
+
+
 # the variants step's statuses that carry an identity and coverage
 _ALIGNED = ("ok", "identical", "low_coverage", "partial", "region")
 
@@ -325,6 +349,7 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
             ((row or {}).get("insert") == "yes" or bool((match or {}).get("insert")))
             and checks_region(ref_len or 0, plasmid_len, True)),
         "plasmid_covered": pc / 100 if pc is not None else None,
+        "ref_covered": rc / 100 if rc is not None else None,
         "plasmid_span": [int(x) for x in span.split("-")] if "-" in span else None,
         "verdict": "FAIL" if fail else ("WARN" if warn else "PASS"),
         "failures": fail, "warnings": warn,
@@ -347,6 +372,7 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
                             "aligned": nxt["aligned"], "tier": nxt.get("tier"),
                             "more": (nxt["differences"] - best["differences"]
                                      if nxt.get("tier") == best.get("tier") else None)}
+    out["cover"] = identity_coverage(out)
     return out
 
 

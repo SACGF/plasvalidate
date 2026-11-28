@@ -48,9 +48,9 @@ def _reads_of(plasmid: str, n: int, seed: int) -> list[str]:
 
 PLASMIDS = [_plain(5000, 1), _plain(5200, 2), _plain(4800, 3)]
 # the SAME words for sample 3, made sample 1's plasmid 3 bases apart (SamePlasmidTest)
-SAID = ("differs from the plasmid of {} by only 3 bases (99.94% identical): possibly the same "
-        "plasmid, or a mix-up between wells")
-GROUP = ("barcode01 and barcode03 differ by only 3 bases (99.94% identical): possibly the same "
+SAID = ("99.94% identity (4,997/5,000 bp) with the plasmid of {}: possibly the same plasmid, or "
+        "a mix-up between wells")
+GROUP = ("barcode01 and barcode03 have 99.94% identity (4,997/5,000 bp): possibly the same "
          "plasmid, or a mix-up between wells")
 
 
@@ -198,19 +198,21 @@ class GroupWordsTest(CrosscheckPortalTest):
         # how close they are, not "carry the same plasmid": two clones 6 bases apart are
         # different plasmids (#29)
         f = jobs._same_group_label
+        # 1.3.5 (Ashi): the identity with the bases alike over the plasmid's length
         self.assertEqual(f(("barcode01", "barcode03"), 6, 6361),
-                         "barcode01 and barcode03 differ by only 6 bases (99.91% identical): "
+                         "barcode01 and barcode03 have 99.91% identity (6,355/6,361 bp): "
                          "possibly the same plasmid, or a mix-up between wells")
         self.assertEqual(f(("barcode01", "barcode02"), 1, 5000),
-                         "barcode01 and barcode02 differ by only 1 base (99.98% identical): "
+                         "barcode01 and barcode02 have 99.98% identity (4,999/5,000 bp): "
                          "possibly the same plasmid, or a mix-up between wells")
         self.assertEqual(f(("barcode01", "barcode02", "barcode03"), 2, 5000),
-                         "barcode01, barcode02 and barcode03 differ by up to 2 bases (at least "
-                         "99.96% identical): possibly the same plasmid, or a mix-up between wells")
+                         "barcode01, barcode02 and barcode03 have at least 99.96% identity (at "
+                         "least 4,998/5,000 bp): possibly the same plasmid, or a mix-up between "
+                         "wells")
         self.assertEqual(f(("b1", "b2"), 3),
                          "b1 and b2 differ by only 3 bases: possibly the same plasmid, or a "
                          "mix-up between wells")
-        self.assertEqual(f(("b1", "b2"), 0, 5000), "b1 and b2 have identical plasmids")
+        self.assertEqual(f(("b1", "b2"), 0, 5000), "b1 and b2 have 100% identity (5,000/5,000 bp)")
         self.assertEqual(f(tuple(f"b{i}" for i in range(7)), 0),
                          "b0, b1, b2, b3 and 3 more have identical plasmids")
 
@@ -318,7 +320,8 @@ class ShowingItTest(CrosscheckPortalTest):
         client = TestClient(appmod.app, follow_redirects=False)
         self.addCleanup(client.close)
         html = client.get(f"/r/run/{self.s0.run.share_id}").text
-        self.assertIn("Cross-contamination", html)
+        self.assertIn("Batch identity", html)
+        self.assertNotIn("platebtn", html)      # Plate is gone (1.3.5, Ashi: it confused)
         self.assertIn('class="mixflag"', html)
         self.assertIn('contains <span class="xtip" data-tip="barcode02 (pUC-GFP) 20%" '
                       'tabindex="0">1 other plasmid</span>', html)

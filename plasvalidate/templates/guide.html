@@ -157,8 +157,10 @@
         so you can see exactly why the verdict landed where it did. Section 4 explains each check.</li>
       <li><b>Reference.</b> With a reference, beside the QC verdict: the reference the sample was checked
         against (the closest of several, with the runner-up when it was close, or the one chosen for it), the
-        identity, whether there are mutations, the length against the reference's and the reference check's
-        own verdict, with a link to the sample's validation report, which says what each difference does.
+        identity with how much of the reference the plasmid covers ("100% identity / 20% coverage", over the bases
+        compared, "213/3,434 bp": the identity is of the part that aligned, so a plasmid covering a fifth of its
+        reference can still read 100%), whether there are mutations, the length against the reference's and the
+        reference check's own verdict, with a link to the sample's validation report, which says what each difference does.
         Without one, the same boxes show a dash, and say how to add a reference or compare to a design.</li>
       <li><b>Plasmid map, read support and features.</b> The circular map, the per-base read support (a
         Sanger-style view of how the reads support each base) and pLannotate's feature table, together. Click the
@@ -250,16 +252,16 @@
         least three reads and above the run's background level; a match shows that another sample holds the same
         plasmid, not where it came from. MIX is separate from the 10% FAIL rule: it can appear below that line,
         and a FAIL need not match any sample. The
-        Cross-contamination card above the table lists each one, for example "barcode11 contains 2 other plasmids";
+        Batch identity card above the table lists each one, for example "barcode11 contains 2 other plasmids";
         hover to see which. Plasmids too alike for the reads to tell apart are named together. With an account
         you can turn the check off on the run's configure screen.</li>
       <li><b>SAME (label, not a verdict).</b> Beside a sample's verdict on the run page when another sample of the run
         delivered a plasmid differing from its own at no more than 0.1% of its bases, for example replicate wells, or
         a sample that came out as its neighbour's plasmid. Two clones a few bases apart are different plasmids, so
-        the label says how close they are, and calls them identical only when no base differs: "barcode01 and
-        barcode03 have identical plasmids", or "barcode01 and barcode03 differ by only 6 bases (99.91% identical):
-        possibly the same plasmid, or a mix-up between wells" (the share of the plasmid's length alike, to two
-        decimal places). Hover over SAME for which sample and how close. The labels are cleared when you re-run,
+        the label says how close they are, as the identity and the bases alike over the plasmid's length:
+        "barcode01 and barcode03 have 100% identity (6,361/6,361 bp)" when no base differs, or "barcode01 and
+        barcode03 have 99.91% identity (6,355/6,361 bp): possibly the same plasmid, or a mix-up between wells"
+        (to two decimal places, never 100% while a base differs). The Batch identity card lists them. Hover over SAME for which sample and how close. The labels are cleared when you re-run,
         clear or remove a sample, and come back once every sample has finished.</li>
       <li><b>Mixed clone (FAIL).</b> The reads split into two populations whose differences travel together on
         the same reads at three or more positions, so the consensus averages two closely related plasmids and is
@@ -364,7 +366,8 @@
         such as an insert on its own, or one marked as an insert, is checked as a region: the report says how
         much of the plasmid it covers and the identity within it (WARN, since the rest was not checked). A reference
         marked as an insert but within 5% of the plasmid's own length is the whole design, and is checked as the
-        whole plasmid.</li>
+        whole plasmid. In a reference, an N stands for any base and every other IUPAC code for the bases it
+        names (W is A or T, R is A or G): a plasmid base the code allows is not a difference.</li>
     </ul>
   </div>
 

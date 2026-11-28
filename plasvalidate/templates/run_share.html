@@ -35,7 +35,7 @@
   {%- set seconds = rows|selectattr('second_text')|list %}
   {%- set blanks = rows|selectattr('control_text')|list %}
   <div class="card xmix" id="xmix"{% if not mixed and not groups and not seconds and not blanks %} style="display:none"{% endif %}>
-    <div class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></div>
+    <div class="xmix-h"><b>Batch identity</b><i class="info" onclick="event.preventDefault()" data-tip="How the run's samples relate: samples whose reads include another sample's plasmid from this run (above the level of barcode bleed), samples with the same plasmid, second plasmids and blank wells. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></div>
     <div class="xmix-rows" id="xmix-rows">
     {%- for r in mixed %}
       {%- set parts = r.mix_summary.split(' · ') %}
@@ -164,7 +164,7 @@
       el.appendChild(d);
     });
   }
-  // the cross-contamination card, live from the poll
+  // the Batch identity card, live from the poll
   function paintMixes(rows){
     var card = document.getElementById('xmix'), body = document.getElementById('xmix-rows');
     if (!card || !body) return;
@@ -226,7 +226,14 @@
     var nm = document.createElement('span'); nm.className = 'mono'; nm.textContent = rr.name;
     var sub = document.createElement('span'); sub.className = 'sub';
     if (rr.aligned && rr.identity != null){
-      sub.appendChild(document.createTextNode(rr.identity.toFixed(2) + '% · '));
+      if (rr.cover){
+        // 1.3.5: the identity with how much of the reference was compared
+        var ic = document.createElement('span'); ic.className = 'idcov';
+        ic.appendChild(document.createTextNode(rr.cover.identity + ' identity / '));
+        var cv = document.createElement('span'); if (rr.cover.coverage !== '100%') cv.className = 'lowcov';
+        cv.textContent = rr.cover.coverage + ' coverage'; ic.appendChild(cv); sub.appendChild(ic);
+        sub.appendChild(document.createTextNode(rr.cover.bp + ' · '));
+      } else sub.appendChild(document.createTextNode(rr.identity.toFixed(2) + '% · '));
       // the differences by kind (app._edit_counts words it the same)
       if (rr.n_differences && rr.insertions != null && rr.snps != null && rr.deletions != null){
         var ec = document.createElement('span'); ec.className = 'ecount';

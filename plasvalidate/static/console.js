@@ -210,7 +210,10 @@ function editCounts(rr) {
 function refCell(rr, runId) {
   var sub;
   if (rr.aligned && rr.identity != null) {
-    sub = rr.identity.toFixed(2) + '% · ' + editCounts(rr) + (rr.n_differences
+    // 1.3.5: the identity with how much of the reference was compared (app's ref_cell the same)
+    sub = (rr.cover ? '<span class="idcov">' + escAttr(rr.cover.identity) + ' identity / <span class="' +
+        (rr.cover.coverage !== '100%' ? 'lowcov' : '') + '">' + escAttr(rr.cover.coverage) + ' coverage</span></span>' +
+        escAttr(rr.cover.bp) + ' · ' : rr.identity.toFixed(2) + '% · ') + editCounts(rr) + (rr.n_differences
       ? diffBrief(rr) : '<span class="mut no">no differences</span>');
   } else if (rr.status === 'no_alignment') {
     sub = '<span class="mut yes">doesn\'t align</span>';
@@ -327,7 +330,7 @@ function applyRows(rows) {
     if (el && window.PV_REF_CLASSES) el.innerHTML = refTallyHtml(tallies[rid]);
   });
 
-  // the cross-contamination card: every mixed sample of the run, live from the poll
+  // the Batch identity card: every mixed sample of the run, live from the poll
   var mixes = {}, sames = {}, seconds = {}, blanks = {};
   rows.forEach(function (r) {
     (mixes[r.run_id] = mixes[r.run_id] || []); if (r.second_plasmid) mixes[r.run_id].push(r);
@@ -716,96 +719,6 @@ document.addEventListener('click', function (e) {
   if (b) _setGrouped(b, !b.classList.contains('on'));
 });
 
-// ---- the plate map (#15): the run's samples as a 96-well plate, each well's verdict and
-// design, drawn from the table's own rows (so it is as live as they are). Barcode N goes in the
-// Nth well, down each column as the 96-barcode kits' plates are laid out (A1, B1 ... H1, A2),
-// or along each row; the choice is kept in this browser.
-var PLATE_ROWS = 'ABCDEFGH';
-function _plateOrder() { try { return localStorage.getItem('pv-plate-order') || 'col'; } catch (e) { return 'col'; } }
-function _well(n, order) {
-  var i = n - 1;
-  return order === 'row' ? PLATE_ROWS.charAt(Math.floor(i / 12)) + (i % 12 + 1)
-                         : PLATE_ROWS.charAt(i % 8) + (Math.floor(i / 8) + 1);
-}
-function drawPlate(runId) {
-  var box = document.getElementById('plate-' + runId), sec = document.getElementById('runsec-' + runId);
-  var table = sec && sec.querySelector('table.runtbl');
-  if (!box || !table || box.hidden) return;
-  var order = _plateOrder(), at = {}, designs = {}, off = 0;
-  Array.prototype.forEach.call(table.tBodies[0].rows, function (tr) {
-    if (!tr.hasAttribute('data-i')) return;
-    var bc = tr.querySelector('td.al .bc'), m = bc && /barcode0*(\d+)/i.exec(bc.textContent);
-    var n = m ? parseInt(m[1], 10) : 0;
-    if (!n || n > 96) { off++; return; }
-    var st = tr.querySelector('td.c-status'), pl = st && st.querySelector('.pl');
-    var status = st ? st.getAttribute('data-status') : '';
-    var v = !pl ? 'pend' : pl.classList.contains('pass') ? 'pass' : pl.classList.contains('warn') ? 'warn'
-          : pl.classList.contains('fail') ? 'fail' : status === 'running' ? 'run' : 'pend';
-    var ref = tr.getAttribute('data-ref') || '';
-    if (ref) designs[ref] = (designs[ref] || 0) + 1;
-    var ev = tr.querySelector('td.al .ev');
-    at[_well(n, order)] = { id: tr.id, name: ev ? ev.textContent.trim() : 'barcode' + n, n: n, v: v, ref: ref,
-      text: pl ? pl.firstChild.textContent.trim() : status, mix: !!(st && st.querySelector('.mixflag')),
-      best: !!(st && st.querySelector('.bestflag')), blank: !!tr.querySelector('.ctlflag') };
-  });
-  var names = Object.keys(designs).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
-  var num = {}; names.forEach(function (d, i) { num[d] = i + 1; });
-  var h = '<div class="platebar"><b>Plate</b> <label class="hint">wells filled <select class="plateorder" aria-label="How barcodes fill the plate">' +
-    '<option value="col"' + (order === 'col' ? ' selected' : '') + '>down each column (A1, B1 … H1, A2)</option>' +
-    '<option value="row"' + (order === 'row' ? ' selected' : '') + '>along each row (A1, A2 … A12, B1)</option></select></label></div>';
-  h += '<div class="pgrid" role="grid" aria-label="Plate map"><span></span>';
-  for (var c = 1; c <= 12; c++) h += '<span class="pcol" aria-hidden="true">' + c + '</span>';
-  for (var r = 0; r < 8; r++) {
-    h += '<span class="prow" aria-hidden="true">' + PLATE_ROWS.charAt(r) + '</span>';
-    for (c = 1; c <= 12; c++) {
-      var w = PLATE_ROWS.charAt(r) + c, x = at[w];
-      if (!x) { h += '<div class="well wempty" title="' + w + ': no sample"></div>'; continue; }
-      var tip = w + ' · barcode' + (x.n < 10 ? '0' : '') + x.n + ' · ' + x.name + ' · ' + (x.text || x.v) +
-        (x.ref ? ' · ' + x.ref : '') + (x.mix ? ' · MIX' : '') + (x.best ? ' · best clone' : '') + (x.blank ? ' · blank well' : '');
-      h += '<a class="well v-' + x.v + (x.mix ? ' mix' : '') + '" href="#' + x.id + '" data-ref="' + escAttr(x.ref) +
-        '" title="' + escAttr(tip) + '" aria-label="' + escAttr(tip) + '">' +
-        (x.blank ? 'B' : (x.ref ? num[x.ref] : '')) + (x.best ? '<i class="wbest" aria-hidden="true">★</i>' : '') + '</a>';
-    }
-  }
-  h += '</div><div class="pleg">' + names.map(function (d) {
-    return '<button type="button" class="plegd" data-ref="' + escAttr(d) + '"><b>' + num[d] + '</b> ' + escAttr(d) +
-      ' <span class="hint">' + designs[d] + '</span></button>';
-  }).join('') + '<span class="plegv"><i class="well v-pass"></i>PASS <i class="well v-warn"></i>WARN <i class="well v-fail"></i>FAIL ' +
-    '<i class="well v-run"></i>running <i class="well v-pend"></i>to come</span></div>' +
-    (off ? '<p class="hint">' + off + ' sample' + (off === 1 ? ' is' : 's are') + ' not on the plate: no barcode number from 1 to 96.</p>' : '');
-  if (box.getAttribute('data-h') !== h) { box.innerHTML = h; box.setAttribute('data-h', h); }
-}
-document.addEventListener('click', function (e) {
-  var b = e.target.closest('.platebtn');
-  if (!b) return;
-  var box = document.getElementById('plate-' + b.getAttribute('data-run'));
-  if (!box) return;
-  box.hidden = !box.hidden;
-  b.classList.toggle('on', !box.hidden);
-  b.setAttribute('aria-pressed', box.hidden ? 'false' : 'true');
-  drawPlate(b.getAttribute('data-run'));
-});
-document.addEventListener('change', function (e) {
-  if (!e.target.classList || !e.target.classList.contains('plateorder')) return;
-  try { localStorage.setItem('pv-plate-order', e.target.value); } catch (err) {}
-  var box = e.target.closest('.plate');
-  if (box) drawPlate(box.id.replace('plate-', ''));
-});
-// /runs/<id>#plate opens with the plate shown (a link to a run's plate)
-if (location.hash === '#plate') document.querySelectorAll('.platebtn').forEach(function (b) { b.click(); });
-// a design in the key lights its wells (hover or keyboard focus)
-['mouseover', 'focusin', 'mouseout', 'focusout'].forEach(function (ev) {
-  document.addEventListener(ev, function (e) {
-    var k = e.target.closest && e.target.closest('.plegd');
-    if (!k) return;
-    var on = ev === 'mouseover' || ev === 'focusin', box = k.closest('.plate');
-    box.classList.toggle('pick', on);
-    box.querySelectorAll('.well[data-ref]').forEach(function (w) {
-      w.classList.toggle('lit', on && w.getAttribute('data-ref') === k.getAttribute('data-ref'));
-    });
-  });
-});
-
 function reapplySorts() {
   // Don't re-sort (which detaches/re-appends rows) while an inline editor is open, or the
   // 1.5s poll would blur and auto-commit it mid-edit. Resumes on the next poll once closed.
@@ -875,7 +788,6 @@ function poll() {
     .then(function (d) {
       var rows = d.rows || [], s = d.summary || {};
       applyRows(rows); applySummary(d.summary);
-      document.querySelectorAll('.plate:not([hidden])').forEach(function (p) { drawPlate(p.id.replace('plate-', '')); });
       var busy = (s.running || 0) + (s.pending || 0) > 0 || rows.some(function (r) {
         return r.status === 'running' || r.status === 'queued';   // a draft's rows are pending
       });
