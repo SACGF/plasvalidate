@@ -491,8 +491,9 @@ _SECOND_PLASMID_REASONS = ("not a single plasmid", "possible second plasmid")
 
 
 def _short_source(src, names: dict, *, full: bool = False) -> str:
-    """"barcode24 (pUC-GFP) 31%", or for a group of near-identical plasmids "one of 4
-    near-identical (barcode39, barcode64, barcode67 or barcode68) 71%" (*full*: every member)."""
+    """"barcode24 (pUC-GFP) 31%", or for a group of plasmids the reads can't tell apart "one
+    of 5 too alike to tell apart (barcode39, barcode64, barcode67, barcode68 or barcode70) 71%"
+    (*full*: every member)."""
     from validation_engine.crosscheck import group_name
     if len(src.barcodes) == 1:
         bc = src.barcodes[0]
@@ -502,7 +503,7 @@ def _short_source(src, names: dict, *, full: bool = False) -> str:
                                           if full else "")
     else:
         members = ", ".join(src.barcodes) if full else group_name(src.barcodes)
-        who = f"one of {len(src.barcodes)} near-identical ({members})"
+        who = f"one of {len(src.barcodes)} too alike to tell apart ({members})"
     return f"{who} {src.share * 100:.0f}%"
 
 
@@ -673,14 +674,18 @@ def crosscheck_named(label: dict, names: dict) -> dict:
 
 
 def _same_group_label(members: tuple, diffs: int, length: int | None = None) -> str:
-    """"barcode11 and barcode21 differ by only 5 bases (99.92% identical): possibly the same
-    plasmid, or a mix-up between wells", with "up to" for a group of three or more (*diffs* is
-    the most any two of them differ by, *length* the shortest plasmid's), and "barcode11 and
-    barcode21 have identical plasmids" only when no base differs."""
+    """"barcode11 and barcode21 have 99.92% identity (6,356/6,361 bp): possibly the same
+    plasmid, or a mix-up between wells", with "at least" for a group of three or more (*diffs*
+    is the most any two of them differ by, *length* the shortest plasmid's), and "barcode11 and
+    barcode21 have 100% identity (6,361/6,361 bp)" when no base differs (1.3.5, Ashi). Without
+    the length (a label stored before 1.2.2), the words before 1.3.5."""
     from validation_engine import crosscheck
     bcs = list(members)
     who = (", ".join(bcs[:-1]) + " and " + bcs[-1]) if len(bcs) <= 5 else \
         (", ".join(bcs[:4]) + f" and {len(bcs) - 4} more")
+    said = crosscheck.identity_bp(diffs, length, at_least=len(bcs) > 2)
+    if said:
+        return f"{who} have {said}" + (f": {crosscheck.SAME_MEANING}" if diffs else "")
     if diffs == 0:
         return f"{who} have identical plasmids"
     pct = crosscheck.identity(diffs, length)

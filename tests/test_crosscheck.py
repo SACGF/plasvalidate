@@ -147,7 +147,7 @@ class TestWords(unittest.TestCase):
         self.assertIn("below the 2% a mix needs", X.describe(bleed, {}))
         self.assertIn("the plasmid of barcode09 or barcode21, too alike for the reads to tell "
                       "apart", X.describe(tie, {}))
-        self.assertIn("one of 16 near-identical plasmids (barcode01, barcode02, barcode03 "
+        self.assertIn("one of 16 plasmids too alike for the reads to tell apart (barcode01, barcode02, barcode03 "
                       "and 13 more)", X.describe(many, {}))
 
 
@@ -238,21 +238,21 @@ class TestSamePlasmid(unittest.TestCase):
 
     def test_the_words(self):
         # how close, not "the same plasmid": two clones 6 bases apart are different plasmids
-        # (#29); "identical" only when no base differs
+        # (#29); 1.3.5 (Ashi): the identity with the bases alike, "100%" only when none differs
         self.assertEqual(X.describe_same([("barcode03", 6)], {}, 6361),
-                         "differs from the plasmid of barcode03 by only 6 bases (99.91% "
-                         "identical): possibly the same plasmid, or a mix-up between wells")
+                         "99.91% identity (6,355/6,361 bp) with the plasmid of barcode03: "
+                         "possibly the same plasmid, or a mix-up between wells")
         self.assertEqual(X.describe_same([("barcode02", 0)], {"barcode02": "pUC"}, 5000),
-                         "identical to the plasmid of barcode02 (pUC)")
+                         "100% identity (5,000/5,000 bp) with the plasmid of barcode02 (pUC)")
         self.assertEqual(X.describe_same([("barcode02", 1), ("barcode03", 2)], {}, 5000),
-                         "differs from the plasmids of barcode02 by only 1 base (99.98% "
-                         "identical) and barcode03 by only 2 bases (99.96% identical): "
+                         "99.98% identity (4,999/5,000 bp) with the plasmid of barcode02, and "
+                         "99.96% identity (4,998/5,000 bp) with the plasmid of barcode03: "
                          "possibly the same plasmid, or a mix-up between wells")
         self.assertEqual(X.describe_same([("barcode02", 0), ("barcode04", 0),
                                           ("barcode03", 2)], {}, 5000),
-                         "identical to the plasmids of barcode02 and barcode04, and differs "
-                         "from the plasmid of barcode03 by only 2 bases (99.96% identical): "
-                         "possibly the same plasmid, or a mix-up between wells")
+                         "100% identity (5,000/5,000 bp) with the plasmids of barcode02 and "
+                         "barcode04, and 99.96% identity (4,998/5,000 bp) with the plasmid of "
+                         "barcode03: possibly the same plasmid, or a mix-up between wells")
         # without a length (a label stored before the identity was), the bases alone
         self.assertEqual(X.describe_same([("barcode21", 4)], {}),
                          "differs from the plasmid of barcode21 by only 4 bases: possibly the "
@@ -359,16 +359,19 @@ class TestRunLevel(unittest.TestCase):
             f">barcode03\n{a2}\n")
         X.run(d)
         rec = {r.barcode: r for r in qc.run(d)}
-        said = ("differs from the plasmid of {} by only 3 bases (99.94% identical): possibly the "
-                "same plasmid, or a mix-up between wells")
-        self.assertEqual(rec["barcode01"].same_plasmid_as, said.format("barcode03"))
-        self.assertEqual(rec["barcode03"].same_plasmid_as, said.format("barcode01"))
+        # each sample's line is over its own plasmid's length (1.3.5)
+        said = ("99.94% identity ({}) with the plasmid of {}: possibly the same plasmid, or a "
+                "mix-up between wells")
+        self.assertEqual(rec["barcode01"].same_plasmid_as,
+                         said.format("4,997/5,000 bp", "barcode03"))
+        self.assertEqual(rec["barcode03"].same_plasmid_as,
+                         said.format("4,797/4,800 bp", "barcode01"))
         self.assertIsNone(rec["barcode02"].same_plasmid_as)
         out = temp_dir(self) / "qc.tsv"
         qc.write_tsv(out, list(rec.values()))
         head, *rows = out.read_text().splitlines()
         col = head.split("\t").index("same_plasmid_as")
-        self.assertEqual(rows[0].split("\t")[col], said.format("barcode03"))
+        self.assertEqual(rows[0].split("\t")[col], said.format("4,997/5,000 bp", "barcode03"))
 
     def test_no_table_means_no_label(self):
         rec = {r.barcode: r for r in qc.run(_cli_run(self))}["barcode01"]

@@ -390,7 +390,7 @@ i.info:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* a tip near the right edge opens leftwards so it stays on screen */
 i.info.tip-left::after{left:auto;right:-6px;transform:none}
 
-/* MIX flag beside a verdict, and the run's cross-contamination card (the cross-check) */
+/* MIX flag beside a verdict, and the run's Batch identity card (the cross-check) */
 .mixflag{display:inline-flex;align-items:center;margin-left:6px;padding:2px 7px;border-radius:999px;
   font-size:10px;font-weight:700;letter-spacing:.06em;color:#7A4FB0;background:#F1EAF8;
   border:1px solid #7A4FB033;cursor:help;vertical-align:middle}
@@ -698,6 +698,7 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 /* the differences in words: two lines at most here, the rest on hover and in "+N more" */
 .refres .dwords{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .refres .sub{display:block;color:var(--muted);font-size:11.5px}
+.refres .idcov{display:block;color:var(--ink)}.refres .lowcov{color:var(--fail);font-weight:600}
 .refres .mut{font-weight:600}
 .refres .mut.yes{color:var(--fail)}.refres .mut.no{color:var(--pass-ink);font-weight:400}
 .anon-designs{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-top:12px}
@@ -912,34 +913,6 @@ select{font-family:inherit}
   #run-share-table td.rs,#run-share-table td.rf,#run-share-table td.lk{grid-column:1 / -1;max-width:none}
   #run-share-table .why{min-width:0;max-width:none}
 }
-/* the plate map (#15) */
-.plate{margin:0 0 14px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:#fff}
-.platebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
-.platebar label{margin:0;display:inline-flex;align-items:center;gap:6px}
-.platebar select{width:auto;font-size:12.5px;padding:4px 26px 4px 8px}
-.pgrid{display:grid;grid-template-columns:18px repeat(12,minmax(0,1fr));gap:4px;max-width:560px;align-items:center}
-.pgrid > .well{width:100%;max-width:40px;justify-self:center;box-sizing:border-box}
-.pcol,.prow{font-size:10.5px;color:var(--muted);text-align:center;align-self:center}
-.well{display:flex;align-items:center;justify-content:center;position:relative;aspect-ratio:1;border-radius:50%;
-  font-size:11px;font-weight:700;color:#fff;text-decoration:none;border:2px solid transparent}
-.well:hover{text-decoration:none;filter:brightness(.92)}
-.well:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
-.well.wempty{background:#F1F5F4;border:1px dashed #C7D6D2}
-.well.v-pass{background:var(--pass-ink)}.well.v-warn{background:var(--warn-ink)}.well.v-fail{background:var(--fail)}
-.well.v-run{background:var(--accent);opacity:.7}.well.v-pend{background:#B5C3C0}
-.well.mix{border-color:#7A4FB0}
-.well .wbest{position:absolute;top:-6px;right:-6px;font-style:normal;font-size:11px;color:#8A6100;
-  background:#FFF3D6;border-radius:50%;width:15px;height:15px;line-height:15px;text-align:center}
-.plate.pick .well:not(.lit):not(.wempty){opacity:.25}
-.pleg{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-top:10px;font-size:12.5px}
-.plegd{all:unset;cursor:default;padding:2px 8px;border:1px solid var(--line);border-radius:999px}
-.plegd:focus-visible{outline:2px solid var(--accent)}
-.plegd b{color:var(--accent)}
-.plegv{display:inline-flex;align-items:center;gap:5px;color:var(--muted)}
-.plegv .well{display:inline-block;width:11px;height:11px;border:0;margin-left:6px}
-.platebtn.on{background:var(--soft)}
-@media (max-width:680px){.pgrid{gap:2px}.well{font-size:9px;border-width:1px}}
-@media print{.plate[hidden]{display:none}}
 /* a difference's primers and digest on the Compare page (#14) */
 .cmpaid{margin-top:6px;font-size:12px}
 .cmpaid summary{cursor:pointer;color:var(--accent)}

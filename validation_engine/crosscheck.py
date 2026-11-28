@@ -277,7 +277,7 @@ def describe(src: Source, names: dict[str, str]) -> str:
         what = (f"the plasmid of {group_name(src.barcodes)}, too alike for the reads to "
                 "tell apart")
     else:
-        what = (f"one of {len(src.barcodes)} near-identical plasmids ("
+        what = (f"one of {len(src.barcodes)} plasmids too alike for the reads to tell apart ("
                 + group_name(src.barcodes) + ")")
     text = f"{pct} of the plasmid-length reads match {what} in this run"
     if src.level == "low":
@@ -412,6 +412,20 @@ def identity(diffs: int, length: int | None) -> str | None:
     return f"{pct:.2f}%"
 
 
+def identity_bp(diffs: int, length: int | None, *, at_least: bool = False) -> str | None:
+    """"99.91% identity (6,355/6,361 bp)": the identity with the bases alike over the plasmid's
+    length (1.3.5, Ashi: in place of "identical" and "differ by only"); "100% identity" when no
+    base differs, "at least" for the most any of a group differ by. None without a length."""
+    pct = identity(diffs, length)
+    if pct is None:
+        return None
+    if not diffs:
+        pct = "100%"
+    alike = max(0, length - diffs)
+    pre = "at least " if at_least and diffs else ""
+    return f"{pre}{pct} identity ({pre}{alike:,}/{length:,} bp)"
+
+
 def and_list(items: list[str]) -> str:
     """"a", "a and b", "a, b and c"."""
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
@@ -420,9 +434,10 @@ def and_list(items: list[str]) -> str:
 def describe_same(pairs: list[tuple[str, int]], names: dict[str, str],
                   length: int | None = None) -> str:
     """How close this sample's plasmid (*length* bp) is to each other sample's in *pairs*:
-    "identical to the plasmid of barcode02 (pUC)" when no base differs, otherwise "differs from
-    the plasmid of barcode21 by only 4 bases (99.92% identical): possibly the same plasmid, or a
-    mix-up between wells"."""
+    "100% identity (5,000/5,000 bp) with the plasmid of barcode02 (pUC)" when no base differs,
+    otherwise "99.92% identity (4,996/5,000 bp) with the plasmid of barcode21: possibly the same
+    plasmid, or a mix-up between wells". Without the length (a label stored before 1.2.2),
+    "identical to" and "differs from ... by only 4 bases", as before 1.3.5."""
     def who(bc):
         alias = names.get(bc)
         return f"{bc} ({alias})" if alias and alias != bc else bc
@@ -433,6 +448,11 @@ def describe_same(pairs: list[tuple[str, int]], names: dict[str, str],
 
     def plasmids_of(items):
         return f"the plasmid{'s' if len(items) > 1 else ''} of {and_list(items)}"
+    if length and length > 0:
+        alike = [who(bc) for bc, n in pairs if n == 0]
+        words = [f"{identity_bp(0, length)} with {plasmids_of(alike)}"] if alike else []
+        words += [f"{identity_bp(n, length)} with the plasmid of {who(bc)}" for bc, n in pairs if n]
+        return ", and ".join(words) + (f": {SAME_MEANING}" if any(n for _, n in pairs) else "")
     alike = [who(bc) for bc, n in pairs if n == 0]
     near = [f"{who(bc)} by {by(n)}" for bc, n in pairs if n]
     words = [f"identical to {plasmids_of(alike)}"] if alike else []

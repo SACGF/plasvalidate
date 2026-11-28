@@ -42,7 +42,7 @@
 </select>
 {%- elif rr -%}
 <span class="refres" title="{{ 'Closest of ' ~ rr.n_references ~ ' references' if rr.mode == 'closest' and rr.n_references > 1 else 'The reference chosen for this sample' }}"><a class="mono" href="/runs/{{ s.run_id }}/design-clones?design={{ rr.name|urlencode }}" title="Every clone of {{ rr.name }} in this run, side by side">{{ rr.name }}</a>
-  <span class="sub">{% if rr.aligned and rr.identity is not none %}{{ '%.2f'|format(rr.identity) }}% · {% set ec = edit_counts(rr) %}{% if ec %}<span class="ecount" title="Changes against the design: insertions, substitutions, deletions (a 10-base deletion counts once)">{{ ec }}</span> · {% endif %}{% if rr.n_differences %}{{ diff_brief(rr)|safe }}{% else %}<span class="mut no">no differences</span>{% endif %}{% elif rr.status == 'no_alignment' %}<span class="mut yes">doesn't align</span>{% else %}{{ rr.status|replace('_', ' ') }}{% endif %}{% if rr.intended %} · <span class="mut yes">named for {{ rr.intended }}</span>{% endif %}</span></span>
+  <span class="sub">{% if rr.aligned and rr.identity is not none %}{% if rr.cover %}<span class="idcov">{{ rr.cover.identity }} identity / <span class="{{ 'lowcov' if rr.cover.coverage != '100%' else '' }}">{{ rr.cover.coverage }} coverage</span></span>{{ rr.cover.bp }} · {% else %}{{ '%.2f'|format(rr.identity) }}% · {% endif %}{% set ec = edit_counts(rr) %}{% if ec %}<span class="ecount" title="Changes against the design: insertions, substitutions, deletions (a 10-base deletion counts once)">{{ ec }}</span> · {% endif %}{% if rr.n_differences %}{{ diff_brief(rr)|safe }}{% else %}<span class="mut no">no differences</span>{% endif %}{% elif rr.status == 'no_alignment' %}<span class="mut yes">doesn't align</span>{% else %}{{ rr.status|replace('_', ' ') }}{% endif %}{% if rr.intended %} · <span class="mut yes">named for {{ rr.intended }}</span>{% endif %}</span></span>
 {%- elif s.role == 'negative_control' -%}<span class="bc">-</span>
 {%- elif s.run.ref_set_id and s.reference_mode != 'none' -%}
 <span class="bc">{{ s.reference.name if s.reference_mode == 'chosen' and s.reference else 'closest match' }}{% if s.job and s.job.status in ['pending', 'queued', 'running'] and s.run.submitted %}, to come{% endif %}</span>
@@ -129,7 +129,6 @@
     {% if not readonly %}
     <div class="toolbar">
       <label class="sel"><input type="checkbox" class="selall" aria-label="Select all samples"> <span class="selcount" role="status">Select all</span></label>
-      {% if not configure %}<button type="button" class="ghost platebtn" data-run="{{ run.id }}" aria-pressed="false" aria-controls="plate-{{ run.id }}" title="The samples as a 96-well plate: each well's verdict and design">Plate</button>{% endif %}
       {% if configure %}
       <span class="tdiv"></span>
       <input name="approx_size" class="tin sm" inputmode="numeric" placeholder="size (bp)" aria-label="Expected size for all samples (bp)">
@@ -172,7 +171,7 @@
       {% endif %}
     </div>
     {% endif %}
-    {#- cross-contamination: samples carrying another sample's plasmid (the run-level cross-check);
+    {#- Batch identity: samples carrying another sample's plasmid (the run-level cross-check);
         console.js keeps it live -#}
     {%- set mixed = [] -%}{%- set groups = [] -%}
     {%- for s in run.samples if s.crosscheck and second_plasmid(s) -%}{%- set _ = mixed.append(s) -%}{%- endfor -%}
@@ -181,7 +180,7 @@
     {%- for s in run.samples if s.crosscheck and second_text(s) -%}{%- set _ = seconds.append(s) -%}{%- endfor -%}
     {%- for s in run.samples if s.crosscheck and control_text(s) -%}{%- set _ = blanks.append(s) -%}{%- endfor -%}
     <details class="xmix" open id="xmix-{{ run.id }}"{% if not mixed and not groups and not seconds and not blanks %} style="display:none"{% endif %}>
-      <summary class="xmix-h"><b>Cross-contamination</b><i class="info" onclick="event.preventDefault()" data-tip="Samples whose reads include another sample's plasmid from this run, above the level of barcode bleed. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></summary>
+      <summary class="xmix-h"><b>Batch identity</b><i class="info" onclick="event.preventDefault()" data-tip="How the run's samples relate: samples whose reads include another sample's plasmid from this run (above the level of barcode bleed), samples with the same plasmid, second plasmids and blank wells. Found by the cross-check once every sample had finished; it doesn't change any verdict." aria-label="What this shows">i</i></summary>
       <div class="xmix-rows" id="xmix-rows-{{ run.id }}">
       {%- for s in mixed %}
         {%- set parts = mix_summary(s).split(' · ') %}
@@ -224,8 +223,6 @@
     </div>
     {%- endif %}
     {%- endif %}
-    {#- the plate map (#15): console.js draws it from the table's rows when Plate is pressed -#}
-    <div class="plate" id="plate-{{ run.id }}" hidden></div>
     <div class="tblwrap">
     <table class="tbl runtbl{{ ' cfgmode' if configure else '' }}">
       <thead><tr>

@@ -32,7 +32,9 @@ SUMMARY_FILENAME = "reorient_summary.tsv"
 # Reference file names, matched case-insensitively, each optionally gzipped.
 _REFERENCE_SUFFIXES = (".fasta", ".fa", ".fna", ".fas", ".fsa")
 _GENBANK_SUFFIXES = (".gb", ".gbk", ".genbank", ".gbff")
-_COMPLEMENT = str.maketrans("ACGTNacgtn", "TGCANtgcan")
+# every IUPAC code to its complement (R, A or G, to Y, C or T; W and S are their own), so a
+# design's ambiguity codes keep their meaning when it is turned round (1.3.5)
+_COMPLEMENT = str.maketrans("ACGTURYSWKMBDHVNacgturyswkmbdhvn", "TGCAAYRSWMKVHDBNtgcaayrswmkvhdbn")
 # A reference was asked for (--references) but none matched this barcode, or the file that
 # matched could not be used. Distinct from "no_reference" (none asked for), so neither
 # passes silently as if the sample had been checked.

@@ -913,7 +913,7 @@ def _ref_result(job: "models.Job | None") -> dict | None:
 
 def _second_plasmid(sample: models.Sample) -> str | None:
     """The run's other plasmids this sample's reads include above the bleed level, short
-    ("barcode24 (pUC-GFP) 31%"), for the run pages' MIX flag and cross-contamination card
+    ("barcode24 (pUC-GFP) 31%"), for the run pages' MIX flag and Batch identity card
     (jobs.run_crosscheck), or None."""
     return _crosscheck_label(sample).get("second_plasmid")
 
@@ -933,7 +933,7 @@ def _second_version_url(sample: models.Sample, public_id: str | None = None) -> 
 
 def _mix_tip(sample: models.Sample) -> str | None:
     """Each plasmid of the run this sample contains, one per line: what the MIX flag and the
-    cross-contamination card show on hover."""
+    Batch identity card show on hover."""
     mixes = _crosscheck_label(sample).get("mixes") or []
     return "\n".join(m["name"] for m in mixes) or None
 

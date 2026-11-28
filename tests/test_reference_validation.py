@@ -127,3 +127,57 @@ class TestQcRulesAreShared(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestIdentityWithCoverage(unittest.TestCase):
+    """1.3.5 (Ashi): the identity is of the aligned part only, so a small plasmid covering a
+    fraction of its reference read 100%; the run page now gives how much was compared."""
+
+    def _cover(self, **kw):
+        from validation_engine.reference_validation import identity_coverage
+        base = {"aligned": True, "identity": 100.0, "n_differences": 0, "ref_covered": 1.0,
+                "ref_len": 3434}
+        return identity_coverage({**base, **kw})
+
+    def test_a_partial_plasmid_says_how_little_was_compared(self):
+        self.assertEqual(self._cover(ref_covered=213 / 3434),
+                         {"identity": "100%", "coverage": "6%", "bp": "213/3,434 bp"})
+
+    def test_the_whole_reference(self):
+        self.assertEqual(self._cover(), {"identity": "100%", "coverage": "100%",
+                                         "bp": "3,434/3,434 bp"})
+
+    def test_neither_rounds_up_to_100_while_something_differs_or_is_missing(self):
+        got = self._cover(identity=99.998, n_differences=1, ref_covered=3433 / 3434)
+        self.assertEqual(got, {"identity": "99.99%", "coverage": "99.9%", "bp": "3,433/3,434 bp"})
+
+    def test_nothing_without_the_reference_coverage(self):
+        # a summary stored before 1.3.5: the run page shows the identity alone, as before
+        self.assertIsNone(self._cover(ref_covered=None))
+        self.assertIsNone(self._cover(aligned=False))
+
+
+class TestIupacReverseComplement(unittest.TestCase):
+    def test_every_code_turns_into_its_complement(self):
+        from validation_engine.steps.reorient import revcomp
+        self.assertEqual(revcomp("ACGTRYKMBDHVNSW"), "WSNBDHVKMRYACGT")
+        self.assertEqual(revcomp("rykm"), "kmry")
+
+
+@requires_mappy
+class TestAmbiguityCodesInTheReference(unittest.TestCase):
+    """An N in the design allows any base, and each IUPAC code the bases it stands for (W is A
+    or T): neither is a difference. A code that excludes the plasmid's base is one."""
+
+    def test_codes_that_allow_the_base_are_not_differences(self):
+        from validation_engine.steps import variants as V
+        rng = random.Random(7)
+        asm = "".join(rng.choice("ACGT") for _ in range(5000))
+        ref = list(asm)
+        for p in (500, 1500, 2500):
+            ref[p] = "N"
+        ref[3000] = {"A": "W", "T": "W", "C": "S", "G": "S"}[asm[3000]]
+        ref[3500] = {"A": "R", "G": "R", "C": "Y", "T": "Y"}[asm[3500]]
+        self.assertEqual(V.compare(asm, "".join(ref)).status, "identical")
+        ref[4000] = {"A": "S", "T": "S", "C": "W", "G": "W"}[asm[4000]]
+        self.assertEqual(V.compare(asm, "".join(ref)).status, "ok")

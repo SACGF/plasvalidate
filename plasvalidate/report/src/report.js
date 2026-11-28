@@ -593,7 +593,8 @@
     // its alias names another design: a tube swap, or a mislabelled clone
     if(R.intended)how+='<div class="rs-how warn">Named for '+esc(R.intended)+'; closest is '+esc(R.name)+
       (R.intended_differences!=null?' ('+esc(R.intended)+' differs by '+n(R.intended_differences)+')':'')+'</div>';
-    var ident=(R.aligned&&R.identity!=null)?R.identity.toFixed(2)+'%':(R.status==='no_alignment'?'does not align':'-');
+    // 1.3.5: the identity with how much of the reference was compared
+    var ident=(R.aligned&&R.identity!=null)?(R.cover?esc(R.cover.identity)+' identity / '+esc(R.cover.coverage)+' coverage<div class="rs-how">'+esc(R.cover.bp)+'</div>':R.identity.toFixed(2)+'%'):(R.status==='no_alignment'?'does not align':'-');
     var mut,mcls='';
     if(!R.aligned||R.n_differences==null){mut='-';}
     else if(!R.n_differences){mut='None';mcls=' ok';}

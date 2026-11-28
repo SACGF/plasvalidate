@@ -9,6 +9,27 @@
   plasmid-length reads every sample WARNs for low read diversity (the 60x replicate assemblies must
   reuse reads), so the guide, README and docs/accuracy.md now say to aim for 120x, and the guide's
   pooling calculator takes 120x as its lowest depth.
+- **Batch identity, in place of Cross-contamination** (Ashi, 28 Nov). The run page's card shows how a run's
+  samples relate (another sample's plasmid in a sample's reads, samples with the same plasmid, second
+  plasmids, blank wells), not only contamination, so it is named for that. Samples with the same plasmid now
+  say "barcode01 and barcode03 have 100% identity (6,361/6,361 bp)", or "have 99.91% identity (6,355/6,361
+  bp): possibly the same plasmid, or a mix-up between wells", in place of "have identical plasmids" and
+  "differ by only 6 bases (99.91% identical)"; a group gives "at least" for the most any two differ by. The
+  SAME label's hover says it the same way. Plasmids the reads can't tell apart are "too alike for the reads
+  to tell apart", not "near-identical". A label stored without the plasmid's length keeps the old words.
+- **Identity with coverage against a reference** (Ashi, 28 Nov). The identity is of the aligned part only,
+  so a small plasmid that covers a fifth of its reference read 100% (and FAILed for the coverage, which the
+  run page didn't show). The Reference column, the shared run page and the report now give "100% identity /
+  20% coverage" over "213/3,434 bp", the coverage in red when the plasmid doesn't cover the whole reference.
+  Neither rounds to 100% while a base differs or is missing. The reference summary keeps the reference's
+  coverage (`ref_covered`) to make it; results stored before 1.3.5 show the identity alone until re-run.
+- **IUPAC codes in a reference** (checked, 28 Nov). An N in a design already matched any base, and every
+  other IUPAC code the bases it stands for (W is A or T), with no difference counted; a code that excludes
+  the plasmid's base is a difference. A test now covers it end to end. Turning a sequence round now
+  complements every IUPAC code (R to Y, K to M, B to V, D to H), not only ACGTN: no reference comparison
+  turned a design round, but a design's codes now keep their meaning wherever one is.
+- **Plate is gone** (Ashi, 28 Nov). The run page's 96-well plate view showed each well's QC verdict as its
+  colour, so a well read FAIL with no clue that it was a QC FAIL; it confused more than it helped.
 
 ## 1.3.4
 
