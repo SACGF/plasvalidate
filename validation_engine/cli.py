@@ -2049,10 +2049,19 @@ def cmd_qc(args: argparse.Namespace) -> int:
         ident = f"{r.ref_identity:.2f}%" if r.ref_identity is not None else "-"
         circ = "yes" if r.circular else "no"
         reasons = "; ".join(r.reasons) if r.reasons else "all checks passed"
+        # 1.3.5: the comparison with the design, apart from the QC verdict
+        if r.validation_reason:
+            reasons += f" | validation {r.validation_reason}"
         print(f"{name:<{name_w}}  {r.verdict:<7}{length:>8}{circ:>6}{cov:>7}{ident:>9}  {reasons}")
     print("-" * (name_w + 48))
     counts = {v: sum(1 for r in records if r.verdict == v) for v in order}
     print(f"PASS={counts['PASS']}  WARN={counts['WARN']}  FAIL={counts['FAIL']}")
+    checked = [r.validation for r in records if r.validation]
+    if checked:
+        from .reference_validation import VALIDATION_LABELS, VALIDATION_ORDER
+        print("validation: " + "  ".join(
+            f"{VALIDATION_LABELS[s]}={checked.count(s)}"
+            for s in sorted(set(checked), key=VALIDATION_ORDER.get)))
     print(f"qc_summary.tsv -> {out_path}")
     return 0
 

@@ -185,9 +185,12 @@ support).
 Further checks cover circularity, the share of consensus positions the reads agree with, the
 delivered length against the size the reads show, and, with an expected size, a size window.
 A design, given as FASTA or GenBank, is compared with the finished plasmid circularly and is
-never used to build it: any difference FAILs and is listed with the feature it falls in,
-except a long run's length the reads don't settle (a run of 8 or more of one base where at least
-15% of the reads show the design's length), which is a WARN.
+never used to build it. From 1.3.5 the comparison is the sample's Validation
+(`reference_validation.validation`), apart from the QC verdict: MATCH, DIFFERS for any difference
+the reads back (each listed with the feature it falls in), PARTIAL, NO MATCH or NOT COMPARED. A long
+run's length the reads don't settle (a run of 8 or more of one base where at least 15% of the reads
+show the design's length) and a change of a few bases where reads often go wrong that fewer than
+90% of the reads carry are noted on a MATCH, not counted.
 Without a design, the verdict comes from the reads alone, so a PASS means the reads support
 the sequence, not that it is the intended design. The thresholds that can be changed, and
 their ranges, are in [Pipeline settings](pipeline-settings.md).

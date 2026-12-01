@@ -138,13 +138,19 @@ deleted over the API: do that on the run's page.
 - `GET /runs/{id}`: `{"id", "token", "name", "created_at", "status": "queued|running|finished",
   "counts": {"pending", "queued", "running", "done", "error"}, "crosscheck_pending",
   "results_expire_at", "reads_expire_at", "reads_deleted_at", "samples": [{"id", "barcode",
-  "alias", "role", "status", "verdict", "reason", "length", "url"}]}`. Poll it every 30 seconds
-  or so: a sample takes a minute or two.
+  "alias", "role", "status", "verdict", "qc_verdict", "validation", "reason", "length", "url"}]}`.
+  Poll it every 30 seconds or so: a sample takes a minute or two.
+
+From 1.3.5 the QC verdict and the comparison with the design are apart. `qc_verdict` is PASS, WARN or
+FAIL and doesn't count the design; `verdict` is the same, kept for 1.3.5 only. `validation` is null
+without a design, else `{"state": "MATCH|DIFFERS|PARTIAL|NO_MATCH|NOT_COMPARED", "label", "reason",
+"notes": [...], "insert": true|false}`. Before 1.3.5 a difference from the design made `verdict`
+FAIL; read `validation.state` for it now.
 
 ### Results (read access)
 
 - `GET /samples/{id}`: `{"id", "run_id", "barcode", "alias", "role", "status", "verdict",
-  "reasons": [...], "measured": {"length", "circular", "coverage", "features",
+  "qc_verdict", "validation", "qc_steps": [{"key", "label", "state", "reasons"}], "reasons": [...], "measured": {"length", "circular", "coverage", "features",
   "plasmid_purity", "non_plasmid_reads", "ecoli_reads", "ref_identity", "ref_variants",
   "length_range", "agreement", "polish": {"subs", "inserted_bp", "deleted_bp"}}, "reference",
   "error", "started_at", "finished_at", "plasvalidate_version", "files": {name: url}}`.

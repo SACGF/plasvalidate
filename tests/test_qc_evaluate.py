@@ -49,6 +49,22 @@ def _rec(**overrides) -> QCRecord:
     return QCRecord(**base)
 
 
+def _judge_ref(rec, t=None):
+    """The record's comparison with its design by the reference rules
+    (reference_validation.reference_reasons), as the validation report applies them. From
+    1.3.5 the QC verdict doesn't count the design (test_validation_split checks that), so
+    these tests keep the rules covered on a record's fields instead of through evaluate."""
+    from validation_engine.reference_validation import reference_reasons
+    fail, warn = reference_reasons(
+        status=rec.ref_status, identity=rec.ref_identity, n_differences=rec.ref_variants,
+        ref_len=rec.ref_len, plasmid_len=rec.length, plasmid_covered=rec.ref_plasmid_covered,
+        ref_covered=rec.ref_covered, difference_texts=rec.ref_differences,
+        differences=rec.ref_described or None)
+    rec.failures, rec.warnings, rec.reasons = fail, warn, fail + warn
+    rec.verdict = "FAIL" if fail else ("WARN" if warn else "PASS")
+    return rec
+
+
 class TestDetectTandem(unittest.TestCase):
     """detect_tandem is a pure string function over synthetic concatemers."""
 
@@ -291,13 +307,13 @@ class TestEvaluateRefIdentity(unittest.TestCase):
 
     def test_identity_below_95_fails(self):
         rec = _rec(ref_identity=94.0)
-        evaluate(rec)
+        _judge_ref(rec)
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(rec.failures, ["identity 94.0% < 95%"])
 
     def test_identity_below_99_warns(self):
         rec = _rec(ref_identity=98.0)
-        evaluate(rec)
+        _judge_ref(rec)
         self.assertEqual(rec.verdict, "WARN")
         self.assertEqual(rec.warnings, ["identity 98.00% < 99%"])
         self.assertEqual(rec.failures, [])
@@ -306,7 +322,7 @@ class TestEvaluateRefIdentity(unittest.TestCase):
         # 95.0 is NOT < 95 (no FAIL) but IS < 99 -> WARN only. A "<" -> "<=" mutation on the
         # 95 boundary would wrongly FAIL here.
         rec = _rec(ref_identity=95.0)
-        evaluate(rec)
+        _judge_ref(rec)
         self.assertEqual(rec.verdict, "WARN")
         self.assertEqual(rec.warnings, ["identity 95.00% < 99%"])
         self.assertEqual(rec.failures, [])
@@ -315,7 +331,7 @@ class TestEvaluateRefIdentity(unittest.TestCase):
         # 99.0 is NOT < 99 -> no identity warning at all. A "<" -> "<=" mutation on the 99
         # boundary would wrongly WARN here.
         rec = _rec(ref_identity=99.0)
-        evaluate(rec)
+        _judge_ref(rec)
         self.assertEqual(rec.verdict, "PASS")
         self.assertFalse(any("identity" in r for r in rec.reasons))
         self.assertEqual(rec.failures, [])
@@ -326,7 +342,7 @@ class TestEvaluateRefIdentity(unittest.TestCase):
         rec = _rec(ref_identity=99.5, ref_variants=4, ref_differences=[
             "base 1,386: A here, C in the reference (99.7% of reads as here, 0.1% as the "
             "reference)", "base 20: x", "base 30: y", "base 40: z"])
-        evaluate(rec)
+        _judge_ref(rec)
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(rec.failures, [
             "differs from the reference at 4 positions (identity 99.50%): base 1,386: A here, "
@@ -335,13 +351,13 @@ class TestEvaluateRefIdentity(unittest.TestCase):
         self.assertEqual(rec.warnings, [])
 
     def test_one_difference_reads_in_the_singular(self):
-        rec = evaluate(_rec(ref_identity=99.98, ref_variants=1,
+        rec = _judge_ref(_rec(ref_identity=99.98, ref_variants=1,
                             ref_differences=["base 5: T here, G in the reference"]))
         self.assertEqual(rec.failures, ["differs from the reference at 1 position (identity "
                                         "99.98%): base 5: T here, G in the reference"])
 
     def test_a_short_reference_says_how_much_of_the_plasmid_it_checked(self):
-        rec = evaluate(_rec(ref_identity=100.0, ref_variants=0, ref_status="region",
+        rec = _judge_ref(_rec(ref_identity=100.0, ref_variants=0, ref_status="region",
                             ref_len=316, ref_plasmid_covered=0.067))
         self.assertEqual(rec.verdict, "WARN")
         self.assertEqual(rec.warnings, [
@@ -352,7 +368,7 @@ class TestEvaluateRefIdentity(unittest.TestCase):
         # 7,670 bp marked as an insert on a 7,673 bp plasmid: a whole percentage said
         # "covers only 100% of the plasmid ... the rest of the plasmid was not checked"
         def warning(covered, length=7673):
-            rec = evaluate(_rec(ref_identity=99.97, ref_variants=0, ref_status="region",
+            rec = _judge_ref(_rec(ref_identity=99.97, ref_variants=0, ref_status="region",
                                 ref_len=7670, ref_plasmid_covered=covered, length=length))
             return rec.warnings[0]
         self.assertEqual(warning(0.9996), "the reference (7,670 bp) covers all but 3 bp of the "
@@ -368,7 +384,7 @@ class TestEvaluateRefIdentity(unittest.TestCase):
             self.assertNotIn("100%", w)
 
     def test_a_difference_inside_a_short_reference_still_fails(self):
-        rec = evaluate(_rec(ref_identity=99.68, ref_variants=1, ref_status="region",
+        rec = _judge_ref(_rec(ref_identity=99.68, ref_variants=1, ref_status="region",
                             ref_len=316, ref_plasmid_covered=0.067,
                             ref_differences=["base 170: T here, G in the reference"]))
         self.assertEqual(rec.verdict, "FAIL")
@@ -561,7 +577,7 @@ class TestReferenceCoverageVerdict(unittest.TestCase):
 
     def test_partial_ref_status_fails_despite_high_block_identity(self):
         rec = _rec(ref_identity=99.8, ref_variants=0, ref_status="partial")
-        out = evaluate(rec)
+        out = _judge_ref(rec)
         self.assertEqual(out.verdict, "FAIL")
         self.assertTrue(any("whole reference" in f for f in out.failures))
 
@@ -570,7 +586,7 @@ class TestReferenceCoverageVerdict(unittest.TestCase):
         # plasmid are not in it. It still FAILs (a full design would mean the clone carries
         # extra sequence), but it says what happened and what to do, instead of "does not
         # cover the whole reference".
-        rec = evaluate(_rec(ref_identity=100.0, ref_variants=0, ref_status="partial",
+        rec = _judge_ref(_rec(ref_identity=100.0, ref_variants=0, ref_status="partial",
                             ref_len=3000, ref_covered=1.0, ref_plasmid_covered=0.6))
         self.assertEqual(rec.verdict, "FAIL")
         self.assertEqual(rec.failures, [
@@ -580,7 +596,7 @@ class TestReferenceCoverageVerdict(unittest.TestCase):
             "plasmid carries extra sequence"])
 
     def test_extra_plasmid_sequence_beside_differences_is_named_too(self):
-        rec = evaluate(_rec(ref_identity=99.9, ref_variants=1, ref_status="ok", ref_len=3500,
+        rec = _judge_ref(_rec(ref_identity=99.9, ref_variants=1, ref_status="ok", ref_len=3500,
                             ref_covered=1.0, ref_plasmid_covered=0.7,
                             ref_differences=["base 5: T here, G in the reference"]))
         self.assertEqual(len(rec.failures), 2)
@@ -588,25 +604,25 @@ class TestReferenceCoverageVerdict(unittest.TestCase):
         self.assertTrue(rec.failures[1].startswith("differs from the reference at 1 position"))
 
     def test_a_plasmid_missing_part_of_the_reference_keeps_its_message(self):
-        rec = evaluate(_rec(ref_identity=100.0, ref_variants=0, ref_status="partial",
+        rec = _judge_ref(_rec(ref_identity=100.0, ref_variants=0, ref_status="partial",
                             ref_len=6000, ref_covered=0.8, ref_plasmid_covered=1.0))
         self.assertTrue(any("whole reference" in f for f in rec.failures))
 
     def test_low_coverage_ref_status_fails(self):
-        out = evaluate(_rec(ref_identity=100.0, ref_variants=0, ref_status="low_coverage"))
+        out = _judge_ref(_rec(ref_identity=100.0, ref_variants=0, ref_status="low_coverage"))
         self.assertEqual(out.verdict, "FAIL")
 
     def test_identical_ref_status_passes(self):
-        out = evaluate(_rec(ref_identity=99.99, ref_variants=0, ref_status="identical"))
+        out = _judge_ref(_rec(ref_identity=99.99, ref_variants=0, ref_status="identical"))
         self.assertEqual(out.verdict, "PASS")
 
     def test_ok_status_with_variants_fails(self):
-        out = evaluate(_rec(ref_identity=99.5, ref_variants=2, ref_status="ok"))
+        out = _judge_ref(_rec(ref_identity=99.5, ref_variants=2, ref_status="ok"))
         self.assertEqual(out.verdict, "FAIL")
 
     def test_no_alignment_fails(self):
         # A reference was supplied but the assembly did not align at all -> FAIL, not pass.
-        out = evaluate(_rec(ref_status="no_alignment"))     # ref_identity stays None
+        out = _judge_ref(_rec(ref_status="no_alignment"))     # ref_identity stays None
         self.assertEqual(out.verdict, "FAIL")
         self.assertTrue(any("does not align" in f for f in out.failures))
 

@@ -52,6 +52,18 @@ def _verdict_chip(verdict: str) -> str:
     return f'<span class="chip {cls}"><span class="g">{glyph}</span>{escape(v or "PENDING")}</span>'
 
 
+def _validation_chip(v: dict) -> str:
+    """The report's Validation (1.3.5): MATCH green, DIFFERS blue (a difference can be the
+    point), PARTIAL amber, NO MATCH red, NOT COMPARED grey; why on hover."""
+    cls = {"MATCH": "pass", "DIFFERS": "info", "PARTIAL": "warn", "NO_MATCH": "fail"}.get(
+        v["state"], "na")
+    glyph = {"MATCH": "✓", "DIFFERS": "≠", "PARTIAL": "◐", "NO_MATCH": "✕"}.get(v["state"], "…")
+    tip = "; ".join([x for x in [v.get("reason")] + list(v.get("notes") or []) if x])
+    title = f' title="{escape(tip)}"' if tip else ""
+    label = v["label"] + (" (insert)" if v.get("insert") else "")
+    return f'<span class="chip {cls}"{title}><span class="g">{glyph}</span>{escape(label)}</span>'
+
+
 def _stat(label, big, foot="", tone=None) -> str:
     cls = {"ok": " ok", "bad": " bad", "warn": " warn"}.get(tone or "", "")
     return (f'<div class="stat"><div class="lab">{escape(label)}</div>'
@@ -100,8 +112,13 @@ def _in_short(ctx: dict, check: dict) -> str:
     reasons = (check.get("failures") or []) + (check.get("warnings") or [])
     why = ""
     if reasons:
-        cls = "why fail" if check.get("verdict") == "FAIL" else "why"
-        why = (f'<div class="{cls}"><b>Why {escape(check.get("verdict") or "")}:</b><ul>'
+        # named by the Validation (1.3.5): a difference is DIFFERS, not a failure
+        from validation_engine.reference_validation import check_validation
+        v = check_validation(check, ctx.get("reference_name") or "") if check.get("status") else None
+        word = v["label"] if v else (check.get("verdict") or "")
+        bad = v["state"] == "NO_MATCH" if v else check.get("verdict") == "FAIL"
+        cls = "why fail" if bad else "why"
+        why = (f'<div class="{cls}"><b>Why {escape(word)}:</b><ul>'
                + "".join(f"<li>{escape(r)}</li>" for r in reasons) + "</ul></div>")
     sr = ctx.get("sample_result") or {}
     ctx_bits = []
@@ -435,6 +452,10 @@ def build_ref_report(ctx: dict) -> str:
                  "differences": [], "failures": [], "warnings": []}
     diffs = check.get("differences") or []
     diffs_view, whole_view, blocks = _alignment(ctx.get("msa"))
+    # the head shows the Validation (1.3.5) for a check that has one; an old row its verdict
+    from validation_engine.reference_validation import check_validation
+    _v = check_validation(check, ref_name) if check.get("status") else None
+    head_chip = _validation_chip(_v) if _v else _verdict_chip(verdict)
 
     secs, num = [], [0]
 
@@ -526,7 +547,8 @@ h1{{font-size:26px;margin:8px 0 4px;font-weight:650;letter-spacing:-.01em}}
 .chip{{display:inline-flex;align-items:center;gap:9px;font-weight:650;font-size:16px;padding:10px 18px;
 border-radius:11px;background:var(--pass-soft);color:var(--pass);border:1px solid #1e8a5a33}}
 .chip.warn{{background:var(--warn-soft);color:var(--warn);border-color:#b7791f33}}
-.chip.fail{{background:var(--fail-soft);color:var(--fail);border-color:#c0392b33}}.chip .g{{font-size:15px}}
+.chip.fail{{background:var(--fail-soft);color:var(--fail);border-color:#c0392b33}}
+.chip.info{{background:#E6ECF4;color:#3D5A80;border-color:#3d5a8033}}.chip.na{{background:#EEF2F1;color:#646F6D;border-color:#d5dddb}}.chip .g{{font-size:15px}}
 section{{padding:22px 34px;border-top:1px solid var(--line)}}
 .sec-h{{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}}
 .sec-h h2{{font-size:15px;font-weight:640;margin:0}}.sec-h .hint{{margin-left:auto;font-size:11.5px;color:var(--muted)}}
@@ -597,7 +619,7 @@ details.whole{{margin-top:12px}}details.whole summary{{cursor:pointer;font-size:
 <div class="hmain"><div>
 <div class="eyebrow">What the differences from the reference do</div><h1>{escape(alias)}</h1>
 <p class="sub">{" · ".join(sub)}</p>
-</div>{_verdict_chip(verdict)}</div>
+</div>{head_chip}</div>
 </header>
 {body}
 <div class="foot-note"><b>Methods.</b> The delivered plasmid was compared with the reference

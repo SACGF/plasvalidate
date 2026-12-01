@@ -588,7 +588,7 @@ class ReportScriptTest(unittest.TestCase):
         self.assertIn("3 differences (listed in the table below)", out["charts"][3][1])
         self.assertTrue(out["main"])
         self.assertEqual(out["status"], ["status", False])
-        self.assertEqual(out["title"], "PlasValidate · barcode01 · FAIL")
+        self.assertEqual(out["title"], "PlasValidate · barcode01 · PASS")
         self.assertEqual(out["steps"], ["Pipeline progress 9 steps", "false", True, True])
         self.assertEqual(out["open"], ["true", False])
         if out["wf"]:
@@ -635,8 +635,8 @@ class ReportScriptTest(unittest.TestCase):
         self.assertEqual(out["same"], [True, True])
         self.assertEqual(out["kept"], [True, True, "1,386", 2, "base 1,386"])
         self.assertEqual(out["said1"], "barcode01: Step: " + data["progress"][6]["label"])
-        self.assertEqual(out["said2"], "barcode01: Verdict: FAIL")
-        self.assertEqual(out["title2"], "PlasValidate · barcode01 · FAIL")
+        self.assertEqual(out["said2"], "barcode01: Verdict: PASS. Validation: DIFFERS")
+        self.assertEqual(out["title2"], "PlasValidate · barcode01 · PASS · DIFFERS")
 
     def test_a_saved_reports_fasta_buttons(self):
         # opened from a file, outside an export, the report makes its FASTA itself: the

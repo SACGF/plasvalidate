@@ -72,8 +72,9 @@ The 4 SUP samples that differed from the design are barcode51 on each flow cell,
 in which about 70% of the reads carry a one-base variant and 30% the design's base.
 PlasValidate delivers the majority version, as EPI2ME does (the two sequences are
 byte-identical), and WARNs on all four, naming the position. Given the design (**Validate
-against a design** in the portal, or `--references` on the command line), it FAILs each of
-these samples and lists the difference with the reads behind it: 68% of reads carry barcode51's
+against a design** in the portal, or `--references` on the command line), each of these
+samples' Validation is DIFFERS (a FAIL before 1.3.5, when the design counted in the QC verdict),
+and it lists the difference with the reads behind it: 68% of reads carry barcode51's
 variant and 31% the design's base. From 1.3.4 it also delivers the other version, built from
 the reads that carry it (`<alias>.second_version.fasta`): on all four it is exactly the design.
 Against their designs, barcode02's base is carried by 99.7% of reads, and barcode19's shorter

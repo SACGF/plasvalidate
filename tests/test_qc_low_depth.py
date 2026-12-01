@@ -43,9 +43,12 @@ class LowDepthWarnTest(unittest.TestCase):
         self.assertEqual(r.verdict, "FAIL")
 
     def test_fail_with_one_difference(self):
+        # the design is the evidence the sequence is right; with a difference it isn't, so
+        # the depth FAILs (the difference itself is the Validation's, 1.3.5, not QC's)
         r = evaluate(_rec(ref_status="ok", ref_identity=99.98, ref_variants=1), T)
         self.assertEqual(r.verdict, "FAIL")
-        self.assertEqual(len(r.failures), 2)
+        self.assertEqual(len(r.failures), 1)
+        self.assertIn("consensus depth", r.failures[0])
 
     def test_fail_with_an_explicit_floor(self):
         r = evaluate(_rec(), QCThresholds(target_coverage=60.0, min_consensus_depth=60.0))

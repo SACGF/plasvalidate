@@ -342,6 +342,9 @@ class Job(Base):
     # How much of the sample was cut at its cut site, as JSON (validation_engine.linearisation.
     # record; information only), for the run page and the results CSV. NULL without a cut site.
     linearisation: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    # The QC by step (validation_engine.qc.qc_steps), as JSON, for the run page's QC ring
+    # (1.3.5). NULL for a blank well, and for a sample that finished before 1.3.5.
+    qc_steps: Mapped[Optional[str]] = mapped_column(Text, default=None)
     stage: Mapped[Optional[str]] = mapped_column(String(40), default=None)     # furthest stage while running
     worker: Mapped[Optional[str]] = mapped_column(String(100), default=None)
     rq_id: Mapped[Optional[str]] = mapped_column(String(64), default=None)   # RQ job id (for cancel)

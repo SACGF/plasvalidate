@@ -90,29 +90,31 @@ class TallyTest(PortalTest):
         return models.Job(status=models.JOB_DONE, verdict=verdict)
 
     def test_the_classes(self):
+        # 1.3.5: the tally is the Validation, apart from QC (a clone that matches its
+        # design but fails QC is a match here and a FAIL in the QC tally)
         rc = services.reference_class
-        self.assertEqual(rc(self._rr(), self._job()), "identical")
-        self.assertEqual(rc(self._rr(), self._job("FAIL")), "identical_qc")
+        self.assertEqual(rc(self._rr(), self._job()), "match")
+        self.assertEqual(rc(self._rr(), self._job("FAIL")), "match")
         self.assertEqual(rc(self._rr(status="region", verdict="WARN"), self._job("WARN")),
-                         "insert")
+                         "match")
         self.assertEqual(rc(self._rr(status="ok", n_differences=2, likely_artifacts=2,
-                                     verdict="FAIL"), self._job("FAIL")), "read_errors")
+                                     verdict="FAIL"), self._job("FAIL")), "match")
         self.assertEqual(rc(self._rr(status="ok", n_differences=2, likely_artifacts=1,
                                      verdict="FAIL"), self._job("FAIL")), "differs")
         self.assertEqual(rc(self._rr(status="partial", verdict="FAIL"), self._job("FAIL")),
-                         "differs")
+                         "partial")
+        self.assertEqual(rc(self._rr(intended="pB"), self._job()), "no_match")
         self.assertEqual(rc(self._rr(status="no_alignment", aligned=False), self._job()),
                          "no_match")
         self.assertEqual(rc(None, models.Job(status=models.JOB_RUNNING)), "waiting")
 
     def test_the_words(self):
         t = {k: 0 for k, _a, _b in services.REFERENCE_CLASSES}
-        t.update(identical=3, identical_qc=1, insert=2, read_errors=1)
+        t.update(match=3, differs=1, partial=2, other=1)
         self.assertEqual(
             webapp._ref_tally_text(t),
-            '<span class="ok">3 identical</span> · <span class="warn">1 identical but with a '
-            'QC warning or failure</span> · 2 match over their insert · <span class="warn">1 '
-            'differs only where reads often go wrong</span>')
+            '<span class="ok">3 match their design</span> · <span class="info">1 differs</span>'
+            ' · <span class="warn">2 partial</span> · 1 not compared')
 
 
 class _Http(PortalTest):

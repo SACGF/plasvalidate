@@ -166,7 +166,8 @@ def _ensure_columns() -> None:
                 ("length_range", "VARCHAR(40)"),   # sizes allowing for miscounted long runs
                 ("annotate_key", "TEXT"),          # its annotation-cache entries (1.3.1)
                 ("preset", "VARCHAR(20)"),         # the engine preset it ran with (1.3.1)
-                ("linearisation", "TEXT")],        # linearised share at a cut site (1.3.4)
+                ("linearisation", "TEXT"),         # linearised share at a cut site (1.3.4)
+                ("qc_steps", "TEXT")],             # the QC by step, for the ring (1.3.5)
         "sample": [("configuration_id", "INTEGER"),
                    ("public_id", "VARCHAR(64)"),    # per-report share token (backfilled + uniqued below)
                    ("crosscheck", "TEXT"),          # the run-level second-plasmid source labels

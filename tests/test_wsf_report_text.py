@@ -342,9 +342,12 @@ class BannerOnlyWarningRowTest(unittest.TestCase):
             "bacterial methylation (r1041_e82_400bps_bacterial_methylation) on R9 reads"))
         self.assertEqual(row[1], "Medaka's R10.4.1 bacterial model was applied to R9 reads")
 
-    def test_a_reference_not_found_has_a_row(self):
-        row = self._warn_row("Matches the reference", ref_status="reference_not_found")
-        self.assertEqual(row[1], "no supplied reference matched this barcode's name or alias")
+    # 1.3.5: a design asked for and not used is the Validation's NOT COMPARED, not a QC row
+    def test_a_reference_not_found_is_not_compared(self):
+        d = _extract(ref_status="reference_not_found")
+        self.assertIsNone(_check(d, "Matches the reference"))
+        self.assertEqual(d["verdict"]["status"], "PASS", d["verdict"]["reasons"])
+        self.assertEqual(d["reference"]["validation"]["state"], "NOT_COMPARED")
 
     def test_a_reference_not_found_is_said_in_the_methods(self):
         d = _extract(ref_status="reference_not_found")
@@ -353,9 +356,10 @@ class BannerOnlyWarningRowTest(unittest.TestCase):
         self.assertNotIn("No reference sequence was supplied", d["methods"]["text"])
         self.assertNotIn("_reference_note", d)
 
-    def test_an_unusable_reference_has_a_row(self):
-        row = self._warn_row("Matches the reference", ref_status="reference_unusable")
-        self.assertEqual(row[1], "the supplied reference could not be used")
+    def test_an_unusable_reference_is_not_compared(self):
+        d = _extract(ref_status="reference_unusable")
+        self.assertIsNone(_check(d, "Matches the reference"))
+        self.assertEqual(d["reference"]["validation"]["reason"], "the design could not be used")
 
     def test_none_of_them_on_a_clean_sample(self):
         d = _extract()

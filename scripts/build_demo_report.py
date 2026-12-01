@@ -177,8 +177,9 @@ def main(argv: list[str] | None = None) -> int:
     vverdict = write_validation(subtree, demo_dir)
 
     v = data.get("verdict") or {}
-    print(f"{BARCODE}: {v.get('status')} · {result.length:,} bp · {data.get('assembler')}"
-          f" · against {DESIGN.name}: {vverdict}")
+    val = ((data.get("reference") or {}).get("validation") or {}).get("label", "-")
+    print(f"{BARCODE}: QC {v.get('status')} · {result.length:,} bp · {data.get('assembler')}"
+          f" · validation against {DESIGN.name}: {val} (reference check {vverdict})")
     print(f"wrote {EXAMPLE / 'demo_report.html'}, {len(DEMO_FILES)} files, the reverse "
           f"complements and demo_validation.html in {demo_dir}")
     if not args.work:

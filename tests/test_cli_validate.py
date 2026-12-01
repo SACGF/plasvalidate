@@ -146,7 +146,7 @@ class SummaryTest(unittest.TestCase):
         row = summary_row("bc01", "=x", rr, qc_verdict="FAIL", cell=lambda t: "'" + t if t.startswith("=") else t)
         self.assertEqual(len(row), len(SUMMARY_COLUMNS))
         self.assertEqual(row[:5], ["bc01", "'=x", "pA", "closest of 3; named for pB", "99.980"])
-        self.assertEqual(row[-2:], ["FAIL", "FAIL"])
+        self.assertEqual(row[-3:], ["FAIL", "FAIL", "NO MATCH: named for pB, but closest to pA"])
 
     def test_the_table_matches_the_portals_columns(self):
         rows = list(csv.reader(io.StringIO(differences_csv([]))))

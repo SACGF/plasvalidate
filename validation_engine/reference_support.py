@@ -403,6 +403,25 @@ def _doubtful(d: dict) -> bool:
     return bool((d.get("likely_artifact") and size <= _READ_ERROR_MAX) or unresolved_run(d))
 
 
+# The share of reads carrying the clone's version at which they back it, whatever the
+# context (interpret says "the reads agree with the delivered sequence" from here).
+READS_BACK_IT = 0.9
+
+
+def possible_read_error(d: dict) -> bool:
+    """*d* changes a base or a few where nanopore reads often go wrong, and the reads don't
+    back it (fewer than READS_BACK_IT of them carry it, or it wasn't measured). Validation
+    (1.3.5) calls the clone a MATCH with a note for these, not DIFFERS. A long run's length
+    the reads don't settle is :func:`unresolved_run`, counted apart."""
+    if unresolved_run(d):
+        return False
+    size = max(len(d.get("plasmid") or ""), len(d.get("design") or ""), 1)
+    if not (d.get("likely_artifact") and size <= _READ_ERROR_MAX):
+        return False
+    ps = d.get("plasmid_share")
+    return ps is None or ps < READS_BACK_IT
+
+
 def brief(d: dict) -> str:
     """One difference in a few words, for the run page: the protein change when it has one,
     with the bases and the share of reads carrying the clone's version ("MYB nonsense Tyr10*

@@ -1474,40 +1474,13 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 agree_txt += "; most reads disagree: " + "; ".join(disagree[:2])
             items.append(["Consensus agreement", agree_txt,
                           _sev_support(agree_txt, "read agreement", "most reads disagree")])
-        if data["verification"]["has_reference"]:
-            ident = data["verification"]["identity"]
-            nvar = (data["verification"]["snp"] or 0) + (data["verification"]["ins"] or 0) + (data["verification"]["del"] or 0)
-            # The identity is part of the match row: a separate green "Identity >= 99%" beside
-            # a failed match was the contradiction the validation report already dropped.
-            # Any difference FAILs (a long run's length the reads don't settle WARNs); the
-            # verification panel lists each with its reads.
-            idt = f" · identity {ident:.2f}%" if ident else ""
-            vf = data["verification"]
-            if vf.get("extra_plasmid"):
-                _match = [f"the reference covers only {(vf.get('plasmid_covered') or 0) * 100:.0f}% "
-                          f"of the plasmid", "fail"]
-            elif nvar:
-                _sv = _sev("differs from the reference", "run length unresolved")
-                _match = [f"{nvar} difference{'s' if nvar != 1 else ''}{idt}",
-                          "warn" if _sv == "warn" else "fail"]
-            elif vf.get("region"):
-                from validation_engine.reference_validation import coverage_text
-                _covers = coverage_text(vf.get("plasmid_covered"), vf.get("plasmid_len"))[0]
-                _match = [f"identical over the {vf.get('ref_len') or 0:,} bp it covers "
-                          f"({_covers})", "warn"]
-            else:
-                _match = ["identical" if (ident or 0) >= 99.995 else f"no differences listed{idt}",
-                          _sev("differs from the reference") if vf.get("coverage_ok")
-                          else "fail"]
-            items.append(["Matches the reference", *_match])
-        # a reference was supplied but not used: the comparison didn't run, which QC warns
-        elif any(r.startswith("a reference was supplied, but none matched") for r in warns):
-            items.append(["Matches the reference",
-                          "no supplied reference matched this barcode's name or alias", "warn"])
+        # The design is not a QC check (1.3.5): how the plasmid compares with it is the
+        # sample's Validation, shown beside the QC verdict and in the summary by it. Only
+        # whether a design was asked for and not used is kept, for the methods.
+        _rstatus = (data.get("reference") or {}).get("status")
+        if _rstatus == "reference_not_found":
             data["_reference_note"] = "not_matched"
-        elif any(r.startswith("the supplied reference could not be used") for r in warns):
-            items.append(["Matches the reference", "the supplied reference could not be used",
-                          "warn"])
+        elif _rstatus == "reference_unusable":
             data["_reference_note"] = "unusable"
         # A check the run's preset did not run (1.3.1): a grey row that says so, never a
         # tick, and not counted among the checks in the header
