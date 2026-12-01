@@ -11,7 +11,7 @@
 {%- elif st == 'queued' -%}<span class="pl pend">Queued</span>
 {%- elif st == 'running' -%}<span class="pl run"><span class="sp-ring"></span>Running</span>
 {%- elif st == 'error' -%}<button type="button" class="pl fail err-pill" aria-haspopup="dialog" title="click for the error" data-err="{{ shown_error(job.error, user) or '' }}">Error ⓘ</button>
-{%- else -%}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}"{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} title="{{ job.verdict_reason }}"{% endif %}>{{ job.verdict or 'Done' }}{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} ⓘ<span class="vh">: {{ job.verdict_reason }}</span>{% endif %}</span>
+{%- else -%}{{ qc_ring(job)|safe }}<span class="pl {{ 'pass' if job.verdict=='PASS' else ('warn' if job.verdict=='WARN' else 'fail') }}"{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} title="{{ job.verdict_reason }}"{% endif %}>{{ job.verdict or 'Done' }}{% if job.verdict in ['WARN','FAIL'] and job.verdict_reason %} ⓘ<span class="vh">: {{ job.verdict_reason }}</span>{% endif %}</span>
 {%- if second_plasmid(job.sample) -%}<span class="mixflag" title="{{ mix_tip(job.sample) }}">MIX</span>{%- endif -%}
 {%- if job.preset and preset_note(job.preset) -%}<span class="fastflag" title="{{ preset_note(job.preset) }}">{{ job.preset|upper }}</span>{%- endif -%}
 {%- if same_as(job.sample) -%}{%- set sl = same_link(job.sample) -%}{%- set stip = same_as(job.sample)[:1]|upper ~ same_as(job.sample)[1:] -%}
@@ -41,6 +41,7 @@
   <option value="none" {{ 'selected' if s.reference_mode == 'none' else '' }}>None</option>
 </select>
 {%- elif rr -%}
+{%- set v = validation_of(s.job) -%}{%- if v -%}<span class="pl vpill {{ v.cls }}" data-rank="{{ {'MATCH': 0, 'DIFFERS': 1, 'PARTIAL': 2, 'NO_MATCH': 3, 'NOT_COMPARED': 4}[v.state] }}"{% if v.reason or v.notes %} title="{{ ([v.reason] + v.notes)|select|join('\n') }}"{% endif %}>{{ v.label }}{% if v.insert %} (insert){% endif %}</span>{%- endif -%}
 <span class="refres" title="{{ 'Closest of ' ~ rr.n_references ~ ' references' if rr.mode == 'closest' and rr.n_references > 1 else 'The reference chosen for this sample' }}"><a class="mono" href="/runs/{{ s.run_id }}/design-clones?design={{ rr.name|urlencode }}" title="Every clone of {{ rr.name }} in this run, side by side">{{ rr.name }}</a>
   <span class="sub">{% if rr.aligned and rr.identity is not none %}{% if rr.cover %}<span class="idcov">{{ rr.cover.identity }} identity / <span class="{{ 'lowcov' if rr.cover.coverage != '100%' else '' }}">{{ rr.cover.coverage }} coverage</span></span>{{ rr.cover.bp }} · {% else %}{{ '%.2f'|format(rr.identity) }}% · {% endif %}{% set ec = edit_counts(rr) %}{% if ec %}<span class="ecount" title="Changes against the design: insertions, substitutions, deletions (a 10-base deletion counts once)">{{ ec }}</span> · {% endif %}{% if rr.n_differences %}{{ diff_brief(rr)|safe }}{% else %}<span class="mut no">no differences</span>{% endif %}{% elif rr.status == 'no_alignment' %}<span class="mut yes">doesn't align</span>{% else %}{{ rr.status|replace('_', ' ') }}{% endif %}{% if rr.intended %} · <span class="mut yes">named for {{ rr.intended }}</span>{% endif %}</span></span>
 {%- elif s.role == 'negative_control' -%}<span class="bc">-</span>
@@ -207,7 +208,7 @@
     {%- set t = ref_tally(run) -%}
     <script>window.PV_REF_CLASSES = {{ ref_class_words|tojson }};</script>
     <div class="reftally" id="reftally-{{ run.id }}">
-      <b>Against the references:</b>
+      <b>Validation:</b>
       <span class="rt-counts">{{ ref_tally_text(t)|safe }}</span>
       <button type="button" class="groupbtn" data-run="{{ run.id }}" aria-pressed="false" title="Put the samples checked against the same design together, and within each design the ones carrying the same changes. Press again for the usual order.">Group alike</button>
       <a class="linkbtn" href="/runs/{{ run.id }}/reference-summary.csv" title="Each sample's reference, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
@@ -229,9 +230,9 @@
         {% if not readonly %}<th style="width:30px"></th>{% endif %}<th class="sortable" data-sort="text">Sample</th><th>Config</th>
         <th class="sortable" data-sort="num" style="text-align:right" title="The size you gave, or predict">Expected</th>
         <th class="sortable" data-sort="num" style="text-align:right">Recovered size</th>
-        {% if show_ref %}<th class="sortable" data-sort="text">Reference</th>{% endif %}
+        {% if show_ref %}{% if configure %}<th>Reference</th>{% else %}<th class="sortable" data-sort="validation" title="How the plasmid compares with its design: MATCH, DIFFERS (the reads back a difference: wanted or not is yours to judge), PARTIAL (only part of one covers the other), NO MATCH, or NOT COMPARED. It doesn't change the QC verdict.">Validation</th>{% endif %}{% endif %}
         {% if show_lin %}<th class="sortable" data-sort="num" style="text-align:right" title="How much of the sample was cut at its cut site, from where its reads end. Information only: no verdict uses it">% linearised</th>{% endif %}
-        <th class="sortable" data-sort="status">Status</th><th class="sortable" data-sort="time">Time</th><th>Deliverables</th>
+        <th class="sortable" data-sort="status" title="Is the sample sound? Every check but the design, in five steps: reads, assembly, consensus, sample (one plasmid, one version) and annotation. Hover the ring for each step.">QC</th><th class="sortable" data-sort="time">Time</th><th>Deliverables</th>
       </tr></thead>
       <tbody>
       {% for s in run.samples %}

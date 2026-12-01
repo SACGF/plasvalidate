@@ -59,7 +59,7 @@
   <div class="card">
     {% if with_ref %}
     <div class="reftally" id="reftally-share">
-      <b>Against the references:</b>
+      <b>Validation:</b>
       <span class="rt-counts">{{ ref_tally_text(ref_tally(run))|safe }}</span>
       <a class="linkbtn" href="/r/run/{{ share_id }}/reference-summary.csv" title="Each sample's reference, identity, differences and verdict, as a spreadsheet">Reference summary (CSV) ↓</a>
     </div>
@@ -71,8 +71,8 @@
     <div class="tblwrap">
     <table class="tbl" id="run-share-table">
       <thead><tr><th>Sample</th><th>Config</th><th style="text-align:right">Approx size</th>
-        <th style="text-align:right">Recovered size</th>{% if with_ref %}<th>Reference</th>{% endif %}
-        <th>Status</th><th>Time</th><th>Deliverables</th></tr></thead>
+        <th style="text-align:right">Recovered size</th>{% if with_ref %}<th title="How the plasmid compares with its design, apart from its QC">Validation</th>{% endif %}
+        <th title="Is the sample sound? Every check but the design, in five steps">QC</th><th>Time</th><th>Deliverables</th></tr></thead>
       <tbody>
       {% for r in rows %}
         <tr data-barcode="{{ r.barcode }}">
@@ -96,6 +96,38 @@
 <script>
 (function(){
   var LABEL = {pending:'Waiting', queued:'Queued', running:'Running', done:'Done', error:'Error'};
+  // 1.3.5: the QC ring (one arc per step in its colour) and the Validation pill, as the
+  // owner's run page draws them (console.js qcRing and vPill)
+  var RING_COL = {pass:'#1E8A5A', warn:'#B7791F', fail:'#C0392B'};
+  var NS = 'http://www.w3.org/2000/svg';
+  function ring(steps){
+    var box = document.createElement('span'); box.className = 'qcring';
+    var size = 26, c = 13, R = 10, gap = 0.3, unit = (2 * Math.PI - steps.length * gap) / steps.length, a = gap / 2;
+    var svg = document.createElementNS(NS, 'svg'), tip = [];
+    svg.setAttribute('width', size); svg.setAttribute('height', size);
+    svg.setAttribute('viewBox', '0 0 ' + size + ' ' + size); svg.setAttribute('aria-hidden', 'true');
+    steps.forEach(function(st){
+      var p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', 'M' + (c + R * Math.sin(a)).toFixed(2) + ' ' + (c - R * Math.cos(a)).toFixed(2) +
+        ' A' + R + ' ' + R + ' 0 ' + (unit > Math.PI ? 1 : 0) + ' 1 ' + (c + R * Math.sin(a + unit)).toFixed(2) +
+        ' ' + (c - R * Math.cos(a + unit)).toFixed(2));
+      p.setAttribute('fill', 'none'); p.setAttribute('stroke', RING_COL[st.state] || '#D5DDDB');
+      p.setAttribute('stroke-width', '5'); svg.appendChild(p);
+      tip.push(st.label + ': ' + st.state.toUpperCase() + (st.reasons.length ? ' (' + st.reasons.join('; ') + ')' : ''));
+      a += unit + gap;
+    });
+    box.title = tip.join('\n'); box.setAttribute('role', 'img'); box.setAttribute('aria-label', box.title);
+    box.appendChild(svg);
+    return box;
+  }
+  function vPill(v){
+    var span = document.createElement('span');
+    span.className = 'pl vpill ' + v.cls;
+    span.textContent = v.label + (v.insert ? ' (insert)' : '');
+    var tip = [v.reason].concat(v.notes || []).filter(Boolean).join('\n');
+    if (tip) span.title = tip;
+    return span;
+  }
   function pill(r){
     var span = document.createElement('span');
     if (r.status === 'done' && r.verdict){
@@ -221,6 +253,7 @@
       w.textContent = r.ref_mode === 'none' ? '-' : (r.status === 'done' ? 'not compared' : '');
       cell.appendChild(w); return;
     }
+    if (r.validation){ cell.appendChild(vPill(r.validation)); }
     var box = document.createElement('span'); box.className = 'refres';
     box.title = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' references' : 'The reference chosen for this sample';
     var nm = document.createElement('span'); nm.className = 'mono'; nm.textContent = rr.name;
@@ -276,7 +309,7 @@
     var parts = [];
     CLASSES.forEach(function(c){
       var n = t[c[0]] || 0;
-      if (c[0] !== 'identical' && !n) return;
+      if (c[0] !== 'match' && !n) return;
       parts.push(n + ' ' + (n === 1 ? c[1] : c[2]));
     });
     el.textContent = parts.join(' · ');
@@ -286,7 +319,9 @@
     rows.forEach(function(r){
       var tr = document.querySelector('tr[data-barcode="' + CSS.escape(r.barcode) + '"]');
       if (!tr) return;
-      var st = tr.querySelector('.st'); st.textContent = ''; st.appendChild(pill(r));
+      var st = tr.querySelector('.st'); st.textContent = '';
+      if (r.qc_steps && r.qc_steps.length) st.appendChild(ring(r.qc_steps));
+      st.appendChild(pill(r));
       var w = why(r); if (w) st.appendChild(w);
       var tm = tr.querySelector('.tm'); if (tm) tm.textContent = dur(r.elapsed);
       if (r.second_plasmid){

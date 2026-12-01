@@ -61,10 +61,10 @@ class BatchSummaryTest(_Run):
     def test_the_tally(self):
         t = services.reference_tally(self.run_)
         self.assertEqual({k: v for k, v in t.items() if v},
-                         {"identical": 1, "differs": 1, "no_match": 1, "waiting": 1})
+                         {"match": 1, "differs": 1, "no_match": 1, "waiting": 1})
         self.assertEqual(webapp._ref_tally_text(t),
-                         '<span class="ok">1 identical</span> · <span class="bad">1 differs'
-                         '</span> · <span class="bad">1 matches no reference</span> · 1 to come')
+                         '<span class="ok">1 matches its design</span> · <span class="info">1 '
+                         'differs</span> · <span class="bad">1 no match</span> · 1 to come')
 
     def test_the_csv(self):
         rows = list(csv.reader(io.StringIO(services.reference_summary_csv(self.run_))))
@@ -72,7 +72,8 @@ class BatchSummaryTest(_Run):
         by_bc = {r[0]: r for r in rows[1:]}
         self.assertEqual(by_bc["barcode01"][2:8], ["pA", "closest of 3", "100.000", "0", "0", "0"])
         self.assertEqual(by_bc["barcode02"][1], "'=HYPERLINK(1)")     # never a formula
-        self.assertEqual(by_bc["barcode02"][14:], ["FAIL", ""])
+        self.assertEqual(by_bc["barcode02"][14:], ["FAIL", "", "DIFFERS: 1 difference from pB"])
+        self.assertEqual(by_bc["barcode01"][16], "MATCH: matches pA")
         self.assertEqual(by_bc["barcode03"][4:6], ["", ""])          # didn't align: no identity
         self.assertEqual(by_bc["barcode04"][2], "")                  # still running
 
@@ -80,8 +81,11 @@ class BatchSummaryTest(_Run):
         self.run_.submitted = True
         self.db.commit()
         page = self.client.get(f"/runs/{self.run_.id}").text
-        self.assertIn("Against the references:", page)
-        self.assertIn("1 matches no reference", page)
+        self.assertIn("<b>Validation:</b>", page)
+        self.assertIn("1 no match", page)
+        self.assertIn(">Validation</th>", page)
+        self.assertIn(">QC</th>", page)
+        self.assertIn('<span class="pl vpill info" data-rank="1"', page)
         self.assertIn(">pB<", page)
         self.assertIn("1 difference", page)
         r = self.client.get(f"/runs/{self.run_.id}/reference-summary.csv")
@@ -257,10 +261,11 @@ class NoLoginValidationTest(_Run):
 
     def test_the_run_share_page_shows_the_reference_column(self):
         page = self.client.get(f"/r/run/{self.run_.share_id}").text
-        self.assertIn("Against the references:", page)
-        self.assertIn("<th>Reference</th>", page)
+        self.assertIn("<b>Validation:</b>", page)
+        self.assertIn(">Validation</th>", page)
         rows = {r["barcode"]: r for r in webapp._run_share_rows(self.run_)}
         self.assertEqual(rows["barcode02"]["ref"]["name"], "pB")
+        self.assertEqual(rows["barcode02"]["validation"]["state"], "DIFFERS")
         self.assertIsNone(rows["barcode01"]["validation_url"])
         done = models.RefValidation(sample_id=self.samples[0].id, set_id=self.run_.ref_set_id,
                                     reference_id=self.run_.ref_set.references[0].id,

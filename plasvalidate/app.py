@@ -203,6 +203,9 @@ templates.env.globals.update(
     shown_error=lambda text, viewer=None: _shown_error(text, viewer),
     # a finished sample's check against the run's references (Job.reference_result)
     ref_result=lambda job: _ref_result(job),
+    # 1.3.5: the QC column's ring and the Validation column's pill, each on its own
+    validation_of=lambda job: _validation(job),
+    qc_ring=lambda job: _qc_ring(job),
     # the % linearised column: shown when a sample has a cut site, filled once it has run
     linearised=lambda job: _linearised(job),
     show_linearised=lambda run: _show_linearised(run),
@@ -804,6 +807,8 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         "mix_summary": _mix_summary(sample),
         # the check against the run's references, for the Reference column and its tally
         "ref": _ref_result(job),
+        "validation": _validation(job) if job and job.status == models.JOB_DONE else None,
+        "qc_steps": _qc_steps(job) if job and job.status == models.JOB_DONE else None,
         "ref_mode": sample.reference_mode if sample.run.ref_set_id else None,
         "ref_class": (services.reference_class(_ref_result(job), job)
                       if sample.run.ref_set_id and sample.reference_mode != models.REF_NONE
@@ -885,17 +890,74 @@ def _diff_key(rr: dict) -> str:
     return rr.get("difference_key") or "?"
 
 
+# a Validation's colour on the run page (MATCH green, DIFFERS blue, PARTIAL amber, NO MATCH
+# red, NOT COMPARED grey), by tally class and by state; console.js and run_share.html the same
+VALIDATION_TALLY_CLASS = {"match": "ok", "differs": "info", "partial": "warn", "no_match": "bad"}
+_VALIDATION_PILL = {"MATCH": "pass", "DIFFERS": "info", "PARTIAL": "warn", "NO_MATCH": "fail",
+                    "NOT_COMPARED": "na"}
+
+
+def _validation(job: "models.Job | None") -> dict | None:
+    """A finished sample's Validation (reference_validation.validation) from its stored
+    check, with the pill's class; None without a design."""
+    rr = _ref_result(job)
+    if rr is None:
+        return None
+    from validation_engine.reference_validation import validation
+    v = dict(rr.get("validation") or validation(rr))
+    v["cls"] = _VALIDATION_PILL.get(v["state"], "na")
+    return v
+
+
+def _qc_steps(job: "models.Job | None") -> list | None:
+    """A finished sample's QC by step (qc.qc_steps, stored as the sample finished), or None
+    for one run before 1.3.5 or a blank well."""
+    if job is None or not getattr(job, "qc_steps", None):
+        return None
+    try:
+        return json.loads(job.qc_steps)
+    except ValueError:
+        return None
+
+
+_RING_COLOURS = {"pass": "#1E8A5A", "warn": "#B7791F", "fail": "#C0392B"}
+
+
+def _qc_ring(job: "models.Job | None") -> str:
+    """The QC ring (1.3.5): one arc per step in its colour, the steps and their reasons on
+    hover, as HTML (the template marks it safe; every text in it is escaped here).
+    console.js qcRing draws the same."""
+    steps = _qc_steps(job)
+    if not steps:
+        return ""
+    size, c, r, gap = 26, 13.0, 10.0, 0.3
+    unit = (2 * math.pi - len(steps) * gap) / len(steps)
+    a, paths = gap / 2, []
+    for st in steps:
+        x0, y0 = c + r * math.sin(a), c - r * math.cos(a)
+        x1, y1 = c + r * math.sin(a + unit), c - r * math.cos(a + unit)
+        large = 1 if unit > math.pi else 0
+        paths.append(f'<path d="M{x0:.2f} {y0:.2f} A{r} {r} 0 {large} 1 {x1:.2f} {y1:.2f}" '
+                     f'fill="none" stroke="{_RING_COLOURS.get(st["state"], "#D5DDDB")}" '
+                     f'stroke-width="5"/>')
+        a += unit + gap
+    tip = "\n".join(f'{st["label"]}: {st["state"].upper()}'
+                     + (f' ({"; ".join(st["reasons"])})' if st["reasons"] else "")
+                     for st in steps)
+    return (f'<span class="qcring" title="{escape(tip)}" role="img" '
+                  f'aria-label="{escape(tip)}"><svg width="{size}" height="{size}" '
+                  f'viewBox="0 0 {size} {size}" aria-hidden="true">{"".join(paths)}</svg></span>')
+
+
 def _ref_tally_text(t: dict) -> str:
     """services.reference_tally as the run page's line (HTML; console.js and run_share.html
     word it the same): identical always shown, the rest when there are any."""
     parts = []
     for key, one, many in services.REFERENCE_CLASSES:
         n = t.get(key) or 0
-        if key != "identical" and not n:
+        if key != "match" and not n:
             continue
-        cls = ("ok" if key == "identical" else
-               "bad" if key in ("differs", "no_match") and n else
-               "warn" if key in ("identical_qc", "run_length", "read_errors") else "")
+        cls = VALIDATION_TALLY_CLASS.get(key, "") if n or key == "match" else ""
         words = f"{n} {one if n == 1 else many}"
         parts.append(f'<span class="{cls}">{words}</span>' if cls else words)
     return " · ".join(parts)
@@ -5383,7 +5445,8 @@ def download_reference_summary(run_id: int, op=Depends(auth.current_user),
 RESULTS_COLUMNS = [
     "barcode", "alias", "client", "status", "qc_verdict", "reason", "plasmid_bp",
     "plasmid_bp_range", "other_plasmids", "same_as", "reference", "identity_pct",
-    "differences", "what_differs", "reference_check", "error",
+    "differences", "what_differs", "reference_check", "error", "validation",
+    "validation_reason",
 ]
 
 
@@ -5394,7 +5457,7 @@ def _run_results_csv(run: models.Run, *, public: bool = False) -> str:
     the client column is left blank (it names the owner's customers)."""
     import csv
     import io
-    from validation_engine.reference_validation import what_differs
+    from validation_engine.reference_validation import validation_text, what_differs
     safe = services._sheet_safe
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -5415,6 +5478,9 @@ def _run_results_csv(run: models.Run, *, public: bool = False) -> str:
             "" if ref.get("identity") is None else f"{ref['identity']:.3f}",
             "" if ref.get("n_differences") is None else ref["n_differences"],
             safe(what_differs(ref)), ref.get("verdict", ""), safe(r["error"] or ""),
+            # 1.3.5: how the plasmid compares with its design, apart from qc_verdict
+            (r["validation"] or {}).get("state", ""),
+            safe(validation_text(r["validation"])),
         ] + extra)
     return buf.getvalue()
 
@@ -6849,6 +6915,8 @@ def _run_share_rows(run: models.Run) -> list[dict]:
                                    else None),
             # the check against the run's designs, and (a no-login run) its validation report
             "ref": _ref_result(j) if st == models.JOB_DONE else None,
+            "validation": _validation(j) if st == models.JOB_DONE else None,
+            "qc_steps": _qc_steps(j) if st == models.JOB_DONE else None,
             "ref_mode": s.reference_mode if run.ref_set_id else None,
             "ref_class": (services.reference_class(_ref_result(j) if st == models.JOB_DONE
                                                    else None, j)

@@ -24,7 +24,6 @@ from pathlib import Path
 from . import crosscheck
 from .config import GPU_ERRORS, HET_MIN_SITES, HYBRID_PASS_FAILED
 from .reference_support import describe_differences, summarise
-from .reference_validation import reference_reasons
 from .split_sites import MOST_READS, decode_sites
 from .steps import control as control_step
 from .steps import second_plasmid
@@ -118,6 +117,10 @@ class QCRecord:
     ref_len: int | None = None
     ref_plasmid_covered: float | None = None   # share of the plasmid the reference covers
     ref_covered: float | None = None           # share of the reference the plasmid covers
+    # how the plasmid compares with its design, apart from QC (1.3.5):
+    # reference_validation.validation, "" without a design
+    validation: str = ""                       # MATCH|DIFFERS|PARTIAL|NO_MATCH|NOT_COMPARED
+    validation_reason: str = ""                # validation_text: the label, why and any notes
     polish_failed: bool = False            # Medaka polish failed; un-polished draft delivered
     polish_model: str = ""                 # the model Medaka polished with (polish summary)
     polish_note: str = ""                  # the Medaka failure reason (for the WARN message)
@@ -993,23 +996,10 @@ def evaluate(record: QCRecord, thresholds: "QCThresholds | None" = None) -> QCRe
             f"across all subsamples vs {record.coverage:.0f}x per subsample; reads were "
             f"heavily reused (subsamples not independent)")
 
-    if record.ref_status == "reference_not_found":
-        warn.append("a reference was supplied, but none matched this barcode's name or alias, "
-                    "so the sequence was not checked against it")
-    elif record.ref_status == "reference_unusable":
-        warn.append("the supplied reference could not be used (see the log), so the sequence "
-                    "was not checked against it")
-
-    # The reference rules are shared with the portal's reference validation (one verdict
-    # whichever route checked the reference): reference_validation.reference_reasons.
-    ref_fail, ref_warn = reference_reasons(
-        status=record.ref_status, identity=record.ref_identity,
-        n_differences=record.ref_variants, ref_len=record.ref_len,
-        plasmid_len=record.length, plasmid_covered=record.ref_plasmid_covered,
-        ref_covered=record.ref_covered, difference_texts=record.ref_differences,
-        differences=record.ref_described or None)
-    fail += ref_fail
-    warn += ref_warn
+    # The design is not part of the QC verdict (1.3.5): how the plasmid compares with it is
+    # the sample's Validation (reference_validation.validation), read on its own. A clone
+    # made to differ from a baseline design is what some users want, so a difference is not
+    # a failure of the sample.
 
     # LOW DEPTH, sequence likely right: below the default floor, but the sequence is the
     # supplied design base for base and nothing else is wrong. Without a design, or with any
@@ -1286,6 +1276,11 @@ def run(run_dir: Path, sample_sheet: Path | None = None) -> list[QCRecord]:
                                     + (f" (~{_frac * 100:.0f}% of the reads that span it)" if _frac else ""))
 
         records.append(evaluate(rec, t))
+        if rec.ref_status and rec.ref_status != "no_reference":
+            from .reference_validation import run_summary, validation, validation_text
+            v = validation(run_summary(run_dir, bc)
+                           or ({"status": rec.ref_status} if rec.ref_status else None))
+            rec.validation, rec.validation_reason = v["state"], validation_text(v)
 
     # A blank is judged against the run: its stray reads against a typical sample's
     # plasmid-length reads (the median), and only once the run-level check has matched them.
@@ -1321,7 +1316,7 @@ _COLUMNS = [
     "coverage", "features", "ref_identity", "ref_variants", "reasons",
     "plasmid_purity", "non_plasmid_reads", "ecoli_reads", "second_plasmid_source",
     "same_plasmid_as", "coseg_p", "coseg_fraction", "coseg_sites", "second_plasmid",
-    "control",
+    "control", "validation", "validation_reason",
 ]
 
 
@@ -1329,6 +1324,49 @@ _COLUMNS = [
 # run's table is as before: the preset, and the checks it did not run, as "minority-clone test
 # not run (Fast); second-plasmid assembly not run (Fast)".
 _PRESET_COLUMNS = ["preset", "not_run"]
+
+
+# The QC checks in five steps, for the run page's ring (1.3.5): each step is as bad as the
+# worst reason in it. A reason goes to the first step one of whose phrases it contains; a
+# reason none of them knows goes to "other", shown only when it holds something.
+QC_STEPS = (
+    ("reads", "Reads", (
+        "reads indicate ~", "read-length ~", "damaged read file", "low depth ", "LOW DEPTH",
+        "low read diversity", "not assembled: too few reads")),
+    ("assembly", "Assembly", (
+        "not assembled", "no assembly produced", "not finished:", "not processed:",
+        "tandem repeat", "near-identical copies", "differs from the read prediction",
+        "outside the expected", "collapsed a long repeat", "size conflict",
+        "larger than any plasmid", "circularity not supported", "assembly not circularised",
+        "tandem-repeat (concatemer")),
+    ("consensus", "Consensus", (
+        "consensus depth", "read agreement", "most reads disagree", "Medaka", "polish",
+        "homopolymer length", "repeat array")),
+    ("sample", "Sample", (
+        "not a single plasmid", "second plasmid", "mixed clone", "second version",
+        "minority clone", "positions that vary", "plasmid-length reads, too few",
+        "structural variant", "structural-variant", "mixed-clone and second-plasmid")),
+    ("annotation", "Annotation", ("annotation failed", "no features were annotated")),
+)
+
+
+def qc_steps(failures: list[str], warnings: list[str]) -> list[dict]:
+    """*failures* and *warnings* (a QCRecord's) by step: ``[{"key", "label", "state",
+    "reasons"}]`` in QC_STEPS order, *state* "pass", "warn" or "fail", then an "other" step
+    when a reason fits none of them."""
+    steps = {key: {"key": key, "label": label, "state": "pass", "reasons": []}
+             for key, label, _ in QC_STEPS}
+    other = {"key": "other", "label": "Other", "state": "pass", "reasons": []}
+    rank = {"pass": 0, "warn": 1, "fail": 2}
+    for state, reasons in (("fail", failures or []), ("warn", warnings or [])):
+        for reason in reasons:
+            key = next((k for k, _, phrases in QC_STEPS
+                        if any(p in reason for p in phrases)), None)
+            step = steps[key] if key else other
+            step["reasons"].append(reason)
+            if rank[state] > rank[step["state"]]:
+                step["state"] = state
+    return list(steps.values()) + ([other] if other["reasons"] else [])
 
 
 def not_run_text(record: QCRecord) -> str:
@@ -1364,5 +1402,6 @@ def write_tsv(path: Path, records: list[QCRecord]) -> None:
                 r.coseg_sites if r.coseg_sites is not None else "",
                 r.second_assembly,
                 r.control_note,
+                r.validation, r.validation_reason,
                 *extra,
             ]) + "\n")

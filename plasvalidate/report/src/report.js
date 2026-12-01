@@ -578,13 +578,17 @@
   // identity, whether it differs, the design's length against the plasmid's and the
   // reference verdict; then a quiet link to the validation report, which says what each
   // difference does (the portal adds window.PV_VALIDATION when it serves the report).
+  // a Validation's colour: MATCH green, DIFFERS blue (a difference can be the point),
+  // PARTIAL amber, NO MATCH red, NOT COMPARED grey
+  var VCLS={MATCH:'',DIFFERS:'info',PARTIAL:'warn',NO_MATCH:'fail'};
+  function vClass(V){return V.state in VCLS?VCLS[V.state]:'run';}
   function refSummary(R,done){
     if(!R)return done?noRefSummary():'';
     if(R.status==='reference_not_found'||R.status==='reference_unusable'){
       return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Reference</div><div class="v">'+
         (R.status==='reference_not_found'?'No reference matched this sample':'The reference could not be used')+
         '</div><div class="rs-how">The sequence was not checked against a reference.</div></div>'+
-        nilCell('Identity')+nilCell('Differences')+nilCell('Size vs reference')+nilCell('Reference check')+'</div>';
+        nilCell('Identity')+nilCell('Differences')+nilCell('Size vs reference')+nilCell('Validation')+'</div>';
     }
     var how=(R.mode==='closest'&&R.n_references>1)?('closest of '+n(R.n_references)+' references'):'the reference given for this sample';
     var ru=R.runner_up;
@@ -606,7 +610,7 @@
     else{
       var parts=[];if(R.snps)parts.push(n(R.snps)+' substitution'+(R.snps===1?'':'s'));
       if(R.indels)parts.push(n(R.indels)+' insertion/deletion'+(R.indels===1?'':'s'));
-      mut='Yes · '+parts.join(', ');mcls=' bad';
+      mut='Yes · '+parts.join(', ');mcls=' info';
       if(R.likely_artifacts)mut+='<div class="rs-how">'+n(R.likely_artifacts)+' likely read error'+(R.likely_artifacts===1?'':'s')+' (where nanopore reads often go wrong)</div>';
       if(R.unresolved_runs)mut+='<div class="rs-how">'+n(R.unresolved_runs)+' of them a run length the reads don\'t settle</div>';
     }
@@ -615,7 +619,9 @@
     else if(R.plasmid_len&&R.ref_len){var dd=R.plasmid_len-R.ref_len;
       size=n(R.plasmid_len)+' / '+n(R.ref_len)+'&nbsp;bp'+(dd?'<div class="rs-how">'+(dd>0?'+':'−')+n(Math.abs(dd))+'&nbsp;bp against the reference</div>':'<div class="rs-how ok">same length as the reference</div>');}
     else size='-';
-    var vcls=R.verdict==='PASS'?'ok':(R.verdict==='WARN'?'warn':'bad');
+    var VV=R.validation||null;
+    var vcls=VV?({MATCH:'ok',DIFFERS:'info',PARTIAL:'warn',NO_MATCH:'bad'}[VV.state]||'nil'):(R.verdict==='PASS'?'ok':(R.verdict==='WARN'?'warn':'bad'));
+    var vtxt=VV?esc(VV.label)+(VV.insert?' (insert)':'')+((VV.state!=='MATCH'&&VV.reason)||(VV.notes&&VV.notes.length)?'<div class="rs-how">'+esc([VV.state!=='MATCH'?VV.reason:''].concat(VV.notes||[]).filter(Boolean).join('; '))+'</div>':''):esc(R.verdict||'-');
     var V=window.PV_VALIDATION, go='';
     if(V&&location.protocol!=='file:'){
       if(V.state==='done')go='<a class="rs-go" href="'+esc(V.url)+'">Open the validation report <span>what each difference does, base for base</span></a>';
@@ -628,7 +634,7 @@
       '<div class="rs-cell"><div class="k">Identity</div><div class="v">'+ident+'</div></div>'+
       '<div class="rs-cell"><div class="k">Differences</div><div class="v'+mcls+'">'+mut+'</div></div>'+
       '<div class="rs-cell"><div class="k">'+(R.insert?'Insert':'Size vs reference')+'</div><div class="v">'+size+'</div></div>'+
-      '<div class="rs-cell"><div class="k">Reference check</div><div class="v '+vcls+'">'+esc(R.verdict||'-')+'</div></div>'+
+      '<div class="rs-cell"><div class="k">Validation</div><div class="v '+vcls+'">'+vtxt+'</div></div>'+
       (go?'<div class="rs-cell rs-act">'+go+'</div>':'')+'</div>';
   }
 
@@ -696,7 +702,8 @@
     if(nvar&&region)sub+=' The reference covers '+covTxt+'.';
     if(vf.extra_plasmid){var pc=Math.round((vf.plasmid_covered||0)*100);head='The reference covers only '+pc+'% of the plasmid';
       sub='The rest of the plasmid is not in it. If the reference is part of the design, mark it as an insert (or supply the insert alone) or give the full design; if it is the full design, the plasmid carries extra sequence.'+(nvar?' The differences inside it are listed below.':'');}
-    var tone=ok?'var(--pass-ink)':((nvar||!covOk)?'var(--fail)':'var(--warn)');
+    // in the Validation's colours (1.3.5): a difference is blue, not a failure
+    var tone=ok?'var(--pass-ink)':((!covOk||vf.extra_plasmid)?'var(--warn-ink)':(nvar?'#3D5A80':'var(--warn-ink)'));
     var L=(D.map&&D.map.length)||(D.support&&D.support.length)||(D.glance&&D.glance.length)||0;
     var tbl=diffs.length?('<div style="overflow-x:auto;margin-top:18px"><table class="ftbl dftbl"><thead><tr><th style="text-align:right">Base</th><th>Change</th><th style="text-align:right">Reads</th><th>Where</th><th>What the reads suggest</th></tr></thead><tbody>'+
       diffs.map(function(d){
@@ -1016,6 +1023,8 @@
     }
     // header
     var v=D.verdict||{}, chip;
+    // 1.3.5: how the plasmid compares with its design, read on its own beside the QC verdict
+    var V0=(D.reference&&D.reference.validation)||null;
     // a blank well is judged once the whole run has finished, after this report was baked:
     // the portal's run-level labels carry its verdict
     var xcv=window.PV_CROSSCHECK;
@@ -1044,7 +1053,9 @@
       '<span class="tag">'+esc(s.barcode||'')+'</span></div>'+
       '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report'+(pre?' · '+esc(pre.label)+' preset':'')+'</div><h1>'+esc(s.alias||s.barcode||'-')+'</h1>'+
       '<p>'+(v.control?'A blank well: its reads are matched against the run\u2019s plasmids, not assembled.':D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads - results will populate below as each step completes.')+'</p></div>'+
-      '<div class="verdict">'+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'+(nskip?' · '+nskip+' not run ('+esc(pre?pre.label:'preset')+')':'')):'in progress')))+'</span></div></div></header>';
+      '<div class="verdicts"><div class="verdict">'+(V0&&v.ready&&!msRun?'<span class="vk">QC</span>':'')+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'+(nskip?' · '+nskip+' not run ('+esc(pre?pre.label:'preset')+')':'')):'in progress')))+'</span></div>'+
+      (V0&&v.ready&&!msRun?'<div class="verdict"><span class="vk">Validation</span><span class="chip '+vClass(V0)+'">'+esc(V0.label)+(V0.insert?' <small>(insert)</small>':'')+'</span><span class="sub">'+esc(D.reference.name||'')+'</span></div>':'')+
+      '</div></div></header>';
     html+=errBanner;
     // Why the sample failed or warns, in QC's own words: some reasons (a second plasmid, most
     // reads disagreeing) showed only as a red chip, with every check passing below it.
@@ -1216,6 +1227,7 @@
       '<div class="cell"><div class="k">Sample</div><div class="v">'+esc(s.alias||s.barcode||'-')+'</div></div>'+
       '<div class="cell"><div class="k">Barcode</div><div class="v">'+esc(s.barcode||'-')+'</div></div>'+
       '<div class="cell"><div class="k">QC verdict</div><div class="v" style="color:'+vcol+';font-weight:700">'+esc(vtxt)+'</div></div>'+
+      (V0?'<div class="cell"><div class="k">Validation</div><div class="v" style="color:'+({MATCH:'#1B7B50',DIFFERS:'#3D5A80',PARTIAL:'#8A5A00',NO_MATCH:'#C0392B'}[V0.state]||'#5C6E6B')+';font-weight:700">'+esc(V0.label)+'</div></div>':'')+
       '<div class="cell"><div class="k">Expected size</div><div class="v">'+(s.expected_size?n(s.expected_size)+' bp':'-')+'</div></div>'+
       '<div class="cell"><div class="k">Run</div><div class="v">'+esc(s.run||'-')+'</div></div>'+
       (s.client?'<div class="cell"><div class="k">Client</div><div class="v">'+esc(s.client)+'</div></div>':'')+
@@ -1412,11 +1424,12 @@
       if(fe&&fe.focus){try{fe.focus({preventScroll:true});}catch(_){fe.focus();}
         if(fe===sq&&qs)try{sq.setSelectionRange(qs[0],qs[1]);}catch(_){}}}
     // the tab's title names the sample and its verdict
-    var vword=msRun?'In progress':(D.error?'Error':(v.ready?(v.status||'-'):'In progress'));
+    // (1.3.5) and, with a design, its Validation after it: each on its own
+    var vword=msRun?'In progress':(D.error?'Error':(v.ready?(v.status||'-')+(V0?' · '+V0.label:''):'In progress'));
     document.title='PlasValidate · '+(s.alias||s.barcode||'Sample')+' · '+vword;
     // a screen reader hears the live report move on: the step it is on, then the verdict
     var stEl=document.getElementById('pv-status'),act=(D.progress||[]).filter(function(p){return !p.done;})[0];
-    var said=msRun?'Validating several sizes':(D.error?'The run stopped with an error':(v.ready?'Verdict: '+(v.status||'-'):
+    var said=msRun?'Validating several sizes':(D.error?'The run stopped with an error':(v.ready?'Verdict: '+(v.status||'-')+(V0?'. Validation: '+V0.label:''):
       (act?'Step: '+act.label:'In progress')));
     if(stEl&&window.__pvSaid!=null&&said!==window.__pvSaid)stEl.textContent=(s.alias||s.barcode||'')+': '+said;
     window.__pvSaid=said;

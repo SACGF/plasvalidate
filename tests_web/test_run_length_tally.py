@@ -25,23 +25,21 @@ class TallyTest(PortalTest):
         base.update(kw)
         return base
 
+    # 1.3.5: a run length the reads don't settle leaves a MATCH, with a note
     def test_the_class(self):
         job = models.Job(status=models.JOB_DONE, verdict="WARN")
         rc = services.reference_class
-        self.assertEqual(rc(self.rr(), job), "run_length")
+        self.assertEqual(rc(self.rr(), job), "match")
         self.assertEqual(rc(self.rr(n_differences=2, likely_artifacts=1), job), "differs")
-        self.assertEqual(rc(self.rr(n_differences=2, likely_artifacts=2), job), "read_errors")
+        self.assertEqual(rc(self.rr(n_differences=2, likely_artifacts=2), job), "match")
 
-    def test_the_words(self):
-        t = {k: 0 for k, _a, _b in services.REFERENCE_CLASSES}
-        t.update(identical=1, run_length=2)
-        self.assertEqual(webapp._ref_tally_text(t),
-                         '<span class="ok">1 identical</span> · <span class="warn">2 match apart '
-                         "from a run length the reads can't settle</span>")
+    def test_the_note(self):
+        from validation_engine.reference_validation import validation
+        self.assertEqual(validation(self.rr())["notes"], ["1 run length unresolved"])
 
     def test_the_pages_word_it_too(self):
         js = (PKG / "static" / "console.js").read_text(encoding="utf-8")
-        self.assertIn("key === 'run_length'", js)
+        self.assertIn("key !== 'match'", js)
         report = (PKG / "report" / "src" / "report.js").read_text(encoding="utf-8")
         self.assertIn("mut='Run length unresolved", report)
 

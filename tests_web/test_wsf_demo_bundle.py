@@ -46,11 +46,12 @@ class DemoBundleTest(PortalTest):
         self.data = _baked_data()
 
     def test_baked_report_is_finished_and_checked_against_its_design(self):
-        # (1.2) the example is checked against its design with one base changed on purpose,
-        # so it FAILs on that one difference and nothing else
+        # (1.2) the example is checked against its design with one base changed on purpose.
+        # From 1.3.5 that difference is its Validation, DIFFERS, and its QC PASSes
         self.assertTrue(self.data["_done"])
-        self.assertEqual(self.data["verdict"]["status"], "FAIL")
+        self.assertEqual(self.data["verdict"]["status"], "PASS")
         ref = self.data["reference"]
+        self.assertEqual(ref["validation"]["state"], "DIFFERS")
         self.assertEqual((ref["name"], ref["n_differences"]), ("demo_design", 1))
         (d,) = self.data["verification"]["differences"]
         self.assertEqual(d["plasmid_pos"], 1667)

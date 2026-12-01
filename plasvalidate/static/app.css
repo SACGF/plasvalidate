@@ -3,6 +3,7 @@
   --muted:#5C6E6B; --line:#DBE6E3; --bg:#F5F8F7;
   --pass:#1E8A5A; --pass-soft:#E7F3EC; --warn:#B7791F; --warn-soft:#F7EEDD;
   --fail:#C0392B; --fail-soft:#F7E7E4;
+  --info:#3D5A80; --info-soft:#E6ECF4;  /* a Validation that DIFFERS (1.3.5): reported, not failed */
   /* text versions of pass and warn (4.5:1 on their tints and on white; the fills keep the
      brighter ones), and a form control's edge (3:1 on white) */
   --pass-ink:#1B7B50; --warn-ink:#8A5A00; --control:#7F8E8B;
@@ -174,6 +175,11 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .pl.pass{background:var(--pass-soft);color:var(--pass-ink)}
 .pl.warn{background:var(--warn-soft);color:var(--warn-ink)}
 .pl.fail{background:var(--fail-soft);color:var(--fail)}
+/* 1.3.5: the QC ring beside the QC pill, and the Validation pill above the design */
+.pl.info{background:var(--info-soft);color:var(--info)}.pl.na{background:#EEF2F1;color:#646F6D}
+.qcring{display:inline-flex;vertical-align:middle;margin-right:6px;cursor:help}
+.vpill{margin:0 0 3px;cursor:help}.vpill + .refres{display:block}
+.vpill.info + .refres .mut.yes{color:var(--info)}  /* DIFFERS: the differences are blue, not red */
 .err-pill{cursor:pointer}.err-pill:hover{box-shadow:0 0 0 2px var(--fail-soft)}
 button.err-pill{border:0;font-family:inherit;line-height:inherit}
 button.err-pill:hover{background:var(--fail-soft);color:var(--fail);box-shadow:0 0 0 2px #C0392B55}
@@ -700,7 +706,7 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .refres .sub{display:block;color:var(--muted);font-size:11.5px}
 .refres .idcov{display:block;color:var(--ink)}.refres .lowcov{color:var(--fail);font-weight:600}
 .refres .mut{font-weight:600}
-.refres .mut.yes{color:var(--fail)}.refres .mut.no{color:var(--pass-ink);font-weight:400}
+.refres .mut.yes{color:var(--fail)}.refres .mut.yes.dwords,.refres .dmore{color:var(--info)}.refres .mut.no{color:var(--pass-ink);font-weight:400}
 .anon-designs{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-top:12px}
 .anon-auto{display:inline-flex;align-items:center;gap:7px;margin:0;font-size:13px}
 .anon-auto input{width:15px;height:15px;margin:0;accent-color:var(--accent)}
@@ -719,7 +725,7 @@ button,.nav-link,.dl a,.cfg-item,.linkbtn,select.rowcfg,input,textarea,.editbtn,
 .tbl tr.ghead + tr td{border-top:0}
 .tbl tr.ghead a{font-weight:600}
 .refres .dmore{color:var(--muted);font-size:11px;cursor:help;white-space:nowrap}
-.reftally .warn{color:var(--warn-ink);font-weight:600}
+.reftally .warn{color:var(--warn-ink);font-weight:600}.reftally .info{color:var(--info);font-weight:600}
 .up-keep{border:1px solid #b7791f55;background:var(--warn-soft);border-radius:10px;padding:12px 14px;margin:10px 0}
 /* run share page: why a sample warned, failed or stopped, under its status */
 #run-share-table .why{max-width:340px;white-space:normal;margin-top:4px;line-height:1.35}

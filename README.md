@@ -23,8 +23,10 @@ base, and FASTA and GenBank files.
   design. Without a design, a PASS means the reads support the sequence, not that it is the
   plasmid you designed. Add your designs (FASTA or GenBank, one or many) to check the match:
   each sample is checked against the closest one (or the one you choose), comes out the
-  design's way round, and any difference FAILs and is listed with the reads behind it and the
-  feature it falls in (a long run's length the reads can't settle is a warning). The run page tallies how many samples match their design.
+  design's way round, and the comparison is the sample's Validation, apart from its QC verdict:
+  MATCH, DIFFERS (each difference the reads back, listed with the reads behind it and the
+  feature it falls in), PARTIAL, NO MATCH or NOT COMPARED. A variant made on purpose reads QC PASS
+  and DIFFERS, not FAIL (from 1.3.5). The run page tallies the Validation.
 - **The whole sample is checked, not just the consensus.** A second plasmid in more than 10%
   of the plasmid-length reads FAILs the sample, and so does a mixed clone (differences at
   three or more positions that travel together on the same reads). A second version at one or

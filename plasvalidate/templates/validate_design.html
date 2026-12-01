@@ -21,8 +21,9 @@
   <button type="submit">Compare</button>
   <p class="hint">PlasValidate aligns this sample's sequence to your design, whatever their start
     positions and strands, and lists every difference: its position, the change, the share of reads
-    carrying each version and the feature it falls in. Any difference FAILs the comparison (a long run's
-    length the reads don't settle is a warning). Upload the
+    carrying each version and the feature it falls in. A difference the reads back makes it DIFFERS
+    (a long run's length the reads don't settle is noted, not counted); it doesn't change the sample's QC
+    verdict. Upload the
     whole plasmid, or just an insert: a sequence under half the plasmid's length is checked as a region.
     A file holding several designs (up to {{ max_records }}) reports the best match. Up to {{ max_mb }} MB.</p>
   <p class="hint" style="margin-bottom:0">Your design is kept with this run and deleted with it, after

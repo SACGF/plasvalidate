@@ -393,46 +393,26 @@ def _sheet_safe(value) -> str:
 # How a sample compares with its reference, for the run page's tally (worded the same in
 # app._ref_tally_text, console.js and run_share.html): the class, then its words.
 REFERENCE_CLASSES = (
-    ("identical", "identical", "identical"),
-    ("identical_qc", "identical but with a QC warning or failure",
-     "identical but with a QC warning or failure"),
-    ("insert", "matches over its insert", "match over their insert"),
-    ("run_length", "matches apart from a run length the reads can't settle",
-     "match apart from a run length the reads can't settle"),
-    ("read_errors", "differs only where reads often go wrong",
-     "differ only where reads often go wrong"),
+    ("match", "matches its design", "match their design"),
     ("differs", "differs", "differ"),
-    ("no_match", "matches no reference", "match no reference"),
+    ("partial", "partial", "partial"),
+    ("no_match", "no match", "no match"),
     ("other", "not compared", "not compared"),
     ("waiting", "to come", "to come"),
 )
 
 
 def reference_class(rr: dict | None, job: "models.Job | None") -> str:
-    """One sample's place in the tally. Identical needs the sample's own QC too (a clone that
-    matches its design but carries a second plasmid is not ready); an insert that matches is
-    a match over the insert, not "not compared"; differences that all sit where nanopore
-    reads go wrong are set apart from real ones."""
+    """One sample's place in the tally: its Validation (1.3.5,
+    reference_validation.validation), apart from its QC. A clone that matches its design but
+    fails QC is counted as a match here and as a FAIL in the QC tally, each on its own."""
+    from validation_engine.reference_validation import validation
     if rr is None:
         done = job is not None and job.status in (models.JOB_DONE, models.JOB_ERROR)
         return "other" if done else "waiting"
-    status = rr.get("status")
-    if status == "no_alignment":
-        return "no_match"
-    if not rr.get("aligned"):
-        return "other"
-    if rr.get("intended"):
-        return "differs"                   # named for another design than the one it matches
-    n = rr.get("n_differences") or 0
-    if n:
-        if (rr.get("unresolved_runs") or 0) >= n:
-            return "run_length"            # only long runs' lengths the reads don't settle
-        return ("read_errors" if (rr.get("likely_artifacts") or 0) >= n else "differs")
-    if status == "region":
-        return "insert"
-    if rr.get("verdict") != "PASS":
-        return "differs"                   # covers only part of it: not the whole reference
-    return "identical" if (job is not None and job.verdict == "PASS") else "identical_qc"
+    state = (rr.get("validation") or validation(rr))["state"]
+    return {"MATCH": "match", "DIFFERS": "differs", "PARTIAL": "partial",
+            "NO_MATCH": "no_match"}.get(state, "other")
 
 
 def _result_of(job: "models.Job | None") -> dict | None:
@@ -604,7 +584,7 @@ def apply_sheet(db: Session, run: models.Run, sheet_path: Path) -> list[str]:
 def _reset_results(job: models.Job) -> None:
     """Wipe a job's outcome back to a clean pre-run state."""
     job.verdict = job.length = job.circular = job.agreement = None
-    job.verdict_reason = None
+    job.verdict_reason = job.qc_steps = None
     job.refine_subs = job.refine_inserted_bp = job.refine_deleted_bp = None
     job.reference_result = job.length_range = None
     job.linearisation = None

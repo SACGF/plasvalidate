@@ -2,6 +2,34 @@
 
 ## 1.3.5 (unreleased)
 
+- **QC and Validation, each on its own** (Ashi, 28 Nov and 29 Nov). The QC verdict no longer counts
+  the design: it says whether the sample is sound (reads, assembly, consensus, one plasmid in one
+  version, annotation). How the plasmid compares with its design is the new **Validation**: MATCH,
+  DIFFERS, PARTIAL, NO MATCH or NOT COMPARED (`reference_validation.validation`). A clone made to
+  carry a variant against a baseline design was a FAIL; it is now QC PASS with Validation DIFFERS,
+  in blue, which the user reads against what they meant to make. There is no overall verdict.
+  - DIFFERS counts only differences the reads back. A change of a base or a few where nanopore reads
+    often go wrong, which fewer than 90% of the reads carry, is a possible read error, and a long
+    run's length the reads don't settle is unresolved: both leave a MATCH, with a note.
+  - A sample named for one design but closest to another is NO MATCH (a swapped tube can match the
+    wrong design perfectly). A design marked as an insert is MATCH or DIFFERS "(insert)", not PARTIAL.
+    A design that leaves part of the plasmid out is PARTIAL, as is a plasmid covering only part of it.
+  - The run page: a **QC** column (the verdict with a ring of its five steps, each step and its
+    reasons on hover) and a **Validation** column (the state above the design, identity and coverage,
+    why on hover; sorted MATCH, DIFFERS, PARTIAL, NO MATCH, NOT COMPARED), in place of Status and
+    Reference. The Validation column shows only for a run with designs. The line above the table
+    counts the Validation; the run summary's QC tally counts QC alone. The share page is the same.
+  - The report shows the Validation beside the QC verdict; its QC checklist no longer has a
+    "Matches the reference" row. The validation report's chip is the Validation.
+  - **Changed for scripts:** `qc_summary.tsv` gains `validation` and `validation_reason`; the results
+    CSV gains the same two columns, and `reference_summary.tsv` and its CSV a `validation` column.
+    The API's samples gain `qc_verdict` and `validation` (and `qc_steps` for one sample). `verdict`
+    is now the QC verdict alone and stays, the same as `qc_verdict`, for this release. A script that
+    read a design difference from `verdict` FAIL must read `validation` instead.
+  - Samples that finished before 1.3.5 keep the verdict they were given, which counted the design,
+    and have no ring, until they are run again. The QC rule that a sample below the depth target
+    WARNs, not FAILs, when it is its design base for base (1.3.1 K1) still uses the design.
+  - The run-finished email gives the QC tally, then the Validation tally.
 - **A WARN above 22,256 bp, the largest plasmid tested** (ELP p12), in place of 30 kb, so a plasmid
   of 22 to 30 kb is no longer untested without a warning. No sample in the 1.3.4 benchmark, ELP or
   PICARD-seq outputs (4,437 samples) is longer than 22,256 bp, so no verdict there changes.

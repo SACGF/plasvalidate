@@ -107,9 +107,11 @@ class PortalTest_(PortalTest):
         self.client = TestClient(webapp.app, follow_redirects=False)
         self.addCleanup(self.client.close)
 
-    def test_counted_as_differing_and_said_everywhere(self):
+    def test_counted_as_no_match_and_said_everywhere(self):
+        # 1.3.5: a swapped tube can match the wrong design base for base, so it is NO MATCH
         self.assertEqual(services.reference_class(json.loads(self.s.job.reference_result),
-                                                  self.s.job), "differs")
+                                                  self.s.job), "no_match")
+        self.assertIn("NO MATCH", self.client.get(f"/runs/{self.run_.id}").text)
         self.assertIn("closest of 2; named for pA", services.reference_summary_csv(self.run_))
         self.assertIn("named for pA", self.client.get(f"/runs/{self.run_.id}").text)
         js = (PKG / "static" / "console.js").read_text(encoding="utf-8")

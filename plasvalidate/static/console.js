@@ -39,9 +39,39 @@ function pill(r) {
   // the clone to pick for its design (#34), opening every clone of it side by side
   if (r.best) xc += '<a class="bestflag" href="' + escAttr(r.best.url) + '" title="' + escAttr(r.best.tip) +
     '" aria-label="Best clone of ' + escAttr(r.best.design) + '">★</a>';
+  var ring = qcRing(r.qc_steps);
   if ((v === 'WARN' || v === 'FAIL') && r.reason)
-    return '<span class="pl ' + c + '" title="' + escAttr(r.reason) + '">' + v + ' ⓘ<span class="vh">: ' + escAttr(r.reason) + '</span></span>' + xc;
-  return '<span class="pl ' + c + '">' + v + '</span>' + xc;
+    return ring + '<span class="pl ' + c + '" title="' + escAttr(r.reason) + '">' + v + ' ⓘ<span class="vh">: ' + escAttr(r.reason) + '</span></span>' + xc;
+  return ring + '<span class="pl ' + c + '">' + v + '</span>' + xc;
+}
+
+// 1.3.5: the QC ring, one arc per step in its colour (app._qc_ring draws the same)
+var RING_COL = { pass: '#1E8A5A', warn: '#B7791F', fail: '#C0392B' };
+function qcRing(steps) {
+  if (!steps || !steps.length) return '';
+  var size = 26, c = 13, R = 10, gap = 0.3, unit = (2 * Math.PI - steps.length * gap) / steps.length;
+  var a = gap / 2, p = '', tip = [];
+  steps.forEach(function (st) {
+    var x0 = c + R * Math.sin(a), y0 = c - R * Math.cos(a);
+    var x1 = c + R * Math.sin(a + unit), y1 = c - R * Math.cos(a + unit);
+    p += '<path d="M' + x0.toFixed(2) + ' ' + y0.toFixed(2) + ' A' + R + ' ' + R + ' 0 ' + (unit > Math.PI ? 1 : 0) +
+      ' 1 ' + x1.toFixed(2) + ' ' + y1.toFixed(2) + '" fill="none" stroke="' + (RING_COL[st.state] || '#D5DDDB') +
+      '" stroke-width="5"/>';
+    tip.push(st.label + ': ' + st.state.toUpperCase() + (st.reasons.length ? ' (' + st.reasons.join('; ') + ')' : ''));
+    a += unit + gap;
+  });
+  var t = escAttr(tip.join('\n'));
+  return '<span class="qcring" title="' + t + '" role="img" aria-label="' + t + '"><svg width="' + size + '" height="' +
+    size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' + p + '</svg></span>';
+}
+// the Validation pill (app's ref_cell the same): the state, the reason and any notes on hover
+var V_RANK = { MATCH: 0, DIFFERS: 1, PARTIAL: 2, NO_MATCH: 3, NOT_COMPARED: 4 };
+function vPill(v) {
+  if (!v) return '';
+  var tip = [v.reason].concat(v.notes || []).filter(Boolean).join('\n');
+  return '<span class="pl vpill ' + escAttr(v.cls) + '" data-rank="' + V_RANK[v.state] + '"' +
+    (tip ? ' title="' + escAttr(tip) + '"' : '') + '>' + escAttr(v.label) + (v.insert ? ' (insert)' : '') +
+    '</span>';
 }
 
 function delivCell(r) {
@@ -238,9 +268,9 @@ function refTallyHtml(t) {
   var parts = [];
   (window.PV_REF_CLASSES || []).forEach(function (c) {
     var key = c[0], n = t[key] || 0;
-    if (key !== 'identical' && !n) return;
-    var cls = key === 'identical' ? 'ok' : ((key === 'differs' || key === 'no_match') && n) ? 'bad'
-      : (key === 'identical_qc' || key === 'run_length' || key === 'read_errors') ? 'warn' : '';
+    if (key !== 'match' && !n) return;
+    // app.VALIDATION_TALLY_CLASS
+    var cls = (n || key === 'match') ? ({ match: 'ok', differs: 'info', partial: 'warn', no_match: 'bad' }[key] || '') : '';
     var words = n + ' ' + (n === 1 ? c[1] : c[2]);
     parts.push(cls ? '<span class="' + cls + '">' + words + '</span>' : words);
   });
@@ -292,7 +322,7 @@ function applyRows(rows) {
     // the Reference column: once the sample is checked, the design, identity and verdict
     // (left alone on the configure screen, where it holds the design picker)
     var rf = document.getElementById('ref-' + r.sample_id);
-    if (rf && r.ref && !rf.querySelector('select')) _setCell(rf, refCell(r.ref, r.run_id));
+    if (rf && r.ref && !rf.querySelector('select')) _setCell(rf, vPill(r.validation) + refCell(r.ref, r.run_id));
     var tr = s && s.closest('tr');
     if (tr && r.ref) { tr.setAttribute('data-ref', r.ref.name || ''); tr.setAttribute('data-dkey', diffKey(r.ref)); }
     _setCell(document.getElementById('time-' + r.sample_id), timeCell(r));
@@ -615,6 +645,8 @@ function _cellVal(tr, idx, type) {
   if (type === 'num') { var m = s.replace(/[,\s]/g, '').match(/\d+/); return m ? parseInt(m[0], 10) : null; }
   if (type === 'time') return _parseDur(s);
   if (type === 'status') return _statusRank(td);
+  // the Validation column: MATCH, DIFFERS, PARTIAL, NO MATCH, NOT COMPARED, then unchecked
+  if (type === 'validation') { var vp = td.querySelector('.vpill'); return vp ? +vp.getAttribute('data-rank') : 9; }
   return s.toLowerCase();
 }
 function sortRows(table, idx, type, dir) {

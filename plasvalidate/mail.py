@@ -16,6 +16,7 @@ triggered it: a failure is logged and retried on the next watchdog tick.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import os
 import smtplib
@@ -127,7 +128,22 @@ def run_finished(db: Session, run_id: int) -> bool:
     from .services import result_retention_days
     verdicts = Counter((s.job.verdict or "no verdict") if s.job.status == models.JOB_DONE
                        else "failed" for s in run.samples)
-    tally = ", ".join(f"{n} {k}" for k, n in sorted(verdicts.items()))
+    tally = "QC " + ", ".join(f"{n} {k}" for k, n in sorted(verdicts.items()))
+    # 1.3.5: how the samples compare with their designs, on its own after the QC tally
+    from validation_engine.reference_validation import (VALIDATION_LABELS, VALIDATION_ORDER,
+                                                        validation)
+    checked = Counter()
+    for s in run.samples:
+        if s.job.status == models.JOB_DONE and s.job.reference_result:
+            try:
+                rr = json.loads(s.job.reference_result)
+            except ValueError:
+                continue
+            checked[(rr.get("validation") or validation(rr))["label"]] += 1
+    if checked:
+        order = {label: VALIDATION_ORDER[state] for state, label in VALIDATION_LABELS.items()}
+        tally += "; validation " + ", ".join(
+            f"{n} {k}" for k, n in sorted(checked.items(), key=lambda kv: order.get(kv[0], 9)))
     days = result_retention_days(run)
     if days is None:                     # kept until the owner deletes them
         kept = "The results are kept until you delete them."

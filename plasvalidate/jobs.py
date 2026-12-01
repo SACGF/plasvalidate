@@ -1969,9 +1969,12 @@ def run_sample_job(sample_id: int) -> str:
         # QC verdict for this sample (on the chosen run).
         verdict = None
         verdict_reason = None
+        qc_steps = None
         recs = qc_mod.run(eff_subtree, sheet)
         if recs:
             verdict = recs[0].verdict
+            # the QC by step, for the run page's ring (1.3.5)
+            qc_steps = json.dumps(qc_mod.qc_steps(recs[0].failures, recs[0].warnings))
             # Persist the WARN/FAIL reasons so the console pill can explain the verdict
             # (e.g. an un-polished-draft WARN) without opening the report.
             if recs[0].reasons:
@@ -1981,6 +1984,7 @@ def run_sample_job(sample_id: int) -> str:
             # (run_crosscheck); until then, or for good with the check off, it is not judged
             verdict, verdict_reason = "WARN", (CONTROL_WAITING if run.crosscheck
                                                else CONTROL_UNCHECKED)
+            qc_steps = None                   # a blank has no steps: the run judges it
 
         deliv = _flush_deliverables(eff_subtree, sample, sheet, verdict)
 
@@ -1997,6 +2001,7 @@ def run_sample_job(sample_id: int) -> str:
         job.status = models.JOB_DONE
         job.verdict = verdict
         job.verdict_reason = verdict_reason
+        job.qc_steps = qc_steps
         job.length = result.length
         job.circular = result.circular
         job.agreement = result.agreement or None

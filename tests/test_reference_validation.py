@@ -105,9 +105,9 @@ class TestVerdict(unittest.TestCase):
 
 
 class TestQcRulesAreShared(unittest.TestCase):
-    """qc.py's reference block and the portal apply the same rule function."""
+    """From 1.3.5 QC doesn't judge the design: the comparison is the Validation, apart."""
 
-    def test_qc_uses_the_shared_rules(self):
+    def test_qc_leaves_the_design_to_the_validation(self):
         from validation_engine import qc
         from validation_engine import reference_validation as rv
         rec = qc.QCRecord(barcode="bc", assembled=True, length=5000, expected_size=5000,
@@ -121,7 +121,9 @@ class TestQcRulesAreShared(unittest.TestCase):
             status="ok", identity=99.98, n_differences=1, ref_len=5000, plasmid_len=5000,
             plasmid_covered=1.0, ref_covered=1.0,
             difference_texts=["base 2,501: A here, G in the reference"])
-        self.assertEqual(fail, [f for f in rec.failures if "reference" in f])
+        self.assertTrue(fail)                  # the rules still find the difference
+        self.assertEqual([f for f in rec.failures if "reference" in f], [])
+        self.assertEqual(rec.verdict, "PASS")
         self.assertEqual(warn, [])
 
 

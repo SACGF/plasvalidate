@@ -149,6 +149,130 @@ def reference_reasons(*, status: str | None, identity: float | None, n_differenc
     return fail, warn
 
 
+# Validation (1.3.5): how a sample compares with its design, apart from its QC. A clone that
+# differs from its design is what some users are after (a variant made on purpose), so a
+# difference is not a failure: it is DIFFERS, which the user reads against what they meant
+# to make. The QC verdict no longer counts the design at all.
+MATCH, DIFFERS, PARTIAL, NO_MATCH, NOT_COMPARED = (
+    "MATCH", "DIFFERS", "PARTIAL", "NO_MATCH", "NOT_COMPARED")
+VALIDATION_LABELS = {MATCH: "MATCH", DIFFERS: "DIFFERS", PARTIAL: "PARTIAL",
+                     NO_MATCH: "NO MATCH", NOT_COMPARED: "NOT COMPARED"}
+# the run page's sort order: the clone that is the design first, the unchecked last
+VALIDATION_ORDER = {MATCH: 0, DIFFERS: 1, PARTIAL: 2, NO_MATCH: 3, NOT_COMPARED: 4}
+
+
+def _real_and_doubtful(rr: dict) -> tuple[int, int, int]:
+    """``(differences the reads back, possible read errors, unresolved run lengths)`` of a
+    run_summary; one stored before 1.3.5 has only the totals, so its possible read errors are
+    those reference_class counted (all of them, when every difference is one)."""
+    n = rr.get("n_differences") or 0
+    runs = min(n, rr.get("unresolved_runs") or 0)
+    if rr.get("real_differences") is not None:
+        return rr["real_differences"], rr.get("possible_read_errors") or 0, runs
+    left = n - runs
+    # a long run's length sits where reads go wrong, so it is among the likely artifacts too
+    errors = left if left and (rr.get("likely_artifacts") or 0) - runs >= left else 0
+    return left - errors, errors, runs
+
+
+def validation(rr: dict | None) -> dict:
+    """A sample's Validation from its run_summary (*rr*; None when it had no design):
+    ``{"state", "label", "reason", "notes", "insert"}``.
+
+    - MATCH: the plasmid is the design, base for base, over the whole design. Changes the
+      reads don't back (a base or a few where reads often go wrong) and long runs' lengths
+      the reads don't settle are notes, not differences: QC's consensus checks speak to them.
+    - DIFFERS: the reads back at least one difference.
+    - PARTIAL: the plasmid covers only part of the design, or the design only part of the
+      plasmid (extra sequence, or a design that is part of the construct).
+    - NO MATCH: it doesn't align, is under 95% identical, or is named for another design than
+      the one it is closest to (a swapped tube or a mislabelled clone).
+    - NOT COMPARED: a design was asked for but none matched, or it couldn't be used.
+
+    A design marked as an insert, checked as a region, is a MATCH or DIFFERS over the insert
+    (``insert`` True), with how much of the plasmid it covers in the notes."""
+    def out(state, reason="", notes=(), insert=False):
+        return {"state": state, "label": VALIDATION_LABELS[state], "reason": reason,
+                "notes": list(notes), "insert": insert}
+
+    if not rr:
+        return out(NOT_COMPARED, "no design for this sample")
+    status = rr.get("status") or ""
+    name = rr.get("name") or "the design"
+    if status == "reference_not_found":
+        return out(NOT_COMPARED, "no design matched this sample's name or alias")
+    if status == "reference_unusable":
+        return out(NOT_COMPARED, "the design could not be used")
+    if rr.get("intended"):
+        return out(NO_MATCH, f"named for {rr['intended']}, but closest to {name}")
+    if status == "no_alignment" or not rr.get("aligned"):
+        return out(NO_MATCH, f"the plasmid does not align to {name}")
+    ident = rr.get("identity")
+    if ident is not None and ident < 95.0:
+        return out(NO_MATCH, f"only {ident:.1f}% identical to {name}")
+    insert = status == "region"
+    ref_len, plasmid_len = rr.get("ref_len") or 0, rr.get("plasmid_len") or 0
+    pc, rc = rr.get("plasmid_covered"), rr.get("ref_covered")
+    notes = []
+    if insert:
+        covers = coverage_text(pc, plasmid_len)[0]
+        notes.append(f"insert: {ref_len:,} bp, {covers}" if ref_len else f"insert: {covers}")
+    # the design leaves part of the plasmid out: extra sequence, or a part of the design
+    if (not insert and status in ("partial", "ok") and (rc or 0) >= 0.98
+            and pc is not None and pc < 0.95):
+        left = round((1 - pc) * plasmid_len, -1)
+        return out(PARTIAL, f"{name} covers {pc * 100:.0f}% of the plasmid: about "
+                            f"{left:,.0f} bp of the plasmid are not in it")
+    if status in ("partial", "low_coverage"):
+        cover = rr.get("cover") or identity_coverage(rr)
+        how = (f"{cover['coverage']} of {name} ({cover['bp']})" if cover
+               else f"only part of {name}")
+        return out(PARTIAL, f"the plasmid covers {how}")
+    real, errors, runs = _real_and_doubtful(rr)
+    if runs:
+        notes.append(f"{runs} run length{'s' if runs != 1 else ''} unresolved")
+    if errors:
+        notes.append(f"{errors} possible read error{'s' if errors != 1 else ''}")
+    if real:
+        shown = (rr.get("differences") or [])[:3]
+        return out(DIFFERS, f"{real} difference{'s' if real != 1 else ''} from {name}"
+                            + (": " + "; ".join(shown) if shown else ""), notes, insert)
+    if ident is not None and ident < EXPECTED_IDENTITY and not (errors or runs):
+        return out(DIFFERS, f"{ident:.2f}% identical to {name}", notes, insert)
+    return out(MATCH, f"{'the insert matches' if insert else 'matches'} {name}", notes, insert)
+
+
+def check_validation(check: dict | None, name: str = "") -> dict | None:
+    """:func:`validation` of a ReferenceCheck (its to_dict, as the portal's validation
+    report keeps it), or None without one."""
+    if not check:
+        return None
+    from .reference_support import brief, possible_read_error, unresolved_run
+    diffs = check.get("differences") or []
+    status = check.get("status") or ""
+    return validation({
+        "name": name, "status": status, "aligned": status in _ALIGNED,
+        "identity": check.get("identity"), "ref_len": check.get("ref_len"),
+        "plasmid_len": check.get("plasmid_len"), "ref_covered": check.get("ref_covered"),
+        "plasmid_covered": check.get("plasmid_covered"), "n_differences": len(diffs),
+        "unresolved_runs": sum(1 for d in diffs if unresolved_run(d)),
+        "possible_read_errors": sum(1 for d in diffs if possible_read_error(d)),
+        "real_differences": sum(1 for d in diffs
+                                if not unresolved_run(d) and not possible_read_error(d)),
+        "differences": [brief(d) for d in diffs
+                        if not unresolved_run(d) and not possible_read_error(d)]})
+
+
+def validation_text(v: dict | None) -> str:
+    """A Validation in one line, for a CSV cell or the command line: "DIFFERS: 2 differences
+    from pUC19 ...", "MATCH (insert): matches pGFP; insert: 1,200 bp, 19% of the plasmid"."""
+    if not v:
+        return ""
+    head = v["label"] + (" (insert)" if v.get("insert") else "")
+    rest = "; ".join([x for x in [v.get("reason")] + list(v.get("notes") or []) if x])
+    return f"{head}: {rest}" if rest else head
+
+
 @dataclass
 class ReferenceCheck:
     verdict: str                          # PASS | WARN | FAIL
@@ -293,7 +417,8 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
     Shared by the report (its summary by QC), the portal (the run page's batch table) and
     the command line, so they all say the same."""
     from .reference_match import read_match
-    from .reference_support import briefs, describe_differences, signature, unresolved_run
+    from .reference_support import (briefs, describe_differences, possible_read_error,
+                                    signature, unresolved_run)
     from .steps.variants import checks_region
 
     run_dir = Path(run_dir)
@@ -339,6 +464,12 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
         "likely_artifacts": sum(1 for d in diffs if d.get("likely_artifact")) if aligned else None,
         # long runs' lengths the reads don't settle (a warning, not a difference)
         "unresolved_runs": sum(1 for d in diffs if unresolved_run(d)) if aligned else None,
+        # changes of a base or a few where reads often go wrong, which the reads don't back,
+        # and the differences the reads do back (Validation, 1.3.5)
+        "possible_read_errors": (sum(1 for d in diffs if possible_read_error(d))
+                                 if aligned else None),
+        "real_differences": (sum(1 for d in diffs if not unresolved_run(d)
+                                 and not possible_read_error(d)) if aligned else None),
         # each difference in a few words, most serious first, and one key for the set (the run
         # page shows them and groups the samples carrying the same changes)
         "differences": briefs(diffs) if aligned else None,
@@ -373,6 +504,7 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
                             "more": (nxt["differences"] - best["differences"]
                                      if nxt.get("tier") == best.get("tier") else None)}
     out["cover"] = identity_coverage(out)
+    out["validation"] = validation(out)
     return out
 
 
@@ -381,7 +513,7 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
 SUMMARY_COLUMNS = [
     "barcode", "alias", "reference", "chosen", "identity_pct", "differences", "substitutions",
     "insertions_deletions", "where_reads_often_go_wrong", "what_differs", "reference_bp", "plasmid_bp",
-    "plasmid_bp_range", "size_difference_bp", "reference_check", "qc_verdict",
+    "plasmid_bp_range", "size_difference_bp", "reference_check", "qc_verdict", "validation",
 ]
 
 
@@ -424,6 +556,7 @@ def summary_row(barcode: str, alias: str, rr: dict | None, *, chosen: str | None
         num("n_differences"), num("snps"), num("indels"), num("likely_artifacts"),
         cell(what_differs(rr)), rr.get("ref_len") or "", rr.get("plasmid_len") or "", length_range or "", delta,
         rr.get("verdict", ""), qc_verdict or "",
+        cell(validation_text(rr.get("validation") or validation(rr))) if rr else "",
     ]
 
 

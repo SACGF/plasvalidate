@@ -1,5 +1,5 @@
-LOCUS       barcode01               6361 bp    DNA     circular SYN 28-NOV-2026
-DEFINITION  barcode01, PlasValidate 1.3.4 consensus, QC FAIL, vs demo_design
+LOCUS       barcode01               6361 bp    DNA     circular SYN 02-DEC-2026
+DEFINITION  barcode01, PlasValidate 1.3.4 consensus, QC PASS, vs demo_design
             99.98% (reverse complement).
 ACCESSION   .
 VERSION     .
@@ -9,7 +9,7 @@ SOURCE
             .
 COMMENT     Annotated with pLannotate v2.0.0
             Assembled from the reads of barcode01 by PlasValidate 1.3.4; QC
-            verdict FAIL; checked against demo_design.
+            verdict PASS; checked against demo_design.
 FEATURES             Location/Qualifiers
      CDS             4253..4296
                      /note="LacZα fragment of β-galactosidase; lacZ fragment"

@@ -330,6 +330,10 @@ def _sample_brief(s: models.Sample) -> dict:
     return {"id": s.id, "barcode": s.barcode, "alias": s.alias, "role": s.role or "sample",
             "status": job.status if job else models.JOB_PENDING,
             "verdict": job.verdict if job else None,
+            # 1.3.5: the QC verdict no longer counts the design ("verdict" is the same, kept
+            # for one release), and the comparison with the design is the validation
+            "qc_verdict": job.verdict if job else None,
+            "validation": _web()._validation(job) if job else None,
             "reason": job.verdict_reason if job else None,
             "length": job.length if job else None,
             "url": f"/api/v1/samples/{s.id}"}
@@ -411,6 +415,9 @@ def get_sample(sample_id: int, actor: auth.ApiActor = Depends(read),
                 "role": s.role or "sample",
                 "status": job.status if job else models.JOB_PENDING,
                 "verdict": job.verdict if job else None, "reasons": reasons,
+                "qc_verdict": job.verdict if job else None,
+                "validation": webapp._validation(job) if job else None,
+                "qc_steps": webapp._qc_steps(job),
                 "measured": measured,
                 "reference": webapp._ref_result(job),
                 "error": jobs.public_error(job.error) if job else None,

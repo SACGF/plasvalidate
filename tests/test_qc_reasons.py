@@ -97,14 +97,19 @@ def _assembled_run(extra_variant_status: str | None = None) -> Path:
 
 
 class TestWarnings(unittest.TestCase):
-    def test_a_reference_not_found_is_a_warning(self):
+    # 1.3.5: a design asked for and not used is the sample's Validation, NOT COMPARED, with
+    # why; it is no longer a QC warning
+    def test_a_reference_not_found_is_not_compared(self):
         rec = qc.run(_assembled_run("reference_not_found"))[0]
-        self.assertTrue(any("not checked against it" in r for r in rec.reasons), rec.reasons)
-        self.assertNotEqual(rec.verdict, "PASS")
+        self.assertFalse(any("not checked against it" in r for r in rec.reasons), rec.reasons)
+        self.assertEqual(rec.validation, "NOT_COMPARED")
+        self.assertIn("no design matched this sample's name", rec.validation_reason)
 
-    def test_an_unusable_reference_is_a_warning(self):
+    def test_an_unusable_reference_is_not_compared(self):
         rec = qc.run(_assembled_run("reference_unusable"))[0]
-        self.assertTrue(any("could not be used" in r for r in rec.reasons), rec.reasons)
+        self.assertFalse(any("could not be used" in r for r in rec.reasons), rec.reasons)
+        self.assertEqual(rec.validation, "NOT_COMPARED")
+        self.assertIn("could not be used", rec.validation_reason)
 
     def test_salvaged_chunks_are_named(self):
         d = _assembled_run()

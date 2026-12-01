@@ -64,19 +64,21 @@ class TestDifferencesInTheReport(unittest.TestCase):
         self.assertEqual(aid["primers"]["forward"]["seq"],
                          seq[aid["primers"]["forward"]["from"] - 1:aid["primers"]["forward"]["to"]])
         rows = {i[0]: i for i in data["checks"]["items"]}
-        # one difference is one failed check, the identity said in the same row (1.2: the
-        # separate green "Identity >= 99%" row beside a failed match is gone)
-        self.assertEqual(rows["Matches the reference"][1], "1 difference · identity 99.98%")
-        self.assertEqual(rows["Matches the reference"][2], "fail")
+        # 1.3.5: the design is not a QC check; a difference the reads back is the
+        # Validation's DIFFERS, beside the QC verdict
+        self.assertNotIn("Matches the reference", rows)
         self.assertNotIn("Identity ≥ 99%", rows)
+        v = data["reference"]["validation"]
+        self.assertEqual(v["state"], "DIFFERS")
+        self.assertTrue(v["reason"].startswith("1 difference from "), v["reason"])
 
-    def test_the_identity_is_said_in_the_match_row(self):
-        for ident in ("97.500", "93.000"):
+    def test_a_low_identity_is_said_in_the_validation(self):
+        for ident, state, said in (("97.500", "DIFFERS", "97.50%"), ("93.000", "NO_MATCH", "93.0%")):
             run, _ = _with_reference(
                 f"barcode01\t5000\t5000\t3\t0\t0\t3\t0\t{ident}\tok\t100.0\t100.0", [])
-            rows = {i[0]: i for i in gr.extract(run, "barcode01")["checks"]["items"]}
-            self.assertEqual(rows["Matches the reference"][1:],
-                             [f"3 differences · identity {float(ident):.2f}%", "fail"], ident)
+            v = gr.extract(run, "barcode01")["reference"]["validation"]
+            self.assertEqual(v["state"], state, ident)
+            self.assertIn(said, v["reason"])
 
     def test_a_size_conflict_does_not_colour_the_read_length_row(self):
         # the replicates disagreeing with the reads' size is not the reads disagreeing with
@@ -109,10 +111,9 @@ class TestDifferencesInTheReport(unittest.TestCase):
         self.assertTrue(v["region"])
         self.assertAlmostEqual(v["plasmid_covered"], 0.063)
         self.assertEqual(v["ref_len"], 316)
-        rows = {i[0]: i for i in data["checks"]["items"]}
-        self.assertEqual(rows["Matches the reference"][1],
-                         "identical over the 316 bp it covers (6% of the plasmid)")
-        self.assertEqual(rows["Matches the reference"][2], "warn")
+        val = data["reference"]["validation"]
+        self.assertEqual((val["state"], val["insert"]), ("MATCH", True))
+        self.assertEqual(val["notes"], ["insert: 316 bp, 6% of the plasmid"])
 
     def test_a_reference_covering_part_of_the_plasmid_says_so(self):
         run, _ = _with_reference("barcode01\t3000\t5000\t0\t0\t0\t0\t0\t100.000\tpartial\t100.0\t60.0",
@@ -120,16 +121,16 @@ class TestDifferencesInTheReport(unittest.TestCase):
         data = gr.extract(run, "barcode01")
         v = data["verification"]
         self.assertTrue(v["extra_plasmid"])
-        rows = {i[0]: i for i in data["checks"]["items"]}
-        self.assertEqual(rows["Matches the reference"][1:],
-                         ["the reference covers only 60% of the plasmid", "fail"])
+        val = data["reference"]["validation"]
+        self.assertEqual(val["state"], "PARTIAL")
+        self.assertIn("covers 60% of the plasmid", val["reason"])
 
     def test_an_identical_full_reference_passes(self):
         run, _ = _with_reference("barcode01\t5000\t5000\t0\t0\t0\t0\t0\t100.000\tidentical\t100.0\t100.0",
                                  [])
         data = gr.extract(run, "barcode01")
-        rows = {i[0]: i for i in data["checks"]["items"]}
-        self.assertEqual(rows["Matches the reference"][1:], ["identical", "pass"])
+        self.assertEqual(data["reference"]["validation"]["state"], "MATCH")
+        self.assertEqual(data["verdict"]["status"], "PASS")
         self.assertEqual(data["verification"]["differences"], [])
 
 
