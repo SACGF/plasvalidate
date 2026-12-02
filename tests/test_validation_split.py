@@ -33,6 +33,17 @@ class TestValidationStates(unittest.TestCase):
         self.assertIn("1 difference from pUC19-GFP", v["reason"])
         self.assertIn("Ala72Val", v["reason"])
 
+    def test_the_reason_lists_only_the_differences_the_reads_back(self):
+        rr = _rr(identity=99.97, n_differences=3, real_differences=2, unresolved_runs=1,
+                 differences=["Ala72Val", "T→G at 353", "−A at 4,175 in a run of 11 A"],
+                 backed_differences=["Ala72Val", "T→G at 353"])
+        v = validation(rr)
+        self.assertEqual(v["reason"], "2 differences from pUC19-GFP: Ala72Val; T→G at 353")
+        self.assertEqual(v["notes"], ["1 run length unresolved"])
+        # stored before the list was kept: the full list only when it is all of them
+        rr.pop("backed_differences")
+        self.assertEqual(validation(rr)["reason"], "2 differences from pUC19-GFP")
+
     def test_only_possible_read_errors_is_a_match_with_a_note(self):
         v = validation(_rr(identity=99.98, n_differences=1, real_differences=0,
                            possible_read_errors=1))
