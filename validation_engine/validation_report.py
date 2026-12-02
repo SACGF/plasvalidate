@@ -25,7 +25,8 @@ DIFF_COLUMNS = (
     "plasmid_pos", "reference_pos", "kind", "change", "plasmid_bases", "reference_bases",
     "impact", "consequence", "gene", "codon", "reference_codon", "plasmid_codon",
     "reference_aa", "plasmid_aa", "hgvs", "features", "reads_as_here_pct",
-    "reads_as_reference_pct", "reads", "what_the_reads_suggest", "where_reads_often_go_wrong")
+    "reads_as_reference_pct", "reads", "what_the_reads_suggest", "where_reads_often_go_wrong",
+    "counts")
 
 
 def _cell(value) -> str:
@@ -40,7 +41,10 @@ def differences_csv(diffs: list[dict], delimiter: str = ",") -> str:
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=delimiter, lineterminator="\n")
     w.writerow(DIFF_COLUMNS)
+    from .reference_support import table_row
     pct = lambda x: "" if x is None else f"{x * 100:.1f}"           # noqa: E731
+    # counts: whether the Validation counts it (1.3.5): "yes", or why not
+    why_not = {"read_error": "no: possible read error", "run": "no: run length unresolved"}
     for d in diffs:
         c = d.get("coding") or {}
         w.writerow([
@@ -51,7 +55,8 @@ def differences_csv(diffs: list[dict], delimiter: str = ",") -> str:
             c.get("aa_ref", ""), c.get("aa_alt", ""), c.get("hgvs", ""),
             _cell("; ".join(f["name"] for f in d.get("features") or [])),
             pct(d.get("plasmid_share")), pct(d.get("reference_share")), d.get("depth") or "",
-            _cell(d.get("reading")), "yes" if d.get("likely_artifact") else "no"])
+            _cell(d.get("reading")), "yes" if d.get("likely_artifact") else "no",
+            why_not.get(table_row(d)["doubt"], "yes")])
     return buf.getvalue()
 
 

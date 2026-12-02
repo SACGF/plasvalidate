@@ -126,7 +126,7 @@ class TestRuns(_Anon):
         base = f"/r/{s.public_id}/reference-validation/{v.id}"
         page = self.client.get(base)
         self.assertEqual(page.status_code, 200)
-        self.assertIn("FAIL", page.text)
+        self.assertIn("DIFFERS", page.text)          # the Validation (1.3.5), not FAIL
         self.assertIn("2,501", page.text)
         self.assertIn(f'href="{base}/report.html"', page.text)
         self.assertNotIn("/samples/", page.text)              # no owner-gated links

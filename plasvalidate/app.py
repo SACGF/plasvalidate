@@ -206,6 +206,7 @@ templates.env.globals.update(
     # 1.3.5: the QC column's ring and the Validation column's pill, each on its own
     validation_of=lambda job: _validation(job),
     qc_ring=lambda job: _qc_ring(job),
+    refval_validation=lambda v: _refval_validation(v),
     val_pop=lambda sample: _val_pop(sample),
     # the % linearised column: shown when a sample has a cut site, filled once it has run
     linearised=lambda job: _linearised(job),
@@ -808,6 +809,9 @@ def _job_row(sample: models.Sample, positions: dict | None = None,
         "mix_summary": _mix_summary(sample),
         # the check against the run's references, for the Reference column and its tally
         "ref": _ref_result(job),
+        # the Validation cell before its check: the design chosen for it, or the closest
+        "ref_waiting": (sample.reference.name if sample.reference_mode == "chosen"
+                        and sample.reference else "closest match"),
         "validation": _validation(job) if job and job.status == models.JOB_DONE else None,
         "qc_steps": _qc_steps(job) if job and job.status == models.JOB_DONE else None,
         "ref_mode": sample.reference_mode if sample.run.ref_set_id else None,
@@ -910,6 +914,22 @@ def _validation(job: "models.Job | None") -> dict | None:
     return v
 
 
+def _refval_validation(v: "models.RefValidation") -> dict | None:
+    """A finished "Validate against a design" run's Validation, from its stored check (and the
+    design its name names, when another), with the pill's class; None for one with no check
+    stored."""
+    try:
+        details = json.loads(v.details or "{}") or {}
+    except ValueError:
+        return None
+    if not details.get("status"):
+        return None
+    from validation_engine.reference_validation import check_validation
+    out = check_validation(details, v.reference_name or v.ref_name or "", details.get("intended"))
+    out["cls"] = _VALIDATION_PILL.get(out["state"], "na")
+    return out
+
+
 def _qc_steps(job: "models.Job | None") -> list | None:
     """A finished sample's QC by step (qc.qc_steps, stored as the sample finished), or None
     for one run before 1.3.5 or a blank well."""
@@ -946,7 +966,7 @@ def _qc_ring(job: "models.Job | None") -> str:
     pop = json.dumps({"k": "qc", "sample": sample.alias or sample.barcode, "verdict": job.verdict,
                       "steps": steps, "url": _report_url(sample)})
     said = "QC by step: " + ", ".join(f'{st["label"]} {st["state"].upper()}' for st in steps)
-    return (f'<button type="button" class="qcring" data-pop="{escape(pop)}" '
+    return (f'<button type="button" class="qcring" data-pop-key="qc-{sample.id}" data-pop="{escape(pop)}" '
             f'aria-haspopup="dialog" aria-expanded="false" aria-label="{escape(said)}">'
             f'<svg width="{size}" height="{size}" viewBox="0 0 {size} {size}" '
             f'aria-hidden="true">{"".join(paths)}</svg></button>')
@@ -962,7 +982,7 @@ def _val_pop(sample: models.Sample) -> str:
     rr = _ref_result(sample.job) or {}
     return json.dumps({"k": "val", "sample": sample.alias or sample.barcode,
                        "v": _validation(sample.job), "name": rr.get("name", ""),
-                       "cover": rr.get("cover"), "table": rr.get("diff_table") or [],
+                       "cover": rr.get("cover"), "table": rr.get("diff_table") or [], "total": rr.get("n_differences") or 0,
                        "diffs": [] if rr.get("diff_table") else (rr.get("differences") or []),
                        "url": _report_url(sample)})
 
@@ -6389,11 +6409,14 @@ def _no_reference_info(sample: models.Sample, public_id: str | None) -> dict | N
         return {"state": "compare", "url": (f"/r/{public_id}/validate" if public_id
                                             else f"/samples/{sample.id}/validate")}
     try:
-        n_diff = len((json.loads(v.details or "{}") or {}).get("differences") or [])
+        details = json.loads(v.details or "{}") or {}
     except ValueError:
-        n_diff = None
+        details = {}
+    n_diff = len(details.get("differences") or []) if details else None
     return {"state": "later", "name": v.ref_name, "identity": v.identity,
             "n_differences": n_diff, "verdict": v.verdict,
+            # 1.3.5: the report shows its Validation, not the old verdict
+            "validation": _refval_validation(v),
             "when": v.created_at.strftime("%d %b %Y") if v.created_at else "",
             "url": (f"/r/{public_id}/reference-validation/{v.id}" if public_id
                     else f"/samples/{sample.id}/reference-validation/{v.id}/report")}

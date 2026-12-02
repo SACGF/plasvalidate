@@ -39,10 +39,10 @@ class TestValidationStates(unittest.TestCase):
                          "plasmid": "T", "feature": "GFP", "frame": "missense Ala72Val",
                          "plasmid_share": 0.984, "depth": 184, "likely_artifact": False})
         self.assertEqual(row, {"pos": 2115, "change": "C→T", "where": "GFP: missense Ala72Val",
-                               "reads": "98% of 184 reads", "doubt": ""})
+                               "reads": "98.4% of 184 reads", "doubt": ""})
         row = table_row({"kind": "SNP", "plasmid_pos": 40, "design": "G", "plasmid": "A",
                          "plasmid_share": 0.4, "likely_artifact": True})
-        self.assertEqual((row["reads"], row["doubt"]), ("40% of reads", "read_error"))
+        self.assertEqual((row["reads"], row["doubt"]), ("40.0% of reads", "read_error"))
         row = table_row({"kind": "DEL", "plasmid_pos": 900, "design": "ACGTACGT",
                          "removes": [{"name": "lacZα", "bases": 8, "length": 300}]})
         self.assertEqual((row["change"], row["where"]), ("−8 bp", "removes lacZα"))
@@ -250,10 +250,10 @@ class TestValidateCommandText(unittest.TestCase):
         self.assertIn("Validation: DIFFERS against pA4 (the design)", t)
         self.assertIn("1 difference from pA4: SmR missense Arg238Trp (C→T, 98.0%)", t)
         self.assertIn("Identity     99.97%", t)
-        self.assertIn("100.0% of the design (3,667 of 3,667 bp)", t)
+        self.assertIn("the plasmid covers 100% of the design (3,667 of 3,667 bp)", t)
         self.assertIn("2: 1 counted, 1 possible read error, 0 run lengths unresolved", t)
-        self.assertRegex(t, r"3,251 +C→T +SmR: missense Arg238Trp +98% of 537 reads")
-        self.assertRegex(t, r"1,084 +C→T +- +60% of 400 reads  \(possible read error\)")
+        self.assertRegex(t, r"3,251 +C→T +SmR: missense Arg238Trp +98.0% of 537 reads")
+        self.assertRegex(t, r"1,084 +C→T +- +60.0% of 400 reads  \(possible read error\)")
         self.assertTrue(t.endswith("Wrote /o/barcode04.validation.html"))
 
     def test_without_the_steps_the_reasons_stand_alone(self):
@@ -282,6 +282,111 @@ class TestValidateCommandText(unittest.TestCase):
         html = refreport._in_short(ctx, _CHECK)
         self.assertIn('class="qcsteps"', html)
         self.assertIn("<b>Consensus</b>", html)
+
+    def test_the_html_reports_why_is_in_the_validations_words(self):
+        from plasvalidate import refreport
+        # a MATCH whose one change is a possible read error: not "differs at 1 position"
+        check = dict(_CHECK, differences=[_CHECK["differences"][1]],
+                     failures=["differs from the reference at 1 position (identity 99.97%)"])
+        html = refreport._in_short({"check": check, "reference_name": "pA4"}, check)
+        self.assertIn("<b>Why MATCH:</b>", html)
+        self.assertIn("1 possible read error", html)
+        self.assertNotIn("differs from the reference", html)
+        self.assertIn('class="why info"', html)
+        # named for another design of the set: NO MATCH, in red
+        ok = dict(_CHECK, differences=[])
+        html = refreport._in_short({"check": ok, "reference_name": "pSwap",
+                                    "intended": "BatchA_2"}, ok)
+        self.assertIn("named for BatchA_2, but closest to pSwap", html)
+        self.assertIn('class="why fail"', html)
+
+
+
+class TestReviewFixes(unittest.TestCase):
+    """The 2 Dec review's fixes to the Validation's rules and wording."""
+
+    def test_a_shared_backbone_is_no_match(self):
+        v = validation(_rr(status="partial", ref_covered=0.56, plasmid_covered=0.657,
+                           identity=100.0))
+        self.assertEqual(v["state"], "NO_MATCH")
+        self.assertIn("share only part of their sequence", v["reason"])
+        self.assertIn("covers 56% of pUC19-GFP", v["reason"])
+        # one side over 80%: still a part-match
+        self.assertEqual(validation(_rr(status="partial", ref_covered=0.56,
+                                        plasmid_covered=0.95))["state"], "PARTIAL")
+        # an insert covers part of the plasmid by design
+        self.assertEqual(validation(_rr(status="region", ref_covered=1.0,
+                                        plasmid_covered=0.2))["state"], "MATCH")
+
+    def test_a_partial_check_of_the_whole_design_says_what_is_extra(self):
+        v = validation(_rr(status="partial", ref_covered=1.0, plasmid_covered=0.97,
+                           plasmid_len=6560))
+        self.assertEqual(v["state"], "PARTIAL")
+        self.assertEqual(v["reason"],
+                         "pUC19-GFP covers 97% of the plasmid: about 200 bp of the plasmid are not in it")
+        self.assertNotIn("covers 100%", v["reason"])
+
+    def test_shares_near_a_line_round_down(self):
+        self.assertEqual(validation(_rr(identity=94.96))["reason"],
+                         "only 94.9% identical to pUC19-GFP")
+        v = validation(_rr(ref_covered=1.0, plasmid_covered=0.949, plasmid_len=7000))
+        self.assertIn("covers 94.9% of the plasmid", v["reason"])
+        from validation_engine.reference_support import brief, table_row
+        d = {"kind": "SNP", "plasmid_pos": 1084, "design": "C", "plasmid": "T",
+             "plasmid_share": 0.9996, "depth": 432, "likely_artifact": True}
+        self.assertEqual(table_row(d)["reads"], "99.9% of 432 reads")
+        self.assertIn("99.9%", brief(d))
+
+    def test_named_for_another_design_of_a_set(self):
+        check = {"status": "ok", "identity": 100.0, "ref_len": 100, "plasmid_len": 100,
+                 "ref_covered": 1.0, "plasmid_covered": 1.0, "differences": []}
+        self.assertEqual(check_validation(check, "pSwap")["state"], "MATCH")
+        v = check_validation(check, "pSwap", intended="BatchA_2")
+        self.assertEqual((v["state"], v["reason"]),
+                         ("NO_MATCH", "named for BatchA_2, but closest to pSwap"))
+        self.assertEqual(check_validation(check, "pSwap", intended="pSwap")["state"], "MATCH")
+
+    def test_the_depth_rescue_is_in_the_consensus_step(self):
+        steps = {st["key"]: st for st in qc.qc_steps([], [
+            "LOW DEPTH, sequence likely right: read-anchored consensus depth 18x is below the "
+            "20x target coverage"])}
+        self.assertEqual(steps["consensus"]["state"], "warn")
+        self.assertEqual(steps["reads"]["state"], "pass")
+
+    def test_the_differences_csv_says_which_count(self):
+        import csv
+        import io
+        from validation_engine.validation_report import differences_csv
+        rows = list(csv.DictReader(io.StringIO(differences_csv(_CHECK["differences"]))))
+        self.assertEqual([r["counts"] for r in rows], ["yes", "no: possible read error"])
+
+    def test_the_validate_text_names_each_side(self):
+        from validation_engine.cli import validate_text
+        t = validate_text(bc="b", alias="", run_name="r", qc_verdict="PASS", steps=_STEPS,
+                          check=dict(_CHECK, ref_covered=0.99, plasmid_covered=0.98), name="pA",
+                          n_designs=1, ref_len=3667, insert=False, plasmid_len=3667, written=[])
+        self.assertIn("the plasmid covers 99% of the design", t)
+        self.assertIn("the design covers 98% of the plasmid", t)
+
+
+class TestValidateCommandQcSteps(unittest.TestCase):
+    def test_steps_that_disagree_with_the_runs_verdict_are_not_shown(self):
+        from pathlib import Path
+        from unittest import mock
+        from validation_engine import cli
+        rec = qc.QCRecord(barcode="bc01", alias="a")
+        rec.verdict, rec.failures, rec.warnings = "PASS", [], []
+        with mock.patch.object(cli.qc_mod, "run", return_value=[rec]) as run:
+            self.assertIsNone(cli._qc_steps_of(Path("/nowhere"), "bc01", verdict="FAIL"))
+            self.assertIsNotNone(cli._qc_steps_of(Path("/nowhere"), "bc01", verdict="PASS"))
+            # the expected sizes reach the re-run, from qc_summary.tsv's rows
+            cli._qc_steps_of(Path("/nowhere"), "bc01", rows=[
+                {"barcode": "bc01", "alias": "a", "expected_size": "6000"}], verdict="PASS")
+            sheet = run.call_args.args[1]
+            self.assertIsNotNone(sheet)
+        rec.control = True
+        with mock.patch.object(cli.qc_mod, "run", return_value=[rec]):
+            self.assertIsNone(cli._qc_steps_of(Path("/nowhere"), "bc01", verdict="PASS"))
 
 
 if __name__ == "__main__":

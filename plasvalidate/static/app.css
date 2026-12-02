@@ -185,7 +185,7 @@ button.vpill:hover,button.vpill[aria-expanded=true]{box-shadow:0 0 0 2px current
 button.qcring:focus-visible,button.vpill:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .vpill + .refres{display:block}
 /* the ring's and the pill's popover (pvpop.js) */
-.pvpop{position:absolute;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;
+.pvpop{position:absolute;z-index:15;background:#fff;border:1px solid var(--line);border-radius:10px;
   box-shadow:0 6px 18px rgba(18,32,30,.16);padding:10px 14px;width:min(440px,calc(100vw - 16px));
   font-size:13px;line-height:1.45;color:var(--ink);white-space:normal;text-align:left}
 .pvpop .pp-hd{font-weight:600;display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:4px}
@@ -194,7 +194,8 @@ button.qcring:focus-visible,button.vpill:focus-visible{outline:2px solid var(--a
 .pvpop .pp-tbl{border-collapse:collapse;width:100%;margin-top:4px}
 .pvpop .pp-tbl th{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);
   font-weight:600;text-align:left;padding:3px 4px}
-.pvpop .pp-tbl td{padding:4px;border-top:1px solid var(--line);font-size:12.5px;vertical-align:top}
+.pvpop .pp-tbl td{padding:4px;border-top:1px solid var(--line);font-size:12.5px;vertical-align:top;overflow-wrap:anywhere}
+.pvpop .pp-hd,.pvpop .pp-foot,.pvpop .pp-notes,.pvpop .pp-list{overflow-wrap:anywhere}
 .pvpop .pp-tbl td:first-child{white-space:nowrap}
 .pvpop .pp-tbl .pl{font-size:10.5px;padding:1px 7px}
 .pvpop .pp-why{color:var(--muted)}.pvpop .pp-why div+div{margin-top:2px}

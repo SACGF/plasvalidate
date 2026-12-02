@@ -159,7 +159,7 @@ class TestReports(_Refval):
         html = Path(v.report_path).read_text()
         self.assertIn("What each difference does", html)
         self.assertIn("2,501", html)
-        self.assertIn("differs from the reference at 1 position", html)
+        self.assertIn("<b>Why DIFFERS:</b><ul><li>1 difference from pDesign: T→A at 2,501", html)   # the Validation (1.3.5)
         self.assertNotIn("matches the reference base for base", html)
 
     def test_the_rebuilt_report_lists_it_too(self):
@@ -168,7 +168,7 @@ class TestReports(_Refval):
         Path(v.report_path).unlink()
         html = webapp._ref_report_html(sample, v)
         self.assertIn("2,501", html)
-        self.assertIn("FAIL", html)
+        self.assertIn("DIFFERS", html)
         self.assertNotIn("matches the reference base for base", html)
 
     def test_an_older_row_without_the_list_does_not_claim_a_match(self):

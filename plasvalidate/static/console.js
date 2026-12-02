@@ -66,7 +66,7 @@ function qcRing(r) {
   });
   // its popover (pvpop.js): each step, its state and why
   var pop = window.pvPop ? window.pvPop.qc(r.alias || r.barcode, r.verdict, steps, _reportHref(r)) : '';
-  return '<button type="button" class="qcring" data-pop="' + escAttr(pop) + '" aria-haspopup="dialog" ' +
+  return '<button type="button" class="qcring" data-pop-key="qc-' + r.sample_id + '" data-pop="' + escAttr(pop) + '" aria-haspopup="dialog" ' +
     'aria-expanded="false" aria-label="' + escAttr('QC by step: ' + said.join(', ')) + '"><svg width="' + size +
     '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' + p + '</svg></button>';
 }
@@ -77,10 +77,17 @@ function vPill(r) {
   var v = r.validation;
   if (!v) return '';
   var pop = window.pvPop ? window.pvPop.val(r.alias || r.barcode, v, r.ref, _reportHref(r)) : '';
-  return '<button type="button" class="pl vpill ' + escAttr(v.cls) + '" data-rank="' + V_RANK[v.state] +
+  return '<button type="button" class="pl vpill ' + escAttr(v.cls) + '" data-pop-key="val-' + r.sample_id + '" data-rank="' + V_RANK[v.state] +
     '" data-pop="' + escAttr(pop) + '" aria-haspopup="dialog" aria-expanded="false" aria-label="' +
     escAttr('Validation ' + v.label + (v.reason ? ': ' + v.reason : '')) + '">' + escAttr(v.label) +
     (v.insert ? ' (insert)' : '') + '</button>';
+}
+
+// the Validation cell before (or without) a check: as the server's ref_cell draws it
+function waitRef(r) {
+  if (r.control) return '<span class="bc">-</span>';
+  if (r.status === 'done' || r.status === 'error') return '<span class="bc">not compared</span>';
+  return '<span class="bc">' + escAttr(r.ref_waiting || 'closest match') + ', to come</span>';
 }
 
 function delivCell(r) {
@@ -331,7 +338,10 @@ function applyRows(rows) {
     // the Reference column: once the sample is checked, the design, identity and verdict
     // (left alone on the configure screen, where it holds the design picker)
     var rf = document.getElementById('ref-' + r.sample_id);
-    if (rf && r.ref && !rf.querySelector('select')) _setCell(rf, vPill(r) + refCell(r.ref, r.run_id));
+    if (rf && !rf.querySelector('select')) {
+      if (r.ref) _setCell(rf, vPill(r) + refCell(r.ref, r.run_id));
+      else if (rf.querySelector('.vpill')) _setCell(rf, waitRef(r));
+    }
     var tr = s && s.closest('tr');
     if (tr && r.ref) { tr.setAttribute('data-ref', r.ref.name || ''); tr.setAttribute('data-dkey', diffKey(r.ref)); }
     _setCell(document.getElementById('time-' + r.sample_id), timeCell(r));
@@ -643,9 +653,18 @@ function _parseDur(s) {
 function _statusRank(td) {
   if (!td) return 99;
   if (td.querySelector('.sp-ring')) return 0;                 // running
-  var t = td.textContent.trim().toLowerCase();
-  var order = ['running', 'queued', 'pending', 'error', 'pass', 'warn', 'fail', 'done'];
-  for (var i = 0; i < order.length; i++) if (t.indexOf(order[i]) >= 0) return i;
+  // by the stored status and the pill's verdict, not the cell's text: a reason saying
+  // "error" or "pass" no longer moves a WARN or FAIL
+  var st = td.getAttribute('data-status') || '';
+  var order = ['running', 'queued', 'pending', 'error'];
+  if (order.indexOf(st) >= 0) return order.indexOf(st);
+  if (st === 'done') {
+    var p = td.querySelector('.pl');
+    if (p && p.classList.contains('pass')) return 4;
+    if (p && p.classList.contains('warn')) return 5;
+    if (p && p.classList.contains('fail')) return 6;
+    return 7;
+  }
   return 98;
 }
 function _cellVal(tr, idx, type) {
@@ -655,7 +674,7 @@ function _cellVal(tr, idx, type) {
   if (type === 'time') return _parseDur(s);
   if (type === 'status') return _statusRank(td);
   // the Validation column: MATCH, DIFFERS, PARTIAL, NO MATCH, NOT COMPARED, then unchecked
-  if (type === 'validation') { var vp = td.querySelector('.vpill'); return vp ? +vp.getAttribute('data-rank') : 9; }
+  if (type === 'validation') { var vp = td.querySelector('.vpill'); return vp ? +vp.getAttribute('data-rank') : null; }
   return s.toLowerCase();
 }
 function sortRows(table, idx, type, dir) {

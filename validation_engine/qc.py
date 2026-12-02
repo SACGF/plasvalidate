@@ -1331,7 +1331,7 @@ _PRESET_COLUMNS = ["preset", "not_run"]
 # reason none of them knows goes to "other", shown only when it holds something.
 QC_STEPS = (
     ("reads", "Reads", (
-        "reads indicate ~", "read-length ~", "damaged read file", "low depth ", "LOW DEPTH",
+        "reads indicate ~", "read-length ~", "damaged read file", "low depth ",
         "low read diversity", "not assembled: too few reads")),
     ("assembly", "Assembly", (
         "not assembled", "no assembly produced", "not finished:", "not processed:",
@@ -1340,7 +1340,7 @@ QC_STEPS = (
         "larger than any plasmid", "circularity not supported", "assembly not circularised",
         "tandem-repeat (concatemer")),
     ("consensus", "Consensus", (
-        "consensus depth", "read agreement", "most reads disagree", "Medaka", "polish",
+        "LOW DEPTH", "consensus depth", "read agreement", "most reads disagree", "Medaka", "polish",
         "homopolymer length", "repeat array")),
     ("sample", "Sample", (
         "not a single plasmid", "second plasmid", "mixed clone", "second version",

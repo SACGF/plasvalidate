@@ -16,7 +16,7 @@
   <table class="tbl">
     <thead><tr>
       <th>Reference</th><th>Status</th><th style="text-align:right">Identity</th>
-      <th style="text-align:right">SNP</th><th style="text-align:right">Indel bp</th><th>Verdict</th><th>Report</th>
+      <th style="text-align:right">SNP</th><th style="text-align:right">Indel bp</th><th>Validation</th><th>Report</th>
     </tr></thead>
     <tbody>
     {% for v in validations %}
@@ -32,7 +32,7 @@
         <td class="ln mono">{{ '%.2f%%'|format(v.identity) if v.identity is not none else '-' }}</td>
         <td class="ln mono">{{ v.n_snp if v.n_snp is not none else '-' }}</td>
         <td class="ln mono">{{ v.indel_bp if v.indel_bp is not none else '-' }}</td>
-        <td>{% if v.verdict %}<span class="pl {{ 'pass' if v.verdict=='PASS' else ('warn' if v.verdict=='WARN' else 'fail') }}">{{ v.verdict }}</span>{% else %}-{% endif %}</td>
+        <td>{%- set vv = refval_validation(v) if v.status == 'done' else none -%}{% if vv %}<span class="pl {{ vv.cls }}" title="{{ ([vv.reason] + vv.notes)|select|join('; ') }}">{{ vv.label }}{% if vv.insert %} (insert){% endif %}</span>{% elif v.verdict %}<span class="pl {{ 'pass' if v.verdict=='PASS' else ('warn' if v.verdict=='WARN' else 'fail') }}">{{ v.verdict }}</span>{% else %}-{% endif %}</td>
         <td><span class="dl">{% if v.status == 'done' %}<a href="/samples/{{ sample.id }}/reference-validation/{{ v.id }}/report" target="_blank">View</a>{% else %}<span class="bc">-</span>{% endif %}</span></td>
       </tr>
     {% endfor %}

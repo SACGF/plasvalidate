@@ -429,7 +429,8 @@ def reference_tally(run: models.Run) -> dict:
     table: a count per REFERENCE_CLASSES class (samples set to no reference left out)."""
     out = {key: 0 for key, _one, _many in REFERENCE_CLASSES}
     for s in run.samples:
-        if s.reference_mode == models.REF_NONE:
+        # left out: those set to no design, and blank wells (they have no plasmid to compare)
+        if s.reference_mode == models.REF_NONE or s.role == models.ROLE_NEGATIVE:
             continue
         out[reference_class(_result_of(s.job), s.job)] += 1
     return out

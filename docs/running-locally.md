@@ -84,9 +84,10 @@ one named after it or its alias; `--reference-match closest` takes the one its p
 from least instead, so a set of designs (4 plasmids for 48 clones, a parent and its mutants)
 needs no naming, and the run says which design each barcode was checked against. When a
 barcode's alias names another design than the closest (a clone called `pA-3` closest to pB),
-its reference check warns "named for pA, but closest to pB". A sample sheet's `reference` column, as
+its Validation is NO MATCH, "named for pA, but closest to pB" (with `--references` too). A sample sheet's `reference` column, as
 the portal reads it, names the design each barcode is checked against (or `none` for no check), and
-the run writes `reference_summary.tsv`, one row per barcode. `validation-engine validate --run OUT
+the run writes `reference_summary.tsv`, one row per barcode (its `validation` column; the old
+`reference_check` PASS/WARN/FAIL column is kept for 1.3.5 and deprecated). `validation-engine validate --run OUT
 --barcode BC` then writes that barcode's validation report (`BC.validation.html`, what each
 difference does, against the runner-up design too) and `BC.differences.csv`, against the design
 the run used, or `--references SET` (the closest; `--reference NAME` for one). It prints a short

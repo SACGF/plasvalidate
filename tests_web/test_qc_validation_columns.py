@@ -35,7 +35,7 @@ class ColumnsTest(_Run):
 
     def test_the_ring_beside_the_qc_verdict(self):
         page = self.client.get(f"/runs/{self.run_.id}").text
-        self.assertIn('<button type="button" class="qcring" data-pop="', page)
+        self.assertIn('<button type="button" class="qcring" data-pop-key="qc-1" data-pop="', page)
         self.assertIn('aria-label="QC by step: Reads PASS, Assembly PASS, Consensus WARN', page)
         self.assertEqual(page.count('class="qcring"'), 1)     # only the sample that has steps
         self.assertIn('#B7791F', page)                         # the amber arc
@@ -95,10 +95,68 @@ class ColumnsTest(_Run):
                          "DIFFERS: 1 difference from pB")
         self.assertEqual(by_bc["barcode04"]["validation"], "")
 
+    def test_a_finished_sample_without_a_check_is_not_compared(self):
+        s3 = self.samples[2]
+        s3.job.reference_result = None
+        self.db.commit()
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        cell = page.split('id="ref-3"')[1].split("</td>")[0]
+        self.assertIn("not compared", cell)
+        self.assertNotIn("to come", cell)
+        js = (webapp.Path(webapp.__file__).parent / "static" / "console.js").read_text()
+        self.assertIn("function waitRef(r)", js)
+        self.assertIn("else if (rf.querySelector('.vpill')) _setCell(rf, waitRef(r));", js)
+
+    def test_blank_wells_are_left_out_of_the_tally(self):
+        from plasvalidate import services
+        before = sum(services.reference_tally(self.run_).values())
+        self.samples[2].role = models.ROLE_NEGATIVE
+        self.db.commit()
+        self.assertEqual(sum(services.reference_tally(self.run_).values()), before - 1)
+
+    def test_the_api_validation_has_no_css_class(self):
+        from plasvalidate import api_v1
+        v = api_v1._api_validation(self.samples[1].job)
+        self.assertEqual(v["state"], "DIFFERS")
+        self.assertNotIn("cls", v)
+        self.assertIsNone(api_v1._api_validation(None))
+
+    def test_validate_against_a_design_lists_the_validation(self):
+        s2 = self.samples[1]
+        check = {"verdict": "FAIL", "status": "ok", "identity": 99.97, "ref_len": 3000,
+                 "plasmid_len": 3000, "ref_covered": 1.0, "plasmid_covered": 1.0,
+                 "differences": [{"kind": "SNP", "plasmid_pos": 10, "design": "A",
+                                  "plasmid": "C", "plasmid_share": 0.99, "depth": 100,
+                                  "likely_artifact": False}],
+                 "failures": [], "warnings": []}
+        v = models.RefValidation(sample_id=s2.id, status=models.JOB_DONE, verdict="FAIL",
+                                 reference_name="pB", details=json.dumps(check))
+        self.db.add(v)
+        self.db.commit()
+        page = self.client.get(f"/samples/{s2.id}/reference-validation").text
+        self.assertIn('<span class="pl info"', page)
+        self.assertIn(">DIFFERS</span>", page)
+        self.assertNotIn(">FAIL</span>", page)
+        # named for another design of the set: NO MATCH
+        v.details = json.dumps(dict(check, differences=[], intended="pA"))
+        self.db.commit()
+        self.assertEqual(webapp._refval_validation(v)["state"], "NO_MATCH")
+
+    def test_each_trigger_has_a_stable_key(self):
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        self.assertIn('class="qcring" data-pop-key="qc-1"', page)
+        self.assertIn('data-pop-key="val-2"', page)
+        pop = (webapp.Path(webapp.__file__).parent / "static" / "pvpop.js").read_text()
+        for needle in ("data-pop-key", "pointerType !== 'mouse'", "pointerdown", "quiet = true",
+                       "most serious of"):
+            self.assertIn(needle, pop)
+
     def test_the_sort_ranks_and_scripts(self):
         js = (webapp.Path(webapp.__file__).parent / "static" / "console.js").read_text()
         self.assertIn("type === 'validation'", js)
         self.assertIn("function qcRing(r)", js)
+        # unchecked rows last, whichever way the column sorts
+        self.assertIn("return vp ? +vp.getAttribute('data-rank') : null;", js)
         self.assertIn("window.pvPop.val(", js)
         pop = (webapp.Path(webapp.__file__).parent / "static" / "pvpop.js").read_text()
         self.assertIn("window.pvPop", pop)

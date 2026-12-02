@@ -2204,6 +2204,7 @@ def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, res, inser
         "verdict": v.verdict, "assembly_len": len(our),
         "created_at": _now().strftime("%Y-%m-%d %H:%M UTC"),
         "check": check.to_dict(), "msa": full_detail.get("msa"),
+        "intended": json.loads(v.details or "{}").get("intended"),
         "candidates": _candidates(ranked, name=lambda c: by_key[c.name].name),
         "runner": runner, "iupac": picks,
         "insert": ({"name": f"{best_ref.name} insert",
@@ -2336,7 +2337,16 @@ def run_reference_validation(validation_id: int) -> str:
         v.n_snp = sum(1 for d in check.differences if d["kind"] == "SNP")
         v.indel_bp = sum(d["bases"] for d in check.differences if d["kind"] != "SNP")
         v.redundancy_bp = full_detail["redundancy_bp"]
-        v.details = json.dumps(check.to_dict())
+        details = check.to_dict()
+        # a sample named for another design of the set than its closest (a swapped tube):
+        # NO MATCH, as the run's own check says (1.3.5)
+        if len(by_key) > 1:
+            from validation_engine.reference_match import intended_name
+            meant = intended_name(v.sample.alias, [r.name for r in by_key.values()],
+                                  v.sample.barcode)
+            if meant and meant != best_ref.name:
+                details["intended"] = meant
+        v.details = json.dumps(details)
 
         # the insert, checked by the engine as a region of the plasmid
         insert_seq = (references.load_seq(_Path(best_ref.insert_path)).upper()
