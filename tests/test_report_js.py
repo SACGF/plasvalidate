@@ -218,7 +218,7 @@ class ReportScriptTest(unittest.TestCase):
                       cells[0])
         self.assertIn("add designs when you set up a run", cells[0])
         self.assertEqual(cells[1:], ["Identity-", "Differences-", "Size vs reference-",
-                                     "Reference check-"])
+                                     "Validation-"])
         self.assertEqual(saved["nil"], ["-"] * 4)
         # the shared view draws the same strip, with the link to compare beside it
         shared = self._run(data, probe, validation={"state": "compare", "url": "/r/abc/validate"},
@@ -231,6 +231,40 @@ class ReportScriptTest(unittest.TestCase):
             "verdict": "FAIL", "when": "28 Oct 2026", "url": "/r/abc/reference-validation/3"})
         self.assertEqual(later["cells"][1:], ["Identity99.95%", "Differences2",
                                               "Size vs reference-", "Reference checkFAIL"])
+        # with its Validation (1.3.5), the Validation, not the old verdict
+        later = self._run(data, probe, validation={
+            "state": "later", "name": "pA", "identity": 99.95, "n_differences": 2,
+            "verdict": "FAIL", "when": "28 Oct 2026", "url": "/r/abc/reference-validation/3",
+            "validation": {"state": "DIFFERS", "label": "DIFFERS", "reason": "2 differences from pA",
+                           "notes": [], "insert": False}})
+        self.assertEqual(later["cells"][4], "ValidationDIFFERS2 differences from pA")
+
+    def test_the_differences_cell_counts_as_the_validation_does(self):
+        # 1.3.5 review: a MATCH whose only change is a possible read error reads "None counted",
+        # in green, and a DIFFERS with a backed change at a read-error site no longer calls it one
+        data = _with_reference(_demo())
+        probe = """
+          var c=[].filter.call(document.querySelectorAll('.refsum .rs-cell'),function(x){
+            return x.querySelector('.k').textContent==='Differences';})[0];
+          out.text=c.textContent;out.cls=c.querySelector('.v').className;
+          out.chip=!!document.querySelector('.verdicts .chip svg.glyph');"""
+        r = data["reference"]
+        r.update(n_differences=1, snps=1, indels=0, likely_artifacts=1, possible_read_errors=1,
+                 real_differences=0, unresolved_runs=0,
+                 validation={"state": "MATCH", "label": "MATCH", "reason": "matches pDemo-design",
+                             "notes": ["1 possible read error"], "insert": False})
+        got = self._run(data, probe)
+        self.assertIn("None counted", got["text"])
+        self.assertIn("1 possible read error: noted, not counted", got["text"])
+        self.assertIn("ok", got["cls"])
+        self.assertTrue(got["chip"], "the Validation chip has its symbol")
+        r.update(possible_read_errors=0, real_differences=1,
+                 validation={"state": "DIFFERS", "label": "DIFFERS", "reason": "1 difference",
+                             "notes": [], "insert": False})
+        got = self._run(data, probe)
+        self.assertIn("Yes · 1 substitution", got["text"])
+        self.assertNotIn("read error", got["text"])
+        self.assertIn("info", got["cls"])
 
     def test_the_layout(self):
         out = self._run(_with_reference(_demo()), """

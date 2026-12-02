@@ -109,16 +109,25 @@ def _in_short(ctx: dict, check: dict) -> str:
     else:
         ok = check.get("verdict") == "PASS"
         lead = f'<p class="lead{" ok" if ok else ""}">{escape(_status_sentence(check))}</p>'
-    reasons = (check.get("failures") or []) + (check.get("warnings") or [])
+    # why, named by the Validation (1.3.5) and in its words: the differences the reads back,
+    # with possible read errors and unresolved run lengths as notes (the check's own reasons
+    # count every difference, so a MATCH would read as differing)
+    from validation_engine.reference_validation import check_validation
+    v = (check_validation(check, ctx.get("reference_name") or "", ctx.get("intended"))
+         if check.get("status") else None)
+    if v:
+        reasons = ([v["reason"]] if v["reason"] else []) + list(v["notes"])
+        if v["state"] == "MATCH" and not v["notes"]:
+            reasons = []
+        word = v["label"] + (" (insert)" if v["insert"] else "")
+        cls = {"NO_MATCH": "why fail", "DIFFERS": "why info", "MATCH": "why info",
+               "NOT_COMPARED": "why info"}.get(v["state"], "why")
+    else:                                # an old row rebuilt from its counts
+        reasons = (check.get("failures") or []) + (check.get("warnings") or [])
+        word = check.get("verdict") or ""
+        cls = "why fail" if word == "FAIL" else "why"
     why = ""
     if reasons:
-        # named by the Validation (1.3.5): a difference is DIFFERS, not a failure
-        from validation_engine.reference_validation import check_validation
-        v = check_validation(check, ctx.get("reference_name") or "") if check.get("status") else None
-        word = v["label"] if v else (check.get("verdict") or "")
-        bad = v["state"] == "NO_MATCH" if v else check.get("verdict") == "FAIL"
-        cls = ("why fail" if bad else "why info" if v and v["state"] in ("DIFFERS", "MATCH")
-               else "why")
         why = (f'<div class="{cls}"><b>Why {escape(word)}:</b><ul>'
                + "".join(f"<li>{escape(r)}</li>" for r in reasons) + "</ul></div>")
     sr = ctx.get("sample_result") or {}
@@ -465,7 +474,7 @@ def build_ref_report(ctx: dict) -> str:
     diffs_view, whole_view, blocks = _alignment(ctx.get("msa"))
     # the head shows the Validation (1.3.5) for a check that has one; an old row its verdict
     from validation_engine.reference_validation import check_validation
-    _v = check_validation(check, ref_name) if check.get("status") else None
+    _v = check_validation(check, ref_name, ctx.get("intended")) if check.get("status") else None
     head_chip = _validation_chip(_v) if _v else _verdict_chip(verdict)
 
     secs, num = [], [0]
@@ -500,9 +509,12 @@ def build_ref_report(ctx: dict) -> str:
     if ins and ins.get("check"):
         ic = ins["check"]
         idiffs = ic.get("differences") or []
+        iv = check_validation(ic, ins.get("name") or "the insert") if ic.get("status") else None
+        said = (f'<b>{escape(iv["label"])}</b>' + (f' ({escape(iv["reason"])})' if iv["reason"]
+                                                    else "")) if iv else "-"
         body = (f'<p class="lead small">{escape(ins.get("name") or "The insert")} '
                 f'({_n(ins.get("length"))} bp), checked as a region of the plasmid: '
-                f'identity {_pct(ic.get("identity"))}, verdict <b>{escape(ic.get("verdict") or "-")}</b>.'
+                f'identity {_pct(ic.get("identity"))}, Validation {said}.'
                 + (f' {escape(ic["summary"])}' if ic.get("summary") else "") + "</p>"
                 + (_cards(idiffs, {}) if idiffs else ""))
         sec("The insert", body)
@@ -639,9 +651,15 @@ details.whole{{margin-top:12px}}details.whole summary{{cursor:pointer;font-size:
 <div class="foot-note"><b>Methods.</b> The delivered plasmid was compared with the reference
 circular-aware and on either strand (the reference doubled to absorb rotation), as the run's
 own reference check does: substitutions, insertions and deletions placed on the plasmid and
-left-aligned, an IUPAC code in the reference matching any base it stands for. Any difference
-FAILs; a reference under half the plasmid's length, or marked as an insert and not within 5% of
-the plasmid's own length, is checked as a region (a WARN, since the rest of the plasmid isn't). With several references the closest is
+left-aligned, an IUPAC code in the reference matching any base it stands for. The Validation is
+MATCH when the plasmid is the reference base for base, DIFFERS when the reads back at least one
+difference, PARTIAL when one covers only part of the other, NO MATCH when they don't align, are
+under 95% identical, share only part of their sequence (each under 80% of the other), or the
+sample is named for another reference than its closest; it is apart from the sample's QC. A
+change of a base or a few where reads often go wrong, which fewer than 90% of reads carry, and a
+long run's length the reads don't settle are noted, not counted. A reference under half the
+plasmid's length, or marked as an insert and not within 5% of the plasmid's own length, is
+checked as a region: the rest of the plasmid isn't. With several references the closest is
 used: fewest differences, whole designs before inserts. The reads behind each difference come
 from the run's own pileup of reads on the delivered plasmid; features are pLannotate's
 annotation of it; the codon, amino acid and frame effects are read from the plasmid's own

@@ -33,7 +33,7 @@ class ReportTextTest(PortalTest):
         js = self.js()
         self.assertIn('<div class="k">Differences</div>', js)
         self.assertNotIn('<div class="k">Mutations</div>', js)
-        self.assertIn("' likely read error'", js)
+        self.assertIn("' possible read error'", js)
 
     def test_the_header_has_the_date_client_and_version(self):
         js = self.js()

@@ -40,7 +40,27 @@
     CSV gains the same two columns, and `reference_summary.tsv` and its CSV a `validation` column.
     The API's samples gain `qc_verdict` and `validation` (and `qc_steps` for one sample). `verdict`
     is now the QC verdict alone and stays, the same as `qc_verdict`, for this release. A script that
-    read a design difference from `verdict` FAIL must read `validation` instead.
+    read a design difference from `verdict` FAIL must read `validation` instead. The
+    `reference_check` column of the results CSV, `reference_summary.tsv` and its CSV keeps the old
+    PASS/WARN/FAIL design verdict (a DIFFERS clone reads FAIL there) for this release and is
+    **deprecated**: it goes in the next release; read `validation`. The differences CSV gains
+    `counts` ("yes", or why not: a possible read error, a run length unresolved).
+  - A design and a plasmid that each cover under 80% of the other share only part of their
+    sequence (a backbone): NO MATCH, not PARTIAL (Ashi, 2 Dec). "Validate against a design" and
+    `validate --references` say NO MATCH for a sample named for another design of the set than
+    its closest, as the run's own check does. Shares near a line are rounded down, so 94.96%
+    identity never reads "95.0%" and 99.5% of reads never "100%".
+  - The validation report says why in the Validation's words (a MATCH no longer lists a possible
+    read error as a difference), its Methods describe the Validation, and "Validate against a
+    design" lists each run's Validation. The sample report's Differences cell counts as the
+    Validation does, and a report validated after the run shows its Validation.
+  - The popovers follow a cell the page redraws, open on a mouse's hover only (a tap opens and
+    keeps them, and a tap outside closes them, on iPhones too), reach their report link by Tab,
+    and say when the table stops at 12 differences. A re-run clears the old Validation at once;
+    an errored or finished sample without a check says "not compared", and blank wells are left
+    out of the tally. The QC column sorts by verdict, not by its text. `validate` reads the run's
+    sample sheet (or `--sample-sheet`) for the QC by step, and the `run` commands print the
+    Validation tally.
   - Samples that finished before 1.3.5 keep the verdict they were given, which counted the design,
     and have no ring, until they are run again. The QC rule that a sample below the depth target
     WARNs, not FAILs, when it is its design base for base (1.3.1 K1) still uses the design.

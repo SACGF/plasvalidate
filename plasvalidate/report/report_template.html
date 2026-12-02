@@ -484,15 +484,17 @@ function nilCell(k){return '<div class="rs-cell"><div class="k">'+k+'</div><div 
 function noRefSummary(){
 var V=window.PV_VALIDATION||{},onl=location.protocol!=='file:';
 if(V.state==='later'){
-var vc=V.verdict==='PASS'?'ok':(V.verdict==='WARN'?'warn':'bad');
+var LV=V.validation||null;
+var vc=LV?({MATCH:'ok',DIFFERS:'info',PARTIAL:'warn',NO_MATCH:'bad'}[LV.state]||'nil'):(V.verdict==='PASS'?'ok':(V.verdict==='WARN'?'warn':'bad'));
+var vw=LV?esc(LV.label)+(LV.insert?' (insert)':'')+(LV.reason&&LV.state!=='MATCH'?'<div class="rs-how">'+esc(LV.reason)+'</div>':''):esc(V.verdict||'-');
 var nd=V.n_differences==null?'-':(V.n_differences?n(V.n_differences):'None');
 return '<div class="refsum">'+
 '<div class="rs-cell rs-main"><div class="k">Reference</div><div class="v mono">'+esc(V.name||'-')+'</div>'+
 '<div class="rs-how">compared afterwards'+(V.when?' ('+esc(V.when)+')':'')+'; the rest of this report was made without it</div></div>'+
 '<div class="rs-cell"><div class="k">Identity</div><div class="v">'+(V.identity!=null?Number(V.identity).toFixed(2)+'%':'-')+'</div></div>'+
-'<div class="rs-cell"><div class="k">Differences</div><div class="v'+(V.n_differences?' bad':(V.n_differences===0?' ok':''))+'">'+nd+'</div></div>'+
+'<div class="rs-cell"><div class="k">Differences</div><div class="v'+(V.n_differences?(LV?' info':' bad'):(V.n_differences===0?' ok':''))+'">'+nd+'</div></div>'+
 nilCell('Size vs reference')+
-'<div class="rs-cell"><div class="k">Reference check</div><div class="v '+vc+'">'+esc(V.verdict||'-')+'</div></div>'+
+'<div class="rs-cell"><div class="k">'+(LV?'Validation':'Reference check')+'</div><div class="v '+vc+'">'+vw+'</div></div>'+
 (onl&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Open the validation report <span>what each difference does, base for base</span></a></div>':'')+
 '</div>';
 }
@@ -500,7 +502,7 @@ return '<div class="refsum"><div class="rs-cell rs-main"><div class="k">Referenc
 '<div class="v">No reference given</div>'+
 '<div class="rs-how">A PASS means the reads support this sequence, not that it is your design.</div>'+
 '<div class="rs-how">To check it, add designs when you set up a run, or check it against one afterwards (Validate against a design).</div></div>'+
-nilCell('Identity')+nilCell('Differences')+nilCell('Size vs reference')+nilCell('Reference check')+
+nilCell('Identity')+nilCell('Differences')+nilCell('Size vs reference')+nilCell('Validation')+
 (onl&&V.state==='compare'&&V.url?'<div class="rs-cell rs-act"><a class="rs-go" href="'+esc(V.url)+'">Validate against a design <span>check it base for base against your sequence</span></a></div>':'')+
 '</div>';
 }
@@ -522,8 +524,16 @@ if(R.intended)how+='<div class="rs-how warn">Named for '+esc(R.intended)+'; clos
 (R.intended_differences!=null?' ('+esc(R.intended)+' differs by '+n(R.intended_differences)+')':'')+'</div>';
 var ident=(R.aligned&&R.identity!=null)?(R.cover?esc(R.cover.identity)+' identity / '+esc(R.cover.coverage)+' coverage<div class="rs-how">'+esc(R.cover.bp)+'</div>':R.identity.toFixed(2)+'%'):(R.status==='no_alignment'?'does not align':'-');
 var mut,mcls='';
+var pre=R.possible_read_errors!=null?R.possible_read_errors:Math.max(0,(R.likely_artifacts||0)-(R.unresolved_runs||0));
+var runs=R.unresolved_runs||0;
+var real=R.real_differences!=null?R.real_differences:Math.max(0,(R.n_differences||0)-pre-runs);
+var noted=function(){var b=[];
+if(pre)b.push(n(pre)+' possible read error'+(pre===1?'':'s'));
+if(runs)b.push(n(runs)+' run length'+(runs===1?'':'s')+' the reads don\'t settle');
+return b.length?'<div class="rs-how">'+b.join(', ')+': noted, not counted</div>':'';};
 if(!R.aligned||R.n_differences==null){mut='-';}
 else if(!R.n_differences){mut='None';mcls=' ok';}
+else if(!real&&pre){mut='None counted'+noted();mcls=' ok';}
 else if(R.unresolved_runs&&R.unresolved_runs>=R.n_differences){
 mut='Run length unresolved<div class="rs-how">'+n(R.unresolved_runs)+' long run'+(R.unresolved_runs===1?'':'s')+
 ' whose length the reads don\'t settle; consistent with the reference</div>';mcls=' warn';
@@ -532,8 +542,7 @@ else{
 var parts=[];if(R.snps)parts.push(n(R.snps)+' substitution'+(R.snps===1?'':'s'));
 if(R.indels)parts.push(n(R.indels)+' insertion/deletion'+(R.indels===1?'':'s'));
 mut='Yes · '+parts.join(', ');mcls=' info';
-if(R.likely_artifacts)mut+='<div class="rs-how">'+n(R.likely_artifacts)+' likely read error'+(R.likely_artifacts===1?'':'s')+' (where nanopore reads often go wrong)</div>';
-if(R.unresolved_runs)mut+='<div class="rs-how">'+n(R.unresolved_runs)+' of them a run length the reads don\'t settle</div>';
+if(pre||runs)mut+=noted().replace(': noted, not counted',' of them: noted, not counted');
 }
 var size;
 if(R.insert){size='insert of '+n(R.ref_len)+'&nbsp;bp'+(R.plasmid_covered!=null?'<div class="rs-how">covers '+Math.round(R.plasmid_covered*100)+'% of the plasmid</div>':'');}
@@ -610,7 +619,11 @@ var sub=ok?'Identical to the reference across its full length.':(!covOk?'The ali
 if(nvar&&region)sub+=' The reference covers '+covTxt+'.';
 if(vf.extra_plasmid){var pc=Math.round((vf.plasmid_covered||0)*100);head='The reference covers only '+pc+'% of the plasmid';
 sub='The rest of the plasmid is not in it. If the reference is part of the design, mark it as an insert (or supply the insert alone) or give the full design; if it is the full design, the plasmid carries extra sequence.'+(nvar?' The differences inside it are listed below.':'');}
-var tone=ok?'var(--pass-ink)':((!covOk||vf.extra_plasmid)?'var(--warn-ink)':(nvar?'#3D5A80':'var(--warn-ink)'));
+var VA=(D.reference&&D.reference.validation)||null;
+if(VA&&VA.state==='MATCH'&&nvar&&!region){head='Matches the reference';
+sub='The '+(nvar===1?'change':nvar+' changes')+' listed below '+(nvar===1?'sits':'sit')+' where nanopore reads often go wrong, and the reads don\'t back '+(nvar===1?'it':'them')+', so '+(nvar===1?'it is':'they are')+' noted, not counted.';}
+var tone=VA?({MATCH:'var(--pass-ink)',DIFFERS:'#3D5A80',PARTIAL:'var(--warn-ink)',NO_MATCH:'#C0392B'}[VA.state]||'var(--muted)'):
+(ok?'var(--pass-ink)':((!covOk||vf.extra_plasmid)?'var(--warn-ink)':(nvar?'#3D5A80':'var(--warn-ink)')));
 var L=(D.map&&D.map.length)||(D.support&&D.support.length)||(D.glance&&D.glance.length)||0;
 var tbl=diffs.length?('<div style="overflow-x:auto;margin-top:18px"><table class="ftbl dftbl"><thead><tr><th style="text-align:right">Base</th><th>Change</th><th style="text-align:right">Reads</th><th>Where</th><th>What the reads suggest</th></tr></thead><tbody>'+
 diffs.map(function(d){
@@ -905,7 +918,7 @@ html+='<header class="head"><div class="head-top"><div class="brand"><span class
 '<div class="head-main"><div class="title"><div class="eyebrow">Plasmid validation report'+(pre?' · '+esc(pre.label)+' preset':'')+'</div><h1>'+esc(s.alias||s.barcode||'-')+'</h1>'+
 '<p>'+(v.control?'A blank well: its reads are matched against the run\u2019s plasmids, not assembled.':D.assembly&&D.assembly.ready?('Recovered a <b>'+n(D.assembly.length)+'&nbsp;bp '+(D.assembly.circular?'circular':'linear')+' plasmid</b>'+(D.map&&D.map.features&&D.map.features.length?' carrying '+D.map.features.length+' annotated features.':'.')):'Processing sequencing reads - results will populate below as each step completes.')+'</p></div>'+
 '<div class="verdicts"><div class="verdict">'+(V0&&v.ready&&!msRun?'<span class="vk">QC</span>':'')+chip+'<span class="sub">'+(msRun?'validating multiple sizes':(D.error?'failed':(v.ready?(passchk+' / '+nchk+' QC checks'+(nskip?' · '+nskip+' not run ('+esc(pre?pre.label:'preset')+')':'')):'in progress')))+'</span></div>'+
-(V0&&v.ready&&!msRun?'<div class="verdict"><span class="vk">Validation</span><span class="chip '+vClass(V0)+'">'+esc(V0.label)+(V0.insert?' <small>(insert)</small>':'')+'</span><span class="sub">'+esc(D.reference.name||'')+'</span></div>':'')+
+(V0&&v.ready&&!msRun?'<div class="verdict"><span class="vk">Validation</span><span class="chip '+vClass(V0)+'">'+'<svg class="glyph" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+({MATCH:'<circle cx="12" cy="12" r="10"/><path d="M8 12.5l3 3 5-6"/>',DIFFERS:'<circle cx="12" cy="12" r="10"/><path d="M7.5 10h9M7.5 14h9M14 7l-4 10"/>',PARTIAL:'<circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 0 20z" fill="currentColor"/>',NO_MATCH:'<circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/>'}[V0.state]||'<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>')+'</svg>'+esc(V0.label)+(V0.insert?' <small>(insert)</small>':'')+'</span><span class="sub">'+esc(D.reference.name||'')+'</span></div>':'')+
 '</div></div></header>';
 html+=errBanner;
 if(v.ready&&!msRun&&v.status!=='PASS'&&v.reasons&&v.reasons.length){

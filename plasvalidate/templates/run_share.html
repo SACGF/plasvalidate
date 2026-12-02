@@ -118,6 +118,7 @@
       a += unit + gap;
     });
     // its popover (pvpop.js): each step, its state and why
+    box.setAttribute('data-pop-key', 'qc-' + r.barcode);
     box.setAttribute('data-pop', window.pvPop.qc(r.alias || r.barcode, r.verdict, steps, r.report_url));
     box.setAttribute('aria-haspopup', 'dialog'); box.setAttribute('aria-expanded', 'false');
     box.setAttribute('aria-label', 'QC by step: ' + tip.join(', '));
@@ -128,6 +129,7 @@
     var v = r.validation, b = document.createElement('button');
     b.type = 'button'; b.className = 'pl vpill ' + v.cls;
     b.textContent = v.label + (v.insert ? ' (insert)' : '');
+    b.setAttribute('data-pop-key', 'val-' + r.barcode);
     b.setAttribute('data-pop', window.pvPop.val(r.alias || r.barcode, v, r.ref, r.report_url));
     b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', 'false');
     b.setAttribute('aria-label', 'Validation ' + v.label + (v.reason ? ': ' + v.reason : ''));

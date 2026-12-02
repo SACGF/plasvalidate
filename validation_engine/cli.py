@@ -1315,6 +1315,9 @@ def build_parser(preset: str | None = None) -> argparse.ArgumentParser:
                           "run checked the barcode against)")
     val.add_argument("--reference", default=None, metavar="NAME",
                      help="validate against this design of --references, closest or not")
+    val.add_argument("--sample-sheet", type=Path, default=None,
+                     help="the run's sample sheet, for the QC by step (default: the run's "
+                          "sample_sheet.used.csv, else the expected sizes in qc_summary.tsv)")
     val.add_argument("-o", "--output", type=Path, default=None,
                      help="output directory (default: <run>/validation)")
     val.set_defaults(func=cmd_validate)
@@ -2056,14 +2059,18 @@ def cmd_qc(args: argparse.Namespace) -> int:
     print("-" * (name_w + 48))
     counts = {v: sum(1 for r in records if r.verdict == v) for v in order}
     print(f"PASS={counts['PASS']}  WARN={counts['WARN']}  FAIL={counts['FAIL']}")
-    checked = [r.validation for r in records if r.validation]
-    if checked:
-        from .reference_validation import VALIDATION_LABELS, VALIDATION_ORDER
-        print("validation: " + "  ".join(
-            f"{VALIDATION_LABELS[s]}={checked.count(s)}"
-            for s in sorted(set(checked), key=VALIDATION_ORDER.get)))
+    if _validation_tally(records):
+        print("validation: " + _validation_tally(records))
     print(f"qc_summary.tsv -> {out_path}")
     return 0
+
+
+def _validation_tally(records) -> str:
+    """The QC records' Validations counted ("MATCH=3  DIFFERS=1"), "" when none had a design."""
+    from .reference_validation import VALIDATION_LABELS, VALIDATION_ORDER
+    checked = [r.validation for r in records if r.validation]
+    return "  ".join(f"{VALIDATION_LABELS[s]}={checked.count(s)}"
+                     for s in sorted(set(checked), key=VALIDATION_ORDER.get))
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -2125,13 +2132,16 @@ def cmd_validate(args: argparse.Namespace) -> int:
     res = validate(inp["seq"], designs, features=inp["features"], rows=inp["rows"],
                    runs=inp["runs"], design_features=design_feats)
     check, best = res["check"], res["best"]
-    qc = {}
-    for f in (run / "qc_summary.tsv",):
-        if f.is_file():
-            with open(f, encoding="utf-8") as fh:
-                qc = next((r for r in _csv.DictReader(fh, delimiter="\t")
-                           if r.get("barcode") == bc), {})
-    steps = _qc_steps_of(run, bc)
+    qc, qc_rows = {}, []
+    if (run / "qc_summary.tsv").is_file():
+        with open(run / "qc_summary.tsv", encoding="utf-8") as fh:
+            qc_rows = list(_csv.DictReader(fh, delimiter="\t"))
+        qc = next((r for r in qc_rows if r.get("barcode") == bc), {})
+    steps = _qc_steps_of(run, bc, args.sample_sheet, qc_rows, qc.get("verdict") or "")
+    # a sample named for another design of the set than its closest (a swapped tube)
+    from .reference_match import intended_name
+    meant = (intended_name(qc.get("alias"), list(designs), bc) if len(designs) > 1 else None)
+    meant = meant if meant and meant != best else None
     out = args.output or (run / "validation")
     out.mkdir(parents=True, exist_ok=True)
     csv_name = f"{bc}.differences.csv"
@@ -2143,7 +2153,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         "mode": "closest" if len(designs) > 1 else "only", "verdict": check.verdict,
         "assembly_len": len(inp["seq"]),
         "created_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-        "check": check.to_dict(), "msa": res["full_detail"].get("msa"),
+        "check": check.to_dict(), "msa": res["full_detail"].get("msa"), "intended": meant,
         "candidates": candidates(res["ranked"]), "runner": res["runner"],
         "iupac": res["iupac"], "insert": None,
         "sample_result": {"verdict": qc.get("verdict"), "reasons": qc.get("reasons", ""),
@@ -2161,34 +2171,53 @@ def cmd_validate(args: argparse.Namespace) -> int:
               file=sys.stderr)
     print(validate_text(bc=bc, alias=qc.get("alias") or "", run_name=run.name,
                         qc_verdict=qc.get("verdict") or "", qc_reasons=qc.get("reasons") or "",
-                        steps=steps, check=check.to_dict(),
+                        steps=steps, check=check.to_dict(), intended=meant,
                         name=best, n_designs=len(designs), ref_len=len(designs[best][0]),
                         insert=designs[best][1], plasmid_len=len(inp["seq"]),
                         written=[out / w for w in written]))
     return 0
 
 
-def _qc_steps_of(run: Path, bc: str) -> list[dict] | None:
-    """*bc*'s QC by step (qc.qc_steps), from the run's QC evaluated again; None when the run
-    can't be evaluated (a run made by hand, or one missing its step files)."""
-    try:
-        rec = next((r for r in qc_mod.run(run) if r.barcode == bc), None)
-    except (OSError, ValueError, KeyError, StopIteration):
+def _qc_steps_of(run: Path, bc: str, sheet: Path | None = None,
+                 rows: list[dict] | None = None, verdict: str = "") -> list[dict] | None:
+    """*bc*'s QC by step (qc.qc_steps), from the run's QC evaluated again with its sample
+    sheet (*sheet*, else the run's sample_sheet.used.csv, else the expected sizes and aliases
+    of qc_summary.tsv's *rows*), so the checks that need an expected size run as they did.
+    None when it can't be evaluated (a run made by hand, or one missing its step files), for
+    a blank well, or when it doesn't come to the run's own *verdict*: the steps would then
+    contradict it, and the reasons are given as they are instead."""
+    import tempfile
+    if sheet is None and (run / "sample_sheet.used.csv").is_file():
+        sheet = run / "sample_sheet.used.csv"
+    with tempfile.TemporaryDirectory(prefix="pv-sheet-") as tmp:
+        if sheet is None and rows:
+            sheet = Path(tmp) / "sheet.csv"
+            samplesheet_mod.write_sample_sheet(sheet, [samplesheet_mod.SampleEntry(
+                barcode=r["barcode"], alias=r.get("alias") or r["barcode"],
+                approx_size=int(r["expected_size"]) if (r.get("expected_size") or "").isdigit()
+                else None) for r in rows if r.get("barcode")])
+        try:
+            rec = next((r for r in qc_mod.run(run, sheet) if r.barcode == bc), None)
+        except (OSError, ValueError, KeyError, StopIteration):
+            return None
+    if not rec or not rec.verdict or rec.control or (verdict and rec.verdict != verdict):
         return None
-    return qc_mod.qc_steps(rec.failures, rec.warnings) if rec and rec.verdict else None
+    return qc_mod.qc_steps(rec.failures, rec.warnings)
 
 
 def validate_text(*, bc: str, alias: str, run_name: str, qc_verdict: str,
                   steps: list[dict] | None, check: dict, name: str, n_designs: int,
-                  qc_reasons: str = "",
+                  qc_reasons: str = "", intended: str | None = None,
                   ref_len: int, insert: bool, plasmid_len: int, written: list[Path]) -> str:
     """The validate command's report (1.3.5): the sample's QC, step by step, then its
     Validation against the design with its statistics and each difference."""
     from .reference_support import table_row
     from .reference_validation import check_validation
 
+    from .reference_validation import _pct
+
     def pct(x):
-        return f"{x * 100:.1f}%" if x is not None else "-"
+        return _pct(x) if x is not None else "-"
 
     lines = [f"{bc}" + (f" ({alias})" if alias and alias != bc else "") + f", run {run_name}", ""]
     if qc_verdict:
@@ -2205,7 +2234,7 @@ def validate_text(*, bc: str, alias: str, run_name: str, qc_verdict: str,
         lines.append("QC: not found (no qc_summary.tsv in the run)")
     lines.append("")
 
-    v = check_validation(check, name)
+    v = check_validation(check, name, intended)
     against = (f"the closest of {n_designs} designs" if n_designs > 1 else "the design")
     lines.append(f"Validation: {v['label']}{' (insert)' if v['insert'] else ''} against {name} "
                  f"({against})")
@@ -2217,12 +2246,15 @@ def validate_text(*, bc: str, alias: str, run_name: str, qc_verdict: str,
     errors = len(diffs) - real - runs
     ident = check.get("identity")
     rc, pc = check.get("ref_covered"), check.get("plasmid_covered")
+    what = "insert" if insert else "design"
     stats = [
-        ("Identity", f"{ident:.2f}%" if ident is not None else "no alignment"),
-        ("Covers", (f"{pct(rc)} of the {'insert' if insert else 'design'}"
-                    + (f" ({round(rc * ref_len):,} of {ref_len:,} bp)" if rc is not None else "")
-                    + f"; it covers {pct(pc)} of the plasmid")),
-        ("Length", f"{plasmid_len:,} bp; the {'insert' if insert else 'design'} {ref_len:,} bp"),
+        # not "100.00%" while a base differs
+        ("Identity", (f"{min(ident, 99.99) if diffs else ident:.2f}%" if ident is not None
+                      else "no alignment")),
+        ("Coverage", (f"the plasmid covers {pct(rc)} of the {what}"
+                      + (f" ({round(rc * ref_len):,} of {ref_len:,} bp)" if rc is not None else "")
+                      + f"; the {what} covers {pct(pc)} of the plasmid")),
+        ("Length", f"the plasmid {plasmid_len:,} bp; the {what} {ref_len:,} bp"),
         ("Differences", (f"{len(diffs)}: {real} counted, {errors} possible read "
                          f"error{'s' if errors != 1 else ''}, {runs} run "
                          f"length{'s' if runs != 1 else ''} unresolved") if diffs else "none"),
@@ -2385,7 +2417,9 @@ def cmd_run_barcode(args: argparse.Namespace) -> int:
     qc_records = qc_mod.run(out, sheet)
     if qc_records:
         qc_mod.write_tsv(out / "qc_summary.tsv", qc_records)
-        print(f"QC: {qc_records[0].verdict}  -> {out / 'qc_summary.tsv'}")
+        r0 = qc_records[0]
+        print(f"QC: {r0.verdict}" + (f"  Validation: {r0.validation}" if r0.validation else "")
+              + f"  -> {out / 'qc_summary.tsv'}")
     _print_linearisation([out / pipeline_mod._DIRS["support"]])
     return 0
 
@@ -2802,6 +2836,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
         counts = {v: sum(1 for r in qc_records if r.verdict == v) for v in ("PASS", "WARN", "FAIL")}
         print(f"QC: PASS={counts['PASS']}  WARN={counts['WARN']}  FAIL={counts['FAIL']}  "
               f"-> {out / 'qc_summary.tsv'}")
+        if _validation_tally(qc_records):
+            print("Validation: " + _validation_tally(qc_records))
     # the run's check against its designs, one row per barcode (the portal's summary CSV)
     if any_references:
         from .reference_validation import write_summary

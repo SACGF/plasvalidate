@@ -46,6 +46,13 @@ def _web():
     return webapp
 
 
+def _api_validation(job) -> dict | None:
+    """A sample's Validation for the API (1.3.5): state, label, reason, notes and insert,
+    without the run page's CSS class."""
+    v = _web()._validation(job) if job else None
+    return {k: val for k, val in v.items() if k != "cls"} if v else None
+
+
 def _ids_in_range(request: Request) -> None:
     _web()._ids_in_range(request)
 
@@ -333,7 +340,7 @@ def _sample_brief(s: models.Sample) -> dict:
             # 1.3.5: the QC verdict no longer counts the design ("verdict" is the same, kept
             # for one release), and the comparison with the design is the validation
             "qc_verdict": job.verdict if job else None,
-            "validation": _web()._validation(job) if job else None,
+            "validation": _api_validation(job),
             "reason": job.verdict_reason if job else None,
             "length": job.length if job else None,
             "url": f"/api/v1/samples/{s.id}"}
@@ -416,7 +423,7 @@ def get_sample(sample_id: int, actor: auth.ApiActor = Depends(read),
                 "status": job.status if job else models.JOB_PENDING,
                 "verdict": job.verdict if job else None, "reasons": reasons,
                 "qc_verdict": job.verdict if job else None,
-                "validation": webapp._validation(job) if job else None,
+                "validation": _api_validation(job),
                 "qc_steps": webapp._qc_steps(job),
                 "measured": measured,
                 "reference": webapp._ref_result(job),

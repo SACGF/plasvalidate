@@ -431,7 +431,10 @@ def brief(d: dict) -> str:
     pos = d.get("plasmid_pos") or d.get("ref_pos")
     at = f" at {pos:,}" if pos else ""
     share = d.get("plasmid_share")
-    pct = f"{share * 100:.1f}%" if share is not None else ""
+    # rounded down, as the run page's table: 99.96% never reads "100.0%"
+    from .reference_validation import _down
+    pct = ((f"{_down(share * 100, 1):.1f}%" if share < 1 else "100.0%")
+           if share is not None else "")
     bases = f"{d.get('design', '?')}→{d.get('plasmid', '?')}"
     if d.get("kind") == "SNP":
         core = f"{bases}{at}"
@@ -484,8 +487,11 @@ def table_row(d: dict) -> dict:
     if d.get("removes"):
         where = "removes " + ", ".join(r["name"] for r in d["removes"])
     share, depth = d.get("plasmid_share"), d.get("depth")
-    reads = (f"{share * 100:.0f}% of {int(depth):,} reads" if share is not None and depth
-             else f"{share * 100:.0f}% of reads" if share is not None else "")
+    # rounded down (one decimal from 99%), so 99.5% never reads "100%"
+    from .reference_validation import _down
+    pct = (f"{_down(share * 100, 1):.1f}%" if share < 1 else "100%") if share is not None else ""
+    reads = (f"{pct} of {int(depth):,} reads" if pct and depth
+             else f"{pct} of reads" if pct else "")
     doubt = "run" if unresolved_run(d) else ("read_error" if possible_read_error(d) else "")
     return {"pos": pos, "change": change, "where": where, "reads": reads, "doubt": doubt}
 

@@ -161,6 +161,27 @@ VALIDATION_LABELS = {MATCH: "MATCH", DIFFERS: "DIFFERS", PARTIAL: "PARTIAL",
 VALIDATION_ORDER = {MATCH: 0, DIFFERS: 1, PARTIAL: 2, NO_MATCH: 3, NOT_COMPARED: 4}
 
 
+# a design and a plasmid that each cover less than this share of the other only share part of
+# their sequence (a backbone): NO MATCH, not PARTIAL
+SHARED_ONLY = 0.8
+
+
+def _down(x: float, places: int = 0) -> float:
+    """*x* rounded down to *places* decimals, so a share just under a line reads under it."""
+    import math
+    f = 10 ** places
+    return math.floor(x * f + 1e-9) / f
+
+
+def _pct(share: float) -> str:
+    """A share as a percentage rounded down to one decimal, without a trailing ".0" ("97.9%",
+    "56%"), so 94.96% never reads "95%" and nothing short of all reads "100%"."""
+    p = share * 100
+    if p >= 100:
+        return "100%"
+    return f"{_down(p, 1):.1f}".removesuffix(".0") + "%"
+
+
 def _real_and_doubtful(rr: dict) -> tuple[int, int, int]:
     """``(differences the reads back, possible read errors, unresolved run lengths)`` of a
     run_summary; one stored before 1.3.5 has only the totals, so its possible read errors are
@@ -209,20 +230,30 @@ def validation(rr: dict | None) -> dict:
         return out(NO_MATCH, f"the plasmid does not align to {name}")
     ident = rr.get("identity")
     if ident is not None and ident < 95.0:
-        return out(NO_MATCH, f"only {ident:.1f}% identical to {name}")
+        # rounded down, so a value under the line never prints as on it ("95.0%")
+        return out(NO_MATCH, f"only {_down(ident, 1):.1f}% identical to {name}")
     insert = status == "region"
     ref_len, plasmid_len = rr.get("ref_len") or 0, rr.get("plasmid_len") or 0
     pc, rc = rr.get("plasmid_covered"), rr.get("ref_covered")
+    # each covers only part of the other: a design sharing a backbone with the clone (the
+    # wrong design, or a swapped tube), not a part-match (Ashi, 2 Dec)
+    if (not insert and rc is not None and pc is not None
+            and rc < SHARED_ONLY and pc < SHARED_ONLY):
+        return out(NO_MATCH, f"the plasmid and {name} share only part of their sequence: the "
+                             f"plasmid covers {_pct(rc)} of {name}, and {name} {_pct(pc)} of "
+                             "the plasmid")
     notes = []
     if insert:
         covers = coverage_text(pc, plasmid_len)[0]
         notes.append(f"insert: {ref_len:,} bp, {covers}" if ref_len else f"insert: {covers}")
-    # the design leaves part of the plasmid out: extra sequence, or a part of the design
-    if (not insert and status in ("partial", "ok") and (rc or 0) >= 0.98
-            and pc is not None and pc < 0.95):
-        left = round((1 - pc) * plasmid_len, -1)
-        return out(PARTIAL, f"{name} covers {pc * 100:.0f}% of the plasmid: about "
-                            f"{left:,.0f} bp of the plasmid are not in it")
+    # the design leaves part of the plasmid out: extra sequence, or a part of the design (and
+    # a "partial" check whose design is all there is that too, the extra under 5% of it)
+    if (not insert and status in ("partial", "ok", "low_coverage") and (rc or 0) >= 0.98
+            and pc is not None and (pc < 0.95 or (status != "ok" and pc < 0.995))):
+        left = round((1 - pc) * plasmid_len)
+        left_s = f"{left:,} bp" if left < 100 else f"about {round(left, -1):,} bp"
+        return out(PARTIAL, f"{name} covers {_pct(pc)} of the plasmid"
+                            + (f": {left_s} of the plasmid are not in it" if left > 0 else ""))
     if status in ("partial", "low_coverage"):
         cover = rr.get("cover") or identity_coverage(rr)
         how = (f"{cover['coverage']} of {name} ({cover['bp']})" if cover
@@ -248,9 +279,11 @@ def validation(rr: dict | None) -> dict:
     return out(MATCH, f"{'the insert matches' if insert else 'matches'} {name}", notes, insert)
 
 
-def check_validation(check: dict | None, name: str = "") -> dict | None:
+def check_validation(check: dict | None, name: str = "",
+                     intended: str | None = None) -> dict | None:
     """:func:`validation` of a ReferenceCheck (its to_dict, as the portal's validation
-    report keeps it), or None without one."""
+    report keeps it), or None without one. *intended*: the design the sample's name names when
+    it isn't *name* (reference_match.intended_name), which makes it NO MATCH."""
     if not check:
         return None
     from .reference_support import brief, possible_read_error, unresolved_run
@@ -258,6 +291,7 @@ def check_validation(check: dict | None, name: str = "") -> dict | None:
     status = check.get("status") or ""
     return validation({
         "name": name, "status": status, "aligned": status in _ALIGNED,
+        "intended": intended if intended and intended != name else None,
         "identity": check.get("identity"), "ref_len": check.get("ref_len"),
         "plasmid_len": check.get("plasmid_len"), "ref_covered": check.get("ref_covered"),
         "plasmid_covered": check.get("plasmid_covered"), "n_differences": len(diffs),
