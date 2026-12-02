@@ -153,7 +153,7 @@ issue. Until it is published, please cite:
 
 > Pooley A, et al. PlasValidate: a web server for reference-free plasmid reconstruction and
 > whole-sample quality control from Oxford Nanopore reads. Manuscript in preparation.
-> Software: https://github.com/SACGF/plasvalidate, version 1.3.4.
+> Software: https://github.com/SACGF/plasvalidate, version 1.3.5.
 
 Please also cite the tools PlasValidate runs: miniasm and minipolish, Flye, Medaka,
 pLannotate, minimap2 and abPOA (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).

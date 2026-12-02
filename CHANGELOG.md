@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.5 (unreleased)
+## 1.3.5
 
 - **QC and Validation, each on its own** (Ashi, 28 Nov and 29 Nov). The QC verdict no longer counts
   the design: it says whether the sample is sound (reads, assembly, consensus, one plasmid in one
