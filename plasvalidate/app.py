@@ -206,6 +206,7 @@ templates.env.globals.update(
     # 1.3.5: the QC column's ring and the Validation column's pill, each on its own
     validation_of=lambda job: _validation(job),
     qc_ring=lambda job: _qc_ring(job),
+    val_pop=lambda sample: _val_pop(sample),
     # the % linearised column: shown when a sample has a cut site, filled once it has run
     linearised=lambda job: _linearised(job),
     show_linearised=lambda run: _show_linearised(run),
@@ -924,9 +925,9 @@ _RING_COLOURS = {"pass": "#1E8A5A", "warn": "#B7791F", "fail": "#C0392B"}
 
 
 def _qc_ring(job: "models.Job | None") -> str:
-    """The QC ring (1.3.5): one arc per step in its colour, the steps and their reasons on
-    hover, as HTML (the template marks it safe; every text in it is escaped here).
-    console.js qcRing draws the same."""
+    """The QC ring (1.3.5): one arc per step in its colour, a button whose popover (pvpop.js)
+    gives each step and why, as HTML (the template marks it safe; every text in it is escaped
+    here). console.js qcRing draws the same."""
     steps = _qc_steps(job)
     if not steps:
         return ""
@@ -941,12 +942,29 @@ def _qc_ring(job: "models.Job | None") -> str:
                      f'fill="none" stroke="{_RING_COLOURS.get(st["state"], "#D5DDDB")}" '
                      f'stroke-width="5"/>')
         a += unit + gap
-    tip = "\n".join(f'{st["label"]}: {st["state"].upper()}'
-                     + (f' ({"; ".join(st["reasons"])})' if st["reasons"] else "")
-                     for st in steps)
-    return (f'<span class="qcring" title="{escape(tip)}" role="img" '
-                  f'aria-label="{escape(tip)}"><svg width="{size}" height="{size}" '
-                  f'viewBox="0 0 {size} {size}" aria-hidden="true">{"".join(paths)}</svg></span>')
+    sample = job.sample
+    pop = json.dumps({"k": "qc", "sample": sample.alias or sample.barcode, "verdict": job.verdict,
+                      "steps": steps, "url": _report_url(sample)})
+    said = "QC by step: " + ", ".join(f'{st["label"]} {st["state"].upper()}' for st in steps)
+    return (f'<button type="button" class="qcring" data-pop="{escape(pop)}" '
+            f'aria-haspopup="dialog" aria-expanded="false" aria-label="{escape(said)}">'
+            f'<svg width="{size}" height="{size}" viewBox="0 0 {size} {size}" '
+            f'aria-hidden="true">{"".join(paths)}</svg></button>')
+
+
+def _report_url(sample: models.Sample) -> str:
+    """The sample's report, at its public link when it has one (as the Report link)."""
+    return f"/r/{sample.public_id}" if sample.public_id else f"/samples/{sample.id}/report"
+
+
+def _val_pop(sample: models.Sample) -> str:
+    """The Validation popover's data (pvpop.js), as JSON, for the Validation pill."""
+    rr = _ref_result(sample.job) or {}
+    return json.dumps({"k": "val", "sample": sample.alias or sample.barcode,
+                       "v": _validation(sample.job), "name": rr.get("name", ""),
+                       "cover": rr.get("cover"), "table": rr.get("diff_table") or [],
+                       "diffs": [] if rr.get("diff_table") else (rr.get("differences") or []),
+                       "url": _report_url(sample)})
 
 
 def _ref_tally_text(t: dict) -> str:

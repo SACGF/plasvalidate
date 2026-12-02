@@ -177,8 +177,37 @@ td.time{font-size:12.5px;white-space:nowrap;color:var(--muted)}
 .pl.fail{background:var(--fail-soft);color:var(--fail)}
 /* 1.3.5: the QC ring beside the QC pill, and the Validation pill above the design */
 .pl.info{background:var(--info-soft);color:var(--info)}.pl.na{background:#EEF2F1;color:#646F6D}
-.qcring{display:inline-flex;vertical-align:middle;margin-right:6px;cursor:help}
-.vpill{margin:0 0 3px;cursor:help}.vpill + .refres{display:block}
+button.qcring{display:inline-flex;vertical-align:middle;margin-right:6px;padding:0;background:none;
+  border:0;border-radius:999px;cursor:pointer;line-height:0}
+button.qcring:hover,button.qcring[aria-expanded=true]{box-shadow:0 0 0 3px var(--soft)}
+button.vpill{display:inline-flex;margin:0 0 3px;border:0;font-family:inherit;line-height:inherit;cursor:pointer}
+button.vpill:hover,button.vpill[aria-expanded=true]{box-shadow:0 0 0 2px currentColor}
+button.qcring:focus-visible,button.vpill:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.vpill + .refres{display:block}
+/* the ring's and the pill's popover (pvpop.js) */
+.pvpop{position:absolute;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;
+  box-shadow:0 6px 18px rgba(18,32,30,.16);padding:10px 14px;width:min(440px,calc(100vw - 16px));
+  font-size:13px;line-height:1.45;color:var(--ink);white-space:normal;text-align:left}
+.pvpop .pp-hd{font-weight:600;display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:4px}
+.pvpop .pp-ref{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;font-weight:500}
+.pvpop .pp-cov{font-size:12px;color:var(--muted);margin-bottom:2px}.pvpop .pp-cov b{color:var(--ink);font-weight:600}
+.pvpop .pp-tbl{border-collapse:collapse;width:100%;margin-top:4px}
+.pvpop .pp-tbl th{font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);
+  font-weight:600;text-align:left;padding:3px 4px}
+.pvpop .pp-tbl td{padding:4px;border-top:1px solid var(--line);font-size:12.5px;vertical-align:top}
+.pvpop .pp-tbl td:first-child{white-space:nowrap}
+.pvpop .pp-tbl .pl{font-size:10.5px;padding:1px 7px}
+.pvpop .pp-why{color:var(--muted)}.pvpop .pp-why div+div{margin-top:2px}
+.pvpop .pp-ok{color:var(--muted)}
+.pvpop .pp-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--na,#D5DDDB)}
+.pvpop .pp-dot.pass{background:var(--pass)}.pvpop .pp-dot.warn{background:var(--warn)}.pvpop .pp-dot.fail{background:var(--fail)}
+.pvpop .pp-diffs td:last-child{color:var(--muted);white-space:nowrap}
+.pvpop .pp-doubt td{color:var(--muted)}
+.pvpop .pp-tag{display:inline-block;font-size:11px;font-style:italic;color:var(--muted)}
+.pvpop .pp-list{margin:4px 0 0;padding-left:18px}
+.pvpop .pp-notes{margin-top:6px;font-size:12px;color:var(--muted);font-style:italic}
+.pvpop .pp-foot{margin-top:8px;color:var(--muted);font-size:12px}
+.pvpop .pp-foot a{color:var(--accent);white-space:nowrap}
 .vpill.info + .refres .mut.yes{color:var(--info)}  /* DIFFERS: the differences are blue, not red */
 .err-pill{cursor:pointer}.err-pill:hover{box-shadow:0 0 0 2px var(--fail-soft)}
 button.err-pill{border:0;font-family:inherit;line-height:inherit}

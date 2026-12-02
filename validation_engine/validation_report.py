@@ -68,22 +68,30 @@ def run_inputs(run_dir: Path, barcode: str) -> dict:
 
     run_dir = Path(run_dir)
     out = {"seq": "", "rows": None, "runs": {}, "features": []}
-    for folder in (run_dir, run_dir / "barcodes" / barcode):
-        fasta = _final_fasta(folder, barcode)
-        if fasta is None:
-            continue
-        out["seq"] = (_longest_seq(fasta) or "").upper()
-        # any other stretch measured from the reads' kept alignments, when there are any
-        out["runs"] = ReadRuns(path=path_for(folder / "13_support", barcode), seq=out["seq"])
-        track = folder / "13_support" / f"{barcode}.base_support.tsv"
-        if track.is_file():
-            with open(track, encoding="utf-8") as fh:
-                out["rows"] = list(csv.DictReader(fh, delimiter="\t"))
-        for name in ("homopolymers.tsv", "indel_runs.tsv"):
-            out["runs"].update(read_runs(folder / "13_support" / f"{barcode}.{name}"))
-        if (folder / "11_annotate").is_dir():
-            out["features"] = load_features(folder / "11_annotate", barcode)
-        break
+    folders = (run_dir, run_dir / "barcodes" / barcode)
+    fasta = next((f for f in (_final_fasta(d, barcode) for d in folders) if f is not None), None)
+    if fasta is None:
+        return out
+    out["seq"] = (_longest_seq(fasta) or "").upper()
+    # a batch run keeps the delivered sequences together at its top but each barcode's read
+    # support in its own folder, so each is looked for in both (the barcode's own first)
+    support = next((d / "13_support" for d in reversed(folders)
+                    if (d / "13_support" / f"{barcode}.base_support.tsv").is_file()),
+                   folders[0] / "13_support")
+    # any other stretch measured from the reads' kept alignments, when there are any
+    out["runs"] = ReadRuns(path=path_for(support, barcode), seq=out["seq"])
+    track = support / f"{barcode}.base_support.tsv"
+    if track.is_file():
+        with open(track, encoding="utf-8") as fh:
+            out["rows"] = list(csv.DictReader(fh, delimiter="\t"))
+    for name in ("homopolymers.tsv", "indel_runs.tsv"):
+        out["runs"].update(read_runs(support / f"{barcode}.{name}"))
+    annotate = next((d / "11_annotate" for d in reversed(folders)
+                     if (d / "11_annotate").is_dir() and any((d / "11_annotate").glob(f"{barcode}*"))),
+                    None) or next((d / "11_annotate" for d in folders
+                                   if (d / "11_annotate").is_dir()), None)
+    if annotate is not None:
+        out["features"] = load_features(annotate, barcode)
     return out
 
 

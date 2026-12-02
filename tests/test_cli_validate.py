@@ -108,6 +108,22 @@ class ConsequencesTest(unittest.TestCase):
         self.assertIn("clone1.consequences.tsv", res.files)
 
 
+class BatchRunInputsTest(unittest.TestCase):
+    def test_a_batch_runs_read_support_is_in_the_barcodes_own_folder(self):
+        # the delivered sequences sit together at the run's top, the read support per barcode
+        from validation_engine.validation_report import run_inputs
+        run = temp_dir(self)
+        (run / "10_reorient").mkdir()
+        (run / "10_reorient" / "bc01.fasta").write_text(">bc01\nACGT\n")
+        sup = run / "barcodes" / "bc01" / "13_support"
+        sup.mkdir(parents=True)
+        (sup / "bc01.base_support.tsv").write_text(
+            "pos\tbase\tdepth\tA\tC\tG\tT\tmd\tins\n0\tA\t10\t10\t0\t0\t0\t0\t0\n")
+        inp = run_inputs(run, "bc01")
+        self.assertEqual(inp["seq"], "ACGT")
+        self.assertEqual(len(inp["rows"]), 1)
+
+
 @unittest.skipIf(mappy is None, "needs mappy")
 class ValidateCommandTest(unittest.TestCase):
     def test_from_the_runs_own_design(self):

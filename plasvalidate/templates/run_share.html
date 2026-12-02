@@ -92,7 +92,7 @@
   </div>
 </div>
 
-<script src="/static/notify.js?v={{ asset_v }}"></script>
+<script src="/static/notify.js?v={{ asset_v }}"></script><script src="/static/pvpop.js?v={{ asset_v }}"></script>
 <script>
 (function(){
   var LABEL = {pending:'Waiting', queued:'Queued', running:'Running', done:'Done', error:'Error'};
@@ -100,8 +100,9 @@
   // owner's run page draws them (console.js qcRing and vPill)
   var RING_COL = {pass:'#1E8A5A', warn:'#B7791F', fail:'#C0392B'};
   var NS = 'http://www.w3.org/2000/svg';
-  function ring(steps){
-    var box = document.createElement('span'); box.className = 'qcring';
+  function ring(r){
+    var steps = r.qc_steps;
+    var box = document.createElement('button'); box.type = 'button'; box.className = 'qcring';
     var size = 26, c = 13, R = 10, gap = 0.3, unit = (2 * Math.PI - steps.length * gap) / steps.length, a = gap / 2;
     var svg = document.createElementNS(NS, 'svg'), tip = [];
     svg.setAttribute('width', size); svg.setAttribute('height', size);
@@ -113,20 +114,24 @@
         ' ' + (c - R * Math.cos(a + unit)).toFixed(2));
       p.setAttribute('fill', 'none'); p.setAttribute('stroke', RING_COL[st.state] || '#D5DDDB');
       p.setAttribute('stroke-width', '5'); svg.appendChild(p);
-      tip.push(st.label + ': ' + st.state.toUpperCase() + (st.reasons.length ? ' (' + st.reasons.join('; ') + ')' : ''));
+      tip.push(st.label + ' ' + st.state.toUpperCase());
       a += unit + gap;
     });
-    box.title = tip.join('\n'); box.setAttribute('role', 'img'); box.setAttribute('aria-label', box.title);
+    // its popover (pvpop.js): each step, its state and why
+    box.setAttribute('data-pop', window.pvPop.qc(r.alias || r.barcode, r.verdict, steps, r.report_url));
+    box.setAttribute('aria-haspopup', 'dialog'); box.setAttribute('aria-expanded', 'false');
+    box.setAttribute('aria-label', 'QC by step: ' + tip.join(', '));
     box.appendChild(svg);
     return box;
   }
-  function vPill(v){
-    var span = document.createElement('span');
-    span.className = 'pl vpill ' + v.cls;
-    span.textContent = v.label + (v.insert ? ' (insert)' : '');
-    var tip = [v.reason].concat(v.notes || []).filter(Boolean).join('\n');
-    if (tip) span.title = tip;
-    return span;
+  function vPill(r){
+    var v = r.validation, b = document.createElement('button');
+    b.type = 'button'; b.className = 'pl vpill ' + v.cls;
+    b.textContent = v.label + (v.insert ? ' (insert)' : '');
+    b.setAttribute('data-pop', window.pvPop.val(r.alias || r.barcode, v, r.ref, r.report_url));
+    b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', 'false');
+    b.setAttribute('aria-label', 'Validation ' + v.label + (v.reason ? ': ' + v.reason : ''));
+    return b;
   }
   function pill(r){
     var span = document.createElement('span');
@@ -253,7 +258,7 @@
       w.textContent = r.ref_mode === 'none' ? '-' : (r.status === 'done' ? 'not compared' : '');
       cell.appendChild(w); return;
     }
-    if (r.validation){ cell.appendChild(vPill(r.validation)); }
+    if (r.validation){ cell.appendChild(vPill(r)); }
     var box = document.createElement('span'); box.className = 'refres';
     box.title = (rr.mode === 'closest' && rr.n_references > 1) ? 'Closest of ' + rr.n_references + ' references' : 'The reference chosen for this sample';
     var nm = document.createElement('span'); nm.className = 'mono'; nm.textContent = rr.name;
@@ -320,7 +325,7 @@
       var tr = document.querySelector('tr[data-barcode="' + CSS.escape(r.barcode) + '"]');
       if (!tr) return;
       var st = tr.querySelector('.st'); st.textContent = '';
-      if (r.qc_steps && r.qc_steps.length) st.appendChild(ring(r.qc_steps));
+      if (r.qc_steps && r.qc_steps.length) st.appendChild(ring(r));
       st.appendChild(pill(r));
       var w = why(r); if (w) st.appendChild(w);
       var tm = tr.querySelector('.tm'); if (tm) tm.textContent = dur(r.elapsed);

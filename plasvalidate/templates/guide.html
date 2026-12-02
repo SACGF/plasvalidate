@@ -157,7 +157,7 @@
         threshold, so you can see exactly why the verdict landed where it did. Section 4 explains each check. The QC
         verdict doesn't count the design: how the plasmid compares with it is the Validation, beside it. On the
         run page, a ring beside each sample's QC verdict shows its five steps (reads, assembly, consensus, the sample
-        and annotation), each green, amber or red; hover over it for each step and why.</li>
+        and annotation), each green, amber or red. Hover over it, or tap it on a phone, for each step and why.</li>
       <li><b>Validation.</b> With a design, beside the QC verdict and on its own: <b>MATCH</b> (the plasmid is the
         design, base for base, over the whole design), <b>DIFFERS</b> (the reads back at least one difference; a
         variant you made on purpose reads DIFFERS, which is yours to judge, not a failure), <b>PARTIAL</b> (the plasmid
@@ -166,7 +166,9 @@
         tube) or <b>NOT COMPARED</b> (no design matched the sample's name, or it couldn't be used). A design marked as
         an insert is a MATCH or DIFFERS over the insert, marked "(insert)". A change of a base or a few where nanopore
         reads often go wrong, which fewer than 90% of the reads carry, is a possible read error, and a long run's
-        length the reads don't settle is unresolved: neither makes a clone DIFFER, and each is noted. Samples that
+        length the reads don't settle is unresolved: neither makes a clone DIFFER, and each is noted. On the run
+        page, hover over a sample's Validation, or tap it, for the identity and coverage and each difference: where
+        it is, what it changes and the share of reads carrying it, with those that don't count marked. Samples that
         finished before release 1.3.5 keep the verdict they were given, which counted the design, until they are
         run again.</li>
       <li><b>Reference.</b> With a reference, beside the QC verdict: the reference the sample was checked

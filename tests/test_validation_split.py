@@ -33,6 +33,20 @@ class TestValidationStates(unittest.TestCase):
         self.assertIn("1 difference from pUC19-GFP", v["reason"])
         self.assertIn("Ala72Val", v["reason"])
 
+    def test_a_difference_as_a_popover_row(self):
+        from validation_engine.reference_support import table_row
+        row = table_row({"kind": "SNP", "plasmid_pos": 2115, "ref_pos": 2115, "design": "C",
+                         "plasmid": "T", "feature": "GFP", "frame": "missense Ala72Val",
+                         "plasmid_share": 0.984, "depth": 184, "likely_artifact": False})
+        self.assertEqual(row, {"pos": 2115, "change": "C→T", "where": "GFP: missense Ala72Val",
+                               "reads": "98% of 184 reads", "doubt": ""})
+        row = table_row({"kind": "SNP", "plasmid_pos": 40, "design": "G", "plasmid": "A",
+                         "plasmid_share": 0.4, "likely_artifact": True})
+        self.assertEqual((row["reads"], row["doubt"]), ("40% of reads", "read_error"))
+        row = table_row({"kind": "DEL", "plasmid_pos": 900, "design": "ACGTACGT",
+                         "removes": [{"name": "lacZα", "bases": 8, "length": 300}]})
+        self.assertEqual((row["change"], row["where"]), ("−8 bp", "removes lacZα"))
+
     def test_the_reason_lists_only_the_differences_the_reads_back(self):
         rr = _rr(identity=99.97, n_differences=3, real_differences=2, unresolved_runs=1,
                  differences=["Ala72Val", "T→G at 353", "−A at 4,175 in a run of 11 A"],
@@ -203,6 +217,71 @@ class TestQcVerdictWithoutTheDesign(unittest.TestCase):
         rec = self._record(ref_status="reference_not_found")
         out = qc.evaluate(rec)
         self.assertFalse(any("reference" in r for r in out.reasons), out.reasons)
+
+
+
+_STEPS = qc.qc_steps([], ["homopolymer length uncertain at base 1,545: the sequence has 20 A"])
+_SNP = {"kind": "SNP", "plasmid_pos": 3251, "ref_pos": 3251, "design": "C", "plasmid": "T",
+        "feature": "SmR", "frame": "missense Arg238Trp", "plasmid_share": 0.98, "depth": 537,
+        "likely_artifact": False}
+_CHECK = {"verdict": "FAIL", "status": "ok", "identity": 99.97, "ref_len": 3667,
+          "plasmid_len": 3667, "ref_covered": 1.0, "plasmid_covered": 1.0,
+          "differences": [_SNP, {"kind": "SNP", "plasmid_pos": 1084, "design": "C",
+                                 "plasmid": "T", "plasmid_share": 0.6, "depth": 400,
+                                 "likely_artifact": True}]}
+
+
+class TestValidateCommandText(unittest.TestCase):
+    def _text(self, **kw):
+        from pathlib import Path
+        from validation_engine.cli import validate_text
+        args = dict(bc="barcode04", alias="BatchA_4", run_name="r1", qc_verdict="WARN",
+                    steps=_STEPS, check=_CHECK, name="pA4", n_designs=1, ref_len=3667,
+                    insert=False, plasmid_len=3667, written=[Path("/o/barcode04.validation.html")])
+        args.update(kw)
+        return validate_text(**args)
+
+    def test_qc_by_step_then_the_validation_and_its_statistics(self):
+        t = self._text()
+        self.assertIn("barcode04 (BatchA_4), run r1", t)
+        self.assertIn("QC: WARN  (the sample itself, apart from the design)", t)
+        self.assertRegex(t, r"\n  Reads +PASS\n")
+        self.assertRegex(t, r"\n  Consensus +WARN  homopolymer length uncertain at base 1,545")
+        self.assertIn("Validation: DIFFERS against pA4 (the design)", t)
+        self.assertIn("1 difference from pA4: SmR missense Arg238Trp (C→T, 98.0%)", t)
+        self.assertIn("Identity     99.97%", t)
+        self.assertIn("100.0% of the design (3,667 of 3,667 bp)", t)
+        self.assertIn("2: 1 counted, 1 possible read error, 0 run lengths unresolved", t)
+        self.assertRegex(t, r"3,251 +C→T +SmR: missense Arg238Trp +98% of 537 reads")
+        self.assertRegex(t, r"1,084 +C→T +- +60% of 400 reads  \(possible read error\)")
+        self.assertTrue(t.endswith("Wrote /o/barcode04.validation.html"))
+
+    def test_without_the_steps_the_reasons_stand_alone(self):
+        t = self._text(steps=None, qc_verdict="FAIL", qc_reasons="low coverage; mixed clone")
+        self.assertIn("QC: FAIL", t)
+        self.assertIn("\n  low coverage\n  mixed clone\n", t)
+
+    def test_a_match_says_none(self):
+        t = self._text(check=dict(_CHECK, identity=100.0, differences=[]), n_designs=3)
+        self.assertIn("Validation: MATCH against pA4 (the closest of 3 designs)", t)
+        self.assertIn("Differences  none", t)
+
+    def test_a_change_the_reads_back_is_not_called_a_read_error(self):
+        from validation_engine.reference_support import brief
+        backed = dict(_CHECK["differences"][1], plasmid_share=0.995)
+        self.assertNotIn("may be a read error", brief(backed))
+        self.assertIn("may be a read error", brief(_CHECK["differences"][1]))
+
+    def test_the_html_report_gives_qc_by_step(self):
+        try:
+            from plasvalidate import refreport
+        except ImportError:
+            self.skipTest("needs the plasvalidate package")
+        ctx = {"check": _CHECK, "reference_name": "pA4",
+               "sample_result": {"verdict": "WARN", "qc_steps": _STEPS}}
+        html = refreport._in_short(ctx, _CHECK)
+        self.assertIn('class="qcsteps"', html)
+        self.assertIn("<b>Consensus</b>", html)
 
 
 if __name__ == "__main__":

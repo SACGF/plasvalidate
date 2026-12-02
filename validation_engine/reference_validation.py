@@ -423,8 +423,8 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
     Shared by the report (its summary by QC), the portal (the run page's batch table) and
     the command line, so they all say the same."""
     from .reference_match import read_match
-    from .reference_support import (briefs, describe_differences, possible_read_error,
-                                    signature, unresolved_run)
+    from .reference_support import (_seriousness, briefs, describe_differences,
+                                    possible_read_error, signature, table_row, unresolved_run)
     from .steps.variants import checks_region
 
     run_dir = Path(run_dir)
@@ -478,6 +478,10 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
                                  and not possible_read_error(d)) if aligned else None),
         "backed_differences": (briefs([d for d in diffs if not unresolved_run(d)
                                        and not possible_read_error(d)]) if aligned else None),
+        # every difference as a row of the run page's Validation popover, most serious first
+        # (those that don't count marked), at most 12
+        "diff_table": ([table_row(d) for d in sorted(diffs, key=_seriousness)][:12]
+                       if aligned else None),
         # each difference in a few words, most serious first, and one key for the set (the run
         # page shows them and groups the samples carrying the same changes)
         "differences": briefs(diffs) if aligned else None,

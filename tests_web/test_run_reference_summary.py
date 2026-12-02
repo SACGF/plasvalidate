@@ -85,7 +85,7 @@ class BatchSummaryTest(_Run):
         self.assertIn("1 no match", page)
         self.assertIn(">Validation</th>", page)
         self.assertIn(">QC</th>", page)
-        self.assertIn('<span class="pl vpill info" data-rank="1"', page)
+        self.assertIn('<button type="button" class="pl vpill info" data-rank="1"', page)
         self.assertIn(">pB<", page)
         self.assertIn("1 difference", page)
         r = self.client.get(f"/runs/{self.run_.id}/reference-summary.csv")

@@ -39,7 +39,7 @@ function pill(r) {
   // the clone to pick for its design (#34), opening every clone of it side by side
   if (r.best) xc += '<a class="bestflag" href="' + escAttr(r.best.url) + '" title="' + escAttr(r.best.tip) +
     '" aria-label="Best clone of ' + escAttr(r.best.design) + '">★</a>';
-  var ring = qcRing(r.qc_steps);
+  var ring = qcRing(r);
   if ((v === 'WARN' || v === 'FAIL') && r.reason)
     return ring + '<span class="pl ' + c + '" title="' + escAttr(r.reason) + '">' + v + ' ⓘ<span class="vh">: ' + escAttr(r.reason) + '</span></span>' + xc;
   return ring + '<span class="pl ' + c + '">' + v + '</span>' + xc;
@@ -47,31 +47,40 @@ function pill(r) {
 
 // 1.3.5: the QC ring, one arc per step in its colour (app._qc_ring draws the same)
 var RING_COL = { pass: '#1E8A5A', warn: '#B7791F', fail: '#C0392B' };
-function qcRing(steps) {
+function _reportHref(r) {
+  return r.public_id ? '/r/' + r.public_id : '/samples/' + r.sample_id + '/report';
+}
+function qcRing(r) {
+  var steps = r.qc_steps;
   if (!steps || !steps.length) return '';
   var size = 26, c = 13, R = 10, gap = 0.3, unit = (2 * Math.PI - steps.length * gap) / steps.length;
-  var a = gap / 2, p = '', tip = [];
+  var a = gap / 2, p = '', said = [];
   steps.forEach(function (st) {
     var x0 = c + R * Math.sin(a), y0 = c - R * Math.cos(a);
     var x1 = c + R * Math.sin(a + unit), y1 = c - R * Math.cos(a + unit);
     p += '<path d="M' + x0.toFixed(2) + ' ' + y0.toFixed(2) + ' A' + R + ' ' + R + ' 0 ' + (unit > Math.PI ? 1 : 0) +
       ' 1 ' + x1.toFixed(2) + ' ' + y1.toFixed(2) + '" fill="none" stroke="' + (RING_COL[st.state] || '#D5DDDB') +
       '" stroke-width="5"/>';
-    tip.push(st.label + ': ' + st.state.toUpperCase() + (st.reasons.length ? ' (' + st.reasons.join('; ') + ')' : ''));
+    said.push(st.label + ' ' + st.state.toUpperCase());
     a += unit + gap;
   });
-  var t = escAttr(tip.join('\n'));
-  return '<span class="qcring" title="' + t + '" role="img" aria-label="' + t + '"><svg width="' + size + '" height="' +
-    size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' + p + '</svg></span>';
+  // its popover (pvpop.js): each step, its state and why
+  var pop = window.pvPop ? window.pvPop.qc(r.alias || r.barcode, r.verdict, steps, _reportHref(r)) : '';
+  return '<button type="button" class="qcring" data-pop="' + escAttr(pop) + '" aria-haspopup="dialog" ' +
+    'aria-expanded="false" aria-label="' + escAttr('QC by step: ' + said.join(', ')) + '"><svg width="' + size +
+    '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' + p + '</svg></button>';
 }
-// the Validation pill (app's ref_cell the same): the state, the reason and any notes on hover
+// the Validation pill (app's ref_cell the same), whose popover gives the design, identity and
+// coverage and each difference with the reads behind it
 var V_RANK = { MATCH: 0, DIFFERS: 1, PARTIAL: 2, NO_MATCH: 3, NOT_COMPARED: 4 };
-function vPill(v) {
+function vPill(r) {
+  var v = r.validation;
   if (!v) return '';
-  var tip = [v.reason].concat(v.notes || []).filter(Boolean).join('\n');
-  return '<span class="pl vpill ' + escAttr(v.cls) + '" data-rank="' + V_RANK[v.state] + '"' +
-    (tip ? ' title="' + escAttr(tip) + '"' : '') + '>' + escAttr(v.label) + (v.insert ? ' (insert)' : '') +
-    '</span>';
+  var pop = window.pvPop ? window.pvPop.val(r.alias || r.barcode, v, r.ref, _reportHref(r)) : '';
+  return '<button type="button" class="pl vpill ' + escAttr(v.cls) + '" data-rank="' + V_RANK[v.state] +
+    '" data-pop="' + escAttr(pop) + '" aria-haspopup="dialog" aria-expanded="false" aria-label="' +
+    escAttr('Validation ' + v.label + (v.reason ? ': ' + v.reason : '')) + '">' + escAttr(v.label) +
+    (v.insert ? ' (insert)' : '') + '</button>';
 }
 
 function delivCell(r) {
@@ -322,7 +331,7 @@ function applyRows(rows) {
     // the Reference column: once the sample is checked, the design, identity and verdict
     // (left alone on the configure screen, where it holds the design picker)
     var rf = document.getElementById('ref-' + r.sample_id);
-    if (rf && r.ref && !rf.querySelector('select')) _setCell(rf, vPill(r.validation) + refCell(r.ref, r.run_id));
+    if (rf && r.ref && !rf.querySelector('select')) _setCell(rf, vPill(r) + refCell(r.ref, r.run_id));
     var tr = s && s.closest('tr');
     if (tr && r.ref) { tr.setAttribute('data-ref', r.ref.name || ''); tr.setAttribute('data-dkey', diffKey(r.ref)); }
     _setCell(document.getElementById('time-' + r.sample_id), timeCell(r));

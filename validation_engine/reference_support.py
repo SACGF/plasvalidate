@@ -460,8 +460,34 @@ def brief(d: dict) -> str:
     if pct:
         text += f" ({pct})"
     # where nanopore reads often go wrong (a long run, a methylation site): say so, so a
-    # clone whose only other change is one of these can still be picked at a glance
-    return text + " (may be a read error)" if _doubtful(d) else text
+    # clone whose only other change is one of these can still be picked at a glance; not
+    # when the reads back it (1.3.5), as the Validation counts it then
+    doubt = unresolved_run(d) or possible_read_error(d)
+    return text + " (may be a read error)" if doubt else text
+
+
+def table_row(d: dict) -> dict:
+    """One difference as a row of the run page's Validation popover (1.3.5): ``{"pos",
+    "change", "where", "reads", "doubt"}`` ("C→T", "GFP: missense Ala72Val", "98% of 184
+    reads"; *doubt* "read_error" or "run" for one that doesn't count, else "")."""
+    pos = d.get("plasmid_pos") or d.get("ref_pos")
+    if d.get("kind") == "SNP":
+        change = f"{d.get('design', '?')}→{d.get('plasmid', '?')}"
+    else:
+        sign = "+" if d.get("kind") == "INS" else "−"
+        bases = (d.get("plasmid") if d.get("kind") == "INS" else d.get("design")) or ""
+        change = f"{sign}{bases}" if 0 < len(bases) <= 6 else f"{sign}{len(bases)} bp"
+    feature, frame = d.get("feature") or "", d.get("frame") or ""
+    where = f"{feature}: {frame}" if feature and frame else feature
+    if d.get("run_base") and d.get("run_reference"):
+        where = (where + ", " if where else "") + f"in a run of {d['run_reference']} {d['run_base']}"
+    if d.get("removes"):
+        where = "removes " + ", ".join(r["name"] for r in d["removes"])
+    share, depth = d.get("plasmid_share"), d.get("depth")
+    reads = (f"{share * 100:.0f}% of {int(depth):,} reads" if share is not None and depth
+             else f"{share * 100:.0f}% of reads" if share is not None else "")
+    doubt = "run" if unresolved_run(d) else ("read_error" if possible_read_error(d) else "")
+    return {"pos": pos, "change": change, "where": where, "reads": reads, "doubt": doubt}
 
 
 def briefs(diffs: list[dict]) -> list[str]:
