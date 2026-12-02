@@ -234,7 +234,13 @@ def validation(rr: dict | None) -> dict:
     if errors:
         notes.append(f"{errors} possible read error{'s' if errors != 1 else ''}")
     if real:
-        shown = (rr.get("differences") or [])[:3]
+        # only those the reads back; a check stored before 1.3.5 lists every difference, so its
+        # list is used only when it holds no others
+        backed = rr.get("backed_differences")
+        if backed is None:
+            listed = rr.get("differences") or []
+            backed = listed if len(listed) == real else []
+        shown = backed[:3]
         return out(DIFFERS, f"{real} difference{'s' if real != 1 else ''} from {name}"
                             + (": " + "; ".join(shown) if shown else ""), notes, insert)
     if ident is not None and ident < EXPECTED_IDENTITY and not (errors or runs):
@@ -259,8 +265,8 @@ def check_validation(check: dict | None, name: str = "") -> dict | None:
         "possible_read_errors": sum(1 for d in diffs if possible_read_error(d)),
         "real_differences": sum(1 for d in diffs
                                 if not unresolved_run(d) and not possible_read_error(d)),
-        "differences": [brief(d) for d in diffs
-                        if not unresolved_run(d) and not possible_read_error(d)]})
+        "backed_differences": [brief(d) for d in diffs
+                               if not unresolved_run(d) and not possible_read_error(d)]})
 
 
 def validation_text(v: dict | None) -> str:
@@ -470,6 +476,8 @@ def run_summary(run_dir: Path, barcode: str) -> dict | None:
                                  if aligned else None),
         "real_differences": (sum(1 for d in diffs if not unresolved_run(d)
                                  and not possible_read_error(d)) if aligned else None),
+        "backed_differences": (briefs([d for d in diffs if not unresolved_run(d)
+                                       and not possible_read_error(d)]) if aligned else None),
         # each difference in a few words, most serious first, and one key for the set (the run
         # page shows them and groups the samples carrying the same changes)
         "differences": briefs(diffs) if aligned else None,
