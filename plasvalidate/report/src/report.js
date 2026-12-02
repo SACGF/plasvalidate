@@ -1382,7 +1382,7 @@
     if(insPart)secs.push(['Insert','found by its primers on both strands · it changes no verdict',insPart]);
     // qc checklist
     var ck=D.checks||{};
-    secs.push(['QC checklist', vf.has_reference?'automated - assembly quality + sequence identity':'automated - assembly quality (sequence checks need a reference)',
+    secs.push(['QC checklist', vf.has_reference?'automated - assembly and sample quality; the design is the Validation above':'automated - assembly and sample quality',
       ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+ckIcon(i[2])+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):waiting('pending assembly','QC checklist')]);
     // details - folds that say more about the sequence (the dot plot), none of it a check
     var detPart=detailsSection(D);
