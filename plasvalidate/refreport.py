@@ -117,12 +117,23 @@ def _in_short(ctx: dict, check: dict) -> str:
         v = check_validation(check, ctx.get("reference_name") or "") if check.get("status") else None
         word = v["label"] if v else (check.get("verdict") or "")
         bad = v["state"] == "NO_MATCH" if v else check.get("verdict") == "FAIL"
-        cls = "why fail" if bad else "why"
+        cls = ("why fail" if bad else "why info" if v and v["state"] in ("DIFFERS", "MATCH")
+               else "why")
         why = (f'<div class="{cls}"><b>Why {escape(word)}:</b><ul>'
                + "".join(f"<li>{escape(r)}</li>" for r in reasons) + "</ul></div>")
     sr = ctx.get("sample_result") or {}
     ctx_bits = []
-    if sr.get("verdict"):
+    steps_html = ""
+    if sr.get("verdict") and sr.get("qc_steps"):
+        # 1.3.5: the sample's QC, apart from the design, step by step
+        ctx_bits.append(f'The sample\'s QC, apart from the design: <b class="v-'
+                        f'{escape(sr["verdict"].lower())}">{escape(sr["verdict"])}</b>')
+        steps_html = '<ul class="qcsteps">' + "".join(
+            f'<li><i class="qd {escape(st["state"])}"></i><b>{escape(st["label"])}</b> '
+            f'<span class="v-{escape(st["state"])}">{escape(st["state"].upper())}</span>'
+            + (f': {escape("; ".join(st["reasons"]))}' if st.get("reasons") else "")
+            + "</li>" for st in sr["qc_steps"]) + "</ul>"
+    elif sr.get("verdict"):
         tip = f' title="{escape(sr.get("reasons") or "")}"' if sr.get("reasons") else ""
         ctx_bits.append(f'The sample itself: <b class="v-{escape(sr["verdict"].lower())}"{tip}>'
                         f'{escape(sr["verdict"])}</b>'
@@ -132,7 +143,7 @@ def _in_short(ctx: dict, check: dict) -> str:
         ctx_bits.append(f"its long homopolymers allow {escape(lo)} to {escape(hi)} bp")
     for line in sr.get("crosscheck") or []:
         ctx_bits.append(escape(line))
-    context = (f'<p class="ctx">{"; ".join(ctx_bits)}.</p>' if ctx_bits else "")
+    context = (f'<p class="ctx">{"; ".join(ctx_bits)}.</p>' if ctx_bits else "") + steps_html
     return lead + why + context
 
 
@@ -558,6 +569,8 @@ border:1px solid var(--accent-soft);border-radius:6px;padding:2px 7px;font-weigh
 .lead.small{{font-size:13.5px}}
 .ctx{{font-size:12.5px;color:var(--muted);margin:10px 0 0}}.ctx b{{font-weight:650}}
 .v-pass{{color:var(--pass)}}.v-warn{{color:var(--warn)}}.v-fail{{color:var(--fail)}}
+.qcsteps{{list-style:none;margin:6px 0 0;padding:0;font-size:12.5px;color:var(--muted)}}.qcsteps li{{margin:2px 0}}.qcsteps b{{color:var(--ink);font-weight:600}}
+.qcsteps .qd{{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:#D5DDDB}}.qcsteps .qd.pass{{background:var(--pass)}}.qcsteps .qd.warn{{background:var(--warn)}}.qcsteps .qd.fail{{background:var(--fail)}}
 .grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}}
 @media(max-width:820px){{.grid{{grid-template-columns:1fr 1fr}}}}
 .stat{{border:1px solid var(--line);border-radius:11px;padding:12px 14px;background:#fdfefe}}
@@ -605,6 +618,7 @@ details.whole{{margin-top:12px}}details.whole summary{{cursor:pointer;font-size:
 .dl:hover{{background:var(--accent-soft)}}
 .why{{font-size:13px;line-height:1.55;background:var(--warn-soft);color:#8a5a00;border:1px solid #b7791f44;border-radius:11px;padding:12px 16px}}
 .why.fail{{background:var(--fail-soft);color:#8f2318;border-color:#c0392b33}}.why ul{{margin:6px 0 0;padding-left:20px}}
+.why.info{{background:#E6ECF4;color:#2C4363;border-color:#3d5a8033}}
 .foot-note{{padding:20px 34px 28px;border-top:1px solid var(--line);background:#fafcfb;font-size:11.5px;color:var(--muted);line-height:1.6}}
 .foot-note b{{color:var(--ink)}}
 .ruo{{padding:6px 34px 14px;color:var(--muted);font-size:11px}}

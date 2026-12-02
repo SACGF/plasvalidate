@@ -14,11 +14,26 @@
   - A sample named for one design but closest to another is NO MATCH (a swapped tube can match the
     wrong design perfectly). A design marked as an insert is MATCH or DIFFERS "(insert)", not PARTIAL.
     A design that leaves part of the plasmid out is PARTIAL, as is a plasmid covering only part of it.
-  - The run page: a **QC** column (the verdict with a ring of its five steps, each step and its
-    reasons on hover) and a **Validation** column (the state above the design, identity and coverage,
-    why on hover; sorted MATCH, DIFFERS, PARTIAL, NO MATCH, NOT COMPARED), in place of Status and
+  - The run page: a **QC** column (the verdict with a ring of its five steps) and a **Validation**
+    column (the state above the design, identity and coverage; sorted MATCH, DIFFERS, PARTIAL,
+    NO MATCH, NOT COMPARED), in place of Status and
     Reference. The Validation column shows only for a run with designs. The line above the table
     counts the Validation; the run summary's QC tally counts QC alone. The share page is the same.
+  - The ring and the Validation open a popover on hover, keyboard focus or a tap (so they work on a
+    phone; a tap keeps it open, Escape or a tap elsewhere closes it). The ring's gives each step,
+    its state and why. The Validation's gives the design, identity and coverage and a table of the
+    differences (base, change, where, the share of reads carrying it), with possible read errors and
+    unresolved run lengths marked, and a link to the report. The run summary keeps the table
+    (`diff_table`, up to 12 differences); a sample checked before this lists its differences instead.
+  - `validation-engine validate` prints a report instead of one PASS/FAIL line: the QC verdict and
+    each QC step with why, then the Validation with the identity, coverage of the design and of the
+    plasmid, the lengths, and each difference with the share of reads carrying it. The validation
+    report (HTML, from the command line and the portal) gives the QC step by step too.
+  - Fixed: `validate` on a batch run didn't find the reads' support, which a batch run keeps in
+    each barcode's own folder, so its report had no read shares and a change at a site where
+    reads often go wrong counted as a possible read error even when every read carried it.
+  - A change at such a site is no longer labelled "may be a read error" when 90% or more of the
+    reads carry it, as the Validation counts it then.
   - The report shows the Validation beside the QC verdict; its QC checklist no longer has a
     "Matches the reference" row. The validation report's chip is the Validation.
   - **Changed for scripts:** `qc_summary.tsv` gains `validation` and `validation_reason`; the results

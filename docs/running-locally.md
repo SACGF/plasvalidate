@@ -89,7 +89,11 @@ the portal reads it, names the design each barcode is checked against (or `none`
 the run writes `reference_summary.tsv`, one row per barcode. `validation-engine validate --run OUT
 --barcode BC` then writes that barcode's validation report (`BC.validation.html`, what each
 difference does, against the runner-up design too) and `BC.differences.csv`, against the design
-the run used, or `--references SET` (the closest; `--reference NAME` for one). An export with
+the run used, or `--references SET` (the closest; `--reference NAME` for one). It prints a short
+report: the sample's QC verdict and each QC step with why, then its Validation against the design
+(MATCH, DIFFERS, PARTIAL, NO MATCH or NOT COMPARED) with the identity, how much of the design and
+of the plasmid each covers, the lengths, and each difference with the share of reads carrying it,
+possible read errors and unresolved run lengths marked. An export with
 differences adds `<alias>.consequences.tsv`: each difference's codon, amino acid and HGVS.
 `--insert-reference NAME` checks the design NAME as an insert, a region of the plasmid (unless it is within
 5% of the plasmid's own length, when it is the whole design). `-s` resumes a run at a

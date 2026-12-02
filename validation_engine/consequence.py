@@ -364,7 +364,9 @@ def summary(items: list[dict]) -> str:
         more = f" and {len(group) - 3} more" if len(group) > 3 else ""
         parts.append(f"{len(group)} {one if len(group) == 1 else many} ({names}{more})")
     text = "; ".join(parts) + "."
-    artefacts = sum(1 for i in items if i.get("likely_artifact"))
+    # those the reads don't back (1.3.5): one at such a site that 90% of reads carry is counted
+    from .reference_support import possible_read_error, unresolved_run
+    artefacts = sum(1 for i in items if possible_read_error(i) or unresolved_run(i))
     if artefacts:
         text += (f" {artefacts} {'sits' if artefacts == 1 else 'sit'} where nanopore reads "
                  "often go wrong (a homopolymer or a methylation site), so the reads may "

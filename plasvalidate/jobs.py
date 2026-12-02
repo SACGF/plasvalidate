@@ -2212,7 +2212,9 @@ def _bake_validation(db, v, our, best_ref, best_full, ranked, by_key, res, inser
         "sample_result": {"verdict": job.verdict if job else None,
                           "reasons": (job.verdict_reason or "") if job else "",
                           "length_range": job.length_range if job else None,
-                          "crosscheck": xc},
+                          "crosscheck": xc,
+                          "qc_steps": (json.loads(job.qc_steps) if job and job.qc_steps
+                                       else None)},
         "downloads": downloads,
     }
     html = refreport.build_ref_report(ctx)

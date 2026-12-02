@@ -10,6 +10,7 @@ from __future__ import annotations
 import tests_web  # noqa: F401  (first: the throwaway test environment before plasvalidate loads)
 
 import csv
+import html
 import io
 import json
 
@@ -34,10 +35,35 @@ class ColumnsTest(_Run):
 
     def test_the_ring_beside_the_qc_verdict(self):
         page = self.client.get(f"/runs/{self.run_.id}").text
-        self.assertIn('<span class="qcring" title="Reads: PASS', page)
-        self.assertIn("Consensus: WARN (homopolymer length uncertain at 2,115", page)
+        self.assertIn('<button type="button" class="qcring" data-pop="', page)
+        self.assertIn('aria-label="QC by step: Reads PASS, Assembly PASS, Consensus WARN', page)
         self.assertEqual(page.count('class="qcring"'), 1)     # only the sample that has steps
         self.assertIn('#B7791F', page)                         # the amber arc
+
+    def test_the_ring_opens_each_step_and_why(self):
+        ring = webapp._qc_ring(self.samples[0].job)
+        pop = json.loads(html.unescape(ring.split('data-pop="')[1].split('"')[0]))
+        self.assertEqual(pop["k"], "qc")
+        self.assertEqual(pop["verdict"], "WARN")
+        cons = next(st for st in pop["steps"] if st["label"] == "Consensus")
+        self.assertIn("homopolymer length uncertain at 2,115", cons["reasons"][0])
+        self.assertTrue(pop["url"].startswith(("/r/", "/samples/")))
+
+    def test_the_validation_pill_opens_the_differences(self):
+        s2 = self.samples[1]
+        rr = json.loads(s2.job.reference_result)
+        rr["diff_table"] = [{"pos": 2115, "change": "C→T", "where": "GFP: missense Ala72Val",
+                             "reads": "98% of 184 reads", "doubt": ""}]
+        s2.job.reference_result = json.dumps(rr)
+        self.db.commit()
+        pop = json.loads(webapp._val_pop(s2))
+        self.assertEqual(pop["v"]["state"], "DIFFERS")
+        self.assertEqual(pop["table"][0]["where"], "GFP: missense Ala72Val")
+        self.assertEqual(pop["diffs"], [])
+        page = self.client.get(f"/runs/{self.run_.id}").text
+        self.assertIn('<button type="button" class="pl vpill info"', page)
+        self.assertIn("GFP: missense Ala72Val", page)
+        self.assertIn("/static/pvpop.js", page)
 
     def test_the_ring_has_no_unescaped_text(self):
         s1 = self.samples[0]
@@ -72,7 +98,14 @@ class ColumnsTest(_Run):
     def test_the_sort_ranks_and_scripts(self):
         js = (webapp.Path(webapp.__file__).parent / "static" / "console.js").read_text()
         self.assertIn("type === 'validation'", js)
-        self.assertIn("function qcRing(steps)", js)
+        self.assertIn("function qcRing(r)", js)
+        self.assertIn("window.pvPop.val(", js)
+        pop = (webapp.Path(webapp.__file__).parent / "static" / "pvpop.js").read_text()
+        self.assertIn("window.pvPop", pop)
+        share = self.client.get(f"/r/run/{self.run_.share_id}")
+        self.assertEqual(share.status_code, 200)
+        self.assertIn("/static/pvpop.js", share.text)
+        self.assertIn("window.pvPop.qc(", share.text)
         page = self.client.get(f"/runs/{self.run_.id}").text
         self.assertIn('data-sort="validation"', page)
 

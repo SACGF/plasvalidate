@@ -2131,6 +2131,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
             with open(f, encoding="utf-8") as fh:
                 qc = next((r for r in _csv.DictReader(fh, delimiter="\t")
                            if r.get("barcode") == bc), {})
+    steps = _qc_steps_of(run, bc)
     out = args.output or (run / "validation")
     out.mkdir(parents=True, exist_ok=True)
     csv_name = f"{bc}.differences.csv"
@@ -2146,7 +2147,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         "candidates": candidates(res["ranked"]), "runner": res["runner"],
         "iupac": res["iupac"], "insert": None,
         "sample_result": {"verdict": qc.get("verdict"), "reasons": qc.get("reasons", ""),
-                          "length_range": None, "crosscheck": None},
+                          "length_range": None, "crosscheck": None, "qc_steps": steps},
         "downloads": [("Differences (CSV)", csv_name)],
     }
     written = [csv_name]
@@ -2158,11 +2159,91 @@ def cmd_validate(args: argparse.Namespace) -> int:
     except ImportError:
         print("note: the HTML report needs the plasvalidate package; wrote the table only",
               file=sys.stderr)
-    ident = f"{check.identity:.2f}%" if check.identity is not None else "no alignment"
-    print(f"{bc}: {check.verdict} against {best} ({ident}; {len(check.differences)} "
-          f"difference{'s' if len(check.differences) != 1 else ''}) -> "
-          + ", ".join(str(out / w) for w in written))
+    print(validate_text(bc=bc, alias=qc.get("alias") or "", run_name=run.name,
+                        qc_verdict=qc.get("verdict") or "", qc_reasons=qc.get("reasons") or "",
+                        steps=steps, check=check.to_dict(),
+                        name=best, n_designs=len(designs), ref_len=len(designs[best][0]),
+                        insert=designs[best][1], plasmid_len=len(inp["seq"]),
+                        written=[out / w for w in written]))
     return 0
+
+
+def _qc_steps_of(run: Path, bc: str) -> list[dict] | None:
+    """*bc*'s QC by step (qc.qc_steps), from the run's QC evaluated again; None when the run
+    can't be evaluated (a run made by hand, or one missing its step files)."""
+    try:
+        rec = next((r for r in qc_mod.run(run) if r.barcode == bc), None)
+    except (OSError, ValueError, KeyError, StopIteration):
+        return None
+    return qc_mod.qc_steps(rec.failures, rec.warnings) if rec and rec.verdict else None
+
+
+def validate_text(*, bc: str, alias: str, run_name: str, qc_verdict: str,
+                  steps: list[dict] | None, check: dict, name: str, n_designs: int,
+                  qc_reasons: str = "",
+                  ref_len: int, insert: bool, plasmid_len: int, written: list[Path]) -> str:
+    """The validate command's report (1.3.5): the sample's QC, step by step, then its
+    Validation against the design with its statistics and each difference."""
+    from .reference_support import table_row
+    from .reference_validation import check_validation
+
+    def pct(x):
+        return f"{x * 100:.1f}%" if x is not None else "-"
+
+    lines = [f"{bc}" + (f" ({alias})" if alias and alias != bc else "") + f", run {run_name}", ""]
+    if qc_verdict:
+        lines.append(f"QC: {qc_verdict}  (the sample itself, apart from the design)")
+        width = max((len(st["label"]) for st in steps or []), default=0)
+        for st in steps or []:
+            why = "; ".join(st["reasons"])
+            lines.append(f"  {st['label']:<{width}}  {st['state'].upper():<4}"
+                         + (f"  {why}" if why else ""))
+        if not steps and qc_reasons:
+            lines += [f"  {r}" for r in qc_reasons.split("; ")]
+            lines.append("  (the run's step files aren't here to sort these by step)")
+    else:
+        lines.append("QC: not found (no qc_summary.tsv in the run)")
+    lines.append("")
+
+    v = check_validation(check, name)
+    against = (f"the closest of {n_designs} designs" if n_designs > 1 else "the design")
+    lines.append(f"Validation: {v['label']}{' (insert)' if v['insert'] else ''} against {name} "
+                 f"({against})")
+    if v["reason"]:
+        lines.append(f"  {v['reason']}")
+    diffs = check.get("differences") or []
+    real = sum(1 for d in diffs if not table_row(d)["doubt"])
+    runs = sum(1 for d in diffs if table_row(d)["doubt"] == "run")
+    errors = len(diffs) - real - runs
+    ident = check.get("identity")
+    rc, pc = check.get("ref_covered"), check.get("plasmid_covered")
+    stats = [
+        ("Identity", f"{ident:.2f}%" if ident is not None else "no alignment"),
+        ("Covers", (f"{pct(rc)} of the {'insert' if insert else 'design'}"
+                    + (f" ({round(rc * ref_len):,} of {ref_len:,} bp)" if rc is not None else "")
+                    + f"; it covers {pct(pc)} of the plasmid")),
+        ("Length", f"{plasmid_len:,} bp; the {'insert' if insert else 'design'} {ref_len:,} bp"),
+        ("Differences", (f"{len(diffs)}: {real} counted, {errors} possible read "
+                         f"error{'s' if errors != 1 else ''}, {runs} run "
+                         f"length{'s' if runs != 1 else ''} unresolved") if diffs else "none"),
+    ]
+    width = max(len(k) for k, _ in stats)
+    lines += [f"  {k:<{width}}  {val}" for k, val in stats]
+    if diffs:
+        rows = [table_row(d) for d in diffs]
+        cols = [("Base", [f"{r['pos']:,}" if r["pos"] else "-" for r in rows]),
+                ("Change", [r["change"] for r in rows]),
+                ("Where", [r["where"] or "-" for r in rows]),
+                ("Reads", [r["reads"] or "-" for r in rows])]
+        w = [max(len(h), *(len(x) for x in vals)) for h, vals in cols]
+        lines.append("    " + "  ".join(h.ljust(wi) for (h, _), wi in zip(cols, w)).rstrip())
+        for i, r in enumerate(rows):
+            cells = "  ".join(vals[i].ljust(wi) for (_, vals), wi in zip(cols, w)).rstrip()
+            doubt = {"run": "run length unresolved", "read_error": "possible read error"}
+            lines.append("    " + cells + (f"  ({doubt[r['doubt']]})" if r["doubt"] else ""))
+    lines.append("")
+    lines += [f"Wrote {p}" for p in written]
+    return "\n".join(lines)
 
 
 def cmd_export(args: argparse.Namespace) -> int:

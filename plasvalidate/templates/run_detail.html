@@ -213,7 +213,7 @@
 {% endif %}
 {% endblock %}
 
-{% block script %}<script src="/static/notify.js?v={{ asset_v }}"></script><script src="/static/console.js?v={{ asset_v }}"></script>
+{% block script %}<script src="/static/notify.js?v={{ asset_v }}"></script><script src="/static/pvpop.js?v={{ asset_v }}"></script><script src="/static/console.js?v={{ asset_v }}"></script>
 <script>pvNotify.offer(document.getElementById('notify-btn'), 'run{{ run.id }}');</script>
 {% if configure %}
 <script src="/static/dropfiles.js?v={{ asset_v }}"></script>
