@@ -1,201 +1,78 @@
-# The benchmark numbers as the documents quote them, for paper_numbers.py --check. One line per quote:
+# The benchmark numbers as the manuscript quotes them, for paper_numbers.py --check. One line per quote:
 # the number's id in numbers.tsv, the value as quoted (in numbers.tsv's format), the document and
-# where in it, and a note. Documents: "manuscript v5" (28 Oct 2026); "bench_ms MANUSCRIPT_NUMBERS"
-# (the 79cec33 notes of 26 Sep) and "bench_ms RESULTS_TABLE" (RESULTS_TABLE_14oct.md, 15 Oct), both
-# kept with the bench_ms runs; "bench_final2 MANUSCRIPT_NUMBERS" (the release-engine notes, 3 Oct).
+# where in it, and a note. Document: "manuscript v12" (17 Dec 2026), which reports PlasValidate 1.3.5
+# (engine 7ef043b, the runs of 9 to 15 Dec 2026) on all 384 samples per basecall model, barcodes 02
+# and 19 counted as non-matches. The quotes of the October documents (manuscript v5 and the benchmark
+# notes, on the 1.0 engines and the 376 basis) are in this file's history.
 # A value is copied as quoted, never corrected: a quote that differs from the files stays here and
-# shows as DIFFERS. Ids no script can work out (their files were not kept) show as NOT WORKED OUT.
+# shows as DIFFERS. Where the manuscript rounds (a P value, a ratio), the note gives its wording.
 id	expected	document	note
-sup.pv.exact	372	manuscript v5, Abstract and Results	372 of 376 scorable samples
-sup.pv.exact.pct	98.9%	manuscript v5, Results
-sup.pv.exact.per_fc	93/93/93/93	bench_ms RESULTS_TABLE, exact matches
-sup.pv.exact.all384	372/384	bench_ms MANUSCRIPT_NUMBERS, sup	timed r2/r3/r4 372/384 each (79cec33); the same count at 1.0.2
-sup.pv.misses	barcode51 (4 samples)	manuscript v5, Results	the four samples that did not match were barcode 51 on each flow cell
-sup.pv.misses.all384	barcode02, barcode19, barcode51 (12 samples)	bench_ms MANUSCRIPT_NUMBERS, sup	the 12 PV misses = barcode02/19/51 on all 4 FCs
-sup.pv.misses.verdicts	WARN 4	manuscript v5, Results	all four differing assemblies received a WARN
-sup.epi2me_rerun.exact	348	manuscript v5, Abstract and Results
-sup.epi2me_rerun.exact.pct	92.6%	manuscript v5, Results
-sup.epi2me_rerun.exact.per_fc	85/86/89/88	bench_ms MANUSCRIPT_NUMBERS, sup
-sup.epi2me_rerun.exact.per_fc	85/86/89/88	bench_ms RESULTS_TABLE, exact matches
-sup.pv_vs_epi2me_rerun.both	348	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Canu rerun
-sup.pv_vs_epi2me_rerun.a_only	24	manuscript v5, Results	PlasValidate matched 24 more
-sup.pv_vs_epi2me_rerun.b_only	0	manuscript v5, Results	PlasValidate matched every sample EPI2ME reconstructed correctly
-sup.pv_vs_epi2me_rerun.neither.all	12	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Canu rerun	both wrong 12
-sup.pv_vs_epi2me_rerun.a_only.clones	10	manuscript v5, Results	24 more, from 10 clones
-sup.pv_vs_epi2me_rerun.clones_a_better	10	manuscript v5, Results
-sup.pv_vs_epi2me_rerun.clones_b_better	0	manuscript v5, Results
-sup.pv_vs_epi2me_rerun.sign_p	0.002	manuscript v5, Results
-sup.epi2me_published.exact	345	manuscript v5, Results
-sup.epi2me_published.exact.per_fc	86/88/87/84	bench_final2 MANUSCRIPT_NUMBERS, accuracy	published outputs
-sup.pv_vs_epi2me_published.both	345	bench_final2 MANUSCRIPT_NUMBERS, per clone
-sup.pv_vs_epi2me_published.a_only	27	bench_final2 MANUSCRIPT_NUMBERS, per clone
-sup.pv_vs_epi2me_published.b_only	0	bench_final2 MANUSCRIPT_NUMBERS, per clone
-ms79.sup_default_r1.epi2me_published	345/384	bench_ms MANUSCRIPT_NUMBERS, sup	EPI2ME published outputs
-sup.epi2me_flye.exact.all4	292	manuscript v5, Results	292 (77.7%); FBC24981's run (24 Sep) was not kept
-sup.epi2me_flye.exact.per_fc	74/78/72	bench_ms MANUSCRIPT_NUMBERS, sup	292/384 (68/74/78/72): the three flow cells kept
-sup.pv_vs_epi2me_flye.both	224	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Flye rerun (3 FCs)
-sup.pv_vs_epi2me_flye.a_only	55	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Flye rerun (3 FCs)
-sup.pv_vs_epi2me_flye.b_only	0	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Flye rerun (3 FCs)
-sup.pv_vs_epi2me_flye.neither.all	9	bench_ms MANUSCRIPT_NUMBERS, per clone vs EPI2ME Flye rerun (3 FCs)	both wrong 9
-sup.autocycler.exact	348	manuscript v5, Results
-sup.autocycler.exact.pct	92.6%	manuscript v5, Results
-sup.autocycler.exact.per_fc	85/87/88/88	bench_ms RESULTS_TABLE, exact matches
-sup.pv_vs_autocycler.a_only	24	bench_ms RESULTS_TABLE, update 15 Oct	PlasValidate only 24
-sup.pv_vs_autocycler.b_only	0	bench_ms RESULTS_TABLE, update 15 Oct	Autocycler only 0
-sup.pv_vs_autocycler.clones_a_better	10	manuscript v5, Results
-sup.pv_vs_autocycler.clones_b_better	0	manuscript v5, Results
-sup.pv_vs_autocycler.sign_p	0.002	manuscript v5, Results
-sup.autocycler_vs_epi2me_rerun.a_only	7	bench_ms RESULTS_TABLE, update 15 Oct	against EPI2ME: 7 each
-sup.autocycler_vs_epi2me_rerun.b_only	7	bench_ms RESULTS_TABLE, update 15 Oct
-sup.autocycler_vs_epi2me_rerun.clones_a_better	4	bench_ms RESULTS_TABLE, update 15 Oct	per clone 4 each
-sup.autocycler_vs_epi2me_rerun.clones_b_better	4	bench_ms RESULTS_TABLE, update 15 Oct
-sup.plascat051.exact	224	manuscript v5, Results
-sup.plascat051.exact.pct	59.6%	manuscript v5, Results
-sup.plascat051.exact.per_fc	58/57/58/51	bench_ms RESULTS_TABLE, exact matches
-sup.pv_vs_plascat051.a_only	148	bench_ms RESULTS_TABLE, final	PlasValidate only 148
-sup.pv_vs_plascat051.b_only	0	bench_ms RESULTS_TABLE, final	PlasCAT only 0
-sup.pv_vs_plascat051.clones_a_better	76	bench_ms RESULTS_TABLE, final
-sup.pv_vs_plascat051.clones_b_better	0	bench_ms RESULTS_TABLE, final
-sup.plascat048.exact	0	manuscript v5, Results	in none with Unicycler 0.4.8
-sup.plascat048.exact.per_fc	0/0/0/0	bench_ms RESULTS_TABLE, exact matches
-sup.sizes.identical	384/384	manuscript v5, Results	given the same expected sizes, byte-identical sequences (release engine)
-sup.sizes.exact	372	bench_final2 MANUSCRIPT_NUMBERS, accuracy
-ms79.sup_sizes.pv	371/384	bench_ms MANUSCRIPT_NUMBERS, sup	79cec33: given sizes 371 (FBC27848 barcode34 +33 bp)
-sup.flye_first.exact	371/384	manuscript v5, Results	measured on the release candidate
-sup.flye_first.changed	FBC27737 barcode17	bench_ms MANUSCRIPT_NUMBERS, sup	FBC27737 barcode17, known mixture
-sup.flye_first.changed.verdicts	FAIL 1	manuscript v5, Results	the one sample that changed was classified FAIL
-ms79.sup_flye_first.pv	371/384	bench_ms MANUSCRIPT_NUMBERS, sup	79cec33 run
-ms79.sup_default_r2.pv	372/384	bench_ms MANUSCRIPT_NUMBERS, sup
-ms79.sup_default_r3.pv	372/384	bench_ms MANUSCRIPT_NUMBERS, sup
-ms79.sup_default_r4.pv	372/384	bench_ms MANUSCRIPT_NUMBERS, sup
-ms79.sup_default_r1.pv	372/384	bench_ms MANUSCRIPT_NUMBERS, sup	r1: same 372, time invalid
-ms79.sup_default.walls	1,557 / 1,557 / 1,556	bench_ms MANUSCRIPT_NUMBERS, sup
-ms79.sup_default.wall_mean	25.9 min	bench_ms MANUSCRIPT_NUMBERS, sup
-hac.pv.exact	353	manuscript v5, Abstract and Results
-hac.pv.exact.pct	93.9%	manuscript v5, Results
-hac.pv.exact.per_fc	89/88/88/88	bench_final2 MANUSCRIPT_NUMBERS, accuracy
-hac.epi2me_published.exact	332	manuscript v5, Abstract and Results
-hac.epi2me_published.exact.pct	88.3%	manuscript v5, Results
-hac.epi2me_published.exact.per_fc	82/84/83/83	bench_final2 MANUSCRIPT_NUMBERS, accuracy
-hac.pv_vs_epi2me_published.a_only	27	manuscript v5, Results
-hac.pv_vs_epi2me_published.b_only	6	manuscript v5, Results	EPI2ME six that PlasValidate did not
-hac.pv_vs_epi2me_published.both	326	bench_final2 MANUSCRIPT_NUMBERS, per clone
-hac.pv_vs_epi2me_published.neither	17	bench_final2 MANUSCRIPT_NUMBERS, per clone
-hac.pv_vs_epi2me_published.clones_a_better	16	manuscript v5, Results
-hac.pv_vs_epi2me_published.clones_b_better	4	manuscript v5, Results
-hac.pv_vs_epi2me_published.sign_p	0.012	manuscript v5, Results
-hac.sizes.identical	384/384	bench_final2 MANUSCRIPT_NUMBERS, accuracy	hac, expected sizes given: byte-identical
-ms79.hac_default.pv	343/384	bench_ms MANUSCRIPT_NUMBERS, hac	79cec33
-ms79.hac_default.epi2me_published	332/384	bench_ms MANUSCRIPT_NUMBERS, hac
-ms79.hac.both	322	bench_ms MANUSCRIPT_NUMBERS, hac	79cec33 hac outputs not kept
-ms79.hac.a_only	21	bench_ms MANUSCRIPT_NUMBERS, hac	79cec33 hac outputs not kept
-ms79.hac.b_only	10	bench_ms MANUSCRIPT_NUMBERS, hac	79cec33 hac outputs not kept
-ms79.hac.bacterial_model	339	bench_ms MANUSCRIPT_NUMBERS, hac	the bacterial-model-only hac run is not among the roots
-holdout.rule.selection	+6/−0 of 180	manuscript v5, Results	the HAC polishing rule's selection half: needs the single-model runs
-holdout.rule.heldout	+3/−0 of 204	manuscript v5, Results	the HAC polishing rule's held-out half: needs the single-model runs
-holdout.exact	193/200	manuscript v5, Results
-holdout.differs.verdicts	WARN 7	manuscript v5, Results	all seven that differed received a WARN
-holdout.differs.why	homopolymer length 7	manuscript v5, Results	for homopolymer lengths
-speed.pv.wall_mean	21.6 min	manuscript v5, Results
-speed.pv.wall_mean	21.6 min	bench_ms RESULTS_TABLE, time
-speed.pv.wall_mean_s	1,297 s	bench_ms RESULTS_TABLE, speed headline
-speed.pv.wall_range	1,294–1,299 s	manuscript v5, Results
-speed.pv.per_fc_range	4.8–5.9 min	manuscript v5, Results
-speed.pv.per_fc	5.9 min, 5.9 min, 4.9 min, 4.8 min	bench_ms RESULTS_TABLE, time
-speed.pv.per_fc_cpu_h	1.0, 0.9, 0.8, 0.8	bench_ms RESULTS_TABLE, time
-speed.pv.cpu_h	3.6	manuscript v5, Results
-speed.pv.cpu_h	3.6	bench_ms RESULTS_TABLE, time
-speed.epi2me.wall	5.6 h	manuscript v5, Results
-speed.epi2me.wall	5.6 h	bench_ms RESULTS_TABLE, time
-speed.epi2me.wall	5.5 h	bench_ms MANUSCRIPT_NUMBERS, sup	84+83+83+83 min = 5.5 h
-speed.epi2me.wall_s	20,049	bench_ms RESULTS_TABLE, speed headline
-speed.epi2me.per_fc	84/83/83/84	bench_ms RESULTS_TABLE, time
-speed.epi2me.per_fc	84/83/83/83	bench_ms MANUSCRIPT_NUMBERS, sup
-speed.epi2me.per_fc_cpu_h	4.2, 4.2, 4.1, 4.2	bench_ms RESULTS_TABLE, time
-speed.epi2me.cpu_h	16.7	manuscript v5, Results
-speed.epi2me.cpu_h	16.7	bench_ms RESULTS_TABLE, time
-speed.ratio.wall	15.5	bench_ms RESULTS_TABLE, speed headline	the manuscript words it as about 15 times
-speed.ratio.cpu	4.6	bench_ms RESULTS_TABLE, speed headline	the manuscript words it as about a fifth of the CPU
-speed.epi2me_flye.per_fc	95/112/96	bench_ms MANUSCRIPT_NUMBERS, sup	90+95+112+96 min: the three flow cells kept
-speed.autocycler.wall	16.3 h	manuscript v5, Results
-speed.autocycler.wall	16.3 h	bench_ms RESULTS_TABLE, time
-speed.autocycler.wall_2dp	16.26 h	bench_ms RESULTS_TABLE, final
-speed.autocycler.per_fc_h1	3.1 h, 4.9 h, 5.3 h, 2.9 h	bench_ms RESULTS_TABLE, time
-speed.autocycler.replay_per_fc_h	3.13, 4.90, 5.29, 2.94	bench_ms RESULTS_TABLE, final
-speed.autocycler.replay_check	within 1 s	bench_ms RESULTS_TABLE, final
-speed.autocycler.measured	19.78 h	bench_ms RESULTS_TABLE, final	measured with the freezes
-speed.autocycler.cpu_h	64.1	manuscript v5, Results
-speed.autocycler.cpu_h	64.1	bench_ms RESULTS_TABLE, final	64.1 h over 384 samples
-speed.autocycler.cpu_h_376	62.6	bench_ms RESULTS_TABLE, final	62.6 h over the 376 scored
-speed.autocycler.per_fc_cpu_h	14.6, 18.7, 19.5, 11.3	bench_ms RESULTS_TABLE, time
-speed.plascat051.wall	2.7 h	manuscript v5, Results
-speed.plascat051.wall	2.7 h	bench_ms RESULTS_TABLE, time
-speed.plascat051.cpu_h	12.7	manuscript v5, Results
-speed.plascat051.cpu_h	12.7	bench_ms RESULTS_TABLE, time
-speed.plascat051.per_fc	41/41/40/39	bench_ms RESULTS_TABLE, time
-speed.plascat051.per_fc_cpu_h	3.2, 3.2, 3.2, 3.1	bench_ms RESULTS_TABLE, time
-speed.plascat048.wall	2.5 h	bench_ms RESULTS_TABLE, time
-speed.plascat048.cpu_h	11.0	bench_ms RESULTS_TABLE, time
-speed.plascat048.per_fc	38/37/37/36	bench_ms RESULTS_TABLE, time
-speed.plascat048.per_fc_cpu_h	2.8, 2.7, 2.8, 2.7	bench_ms RESULTS_TABLE, time
-final2.speed.sup_walls	1,247 / 1,243 / 1,247	bench_final2 MANUSCRIPT_NUMBERS, speed	warm annotation cache
-final2.speed.hac_wall	20.7 min	manuscript v5, Results	the earlier warm-cache hac run took 20.7 min
-persample.first_report	20 s	manuscript v5, Results	about 20 s, warm cache
-persample.median	29 s	manuscript v5, Results
-persample.range	11–93 s	manuscript v5, Results
-persample.flow_cell	4.5 min	manuscript v5, Results
-det.sup.cold_runs_identical	384/384	manuscript v5, Results	byte-identical sequences for all 384 samples across the three timed runs
-det.sup.final2_runs_identical	384/384	bench_final2 MANUSCRIPT_NUMBERS, speed	byte-identical to each other
-det.sup.across_fc	96/96	manuscript v5, Results	all 96 designs byte-identical across the four flow cells, sup
-det.hac.across_fc	85/96	manuscript v5, Results
-mix.second_plasmid.share	31–53%	manuscript v5, Results	barcodes 11 and 17
-mix.second_plasmid.verdicts	FAIL 8	manuscript v5, Results	both received a FAIL on all four flow cells
-mix.crosscheck.barcode17_barcode24	30–33%	manuscript v5, Results
-mix.crosscheck.barcode11_barcode21	32–33%	manuscript v5, Results
-mix.crosscheck.barcode11_barcode09	17–19%	manuscript v5, Results
-mix.minority_deletion.share	28–30%	manuscript v5, Results	barcodes 30 and 69
-mix.minority_deletion.verdicts	WARN 8	manuscript v5, Results
-mix.barcode51.verdicts	WARN 4	manuscript v5, Results	WARN on all four flow cells
-mix.barcode68.verdicts	PASS 4	manuscript v5, Results	passed QC
-mix.poorly_aligned	6% (1–50%)	manuscript v5, Results
-mix.ecoli	1.4% (0–20%)	manuscript v5, Results
-qc.sup.exact.pass_warn_fail	338/26/8	manuscript v5, Table 2
-qc.sup.differs.pass_warn_fail	0/4/0	manuscript v5, Table 2
-qc.hac.exact.pass_warn_fail	300/46/7	manuscript v5, Table 2
-qc.hac.differs.pass_warn_fail	0/22/1	manuscript v5, Table 2
-qc.sup.differs.pass	0	manuscript v5, Abstract and Results	no assembly that differed from the design received a PASS
-qc.hac.differs.pass	0	manuscript v5, Results
-qc.sup.exact.flagged	34 of 372 (9%)	manuscript v5, Results
-qc.sup.exact.flagged.why	16 mixture or minority variant, 18 homopolymer length, 0 other	manuscript v5, Results
-qc.sup.exact.flagged.mixture_barcodes	barcode11, barcode17, barcode30, barcode69	manuscript v5, Results
-qc.hac.exact.flagged	53 of 353 (15%)	manuscript v5, Results
-stages.draft	342	manuscript v5, Methods	took exact matches from 342
-stages.refine	355	manuscript v5, Methods	to 355
-lowdepth.100x.exact	369/384	manuscript v5, Discussion (vii)
-lowdepth.100x.differs.pass	0	manuscript v5, Discussion (vii)	the 15 that differed warned or failed
-lowdepth.100x.exact.verdicts	FAIL 8, WARN 361	bench_final2 MANUSCRIPT_NUMBERS, low coverage
-lowdepth.100x.differs.verdicts	FAIL 3, WARN 12	bench_final2 MANUSCRIPT_NUMBERS, low coverage
-lowdepth.50x.exact	365/384	manuscript v5, Discussion (vii)
-lowdepth.50x.fail	384/384	manuscript v5, Discussion (vii)	every sample FAILed
-lowdepth.30x.exact	361/384	manuscript v5, Discussion (vii)
-lowdepth.30x.fail	384/384	manuscript v5, Discussion (vii)	every sample FAILed
-ms79.tier_x100.pv	368/384	bench_ms MANUSCRIPT_NUMBERS, low coverage	79cec33
-ms79.tier_x50.pv	364/384	bench_ms MANUSCRIPT_NUMBERS, low coverage	79cec33
-ms79.tier_x30.pv	362/384	bench_ms MANUSCRIPT_NUMBERS, low coverage	79cec33
-ms79.tier_x100.differs.verdicts	FAIL 4, WARN 12	bench_ms MANUSCRIPT_NUMBERS, low coverage	79cec33 tier outputs not kept
-ms79.tier_x50.differs.verdicts	FAIL 20	bench_ms MANUSCRIPT_NUMBERS, low coverage	79cec33 tier outputs not kept
-ms79.tier_x30.differs.verdicts	FAIL 22	bench_ms MANUSCRIPT_NUMBERS, low coverage	79cec33 tier outputs not kept
-p12.pv.wall	93 min	manuscript v5, Results
-p12.pv.exact	yes	manuscript v5, Results
-p12.pv.length	22,256 bp	manuscript v5, Results
-p12.pv.verdict	WARN	manuscript v5, Results
-p12.epi2me.wall	8.1 h	manuscript v5, Results
-p12.epi2me.length	21,954 bp	manuscript v5, Results
-p12.epi2me.short_by	302 bp	manuscript v5, Results
-p12.epi2me.other_differences	20	manuscript v5, Results	with 20 further differences
-p12.epi2me.status	Completed successfully	manuscript v5, Results
-p12.autocycler	no assembly	manuscript v5, Results
-p12.autocycler.wall	27 min	bench_ms RESULTS_TABLE, update 15 Oct
-p12.plascat	no assembly	manuscript v5, Results
-lod.table3	4,410 runs	manuscript v5, Results and Table 3	limits of detection: scored by scripts/benchmark/lod/score_lod.py from lod/archive/995edd2.jsonl.gz (--check lod/expected_995edd2.tsv), not by paper_numbers.py
-elp.exact	5 of 8	manuscript v5, Results	ELP plasmids: scorer not in the repository
+sup.pv.exact	372	manuscript v12, Abstract and Results	372 of 384 samples
+sup.pv.exact.pct_all	96.9%	manuscript v12, Abstract and Results
+sup.pv.exact.all384	372/384	manuscript v12, Results
+sup.pv.misses.all384	barcode02, barcode19, barcode51 (12 samples)	manuscript v12, Abstract and Results	12 differ: eight from barcodes 02 and 19, four from barcode 51
+sup.pv.misses.verdicts	WARN 4	manuscript v12, Abstract	the other four received QC WARN
+sup.epi2me_rerun.exact	346	manuscript v12, Abstract and Results
+sup.epi2me_rerun.exact.pct_all	90.1%	manuscript v12, Abstract and Results
+sup.autocycler.exact	342	manuscript v12, Results
+sup.autocycler.exact.pct_all	89.1%	manuscript v12, Results
+sup.epi2me_flye.exact	270	manuscript v12, Results
+sup.epi2me_flye.exact.pct_all	70.3%	manuscript v12, Results
+sup.plascat051.exact	224	manuscript v12, Results
+sup.plascat051.exact.pct_all	58.3%	manuscript v12, Results
+sup.plascat048.exact	0	manuscript v12, Results	matched none
+sup.pv_vs_epi2me_rerun.a_only	26	manuscript v12, Results	26 more samples
+sup.pv_vs_epi2me_rerun.b_only	0	manuscript v12, Results	every sample EPI2ME with Canu matched
+sup.pv_vs_epi2me_rerun.a_only.clones	11	manuscript v12, Results	from 11 clones
+sup.pv_vs_epi2me_rerun.clones_a_better	11	manuscript v12, Results
+sup.pv_vs_epi2me_rerun.clones_b_better	0	manuscript v12, Results
+sup.pv_vs_epi2me_rerun.sign_p	0.000977	manuscript v12, Results	quoted as P = 0.001
+sup.pv_vs_autocycler.clones_a_better	13	manuscript v12, Results
+sup.pv_vs_autocycler.clones_b_better	0	manuscript v12, Results
+sup.pv_vs_autocycler.sign_p	0.000244	manuscript v12, Results	quoted as P = 0.0002
+stages.draft	341	manuscript v12, Results
+stages.refine	355	manuscript v12, Results
+stages.medaka	372	manuscript v12, Results
+sup.sizes.identical	384/384	manuscript v12, Results	expected sizes did not change the final sequences
+sup.flye_first.exact	371/384	manuscript v12, Results
+hac.pv.exact	353	manuscript v12, Results
+hac.pv.exact.pct_all	91.9%	manuscript v12, Results
+hac.epi2me_published.exact	332	manuscript v12, Results
+hac.epi2me_published.exact.pct_all	86.5%	manuscript v12, Results
+hac.pv_vs_epi2me_published.clones_a_better	16	manuscript v12, Results
+hac.pv_vs_epi2me_published.clones_b_better	4	manuscript v12, Results
+hac.pv_vs_epi2me_published.sign_p	0.012	manuscript v12, Results
+holdout.exact	193/200	manuscript v12, Results	the 200 held-out samples with undisputed designs
+det.sup.across_fc.ms	96/96	manuscript v12, Results
+det.hac.across_fc	85/96	manuscript v12, Results
+det.sup.cold_runs_identical	384/384	manuscript v12, Results	repeated analyses returned identical reconstructions
+qc.sup.ms.exact.pass_warn_fail	346/18/8	Supplementary Table S8
+qc.sup.ms.differs_all.pass_warn_fail	7/5/0	manuscript v12, Results; Supplementary Table S8	seven of eight SUP samples of barcodes 02 and 19 PASS
+qc.sup.ms.differs.pass	0	manuscript v12, Results	among the other 376, no design non-match received PASS
+qc.sup.ms.exact.flagged	26 of 372 (7%)	manuscript v12, Results	quoted as 7.0%
+qc.sup.ms.exact.flagged.why	16 mixture or minority variant, 10 homopolymer length, 0 other	manuscript v12, Results
+qc.hac.exact.pass_warn_fail	310/36/7	Supplementary Table S8
+qc.hac.differs_all.pass_warn_fail	4/26/1	manuscript v12, Results; Supplementary Table S8
+qc.hac.differs.pass	0	manuscript v12, Results
+qc.hac.exact.flagged	43 of 353 (12%)	manuscript v12, Results	quoted as 12.2%
+qc.hac.exact.flagged.why	15 mixture or minority variant, 28 homopolymer length, 0 other	manuscript v12, Results
+mix.ms.second_plasmid.verdicts	FAIL 8	Supplementary
+mix.ms.crosscheck.barcode11_barcode21	31–33%	manuscript v12, Results	about half of barcode 11's reads: barcodes 21 and 09
+mix.ms.crosscheck.barcode11_barcode09	17–19%	manuscript v12, Results
+mix.ms.barcode51.verdicts	WARN 4	manuscript v12, Results
+speed.pv.wall_mean	17.6 min	manuscript v12, Results
+speed.pv.cpu_h	3.3	manuscript v12, Results
+speed.epi2me.wall	5.3 h	manuscript v12, Results
+speed.epi2me.cpu_h	16.3	manuscript v12, Results
+speed.ratio.wall	18.1	manuscript v12, Abstract and Results	quoted as approximately 18 times
+speed.autocycler.measured	5.94 h	manuscript v12, Results	quoted as 5.9 h
+speed.plascat051.wall	2.7 h	manuscript v12, Results
+persample.first_report	34 s	manuscript v12, Results
+p12.pv.exact	yes	manuscript v12, Results
+p12.pv.wall	55 min	manuscript v12, Results
+p12.pv.length	22,256 bp	manuscript v12, Results
+p12.epi2me.wall	6.4 h	manuscript v12, Results
+p12.epi2me.short_by	1,924 bp	manuscript v12, Results
+p12.epi2me.status	Completed successfully	manuscript v12, Results
+p12.autocycler	no assembly	manuscript v12, Results
+p12.plascat	no assembly	manuscript v12, Results

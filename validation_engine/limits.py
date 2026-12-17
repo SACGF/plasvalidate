@@ -2,8 +2,9 @@
 
 The numbers are LoD95: the lowest share of the molecules at which a check flagged at least
 95% of the runs there and at every higher share, measured by mixing real nanopore reads of
-three clean clones with a known share of something else (scripts/benchmark/lod/, the 1.3.0
-rerun of the 4,410 runs behind the paper's Table 3, plus the sub-10% extension). Each range
+three clean clones with a known share of something else (scripts/benchmark/lod/: the 5,130
+runs on 1.3.5, the 4,410 of the release grid plus the sub-10% extension; the same runs on 1.3.0
+gave the same limits). Each range
 runs from the best to the worst LoD95 over sup and hac reads at 100x, 500x and 2,000x:
 
 - a second plasmid: an unrelated clone, or one sharing 74% of its sequence (the backbone);
@@ -17,8 +18,8 @@ threshold").
 
 from __future__ import annotations
 
-ENGINE = "1.3.0"                 # the release the limits were measured on
-ENGINE_COMMIT = "13b0885"        # its commit (scripts/benchmark/lod/tables/<commit>/)
+ENGINE = "1.3.5"                 # the release the limits were measured on
+ENGINE_COMMIT = "7ef043b"        # its commit (scripts/benchmark/lod/tables/<commit>/)
 SECOND_PLASMID_LOD = (15, 30)    # percent of the molecules: (best, worst) LoD95
 # 5% is a mixed clone (three changes together) at 500x or more, which the minority-clone check
 # sees; 50% is a 10 bp deletion on sup reads at 100x. A one-base change needs 22-30%.

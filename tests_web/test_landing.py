@@ -46,8 +46,8 @@ class LandingTest(PortalTest):
         html = self.client.get("/").text
         self.assertIn("372", html)
         self.assertIn("384", html)
-        self.assertIn("348", html)
-        self.assertIn("5.6 h", html)
+        self.assertIn("346", html)
+        self.assertIn("5.3 h", html)
         self.assertNotIn("12 <small>misses", html)
 
     def test_every_comparison_says_how_it_was_measured(self):
@@ -61,19 +61,22 @@ class LandingTest(PortalTest):
         self.assertNotIn("minute or two", html)        # not measured
         self.assertNotIn("13&times;", html)            # 336 / 26.7 = 12.6: "over 12x"
 
-    def test_the_score_excludes_only_the_two_clones_whose_dna_differs(self):
+    def test_the_score_counts_every_sample_and_names_the_two_clones_whose_dna_differs(self):
+        # all 384 are scored from 17 Dec 2026: barcodes 02 and 19 count as non-matches, not left out
         html = " ".join(self.client.get("/").text.split())
-        self.assertIn("372<small> / 376</small>", html)
-        self.assertIn("The 4 misses", html)
+        self.assertIn("372<small> / 384</small>", html)
+        self.assertIn("Of the 12 misses", html)
+        self.assertNotIn("376", html)
         guide = " ".join(self.client.get("/guide").text.split())
         self.assertIn("barcodes 02 and 19", guide)
-        self.assertIn("376", guide)
-        self.assertIn("372 of all 384", guide)
+        self.assertIn("Scored on all 384", guide)
+        self.assertIn("372 of 384 exact", guide)
+        self.assertNotIn("376", guide)
 
     def test_the_guide_has_the_full_method(self):
         html = " ".join(self.client.get("/guide").text.split())
         self.assertIn('id="benchmark"', html)
-        for fact in (str(H.WALL_MIN), str(H.CPU_HOURS), str(H.EPI2ME_CPU_HOURS), "348", "345", "353", "332",
+        for fact in (str(H.WALL_MIN), str(H.CPU_HOURS), str(H.EPI2ME_CPU_HOURS), "346", "345", "353", "332",
                      "byte-identical"):
             self.assertIn(fact, html, fact)
 

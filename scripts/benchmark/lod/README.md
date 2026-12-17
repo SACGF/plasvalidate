@@ -2,8 +2,10 @@
 
 How small a share of a second plasmid, or of a second version of the plasmid, PlasValidate
 detects. Each run mixes real nanopore reads of a clean clone with a known share of something
-else, runs the engine on the mixture and records what QC said. The paper's Table 3 is the
-995edd2 engine's results, committed in `archive/` and reproduced from it cell for cell.
+else, runs the engine on the mixture and records what QC said. The paper reports the 5,130 runs
+on PlasValidate 1.3.5 (engine 7ef043b, 15 December 2026): Supplementary Tables S3 and S6. Their
+results are committed in `archive/7ef043b.jsonl.gz` and scored in `tables/7ef043b/`. Two earlier
+engines are kept beside them: 13b0885 (1.3.0, the same 5,130 runs) and 995edd2 (the first 4,410).
 
 | File | What it is |
 |---|---|
@@ -51,7 +53,7 @@ name. So a rerun on a new engine uses the same reads, and only the engine differ
     python scripts/benchmark/lod/run_lod.py second-version --data $DATA --out $O --engine-root $E -j 8
     python scripts/benchmark/lod/score_lod.py --results $O/results.jsonl --cli $O/results_cli.jsonl
 
-- `release` is the 4,410 runs behind Table 3: the clean controls, every share of the unrelated
+- `release` is the first 4,410 runs: the clean controls, every share of the unrelated
   second plasmid, and the other kinds from 10% up. `extension` is `snp` and `mixed3` at 0.5% to
   5% (720 runs), where the minority-clone check works. `pilot` is the first 48 release runs, for
   timing. `second-version` (1.3.4) is the release runs of the five edited kinds (`snp`, `del10`,
@@ -71,6 +73,13 @@ name. So a rerun on a new engine uses the same reads, and only the engine differ
 - Each result records the engine (`engine`, `engine_commit`, `engine_dirty`, `engine_version`),
   `medaka_backend` and the route, and which checks flagged the run: from 1.3.0 on also at FAIL
   level (`*_fail`).
+
+The 1.3.5 run (5,130 runs, Medaka on the CPU, 14 processes) took 5 h 25 min: 4 h 38 min for
+`release` and 41 min for `extension`, then 5 min for `cli-check`. All 42 limits, at WARN and at
+FAIL, are those of 1.3.0; the caught count moved in 14 of the 360 cells, all below their limit.
+It also records the second version each run delivered: 2,088 of the 3,870 edited-clone runs wrote
+one, and where the delivered sequence was one of the two versions (2,004) it was exactly the
+other in 1,899.
 
 The 1.3.0 rerun (5,130 runs, Medaka on the CPU) took 97.5 run-hours: 29, 68 and 108 s a run
 at 100x, 500x and 2,000x, 130 s for a mixed clone (its co-segregation test), so about 6 hours
@@ -101,10 +110,10 @@ LoD95 is the lowest share caught in at least 95% of the runs there and at every 
 tested: with 15 runs that is 15 of 15, whose Clopper-Pearson lower 95% bound is 78%. The FAIL
 column counts only checks that FAIL the run (n/a for 995edd2, which didn't record them).
 
-    python scripts/benchmark/lod/score_lod.py --results archive/995edd2.jsonl.gz \
-        --out /tmp/lod --check expected_995edd2.tsv
+    python scripts/benchmark/lod/score_lod.py --results archive/7ef043b.jsonl.gz \
+        --out /tmp/lod --check expected_7ef043b.tsv
 
-reproduces Table 3 and exits 1 on any difference; `tests/test_lod_harness.py` does the same for
+reproduces the paper's limits and exits 1 on any difference; `tests/test_lod_harness.py` does the same for
 every archive.
 
 ## Where the limits are used

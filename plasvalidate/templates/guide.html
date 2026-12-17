@@ -454,27 +454,27 @@
       <li><b>Exact.</b> A sequence counts only if it is identical to the design: same length, no substitutions, no
         insertions or deletions, compared around the circle so rotation and strand don't matter. No design or
         expected size was given to PlasValidate; the designs were used only afterwards, to score the sequences.</li>
-      <li><b>Scored on 376.</b> Two designs, barcodes 02 and 19, are left out on all four flow cells (8 samples): 99.7% and
+      <li><b>Scored on all 384.</b> Two designs, barcodes 02 and 19, count as non-matches on all four flow cells (8 samples): 99.7% and
         97% of their reads carry a difference from the published design at one position (barcode19's is a
         homopolymer one base shorter), so no tool can reproduce the design from these reads, and neither tool does.
-        We did not make or sequence these clones, so we cannot say whether the clone or the published design is wrong. Everything else counts, including the mixed prep below.</li>
-      <li><b>PlasValidate 1.3.4,</b> given only the reads: 372 of 376 exact (372 of all 384). All four flow cells took 17.9
-        minutes and 3.4 CPU-hours (the mean of three timed runs, within 3 seconds of each other, with byte-identical
-        output), about 19 times faster than EPI2ME with a fifth of its CPU time. Given each clone's expected size it
+        We did not make or sequence these clones, so we cannot say whether the clone or the published design is wrong.</li>
+      <li><b>PlasValidate 1.3.5,</b> given only the reads: 372 of 384 exact. All four flow cells took 17.6
+        minutes and 3.3 CPU-hours (the mean of three timed runs, within 4 seconds of each other, with byte-identical
+        output), about 18 times faster than EPI2ME with a fifth of its CPU time. Given each clone's expected size it
         delivers the same sequences.</li>
       <li><b>EPI2ME wf-clone-validation</b> v1.8.4, in Oxford Nanopore's published configuration (Canu) and given every
-        clone's expected size: 348 of 376 exact when we reran it, 345 in Oxford Nanopore's own published results. It
-        took 5.6 hours and 16.7 CPU-hours.</li>
+        clone's expected size: 346 of 384 exact when we reran it, 345 in Oxford Nanopore's own published results. It
+        took 5.3 hours and 16.3 CPU-hours.</li>
       <li><b>Same machine.</b> Both ran on the same workstation with the same 12 CPU threads and nothing else running. Wall time
         differs more than CPU time because the two tools use the CPUs differently. PlasValidate's polishing used the
         machine's GPU, which EPI2ME's does not, and CPU-hours leave GPU time out; without the GPU, PlasValidate took
-        18.1 minutes and gave the same sequences and verdicts. In the timed runs every sample was annotated afresh,
+        17.8 minutes and gave the same sequences and verdicts. In the timed runs every sample was annotated afresh,
         with nothing carried over from earlier runs, and every sample's report was built inside the time.</li>
-      <li><b>The 4 that differ from the design</b> are barcode51 on all four flow cells: a mixture in which about 70% of the reads carry a
+      <li><b>The 12 that differ from the design</b> are barcodes 02 and 19 (8 samples) and barcode51 on all four flow cells: a mixture in which about 70% of the reads carry a
         one-base variant and 30% the design. PlasValidate delivers the majority version and warns that the sample holds
-        both, naming the position; EPI2ME's sequence is byte-identical to PlasValidate's. Among the 376 scored
-        samples, no sequence that differed from the design received a PASS, on sup or hac reads.</li>
-      <li><b>hac basecalls</b> of the same run: 353 of 376 exact in 20.7 minutes, against 332 in Oxford Nanopore's
+        both, naming the position; EPI2ME's sequence is byte-identical to PlasValidate's. Barcodes 02 and 19 mostly PASS (7 of 8 on sup, 4 of 8 on hac),
+        because their reads support the delivered sequence; no other sequence that differed from its design received a PASS, on sup or hac reads.</li>
+      <li><b>hac basecalls</b> of the same run: 353 of 384 exact, against 332 in Oxford Nanopore's
         published EPI2ME results for them (27 samples only PlasValidate gets exact, 6 only EPI2ME). Speed was compared
         on sup reads.</li>
     </ul>
