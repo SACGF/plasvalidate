@@ -21,6 +21,10 @@
     the differing samples' verdicts over all 384 (`*.differs_all.pass_warn_fail`).
   - `CITATION.cff` and `.zenodo.json` (now at the repository root) carry the paper's title and its eight
     authors.
+- **The pre-commit hook could write into the repository it was checking.** Git gives a hook its repository in
+  the environment, and `tests/test_redeploy_requested.py` makes a throwaway checkout with `git init` and
+  `git commit`: run from the hook, those put empty commits on the branch being committed and set `core.bare`.
+  The test now drops git's repository variables first, and runs a second time under a hook's environment.
 - **QC and Validation, each on its own** (Ashi, 28 Nov and 29 Nov). The QC verdict no longer counts
   the design: it says whether the sample is sound (reads, assembly, consensus, one plasmid in one
   version, annotation). How the plasmid compares with its design is the new **Validation**: MATCH,
