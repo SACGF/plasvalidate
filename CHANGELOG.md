@@ -2,6 +2,25 @@
 
 ## 1.3.5
 
+- **The published numbers are 1.3.5's, on all 384 samples** (17 Dec 2026). No engine code changes: a run
+  gives the same sequences, verdicts and reports as before.
+  - Every benchmark figure in the README, `docs/accuracy.md`, the guide, the landing page and
+    `plasvalidate/headline.py` is from the 1.3.5 runs of 9 to 15 December 2026 (engine 7ef043b): 372 of 384
+    exact on SUP against 346 for EPI2ME's rerun, 353 against 332 on HAC, 17.6 min and 3.3 CPU-hours against
+    5.3 h and 16.3. They were 1.3.4's.
+  - Barcodes 02 and 19 are counted as non-matches for every tool, not left out, so the basis is 384, not 376.
+    No count of exact matches changes, since no tool matches those 8 samples. Seven of the 8 PASS on SUP and
+    4 on HAC, because the reads back the delivered sequence; they are the only assemblies that differ from
+    their published design and PASS.
+  - The limits of detection are measured on 1.3.5: the 5,130 runs are archived
+    (`scripts/benchmark/lod/archive/7ef043b.jsonl.gz`) with their tables, and `validation_engine/limits.py`
+    names that release. All 42 limits are those of 1.3.0, so the sentence in every report is unchanged.
+  - `scripts/benchmark/paper/`: `expected.tsv` quotes the manuscript of 17 Dec 2026 (69 numbers, all
+    matching), the tables and the provenance manifest are rebuilt from the 1.3.5 runs, and
+    `paper_numbers.py` also gives each tool's exact matches as a share of all 384 (`*.exact.pct_all`) and
+    the differing samples' verdicts over all 384 (`*.differs_all.pass_warn_fail`).
+  - `CITATION.cff` and `.zenodo.json` (now at the repository root) carry the paper's title and its eight
+    authors.
 - **QC and Validation, each on its own** (Ashi, 28 Nov and 29 Nov). The QC verdict no longer counts
   the design: it says whether the sample is sound (reads, assembly, consensus, one plasmid in one
   version, annotation). How the plasmid compares with its design is the new **Validation**: MATCH,

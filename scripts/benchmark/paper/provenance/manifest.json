@@ -2,9 +2,9 @@
  "what": "Provenance of the benchmark numbers in the PlasValidate paper (scripts/benchmark/paper/README.md)",
  "roots": {
   "data": "Oxford Nanopore's plasmid_2025.04 dataset (reads, sample sheet, designs, EPI2ME's published outputs)",
-  "ms": "the manuscript benchmark: EPI2ME reruns, PlasValidate 1.0.2 cold-cache runs, Autocycler, PlasCAT, and the console logs of the 79cec33 runs",
-  "final2": "the release-engine runs (PlasValidate 1.0.0): sup x3, hac, sizes given, low depth, p12",
-  "rel": "the release-candidate runs: Flye first and its reads-only pair",
+  "ms": "the benchmark runs: PlasValidate's three timed sup runs from an empty annotation cache, the EPI2ME reruns, Autocycler, the PlasCAT pipeline, and the driver's logs",
+  "final2": "PlasValidate's other runs: sup x3, hac, sizes given, low depth, p12",
+  "rel": "Flye as the first assembler, and its reads-only pair",
   "epi2me_p12": "EPI2ME's run on the ELP plasmid p12 (out/, done_first_run.txt, done.txt)",
   "elp_designs": "the ELP designs (p12.fasta)",
   "tables": "paper_numbers.py's own tables"
@@ -99,7 +99,7 @@
  },
  "plasvalidate_runs": {
   "ms/cold_r1": {
-   "engine_commit": "e2b233d",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -107,7 +107,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.2",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -126,7 +126,7 @@
    ]
   },
   "ms/cold_r2": {
-   "engine_commit": "e2b233d",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -134,7 +134,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.2",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -153,7 +153,7 @@
    ]
   },
   "ms/cold_r3": {
-   "engine_commit": "e2b233d",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -161,7 +161,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.2",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -180,7 +180,7 @@
    ]
   },
   "final2/sup_r1": {
-   "engine_commit": "995edd2",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -188,7 +188,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.0",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -207,7 +207,7 @@
    ]
   },
   "final2/sup_r2": {
-   "engine_commit": "995edd2",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -215,7 +215,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.0",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -234,7 +234,7 @@
    ]
   },
   "final2/sup_r3": {
-   "engine_commit": "995edd2",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -242,7 +242,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.0",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -261,7 +261,7 @@
    ]
   },
   "final2/hac": {
-   "engine_commit": "995edd2",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -269,7 +269,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.0",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -288,7 +288,7 @@
    ]
   },
   "final2/sup_sizes": {
-   "engine_commit": "995edd2",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -296,7 +296,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.0",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -315,7 +315,7 @@
    ]
   },
   "final2/hac_sizes": {
-   "engine_commit": "995edd2",
+   "engine_commit": "1c5bfdd",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -323,7 +323,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.0",
+     "plasvalidate": "1.3.4",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -342,7 +342,7 @@
    ]
   },
   "final2/tier_x100": {
-   "engine_commit": "995edd2",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -350,7 +350,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.0",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -369,7 +369,7 @@
    ]
   },
   "final2/tier_x50": {
-   "engine_commit": "995edd2",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -377,7 +377,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.0",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -396,7 +396,7 @@
    ]
   },
   "final2/tier_x30": {
-   "engine_commit": "995edd2",
+   "engine_commit": "7ef043b",
    "samples_with_provenance": 384,
    "provenance": [
     {
@@ -404,7 +404,7 @@
       "assembler": "miniasm",
       "fallback_assembler": "flye"
      },
-     "plasvalidate": "1.0.0",
+     "plasvalidate": "1.3.5",
      "python": "3.10.20",
      "tools": {
       "flye": "2.9.6-b1802",
@@ -423,17 +423,73 @@
    ]
   },
   "rel/sup_default_r4": {
-   "engine_commit": "12fe868",
-   "samples_with_provenance": 0,
-   "provenance": []
+   "engine_commit": "7ef043b",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "miniasm",
+      "fallback_assembler": "flye"
+     },
+     "plasvalidate": "1.3.5",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
   },
   "rel/sup_flye_first": {
-   "engine_commit": "12fe868",
-   "samples_with_provenance": 0,
-   "provenance": []
+   "engine_commit": "7ef043b",
+   "samples_with_provenance": 384,
+   "provenance": [
+    {
+     "config": {
+      "assembler": "flye",
+      "fallback_assembler": "miniasm"
+     },
+     "plasvalidate": "1.3.5",
+     "python": "3.10.20",
+     "tools": {
+      "flye": "2.9.6-b1802",
+      "mappy": "2.31",
+      "medaka": "2.2.1",
+      "miniasm": "0.3-r179",
+      "minimap2": "2.31-r1302",
+      "minipolish": "0.2.1",
+      "numpy": "2.2.6",
+      "pLannotate": "2.0.0",
+      "pyabpoa": "1.5.6",
+      "racon": "1.5.0",
+      "samtools": "1.23.1"
+     }
+    }
+   ]
   }
  },
  "epi2me_runs": {
+  "ms/epi2me/default_flye/FBC24981": {
+   "nextflow": "24.10.5",
+   "revision": "b3bf4ee47f",
+   "workflow": "v1.8.4-gb3bf4ee",
+   "containers": [
+    "canu:ontresearch/canu:sha50e56c57b7dfcc28ea176895c6ad98b43c607df2",
+    "medaka:ontresearch/medaka:shacf8338462607b17b1d68dbce212cb93daea50bad",
+    "plannotate:ontresearch/plannotate:shae4901fb4353581a26049f564d279edd81fe38805",
+    "wf_common:ontresearch/wf-common:shafdd79f8e4a6faad77513c36f623693977b92b08e",
+    "wfplasmid:ontresearch/wf-clone-validation:sha0ebc91d22c0ea5183272af8bf2b96ca51e88ad5d"
+   ]
+  },
   "ms/epi2me/default_flye/FBC27737": {
    "nextflow": "24.10.5",
    "revision": "b3bf4ee47f",
@@ -528,10 +584,7 @@
   ]
  },
  "commits": {
-  "e2b233d": "PlasValidate 1.0.2, the same tree as tag v1.0.2 (ms/cold_r1..r3)",
-  "995edd2": "the release engine before the history was reworded; bf85aba in the public history, the same code but for three comments; PlasValidate 1.0.0 (final2)",
-  "79cec33": "the release candidate of 26 Sep; 2de9cd3 in the public history (ms console logs)",
-  "12fe868": "the release candidate of 1-2 Oct (rel/sup_default_r4 and rel/sup_flye_first)"
+  "7ef043b": "PlasValidate 1.3.5: tag v1.3.5 (eed8be8) plus one commit of report wording, with the same engine code (git describe: v1.3.5-1-g7ef043b). Every PlasValidate run here, 9 to 15 December 2026."
  },
  "tools_stated": {
   "Autocycler": {
@@ -543,7 +596,7 @@
     "Minipolish": "0.2.1",
     "Raven": "1.8.3"
    },
-   "evidence": "the conda environment the runs used (conda-meta), checked 4 Nov 2026"
+   "evidence": "the conda environment the runs used (conda-meta), checked 4 Nov 2026; the 1.3.5 round used the same environment"
   },
   "PlasCAT pipeline": {
    "version": "denovo_plasmid_assembly.py recovered from the Software Heritage archive",
@@ -555,35 +608,33 @@
   }
  },
  "commands": {
-  "PlasValidate (final2/sup_r1..r3, final2/hac, rel/sup_default_r4)": "python scripts/benchmark/run_benchmark.py --data <data> --out <run> --preset default --workers 12 [--basecalls hac]; for each flow cell it runs: python -m validation_engine -p 12 auto <data>/basecalls/<sup|hac>/<flow cell> -o <run>/out_<flow cell>_default --threads 1 --no-progress --flye-max-gb 16",
-  "PlasValidate cold-cache timing (ms/cold_r1..r3)": "the same, plus -- --annotate-cache-dir <an empty folder per run>",
-  "PlasValidate sizes given (final2/sup_sizes, final2/hac_sizes)": "the same with --workers 16 -- --sample-sheet <the sample sheet with approx_size>",
-  "PlasValidate Flye first (rel/sup_flye_first)": "the same with --workers 16 --assembler flye --fallback-assembler miniasm",
-  "PlasValidate low depth (final2/tier_x*)": "the same with --workers 16 and --data <the dataset thinned to about 100x, 50x or 30x>",
+  "PlasValidate (ms/cold_r1..r3 and the hac run, final2/hac)": "python scripts/benchmark/run_benchmark.py --data <data> --out <run> --preset default --workers 12 (8 with --basecalls hac); for each flow cell it runs: python -m validation_engine -p 12 auto <data>/basecalls/<sup|hac>/<flow cell> -o <run>/out_<flow cell>_default --threads 1 --no-progress --flye-max-gb 16",
+  "PlasValidate cold-cache timing (ms/cold_r1..r3)": "the same, plus --reports 12 --annotate-cache-root <an empty folder per run>; the run with the GPU hidden adds CUDA_VISIBLE_DEVICES= (empty)",
+  "PlasValidate sizes given (final2/sup_sizes)": "the same with --workers 8 -- --sample-sheet <the sample sheet with approx_size>",
+  "PlasValidate Flye first (rel/sup_flye_first)": "the same with --workers 8 --assembler flye --fallback-assembler miniasm",
+  "PlasValidate low depth (final2/tier_x*)": "the same with --workers 8 and --data <the dataset thinned to about 100x, 50x or 30x>",
   "PlasValidate p12 (final2/p12_4threads)": "python -m validation_engine -p 1 auto <p12 reads> -o p12_4threads --threads 4 --no-progress",
   "EPI2ME published configuration (ms/epi2me/published)": "NXF_VER=24.10.5 nextflow run epi2me-labs/wf-clone-validation --fastq <data>/basecalls/sup/<flow cell> --sample_sheet <sheet with approx_size> --out_dir out -c <12-CPU config> --assembly_tool canu --primers <data>/analysis/inputs/m13_primers.tsv",
   "EPI2ME default Flye (ms/epi2me/default_flye)": "the same without --assembly_tool and --primers",
   "EPI2ME p12 (epi2me_p12)": "the published configuration with --override_basecaller_cfg dna_r10.4.1_e8.2_400bps_sup@v4.3.0 -c <4-CPU config> -resume",
-  "Autocycler (ms/autocycler)": "per sample, 2 samples at a time on 12 cores, 6 threads each, under /usr/bin/time -v: autocycler subsample --genome_size <approx_size>; autocycler helper <canu|flye|miniasm|raven> on 4 subsamples; autocycler compress, cluster, trim and resolve per QC-pass cluster, combine. A Flye run silent for 10 min, or a Canu, miniasm or Raven step past 15 min, was stopped.",
+  "Autocycler (ms/autocycler)": "per sample, 6 samples at a time on 12 cores, 2 threads each, under /usr/bin/time -v: autocycler subsample --genome_size <approx_size>; autocycler helper <canu|flye|miniasm|raven> on 4 subsamples; autocycler compress, cluster, trim and resolve per QC-pass cluster, combine. A stall rule in the run script (not part of Autocycler) stopped a Flye run silent for 10 min, or a Canu, miniasm or Raven step past 15 min: 58 jobs in 51 samples, each of which Autocycler completed from its other assemblies.",
   "PlasCAT pipeline (ms/plascat, ms/plascat_u051)": "per sample on 12 cores under /usr/bin/time -v: python denovo_plasmid_assembly.py -l <reads> -a <alias> -d asm -s <approx_size> -c 1000 -v, which runs filtlong --max_length 20000 --keep_percent 80, rasusa -c 1000 -g <size>b and unicycler -l <reads> --keep 0 --no_rotate",
   "Scoring": "validation_engine.benchmark.exact_match (scripts/benchmark/score_design.py, and paper_numbers.py here)"
  },
  "files": {
   "table": "files.tsv",
-  "sha256": "9ccfecf25e99564461b677569e53dd5974afe07ba45fab49dffd2885f0bb0e5b",
+  "sha256": "29abb82975349d985b4c37ad8357173b3355199e0feec137f676ef9c65705fe8",
   "counts": {
    "data: input": 98,
    "data: output feeding a number": 768,
    "data: reads": 776,
    "elp_designs: output feeding a number": 1,
    "epi2me_p12: output feeding a number": 4,
-   "final2: output feeding a number": 4936,
-   "ms: output feeding a number": 3409,
+   "final2: output feeding a number": 4939,
+   "ms: output feeding a number": 3497,
    "rel: output feeding a number": 776,
    "tables: paper_numbers.py result": 3
   }
  },
- "notes": [
-  "EPI2ME default Flye: no outputs for FBC24981, so its four-flow-cell total cannot be worked out from the files"
- ]
+ "notes": []
 }

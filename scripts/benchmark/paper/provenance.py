@@ -55,7 +55,8 @@ ELP = {
 TOOLS_STATED = {
     "Autocycler": {"version": "0.6.3", "with": {"Canu": "2.3", "Flye": "2.9.6", "miniasm": "0.3",
                                                 "Minipolish": "0.2.1", "Raven": "1.8.3"},
-                   "evidence": "the conda environment the runs used (conda-meta), checked 4 Nov 2026"},
+                   "evidence": "the conda environment the runs used (conda-meta), checked 4 Nov 2026; the 1.3.5 round used the "
+                               "same environment"},
     "PlasCAT pipeline": {"version": "denovo_plasmid_assembly.py recovered from the Software Heritage archive",
                          "with": {"Filtlong": "0.2.1", "rasusa": "0.7.1"},
                          "evidence": "the two conda environments the runs used (conda-meta), checked 4 Nov 2026; "
@@ -63,23 +64,21 @@ TOOLS_STATED = {
 }
 # The engine commits the drivers logged, against this repository's public history.
 COMMITS = {
-    "e2b233d": "PlasValidate 1.0.2, the same tree as tag v1.0.2 (ms/cold_r1..r3)",
-    "995edd2": "the release engine before the history was reworded; bf85aba in the public history, the same "
-               "code but for three comments; PlasValidate 1.0.0 (final2)",
-    "79cec33": "the release candidate of 26 Sep; 2de9cd3 in the public history (ms console logs)",
-    "12fe868": "the release candidate of 1-2 Oct (rel/sup_default_r4 and rel/sup_flye_first)",
+    "7ef043b": "PlasValidate 1.3.5: tag v1.3.5 (eed8be8) plus one commit of report wording, with the same engine "
+               "code (git describe: v1.3.5-1-g7ef043b). Every PlasValidate run here, 9 to 15 December 2026.",
 }
 COMMANDS = {
-    "PlasValidate (final2/sup_r1..r3, final2/hac, rel/sup_default_r4)": "python scripts/benchmark/run_benchmark.py "
-        "--data <data> --out <run> --preset default --workers 12 [--basecalls hac]; for each flow cell it runs: "
+    "PlasValidate (ms/cold_r1..r3 and the hac run, final2/hac)": "python scripts/benchmark/run_benchmark.py "
+        "--data <data> --out <run> --preset default --workers 12 (8 with --basecalls hac); for each flow cell it runs: "
         "python -m validation_engine -p 12 auto <data>/basecalls/<sup|hac>/<flow cell> -o <run>/out_<flow "
         "cell>_default --threads 1 --no-progress --flye-max-gb 16",
-    "PlasValidate cold-cache timing (ms/cold_r1..r3)": "the same, plus -- --annotate-cache-dir <an empty folder per run>",
-    "PlasValidate sizes given (final2/sup_sizes, final2/hac_sizes)": "the same with --workers 16 -- --sample-sheet "
+    "PlasValidate cold-cache timing (ms/cold_r1..r3)": "the same, plus --reports 12 --annotate-cache-root <an empty "
+        "folder per run>; the run with the GPU hidden adds CUDA_VISIBLE_DEVICES= (empty)",
+    "PlasValidate sizes given (final2/sup_sizes)": "the same with --workers 8 -- --sample-sheet "
         "<the sample sheet with approx_size>",
-    "PlasValidate Flye first (rel/sup_flye_first)": "the same with --workers 16 --assembler flye "
+    "PlasValidate Flye first (rel/sup_flye_first)": "the same with --workers 8 --assembler flye "
         "--fallback-assembler miniasm",
-    "PlasValidate low depth (final2/tier_x*)": "the same with --workers 16 and --data <the dataset thinned to about "
+    "PlasValidate low depth (final2/tier_x*)": "the same with --workers 8 and --data <the dataset thinned to about "
         "100x, 50x or 30x>",
     "PlasValidate p12 (final2/p12_4threads)": "python -m validation_engine -p 1 auto <p12 reads> -o p12_4threads "
         "--threads 4 --no-progress",
@@ -90,10 +89,11 @@ COMMANDS = {
     "EPI2ME default Flye (ms/epi2me/default_flye)": "the same without --assembly_tool and --primers",
     "EPI2ME p12 (epi2me_p12)": "the published configuration with --override_basecaller_cfg "
         "dna_r10.4.1_e8.2_400bps_sup@v4.3.0 -c <4-CPU config> -resume",
-    "Autocycler (ms/autocycler)": "per sample, 2 samples at a time on 12 cores, 6 threads each, under /usr/bin/time "
+    "Autocycler (ms/autocycler)": "per sample, 6 samples at a time on 12 cores, 2 threads each, under /usr/bin/time "
         "-v: autocycler subsample --genome_size <approx_size>; autocycler helper <canu|flye|miniasm|raven> on 4 "
-        "subsamples; autocycler compress, cluster, trim and resolve per QC-pass cluster, combine. A Flye run "
-        "silent for 10 min, or a Canu, miniasm or Raven step past 15 min, was stopped.",
+        "subsamples; autocycler compress, cluster, trim and resolve per QC-pass cluster, combine. A stall rule in "
+        "the run script (not part of Autocycler) stopped a Flye run silent for 10 min, or a Canu, miniasm or Raven "
+        "step past 15 min: 58 jobs in 51 samples, each of which Autocycler completed from its other assemblies.",
     "PlasCAT pipeline (ms/plascat, ms/plascat_u051)": "per sample on 12 cores under /usr/bin/time -v: python "
         "denovo_plasmid_assembly.py -l <reads> -a <alias> -d asm -s <approx_size> -c 1000 -v, which runs "
         "filtlong --max_length 20000 --keep_percent 80, rasusa -c 1000 -g <size>b and unicycler -l <reads> "

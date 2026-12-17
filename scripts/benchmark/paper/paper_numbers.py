@@ -50,12 +50,15 @@ if (REPO / "validation_engine" / "__init__.py").is_file():
 
 FLOW_CELLS = ("FBC24981", "FBC27737", "FBC27807", "FBC27848")
 EXCLUDED = frozenset({"barcode02", "barcode19"})   # read-supported sequence differs from the design
+# The root names are those of the October 2026 benchmark, kept so that every number keeps its id. For
+# the paper's numbers (PlasValidate 1.3.5, engine 7ef043b, 9 to 15 December 2026) each root holds the
+# 1.3.5 round's runs in the same layout (README.md, "What it reads").
 ROOTS = {
     "data": "Oxford Nanopore's plasmid_2025.04 dataset (reads, sample sheet, designs, EPI2ME's published outputs)",
-    "ms": "the manuscript benchmark: EPI2ME reruns, PlasValidate 1.0.2 cold-cache runs, Autocycler, PlasCAT, "
-          "and the console logs of the 79cec33 runs",
-    "final2": "the release-engine runs (PlasValidate 1.0.0): sup x3, hac, sizes given, low depth, p12",
-    "rel": "the release-candidate runs: Flye first and its reads-only pair",
+    "ms": "the benchmark runs: PlasValidate's three timed sup runs from an empty annotation cache, the EPI2ME "
+          "reruns, Autocycler, the PlasCAT pipeline, and the driver's logs",
+    "final2": "PlasValidate's other runs: sup x3, hac, sizes given, low depth, p12",
+    "rel": "Flye as the first assembler, and its reads-only pair",
     "epi2me_p12": "EPI2ME's run on the ELP plasmid p12 (out/, done_first_run.txt, done.txt)",
     "elp_designs": "the ELP designs (p12.fasta)",
 }
@@ -358,6 +361,10 @@ def add_accuracy(ctx: Ctx, prefix: str, run: dict, src: str, fcs=FLOW_CELLS) -> 
     n = count(run, keys)
     ctx.add(f"{prefix}.exact", n, f"exact matches to the design, {len(keys)} scored samples", src)
     ctx.add(f"{prefix}.exact.pct", pct(n, len(keys)), "as a share of the scored samples", src)
+    allk = ctx.keys(fcs, basis=False)
+    # the paper's basis from 16 Dec 2026: every sample counts, barcodes 02 and 19 as non-matches
+    ctx.add(f"{prefix}.exact.pct_all", pct(count(run, allk), len(allk)),
+            f"as a share of all {len(allk)} samples, barcodes 02 and 19 counted as non-matches", src)
     ctx.add(f"{prefix}.exact.per_fc", per_fc(count_per_fc(run, keys), fcs),
             f"exact per flow cell ({'/'.join(fcs)}), {len(keys) // len(fcs)} scored each", src)
 
@@ -447,6 +454,11 @@ def add_qc(ctx: Ctx, prefix: str, run: dict, src: str) -> None:
             "barcodes flagged for a mixture or minority variant", src)
     ctx.add(f"{prefix}.differs.pass", sum(run[k]["verdict"] == "PASS" for k in df),
             "differing samples that received a PASS", src)
+    # the same split over every sample (Supplementary Table S8 from 16 Dec 2026): barcodes 02 and 19
+    # are among the differing, and the reads back their delivered sequence
+    da = Counter(run[k]["verdict"] for k in ctx.keys(basis=False) if not run[k]["exact"])
+    ctx.add(f"{prefix}.differs_all.pass_warn_fail", f"{da['PASS']}/{da['WARN']}/{da['FAIL']}",
+            "differing samples by verdict (PASS/WARN/FAIL) over all 384, barcodes 02 and 19 included", src)
 
 
 def _pcts(pattern: str, text: str) -> list[float]:
