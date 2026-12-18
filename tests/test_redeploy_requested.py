@@ -12,9 +12,16 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "redeploy_requested.sh"
+
+# What git exports to a hook. With these set, `git -C <folder>` still acts on the repository being
+# committed to: run from the pre-commit hook, this test's `git init` and `git commit` once put empty
+# commits on the branch being committed and set core.bare in the repository's own configuration.
+GIT_REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("git") and shutil.which("getent"),
@@ -23,6 +30,11 @@ class RedeployRequestedTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        env = mock.patch.dict(os.environ)       # restored when the test ends
+        env.start()
+        self.addCleanup(env.stop)
+        for name in GIT_REPO_ENV:
+            os.environ.pop(name, None)
         self.repo = self.tmp / "checkout"
         (self.repo / "scripts").mkdir(parents=True)
         shutil.copy2(SCRIPT, self.repo / "scripts" / SCRIPT.name)
@@ -117,6 +129,28 @@ class RedeployRequestedTest(unittest.TestCase):
         self.assertFalse(self.request.is_symlink())
         self.assertEqual(target.read_text(), "keep me")
         self.assertEqual(list(self.data.iterdir()), [])        # nothing written beside it
+
+
+class UnderAGitHookTest(RedeployRequestedTest):
+    """The same tests with the environment git gives a hook, pointed at a stand-in repository."""
+
+    def setUp(self):
+        self.outer = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.outer, True)
+        subprocess.run(["git", "init", "-q", str(self.outer)], check=True)
+        hook = mock.patch.dict(os.environ, {"GIT_DIR": str(self.outer / ".git"),
+                                            "GIT_INDEX_FILE": str(self.outer / ".git" / "index")})
+        hook.start()
+        self.addCleanup(hook.stop)
+        super().setUp()
+
+    def test_the_throwaway_checkout_is_its_own_repository(self):
+        got = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "--absolute-git-dir"],
+                             capture_output=True, text=True).stdout.strip()
+        self.assertEqual(Path(got).resolve(), (self.repo / ".git").resolve())
+        outer = subprocess.run(["git", "--git-dir", str(self.outer / ".git"), "rev-list", "--all", "--count"],
+                               capture_output=True, text=True).stdout.strip()
+        self.assertEqual(outer, "0")             # nothing was committed to the hook's repository
 
 
 if __name__ == "__main__":

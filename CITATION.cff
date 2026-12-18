@@ -3,28 +3,34 @@ message: >-
   If you use PlasValidate, please cite this software as below. A paper describing
   PlasValidate is in preparation; this file will name it once it is published.
 type: software
-title: "PlasValidate: a web server for reference-free plasmid reconstruction and whole-sample quality control from Oxford Nanopore reads"
+title: "PlasValidate: a web server for reference-free plasmid reconstruction and whole-sample quality control from long-read sequencing"
 abstract: >-
-  PlasValidate assembles each plasmid from Oxford Nanopore reads with no reference
-  or expected size, polishes and annotates it, and gives each sample a PASS, WARN or
-  FAIL verdict with the reason, checking for a second plasmid, a mixed clone, a
-  deletion or insertion in part of the molecules and repeat artefacts. It runs as a
-  web portal or from the command line.
+  PlasValidate reconstructs each plasmid from long reads with no reference or expected
+  size, polishes and annotates it, and gives each sample a PASS, WARN or FAIL quality
+  control (QC) verdict with the reason, checking for a second plasmid, a mixed clone, a
+  deletion or insertion in part of the molecules and repeat artefacts. When a design is
+  supplied, a separate Validation result (MATCH, DIFFERS, PARTIAL or NO MATCH) reports
+  how the plasmid compares with it. It runs as a web portal or from the command line.
 authors:
-  - given-names: Ashton
+  - given-names: Ashton J
     family-names: Pooley
   - given-names: Stuart
     family-names: Webb
+  - given-names: Jiarna R
+    family-names: Zerella
   - given-names: John
     family-names: Toubia
-  - given-names: Christopher
+  - given-names: Wen
+    family-names: Teng
+  - given-names: Christopher N
     family-names: Hahn
   - given-names: Hamish S
     family-names: Scott
   - given-names: Chung Hoow
     family-names: Kok
 version: 1.3.5
-date-released: "2026-12-02"
+date-released: "2026-12-18"
+doi: 10.5281/zenodo.25378418
 repository-code: "https://github.com/SACGF/plasvalidate"
 url: "https://plasvalidate.com"
 license: CC-BY-NC-4.0

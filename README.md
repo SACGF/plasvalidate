@@ -9,7 +9,7 @@ for every sample, with the reason. No command line, design or expected size need
 Free for research use, and no account needed. You only need this repository to run your own
 copy or to see how it works.
 
-![PlasValidate in one picture. A run's FASTQ reads, one run with many barcodes, go through five steps: size, assemble, consensus, annotate and checks, with no design, expected size or command line needed. Out comes a report per sample: the sequence, a PASS, WARN or FAIL verdict and the reason. On the benchmark, 372 of 376 samples were exact (EPI2ME 348), and 384 samples took 18 minutes (EPI2ME 5.6 hours).](docs/images/graphical_abstract.png)
+![PlasValidate in one picture. A run's FASTQ reads, one run with many barcodes, go through five steps: size, assemble, consensus, annotate and checks, with no design, expected size or command line needed. Out comes a report per sample: the sequence, a PASS, WARN or FAIL verdict and the reason. On the benchmark, 372 of 384 samples were exact (EPI2ME 346), and 384 samples took 18 minutes (EPI2ME 5.3 hours).](docs/images/graphical_abstract.png)
 
 ## What it does
 
@@ -52,27 +52,27 @@ base, and FASTA and GenBank files.
 ## How well it works
 
 Scored on Oxford Nanopore's public `plasmid_2025.04` benchmark: the same 96 clones on four
-flow cells, 384 samples. Barcodes 02 and 19 are left out on all four flow cells (8 samples),
-because their reads and their published design differ at one base, so 376 samples are
-scored.
+flow cells, 384 samples, all scored. Barcodes 02 and 19 (8 samples) count as non-matches for
+every tool: their reads support a sequence that differs from the published design at one base.
 
 | | Exact to the design, SUP | Exact, HAC | Wall time, all 384 SUP samples |
 |---|---|---|---|
-| PlasValidate, from the reads alone | **372 of 376** | **353 of 376** | **17.9 min** |
-| EPI2ME wf-clone-validation, given each expected size | 348 of 376 | 332 of 376 | 5.6 hours |
+| PlasValidate, from the reads alone | **372 of 384** | **353 of 384** | **17.6 min** |
+| EPI2ME wf-clone-validation, given each expected size | 346 of 384 | 332 of 384 | 5.3 hours |
 
 Times are wall-clock on one workstation, each tool on 12 CPU threads; PlasValidate also
 polished on the workstation's GPU, and its time includes every sample's report, with each flow
-cell annotated from scratch (without the GPU: 18.1 min). EPI2ME's SUP result is its published
+cell annotated from scratch (without the GPU: 17.8 min). EPI2ME's SUP result is its published
 configuration rerun on the same machine; its HAC result is Oxford Nanopore's published
-outputs. The 4 SUP samples that differed from the design are barcode51 on each flow cell, a
+outputs. Of the 12 SUP samples that differed from the design, 8 are barcodes 02 and 19 (7 PASS
+and 1 WARN: the reads support the delivered sequence) and 4 are barcode51 on each flow cell, a
 mixed prep in which the design is the minority version; all 4 WARN, and the second version
-delivered with each is exactly the design. Among the scored samples, no assembly that differed
-from the design received a PASS.
+delivered with each is exactly the design. No other assembly that differed from its design
+received a PASS.
 
 **Known limitations, in brief.** It is tested on R10.4.1 reads of plasmids grown in E. coli.
-Tested on plasmids up to 22 kb (22,256 bp); a larger sample WARNs. A minority under about 15-30% of
-the molecules, depending on the problem, can pass. Below 60x consensus depth every sample
+Tested on plasmids up to 22 kb (22,256 bp); a larger sample WARNs. A minority under about 5-30% of
+the reads, depending on the problem and the depth (50% in one setting), can pass. Below 60x consensus depth every sample
 FAILs, and below about 120x of reads every sample WARNs for low read diversity, so aim for 120x. Without a design, a sample whose reads all agree passes even if it differs from its
 design. Mixtures are failed, and both plasmids (or both versions) are delivered. The full results
 and every limit are in [docs/accuracy.md](docs/accuracy.md#known-limits), with the evidence
@@ -151,9 +151,10 @@ extra. More options are in [docs/running-locally.md](docs/running-locally.md#tes
 A paper describing PlasValidate is in preparation for the *Nucleic Acids Research* Web Server
 issue. Until it is published, please cite:
 
-> Pooley A, et al. PlasValidate: a web server for reference-free plasmid reconstruction and
-> whole-sample quality control from Oxford Nanopore reads. Manuscript in preparation.
-> Software: https://github.com/SACGF/plasvalidate, version 1.3.5.
+> Pooley AJ, Webb S, Zerella JR, Toubia J, Teng W, Hahn CN, Scott HS, Kok CH. PlasValidate: a
+> web server for reference-free plasmid reconstruction and whole-sample quality control from
+> long-read sequencing. Manuscript in preparation.
+> Software: https://github.com/SACGF/plasvalidate, version 1.3.5, https://doi.org/10.5281/zenodo.25378418.
 
 Please also cite the tools PlasValidate runs: miniasm and minipolish, Flye, Medaka,
 pLannotate, minimap2 and abPOA (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).

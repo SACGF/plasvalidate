@@ -1,0 +1,74 @@
+{
+  "title": "PlasValidate 1.3.5: source code, benchmark scripts and provenance for the paper's numbers",
+  "upload_type": "software",
+  "description": "<p>PlasValidate reconstructs plasmid sequences from long reads with no design or expected size. It gives every sample a PASS, WARN or FAIL quality control (QC) verdict with the reason and, when a design is supplied, a separate Validation result (MATCH, DIFFERS, PARTIAL or NO MATCH). This record holds the tagged release of its repository, including scripts/benchmark/: the benchmark and limits-of-detection scripts, the limits-of-detection results of the release (scripts/benchmark/lod/archive/), and scripts/benchmark/paper/, which works out the benchmark numbers in the paper from the tools' outputs and records a provenance manifest of the inputs. The reads are Oxford Nanopore Technologies' open dataset plasmid_2025.04, the ELP plasmids of BioProject PRJNA1372713 and the PICARD-seq plasmids (https://doi.org/10.5281/zenodo.22807713); they are not copied here.</p>",
+  "creators": [
+    {
+      "name": "Pooley, Ashton J",
+      "affiliation": "College of Science and Engineering, Flinders University; Centre for Cancer Biology, School of Pharmacy and Biomedical Science, College of Health, Adelaide University; Department of Genetics and Molecular Pathology, SA Pathology"
+    },
+    {
+      "name": "Webb, Stuart",
+      "affiliation": "Centre for Cancer Biology, School of Pharmacy and Biomedical Science, College of Health, Adelaide University; Department of Genetics and Molecular Pathology, SA Pathology"
+    },
+    {
+      "name": "Zerella, Jiarna R",
+      "affiliation": "Centre for Cancer Biology, School of Pharmacy and Biomedical Science, College of Health, Adelaide University; Department of Genetics and Molecular Pathology, SA Pathology"
+    },
+    {
+      "name": "Toubia, John",
+      "affiliation": "Centre for Cancer Biology, School of Pharmacy and Biomedical Science, College of Health, Adelaide University; Department of Genetics and Molecular Pathology, SA Pathology"
+    },
+    {
+      "name": "Teng, Wen",
+      "affiliation": "Department of Genetics and Molecular Pathology, SA Pathology"
+    },
+    {
+      "name": "Hahn, Christopher N",
+      "affiliation": "Centre for Cancer Biology, School of Pharmacy and Biomedical Science, College of Health, Adelaide University; Department of Genetics and Molecular Pathology, SA Pathology"
+    },
+    {
+      "name": "Scott, Hamish S",
+      "affiliation": "Centre for Cancer Biology, School of Pharmacy and Biomedical Science, College of Health, Adelaide University; Department of Genetics and Molecular Pathology, SA Pathology; School of Medicine, College of Health, Adelaide University"
+    },
+    {
+      "name": "Kok, Chung Hoow",
+      "affiliation": "Centre for Cancer Biology, School of Pharmacy and Biomedical Science, College of Health, Adelaide University; Department of Genetics and Molecular Pathology, SA Pathology; School of Medicine, College of Health, Adelaide University"
+    }
+  ],
+  "access_right": "open",
+  "license": "cc-by-nc-4.0",
+  "keywords": [
+    "plasmid",
+    "Oxford Nanopore",
+    "sequence validation",
+    "long-read sequencing",
+    "bioinformatics",
+    "benchmark",
+    "reproducibility"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/SACGF/plasvalidate",
+      "relation": "isSupplementTo",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "https://epi2me.nanoporetech.com/plasmid_2025.04/",
+      "relation": "references",
+      "resource_type": "dataset"
+    },
+    {
+      "identifier": "https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1372713",
+      "relation": "references",
+      "resource_type": "dataset"
+    },
+    {
+      "identifier": "https://doi.org/10.5281/zenodo.22807713",
+      "relation": "references",
+      "resource_type": "dataset"
+    }
+  ],
+  "notes": "The paper describing PlasValidate is in preparation for the Nucleic Acids Research Web Server issue. When it is published, add its DOI to related_identifiers (relation isSupplementTo, resource_type publication-article).",
+  "version": "1.3.5"
+}

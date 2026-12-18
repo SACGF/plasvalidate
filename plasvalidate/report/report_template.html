@@ -1169,7 +1169,7 @@ if(vf.ready&&vf.has_reference)secs.push(['Alignment to the reference',
 var insPart=insertSection(D);
 if(insPart)secs.push(['Insert','found by its primers on both strands · it changes no verdict',insPart]);
 var ck=D.checks||{};
-secs.push(['QC checklist', vf.has_reference?'automated - assembly quality + sequence identity':'automated - assembly quality (sequence checks need a reference)',
+secs.push(['QC checklist', vf.has_reference?'automated - assembly and sample quality; the design is the Validation above':'automated - assembly and sample quality',
 ck.ready?('<div class="checks">'+ck.items.map(function(i){return '<div class="check">'+ckIcon(i[2])+'<div><div class="t">'+esc(i[0])+'</div><div class="d">'+esc(i[1])+'</div></div></div>';}).join('')+'</div>'):waiting('pending assembly','QC checklist')]);
 var detPart=detailsSection(D);
 if(detPart)secs.push(['Details','more about this sequence · none of it changes the verdict','<div class="folds">'+detPart+'</div>']);

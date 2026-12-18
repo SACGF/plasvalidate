@@ -131,7 +131,7 @@ class Arithmetic(unittest.TestCase):
 
     def test_expected_file_reads(self):
         rows = nm.load_expected(PAPER / "expected.tsv")
-        self.assertGreater(len(rows), 150)
+        self.assertGreater(len(rows), 60)      # the manuscript's quotes (69 on 17 Dec 2026)
         for r in rows:
             self.assertTrue(r["id"] and r["expected"] and r["document"], r)
 

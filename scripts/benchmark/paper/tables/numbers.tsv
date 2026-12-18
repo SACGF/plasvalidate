@@ -1,6 +1,7 @@
 id	value	exact_value	what	source
 sup.pv.exact	372		exact matches to the design, 376 scored samples	ms/cold_r1
 sup.pv.exact.pct	98.9%		as a share of the scored samples	ms/cold_r1
+sup.pv.exact.pct_all	96.9%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	ms/cold_r1
 sup.pv.exact.per_fc	93/93/93/93		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/cold_r1
 sup.pv.exact.all384	372/384		exact over all 384 samples	ms/cold_r1
 sup.pv.exact.cold_r2	372		exact, 376 scored	ms/cold_r2
@@ -10,12 +11,13 @@ sup.pv.misses.all384	barcode02, barcode19, barcode51 (12 samples)		all the sampl
 sup.pv.misses.verdicts	WARN 4		their verdicts	ms/cold_r1
 det.sup.cold_runs_identical	384/384		samples with byte-identical delivered sequences in all three timed runs	ms/cold_r1..r3
 det.sup.across_fc.ms	96/96		designs whose delivered sequence is byte-identical on all four flow cells	ms/cold_r1
-qc.sup.ms.exact.pass_warn_fail	338/26/8		Table 2: exact samples by verdict (PASS/WARN/FAIL)	ms/cold_r1
+qc.sup.ms.exact.pass_warn_fail	346/18/8		Table 2: exact samples by verdict (PASS/WARN/FAIL)	ms/cold_r1
 qc.sup.ms.differs.pass_warn_fail	0/4/0		Table 2: differing samples by verdict (PASS/WARN/FAIL)	ms/cold_r1
-qc.sup.ms.exact.flagged	34 of 372 (9%)		exact samples with a WARN or FAIL	ms/cold_r1
-qc.sup.ms.exact.flagged.why	16 mixture or minority variant, 18 homopolymer length, 0 other		why	ms/cold_r1
+qc.sup.ms.exact.flagged	26 of 372 (7%)		exact samples with a WARN or FAIL	ms/cold_r1
+qc.sup.ms.exact.flagged.why	16 mixture or minority variant, 10 homopolymer length, 0 other		why	ms/cold_r1
 qc.sup.ms.exact.flagged.mixture_barcodes	barcode11, barcode17, barcode30, barcode69		barcodes flagged for a mixture or minority variant	ms/cold_r1
 qc.sup.ms.differs.pass	0		differing samples that received a PASS	ms/cold_r1
+qc.sup.ms.differs_all.pass_warn_fail	7/5/0		differing samples by verdict (PASS/WARN/FAIL) over all 384, barcodes 02 and 19 included	ms/cold_r1
 mix.ms.second_plasmid.share	31–53%		barcodes 11 and 17: plasmid-length reads from a second molecule, on the four flow cells	ms/cold_r1
 mix.ms.second_plasmid.verdicts	FAIL 8		their verdicts	ms/cold_r1
 mix.ms.crosscheck.barcode17_barcode24	30–33%		run cross-check: share of barcode17's plasmid-length reads matching barcode24	ms/cold_r1
@@ -27,20 +29,22 @@ mix.ms.barcode51.verdicts	WARN 4		barcode51's verdict on the four flow cells	ms/
 mix.ms.barcode68.verdicts	PASS 4		barcode68's verdict on the four flow cells	ms/cold_r1
 mix.ms.poorly_aligned	6% (1–50%)		median (range) share of the reads checked aligning poorly to the plasmid, 384 samples	ms/cold_r1
 mix.ms.ecoli	1.4% (0–20%)		median (range) share of the reads checked that are E. coli, 384 samples	ms/cold_r1
-sup.epi2me_rerun.exact	348		exact matches to the design, 376 scored samples	ms/epi2me/published
-sup.epi2me_rerun.exact.pct	92.6%		as a share of the scored samples	ms/epi2me/published
-sup.epi2me_rerun.exact.per_fc	85/86/89/88		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/epi2me/published
-sup.pv_vs_epi2me_rerun.both	348		samples both match	ms/cold_r1 against ms/epi2me/published
-sup.pv_vs_epi2me_rerun.a_only	24		samples only the first matches	ms/cold_r1 against ms/epi2me/published
+sup.epi2me_rerun.exact	346		exact matches to the design, 376 scored samples	ms/epi2me/published
+sup.epi2me_rerun.exact.pct	92.0%		as a share of the scored samples	ms/epi2me/published
+sup.epi2me_rerun.exact.pct_all	90.1%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	ms/epi2me/published
+sup.epi2me_rerun.exact.per_fc	86/87/84/89		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/epi2me/published
+sup.pv_vs_epi2me_rerun.both	346		samples both match	ms/cold_r1 against ms/epi2me/published
+sup.pv_vs_epi2me_rerun.a_only	26		samples only the first matches	ms/cold_r1 against ms/epi2me/published
 sup.pv_vs_epi2me_rerun.b_only	0		samples only the second matches	ms/cold_r1 against ms/epi2me/published
 sup.pv_vs_epi2me_rerun.neither	4		scored samples neither matches	ms/cold_r1 against ms/epi2me/published
 sup.pv_vs_epi2me_rerun.neither.all	12		samples neither matches, barcodes 02 and 19 included	ms/cold_r1 against ms/epi2me/published
-sup.pv_vs_epi2me_rerun.a_only.clones	10		clones among the first's extra matches	ms/cold_r1 against ms/epi2me/published
-sup.pv_vs_epi2me_rerun.clones_a_better	10		clones (of 94) the first matches on more flow cells	ms/cold_r1 against ms/epi2me/published
+sup.pv_vs_epi2me_rerun.a_only.clones	11		clones among the first's extra matches	ms/cold_r1 against ms/epi2me/published
+sup.pv_vs_epi2me_rerun.clones_a_better	11		clones (of 94) the first matches on more flow cells	ms/cold_r1 against ms/epi2me/published
 sup.pv_vs_epi2me_rerun.clones_b_better	0		clones the second matches on more flow cells	ms/cold_r1 against ms/epi2me/published
-sup.pv_vs_epi2me_rerun.sign_p	0.002	0.001953125	two-sided sign test over those clones	ms/cold_r1 against ms/epi2me/published
+sup.pv_vs_epi2me_rerun.sign_p	0.000977	0.0009765625	two-sided sign test over those clones	ms/cold_r1 against ms/epi2me/published
 sup.epi2me_published.exact	345		exact matches to the design, 376 scored samples	data/analysis/outputs/outputs/sup
 sup.epi2me_published.exact.pct	91.8%		as a share of the scored samples	data/analysis/outputs/outputs/sup
+sup.epi2me_published.exact.pct_all	89.8%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	data/analysis/outputs/outputs/sup
 sup.epi2me_published.exact.per_fc	86/88/87/84		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	data/analysis/outputs/outputs/sup
 sup.pv_vs_epi2me_published.both	345		samples both match	ms/cold_r1 against the published outputs
 sup.pv_vs_epi2me_published.a_only	27		samples only the first matches	ms/cold_r1 against the published outputs
@@ -51,41 +55,44 @@ sup.pv_vs_epi2me_published.a_only.clones	13		clones among the first's extra matc
 sup.pv_vs_epi2me_published.clones_a_better	13		clones (of 94) the first matches on more flow cells	ms/cold_r1 against the published outputs
 sup.pv_vs_epi2me_published.clones_b_better	0		clones the second matches on more flow cells	ms/cold_r1 against the published outputs
 sup.pv_vs_epi2me_published.sign_p	0.000244	0.000244140625	two-sided sign test over those clones	ms/cold_r1 against the published outputs
-sup.epi2me_flye.exact	224		exact matches to the design, 282 scored samples	ms/epi2me/default_flye (3 flow cells kept)
-sup.epi2me_flye.exact.pct	79.4%		as a share of the scored samples	ms/epi2me/default_flye (3 flow cells kept)
-sup.epi2me_flye.exact.per_fc	74/78/72		exact per flow cell (FBC27737/FBC27807/FBC27848), 94 scored each	ms/epi2me/default_flye (3 flow cells kept)
-sup.pv_vs_epi2me_flye.both	224		samples both match	ms/cold_r1 against ms/epi2me/default_flye
-sup.pv_vs_epi2me_flye.a_only	55		samples only the first matches	ms/cold_r1 against ms/epi2me/default_flye
+sup.epi2me_flye.exact	270		exact matches to the design, 376 scored samples	ms/epi2me/default_flye (4 flow cells kept)
+sup.epi2me_flye.exact.pct	71.8%		as a share of the scored samples	ms/epi2me/default_flye (4 flow cells kept)
+sup.epi2me_flye.exact.pct_all	70.3%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	ms/epi2me/default_flye (4 flow cells kept)
+sup.epi2me_flye.exact.per_fc	65/69/66/70		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/epi2me/default_flye (4 flow cells kept)
+sup.pv_vs_epi2me_flye.both	270		samples both match	ms/cold_r1 against ms/epi2me/default_flye
+sup.pv_vs_epi2me_flye.a_only	102		samples only the first matches	ms/cold_r1 against ms/epi2me/default_flye
 sup.pv_vs_epi2me_flye.b_only	0		samples only the second matches	ms/cold_r1 against ms/epi2me/default_flye
-sup.pv_vs_epi2me_flye.neither	3		scored samples neither matches	ms/cold_r1 against ms/epi2me/default_flye
-sup.pv_vs_epi2me_flye.neither.all	9		samples neither matches, barcodes 02 and 19 included	ms/cold_r1 against ms/epi2me/default_flye
-sup.pv_vs_epi2me_flye.a_only.clones	38		clones among the first's extra matches	ms/cold_r1 against ms/epi2me/default_flye
-sup.pv_vs_epi2me_flye.clones_a_better	38		clones (of 94) the first matches on more flow cells	ms/cold_r1 against ms/epi2me/default_flye
+sup.pv_vs_epi2me_flye.neither	4		scored samples neither matches	ms/cold_r1 against ms/epi2me/default_flye
+sup.pv_vs_epi2me_flye.neither.all	12		samples neither matches, barcodes 02 and 19 included	ms/cold_r1 against ms/epi2me/default_flye
+sup.pv_vs_epi2me_flye.a_only.clones	61		clones among the first's extra matches	ms/cold_r1 against ms/epi2me/default_flye
+sup.pv_vs_epi2me_flye.clones_a_better	61		clones (of 94) the first matches on more flow cells	ms/cold_r1 against ms/epi2me/default_flye
 sup.pv_vs_epi2me_flye.clones_b_better	0		clones the second matches on more flow cells	ms/cold_r1 against ms/epi2me/default_flye
-sup.pv_vs_epi2me_flye.sign_p	7.28e-12	7.275957614183426e-12	two-sided sign test over those clones	ms/cold_r1 against ms/epi2me/default_flye
-sup.autocycler.exact	348		exact matches to the design, 376 scored samples	ms/autocycler
-sup.autocycler.exact.pct	92.6%		as a share of the scored samples	ms/autocycler
-sup.autocycler.exact.per_fc	85/87/88/88		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/autocycler
-sup.pv_vs_autocycler.both	348		samples both match	ms/cold_r1 against ms/autocycler
-sup.pv_vs_autocycler.a_only	24		samples only the first matches	ms/cold_r1 against ms/autocycler
+sup.pv_vs_epi2me_flye.sign_p	8.67e-19	8.673617379884035e-19	two-sided sign test over those clones	ms/cold_r1 against ms/epi2me/default_flye
+sup.autocycler.exact	349		exact matches to the design, 376 scored samples	ms/autocycler
+sup.autocycler.exact.pct	92.8%		as a share of the scored samples	ms/autocycler
+sup.autocycler.exact.pct_all	90.9%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	ms/autocycler
+sup.autocycler.exact.per_fc	86/86/89/88		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/autocycler
+sup.pv_vs_autocycler.both	349		samples both match	ms/cold_r1 against ms/autocycler
+sup.pv_vs_autocycler.a_only	23		samples only the first matches	ms/cold_r1 against ms/autocycler
 sup.pv_vs_autocycler.b_only	0		samples only the second matches	ms/cold_r1 against ms/autocycler
 sup.pv_vs_autocycler.neither	4		scored samples neither matches	ms/cold_r1 against ms/autocycler
 sup.pv_vs_autocycler.neither.all	12		samples neither matches, barcodes 02 and 19 included	ms/cold_r1 against ms/autocycler
-sup.pv_vs_autocycler.a_only.clones	10		clones among the first's extra matches	ms/cold_r1 against ms/autocycler
-sup.pv_vs_autocycler.clones_a_better	10		clones (of 94) the first matches on more flow cells	ms/cold_r1 against ms/autocycler
+sup.pv_vs_autocycler.a_only.clones	9		clones among the first's extra matches	ms/cold_r1 against ms/autocycler
+sup.pv_vs_autocycler.clones_a_better	9		clones (of 94) the first matches on more flow cells	ms/cold_r1 against ms/autocycler
 sup.pv_vs_autocycler.clones_b_better	0		clones the second matches on more flow cells	ms/cold_r1 against ms/autocycler
-sup.pv_vs_autocycler.sign_p	0.002	0.001953125	two-sided sign test over those clones	ms/cold_r1 against ms/autocycler
+sup.pv_vs_autocycler.sign_p	0.004	0.00390625	two-sided sign test over those clones	ms/cold_r1 against ms/autocycler
 sup.autocycler_vs_epi2me_rerun.both	341		samples both match	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.a_only	7		samples only the first matches	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.b_only	7		samples only the second matches	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.neither	21		scored samples neither matches	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.neither.all	29		samples neither matches, barcodes 02 and 19 included	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.a_only.clones	6		clones among the first's extra matches	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.clones_a_better	4		clones (of 94) the first matches on more flow cells	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.clones_b_better	4		clones the second matches on more flow cells	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.sign_p	1	1.0	two-sided sign test over those clones	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.a_only	8		samples only the first matches	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.b_only	5		samples only the second matches	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.neither	22		scored samples neither matches	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.neither.all	30		samples neither matches, barcodes 02 and 19 included	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.a_only.clones	7		clones among the first's extra matches	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.clones_a_better	5		clones (of 94) the first matches on more flow cells	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.clones_b_better	3		clones the second matches on more flow cells	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.sign_p	0.727	0.7265625	two-sided sign test over those clones	ms/autocycler against ms/epi2me/published
 sup.plascat048.exact	0		exact matches to the design, 376 scored samples	ms/plascat/sup
 sup.plascat048.exact.pct	0.0%		as a share of the scored samples	ms/plascat/sup
+sup.plascat048.exact.pct_all	0.0%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	ms/plascat/sup
 sup.plascat048.exact.per_fc	0/0/0/0		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/plascat/sup
 sup.pv_vs_plascat048.both	0		samples both match	ms/cold_r1 against ms/plascat/sup
 sup.pv_vs_plascat048.a_only	372		samples only the first matches	ms/cold_r1 against ms/plascat/sup
@@ -98,6 +105,7 @@ sup.pv_vs_plascat048.clones_b_better	0		clones the second matches on more flow c
 sup.pv_vs_plascat048.sign_p	2.02e-28	2.0194839173657902e-28	two-sided sign test over those clones	ms/cold_r1 against ms/plascat/sup
 sup.plascat051.exact	224		exact matches to the design, 376 scored samples	ms/plascat_u051/sup
 sup.plascat051.exact.pct	59.6%		as a share of the scored samples	ms/plascat_u051/sup
+sup.plascat051.exact.pct_all	58.3%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	ms/plascat_u051/sup
 sup.plascat051.exact.per_fc	58/57/58/51		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/plascat_u051/sup
 sup.pv_vs_plascat051.both	224		samples both match	ms/cold_r1 against ms/plascat_u051/sup
 sup.pv_vs_plascat051.a_only	148		samples only the first matches	ms/cold_r1 against ms/plascat_u051/sup
@@ -130,56 +138,58 @@ ms79.tier_x30.pv	362/384		PlasValidate exact, sup, all samples, as logged	ms/tie
 ms79.tier_x30.epi2me_published	345/384		EPI2ME's published outputs exact, as logged	ms/tier_x30.console.log
 ms79.sup_default.walls	1,557 / 1,557 / 1,556		PlasValidate 79cec33 timed runs r2, r3, r4 (s)	ms/queue.log
 ms79.sup_default.wall_mean	25.9 min		their mean	ms/queue.log
-speed.pv.walls	1,299 / 1,299 / 1,294		PlasValidate cold runs r1, r2, r3 (s)	ms/queue_14oct.log
-speed.pv.wall_range	1,294–1,299 s		their range	ms/queue_14oct.log
-speed.pv.wall_mean	21.6 min	1297.3333333333333	their mean	ms/queue_14oct.log
-speed.pv.wall_mean_s	1,297 s		their mean in seconds	ms/queue_14oct.log
-speed.pv.wall_spread	0.39%		longest over shortest, less one	ms/queue_14oct.log
-speed.pv.per_fc	5.9 min, 5.9 min, 4.9 min, 4.8 min		mean wall per flow cell (auto run)	ms/cold_r*.console.log
-speed.pv.per_fc_range	4.8–5.9 min		range of those	ms/cold_r*.console.log
-speed.pv.per_fc_cpu_h	1.0, 0.9, 0.8, 0.8		mean CPU-hours per flow cell	ms/cold_r*.console.log
-speed.pv.cpu_h	3.6	3.5895370370370374	CPU-hours, mean of the three runs (GPU time excluded)	ms/cold_r*.console.log
-speed.epi2me.wall_s	20,049		EPI2ME published configuration, four flow cells (s)	ms/queue.log
-speed.epi2me.wall	5.6 h	5.569166666666667	the same in hours	ms/queue.log
-speed.epi2me.per_fc	84/83/83/84		wall per flow cell, minutes rounded	ms/queue.log
-speed.epi2me.per_fc_cpu_h	4.2, 4.1, 4.1, 4.2		CPU-hours per flow cell (trace: real time x %CPU)	ms/epi2me/published/*/trace.txt
-speed.epi2me.cpu_h	16.7	16.6641200602778	CPU-hours, four flow cells	ms/epi2me/published/*/trace.txt
-speed.ratio.wall	15.5	15.454008221993835	EPI2ME wall over PlasValidate's mean	as above
-speed.ratio.cpu	4.6	4.642414854154312	EPI2ME CPU-hours over PlasValidate's	as above
-speed.epi2me_flye.per_fc_s	5,728/6,765/5,776		EPI2ME default Flye, wall (s) on FBC27737, FBC27807, FBC27848	ms/queue.log
-speed.epi2me_flye.per_fc	95/113/96		the same in minutes, rounded	ms/queue.log
-speed.autocycler.measured_per_fc	15,479/24,243/20,893/10,582		measured wall per flow cell (s), freezes included	ms/autocycler/queue.log
-speed.autocycler.measured	19.78 h		measured wall, four flow cells	ms/autocycler/queue.log
-speed.autocycler.replay_first_per_fc	15,478/24,242/20,893/10,581		replayed wall per flow cell with the first (frozen) runs' times (s)	ms/autocycler/*.time
-speed.autocycler.replay_check	within 1 s	0.8400000000037835	largest gap between that replay and the measured wall	as above
-speed.autocycler.replay_per_fc	11,260/17,642/19,043/10,581		replayed wall per flow cell with the reruns (s)	ms/autocycler/*.time
-speed.autocycler.replay_per_fc_h	3.13, 4.90, 5.29, 2.94		the same in hours	ms/autocycler/*.time
-speed.autocycler.per_fc_h1	3.1 h, 4.9 h, 5.3 h, 2.9 h		the same to one decimal	ms/autocycler/*.time
-speed.autocycler.wall	16.3 h	16.257305555555554	replayed wall, four flow cells	ms/autocycler/*.time
-speed.autocycler.wall_2dp	16.26 h		the same to two decimals	ms/autocycler/*.time
-speed.autocycler.per_fc_cpu_h	14.6, 18.7, 19.5, 11.3		CPU-hours per flow cell	ms/autocycler/*.time
-speed.autocycler.cpu_h	64.1	64.1156555555556	CPU-hours, 384 samples (reruns in place)	ms/autocycler/*.time
-speed.autocycler.cpu_h_376	62.6	62.568941666666724	CPU-hours over the 376 scored samples	ms/autocycler/*.time
-speed.plascat048.wall	2.5 h	8898	wall, four flow cells	ms/queue_14oct.log
-speed.plascat048.per_fc	38/37/37/36		wall per flow cell, minutes rounded	ms/queue_14oct.log
-speed.plascat048.cpu_h	11.0	10.964772222222223	CPU-hours, 384 samples	ms/plascat/sup/*/summary.tsv
-speed.plascat048.per_fc_cpu_h	2.8, 2.7, 2.8, 2.7		CPU-hours per flow cell	ms/plascat/sup/*/summary.tsv
-speed.plascat051.wall	2.7 h	9653	wall, four flow cells	ms/queue_14oct.log
-speed.plascat051.per_fc	41/41/40/39		wall per flow cell, minutes rounded	ms/queue_14oct.log
-speed.plascat051.cpu_h	12.7	12.714277777777781	CPU-hours, 384 samples	ms/plascat_u051/sup/*/summary.tsv
-speed.plascat051.per_fc_cpu_h	3.2, 3.2, 3.2, 3.1		CPU-hours per flow cell	ms/plascat_u051/sup/*/summary.tsv
+speed.pv.walls	1,053 / 1,054 / 1,057		PlasValidate cold runs r1, r2, r3 (s)	ms/queue_14oct.log
+speed.pv.wall_range	1,053–1,057 s		their range	ms/queue_14oct.log
+speed.pv.wall_mean	17.6 min	1054.6666666666667	their mean	ms/queue_14oct.log
+speed.pv.wall_mean_s	1,055 s		their mean in seconds	ms/queue_14oct.log
+speed.pv.wall_spread	0.38%		longest over shortest, less one	ms/queue_14oct.log
+speed.pv.per_fc	4.3 min, 4.6 min, 4.4 min, 4.2 min		mean wall per flow cell (auto run)	ms/cold_r*.console.log
+speed.pv.per_fc_range	4.2–4.6 min		range of those	ms/cold_r*.console.log
+speed.pv.per_fc_cpu_h	0.8, 0.8, 0.8, 0.8		mean CPU-hours per flow cell	ms/cold_r*.console.log
+speed.pv.cpu_h	3.3	3.3136111111111117	CPU-hours, mean of the three runs (GPU time excluded)	ms/cold_r*.console.log
+speed.epi2me.wall_s	19,109		EPI2ME published configuration, four flow cells (s)	ms/queue.log
+speed.epi2me.wall	5.3 h	5.308055555555556	the same in hours	ms/queue.log
+speed.epi2me.per_fc	80/80/79/80		wall per flow cell, minutes rounded	ms/queue.log
+speed.epi2me.per_fc_cpu_h	4.1, 4.1, 4.1, 4.1		CPU-hours per flow cell (trace: real time x %CPU)	ms/epi2me/published/*/trace.txt
+speed.epi2me.cpu_h	16.3	16.31826367722222	CPU-hours, four flow cells	ms/epi2me/published/*/trace.txt
+speed.ratio.wall	18.1	18.1185208596713	EPI2ME wall over PlasValidate's mean	as above
+speed.ratio.cpu	4.9	4.924616416967053	EPI2ME CPU-hours over PlasValidate's	as above
+speed.epi2me_flye.per_fc_s	6,161/7,626/6,085/5,312		EPI2ME default Flye, wall (s) on FBC24981, FBC27737, FBC27807, FBC27848	ms/queue.log
+speed.epi2me_flye.per_fc	103/127/101/89		the same in minutes, rounded	ms/queue.log
+speed.autocycler.measured_per_fc	8,304/12,150/12,623/7,496		measured wall per flow cell (s), freezes included	ms/autocycler/queue.log
+speed.autocycler.measured	11.27 h		measured wall, four flow cells	ms/autocycler/queue.log
+speed.autocycler.replay_first_per_fc	8,304/12,150/12,622/7,496		replayed wall per flow cell with the first (frozen) runs' times (s)	ms/autocycler/*.time
+speed.autocycler.replay_check	within 1 s	1.2200000000011642	largest gap between that replay and the measured wall	as above
+speed.autocycler.replay_per_fc	8,304/12,150/12,622/7,496		replayed wall per flow cell with the reruns (s)	ms/autocycler/*.time
+speed.autocycler.replay_per_fc_h	2.31, 3.38, 3.51, 2.08		the same in hours	ms/autocycler/*.time
+speed.autocycler.per_fc_h1	2.3 h, 3.4 h, 3.5 h, 2.1 h		the same to one decimal	ms/autocycler/*.time
+speed.autocycler.wall	11.3 h	11.269961111111112	replayed wall, four flow cells	ms/autocycler/*.time
+speed.autocycler.wall_2dp	11.27 h		the same to two decimals	ms/autocycler/*.time
+speed.autocycler.per_fc_cpu_h	13.3, 16.1, 15.5, 11.0		CPU-hours per flow cell	ms/autocycler/*.time
+speed.autocycler.cpu_h	55.8	55.84394166666668	CPU-hours, 384 samples (reruns in place)	ms/autocycler/*.time
+speed.autocycler.cpu_h_376	55.0	55.00736944444447	CPU-hours over the 376 scored samples	ms/autocycler/*.time
+speed.plascat048.wall	2.5 h	8848	wall, four flow cells	ms/queue_14oct.log
+speed.plascat048.per_fc	38/37/37/35		wall per flow cell, minutes rounded	ms/queue_14oct.log
+speed.plascat048.cpu_h	10.9	10.891036111111111	CPU-hours, 384 samples	ms/plascat/sup/*/summary.tsv
+speed.plascat048.per_fc_cpu_h	2.8, 2.7, 2.8, 2.6		CPU-hours per flow cell	ms/plascat/sup/*/summary.tsv
+speed.plascat051.wall	2.7 h	9574	wall, four flow cells	ms/queue_14oct.log
+speed.plascat051.per_fc	41/40/40/38		wall per flow cell, minutes rounded	ms/queue_14oct.log
+speed.plascat051.cpu_h	12.6	12.600713888888887	CPU-hours, 384 samples	ms/plascat_u051/sup/*/summary.tsv
+speed.plascat051.per_fc_cpu_h	3.2, 3.1, 3.2, 3.1		CPU-hours per flow cell	ms/plascat_u051/sup/*/summary.tsv
 final2.sup.pv.exact	372		exact matches to the design, 376 scored samples	final2/sup_r1
 final2.sup.pv.exact.pct	98.9%		as a share of the scored samples	final2/sup_r1
+final2.sup.pv.exact.pct_all	96.9%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	final2/sup_r1
 final2.sup.pv.exact.per_fc	93/93/93/93		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	final2/sup_r1
 det.sup.final2_runs_identical	384/384		byte-identical delivered sequences in the three release-engine sup runs	final2/sup_r1..r3
 det.sup.final2_vs_cold	384/384		sequences identical between the release engine (1.0.0) and 1.0.2	final2/sup_r1 against ms/cold_r1
 det.sup.across_fc	96/96		designs whose delivered sequence is byte-identical on all four flow cells (sup)	final2/sup_r1
-qc.sup.exact.pass_warn_fail	338/26/8		Table 2: exact samples by verdict (PASS/WARN/FAIL)	final2/sup_r1
+qc.sup.exact.pass_warn_fail	346/18/8		Table 2: exact samples by verdict (PASS/WARN/FAIL)	final2/sup_r1
 qc.sup.differs.pass_warn_fail	0/4/0		Table 2: differing samples by verdict (PASS/WARN/FAIL)	final2/sup_r1
-qc.sup.exact.flagged	34 of 372 (9%)		exact samples with a WARN or FAIL	final2/sup_r1
-qc.sup.exact.flagged.why	16 mixture or minority variant, 18 homopolymer length, 0 other		why	final2/sup_r1
+qc.sup.exact.flagged	26 of 372 (7%)		exact samples with a WARN or FAIL	final2/sup_r1
+qc.sup.exact.flagged.why	16 mixture or minority variant, 10 homopolymer length, 0 other		why	final2/sup_r1
 qc.sup.exact.flagged.mixture_barcodes	barcode11, barcode17, barcode30, barcode69		barcodes flagged for a mixture or minority variant	final2/sup_r1
 qc.sup.differs.pass	0		differing samples that received a PASS	final2/sup_r1
+qc.sup.differs_all.pass_warn_fail	7/5/0		differing samples by verdict (PASS/WARN/FAIL) over all 384, barcodes 02 and 19 included	final2/sup_r1
 mix.second_plasmid.share	31–53%		barcodes 11 and 17: plasmid-length reads from a second molecule, on the four flow cells	final2/sup_r1
 mix.second_plasmid.verdicts	FAIL 8		their verdicts	final2/sup_r1
 mix.crosscheck.barcode17_barcode24	30–33%		run cross-check: share of barcode17's plasmid-length reads matching barcode24	final2/sup_r1
@@ -195,9 +205,11 @@ sup.sizes.identical	384/384		sizes given: sequences byte-identical to the reads-
 sup.sizes.exact	372		sizes given: exact, 376 scored	final2/sup_sizes
 hac.pv.exact	353		exact matches to the design, 376 scored samples	final2/hac
 hac.pv.exact.pct	93.9%		as a share of the scored samples	final2/hac
+hac.pv.exact.pct_all	91.9%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	final2/hac
 hac.pv.exact.per_fc	89/88/88/88		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	final2/hac
 hac.epi2me_published.exact	332		exact matches to the design, 376 scored samples	data/analysis/outputs/outputs/hac
 hac.epi2me_published.exact.pct	88.3%		as a share of the scored samples	data/analysis/outputs/outputs/hac
+hac.epi2me_published.exact.pct_all	86.5%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	data/analysis/outputs/outputs/hac
 hac.epi2me_published.exact.per_fc	82/84/83/83		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	data/analysis/outputs/outputs/hac
 hac.pv_vs_epi2me_published.both	326		samples both match	final2/hac against the published outputs
 hac.pv_vs_epi2me_published.a_only	27		samples only the first matches	final2/hac against the published outputs
@@ -209,54 +221,55 @@ hac.pv_vs_epi2me_published.clones_a_better	16		clones (of 94) the first matches 
 hac.pv_vs_epi2me_published.clones_b_better	4		clones the second matches on more flow cells	final2/hac against the published outputs
 hac.pv_vs_epi2me_published.sign_p	0.012	0.01181793212890625	two-sided sign test over those clones	final2/hac against the published outputs
 det.hac.across_fc	85/96		designs whose delivered sequence is byte-identical on all four flow cells (hac)	final2/hac
-qc.hac.exact.pass_warn_fail	300/46/7		Table 2: exact samples by verdict (PASS/WARN/FAIL)	final2/hac
+qc.hac.exact.pass_warn_fail	310/36/7		Table 2: exact samples by verdict (PASS/WARN/FAIL)	final2/hac
 qc.hac.differs.pass_warn_fail	0/22/1		Table 2: differing samples by verdict (PASS/WARN/FAIL)	final2/hac
-qc.hac.exact.flagged	53 of 353 (15%)		exact samples with a WARN or FAIL	final2/hac
-qc.hac.exact.flagged.why	18 mixture or minority variant, 35 homopolymer length, 0 other		why	final2/hac
-qc.hac.exact.flagged.mixture_barcodes	barcode11, barcode17, barcode30, barcode69, barcode83, barcode91		barcodes flagged for a mixture or minority variant	final2/hac
+qc.hac.exact.flagged	43 of 353 (12%)		exact samples with a WARN or FAIL	final2/hac
+qc.hac.exact.flagged.why	15 mixture or minority variant, 28 homopolymer length, 0 other		why	final2/hac
+qc.hac.exact.flagged.mixture_barcodes	barcode11, barcode17, barcode30, barcode69		barcodes flagged for a mixture or minority variant	final2/hac
 qc.hac.differs.pass	0		differing samples that received a PASS	final2/hac
+qc.hac.differs_all.pass_warn_fail	4/26/1		differing samples by verdict (PASS/WARN/FAIL) over all 384, barcodes 02 and 19 included	final2/hac
 hac.sizes.identical	384/384		hac, sizes given: byte-identical to the reads-only run	final2/hac_sizes against final2/hac
 holdout.designs	51		designs in the held-out half	
 holdout.exact	193/200		held-out hac samples matching the design	final2/hac
 holdout.differs.verdicts	WARN 7		verdicts of those that differ	final2/hac
 holdout.differs.why	homopolymer length 7		why they were flagged	final2/hac
-lowdepth.100x.exact	369/384		100x: exact, all samples	final2/tier_x100
-lowdepth.100x.exact.verdicts	FAIL 8, WARN 361		100x: verdicts of the exact samples	final2/tier_x100
-lowdepth.100x.differs.verdicts	FAIL 3, WARN 12		100x: verdicts of the differing samples (no sequence: none)	final2/tier_x100
+lowdepth.100x.exact	360/384		100x: exact, all samples	final2/tier_x100
+lowdepth.100x.exact.verdicts	FAIL 4, WARN 356		100x: verdicts of the exact samples	final2/tier_x100
+lowdepth.100x.differs.verdicts	FAIL 7, WARN 17		100x: verdicts of the differing samples (no sequence: none)	final2/tier_x100
 lowdepth.100x.fail	11/384		100x: samples that FAIL	final2/tier_x100
 lowdepth.100x.differs.pass	0		100x: differing samples with a PASS	final2/tier_x100
-lowdepth.50x.exact	365/384		50x: exact, all samples	final2/tier_x50
-lowdepth.50x.exact.verdicts	FAIL 365		50x: verdicts of the exact samples	final2/tier_x50
-lowdepth.50x.differs.verdicts	FAIL 19		50x: verdicts of the differing samples (no sequence: none)	final2/tier_x50
+lowdepth.50x.exact	367/384		50x: exact, all samples	final2/tier_x50
+lowdepth.50x.exact.verdicts	FAIL 367		50x: verdicts of the exact samples	final2/tier_x50
+lowdepth.50x.differs.verdicts	FAIL 17		50x: verdicts of the differing samples (no sequence: none)	final2/tier_x50
 lowdepth.50x.fail	384/384		50x: samples that FAIL	final2/tier_x50
 lowdepth.50x.differs.pass	0		50x: differing samples with a PASS	final2/tier_x50
-lowdepth.30x.exact	361/384		30x: exact, all samples	final2/tier_x30
-lowdepth.30x.exact.verdicts	FAIL 361		30x: verdicts of the exact samples	final2/tier_x30
-lowdepth.30x.differs.verdicts	FAIL 23		30x: verdicts of the differing samples (no sequence: none)	final2/tier_x30
+lowdepth.30x.exact	365/384		30x: exact, all samples	final2/tier_x30
+lowdepth.30x.exact.verdicts	FAIL 365		30x: verdicts of the exact samples	final2/tier_x30
+lowdepth.30x.differs.verdicts	FAIL 19		30x: verdicts of the differing samples (no sequence: none)	final2/tier_x30
 lowdepth.30x.fail	384/384		30x: samples that FAIL	final2/tier_x30
 lowdepth.30x.differs.pass	0		30x: differing samples with a PASS	final2/tier_x30
-stages.draft	342		exact after the assembly draft, all 384 samples	final2/sup_r1
+stages.draft	341		exact after the assembly draft, all 384 samples	final2/sup_r1
 stages.refine	355		exact after the read-anchored consensus, all 384 samples	final2/sup_r1
 stages.medaka	372		exact after Medaka, all 384 samples	final2/sup_r1
 stages.final	372		exact after the final sequence, all 384 samples	final2/sup_r1
-persample.first_report	20 s	[21.462456226348877, 20.493123769760132, 19.536924600601196]	FBC24981: first sample finished after (mean of 3 runs)	final2/{sup_r1,sup_r2,sup_r3}/out_FBC24981_default/barcodes/*/_timings.json
+persample.first_report	34 s	[34.1021568775177, 34.57092523574829, 32.17606329917908]	FBC24981: first sample finished after (mean of 3 runs)	final2/{sup_r1,sup_r2,sup_r3}/out_FBC24981_default/barcodes/*/_timings.json
 persample.median	29 s		FBC24981: median time per sample, runs pooled	final2/{sup_r1,sup_r2,sup_r3}/out_FBC24981_default/barcodes/*/_timings.json
-persample.range	11–93 s		FBC24981: range per sample, runs pooled	final2/{sup_r1,sup_r2,sup_r3}/out_FBC24981_default/barcodes/*/_timings.json
-persample.flow_cell	4.5 min	[269.2287857532501, 268.9412920475006, 271.92253971099854]	FBC24981: all 96 samples (mean of 3 runs)	final2/{sup_r1,sup_r2,sup_r3}/out_FBC24981_default/barcodes/*/_timings.json
-final2.speed.sup_walls	1,247 / 1,243 / 1,247		release engine sup runs r1-r3, warm annotation cache (s)	final2/queue.log
-final2.speed.hac_wall	20.7 min		release engine hac run, warm cache	final2/queue.log
+persample.range	11–99 s		FBC24981: range per sample, runs pooled	final2/{sup_r1,sup_r2,sup_r3}/out_FBC24981_default/barcodes/*/_timings.json
+persample.flow_cell	4.2 min	[250.8134572505951, 250.2179036140442, 250.27200555801392]	FBC24981: all 96 samples (mean of 3 runs)	final2/{sup_r1,sup_r2,sup_r3}/out_FBC24981_default/barcodes/*/_timings.json
+final2.speed.sup_walls			release engine sup runs r1-r3, warm annotation cache (s)	final2/queue.log
+final2.speed.hac_wall	22.9 min		release engine hac run, warm cache	final2/queue.log
 sup.flye_first.exact	371/384		Flye first: exact, all samples	rel/sup_flye_first
-sup.flye_first.changed	FBC27737 barcode17		samples whose match changed against the reads-only run	rel/sup_flye_first against rel/sup_default_r4
+sup.flye_first.changed	FBC27737 barcode89		samples whose match changed against the reads-only run	rel/sup_flye_first against rel/sup_default_r4
 sup.flye_first.changed.verdicts	FAIL 1		their verdicts with Flye first	rel/sup_flye_first
-p12.pv.wall	93 min	5556	PlasValidate on 4 threads	final2/queue.log
+p12.pv.wall	55 min	3281	PlasValidate on 4 threads	final2/queue.log
 p12.pv.length	22,256 bp		PlasValidate's sequence	final2/p12_4threads
 p12.pv.verdict	WARN		its verdict	final2/p12_4threads
 p12.pv.exact	yes		exact to the design	final2/p12_4threads against elp_designs/p12.fasta
-p12.epi2me.wall	8.1 h	29212	EPI2ME on 4 CPUs (first run, then the resumed polish)	epi2me_p12/done_first_run.txt, done.txt
-p12.epi2me.length	21,954 bp		EPI2ME's sequence	epi2me_p12/out
+p12.epi2me.wall	6.4 h	22869	EPI2ME on 4 CPUs (first run, then the resumed polish)	epi2me_p12/done_first_run.txt, done.txt
+p12.epi2me.length	20,332 bp		EPI2ME's sequence	epi2me_p12/out
 p12.epi2me.status	Completed successfully		EPI2ME's status for the sample	epi2me_p12/out/sample_status.txt
-p12.epi2me.short_by	302 bp		shorter than the design	
-p12.epi2me.other_differences	12	"{""snps"": 4, ""indel_bp"": 302, ""unaligned_bp"": 0, ""missing_bp"": 284}"	differences from the design besides the longest one	epi2me_p12/out against the design
+p12.epi2me.short_by	1,924 bp		shorter than the design	
+p12.epi2me.other_differences	4	"{""snps"": 3, ""indel_bp"": 1924, ""unaligned_bp"": 0, ""missing_bp"": 1920}"	differences from the design besides the longest one	epi2me_p12/out against the design
 p12.autocycler	no assembly		Autocycler's result	ms/autocycler/elp/p12
 p12.autocycler.wall	27 min		its wall time	ms/autocycler/elp_p12.time
 p12.plascat	no assembly	rc=1	PlasCAT's result	ms/plascat/elp_p12

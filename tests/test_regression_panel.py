@@ -14,6 +14,7 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location(
@@ -80,6 +81,32 @@ class CompareTest(unittest.TestCase):
         self.assertNotIn("verdict", line)                  # --sequence-only
         (line,) = rr.compare([dict(self.ROW, backend="gpu")], golden)
         self.assertIn("no golden value for the gpu backend", line)
+
+    def test_sequence_only_ignores_the_start_base(self):
+        # GitHub's runner has no pLannotate database, so no origin is found and the same circle
+        # starts elsewhere: the weekly check failed on that alone from 2 Nov 2026
+        from validation_engine.steps.reorient import revcomp
+        seq = "ACGTTGCAAGGCTTACCGATAGGCT"
+
+        def row(s):
+            with tempfile.TemporaryDirectory() as tmp:
+                run = Path(tmp)
+                (run / "qc_summary.tsv").write_text("barcode\tverdict\treasons\nbarcode01\tPASS\t\n")
+                fa = run / "x.fasta"
+                fa.write_text(f">x\n{s}\n")
+                with mock.patch("validation_engine.export._final_fasta", return_value=fa):
+                    return rr.results("g", run, ["barcode01"], "cpu")[0]
+
+        golden = {("g", "barcode01", "cpu"): row(seq)}
+        for same in (seq[9:] + seq[:9], revcomp(seq)):
+            self.assertEqual(rr.compare([row(same)], golden, keys=rr.SEQUENCE_KEYS), [])
+            self.assertEqual(len(rr.compare([row(same)], golden)), 1)      # the full check sees it
+        changed = row("T" + seq[1:])
+        self.assertEqual(len(rr.compare([changed], golden, keys=rr.SEQUENCE_KEYS)), 1)
+
+    def test_every_golden_row_has_its_circle(self):
+        for key, g in rr.read_golden().items():
+            self.assertRegex(g["circle_sha256"], r"^[0-9a-f]{64}$", key)
 
     def test_record_keeps_other_rows(self):
         with tempfile.TemporaryDirectory() as tmp:

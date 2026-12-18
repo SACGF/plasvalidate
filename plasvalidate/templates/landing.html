@@ -59,34 +59,34 @@
   <section class="lp-values">
     <article class="lp-card">
       <div class="lp-card-h">More samples exactly right</div>
-      <div class="lp-big">372<small> / 376</small></div>
+      <div class="lp-big">372<small> / 384</small></div>
       <div class="lp-bars">
         <div class="lp-bar"><span class="lp-bar-name">PlasValidate</span>
-          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:98.9%"></span></span>
+          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:96.9%"></span></span>
           <span class="lp-bar-val">372</span></div>
         <div class="lp-bar lp-bar-them"><span class="lp-bar-name">EPI2ME</span>
-          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:92.6%"></span></span>
-          <span class="lp-bar-val">348</span></div>
+          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:90.1%"></span></span>
+          <span class="lp-bar-val">346</span></div>
       </div>
       <p>samples reproduced base for base on Oxford Nanopore's public plasmid benchmark, from the reads
-        alone. EPI2ME, given each clone's expected size: 348 (345 in Oxford Nanopore's own published
-        results). The 4 misses are one clone, on four flow cells, that is a mixture in which the
-        design is the minority version.</p>
+        alone. EPI2ME, given each clone's expected size: 346 (345 in Oxford Nanopore's own published
+        results). Of the 12 misses, 8 are two clones whose reads differ from the published design, and 4
+        are one clone, on four flow cells, that is a mixture in which the design is the minority version.</p>
     </article>
 
     <article class="lp-card">
-      <div class="lp-card-h">About 19&times; faster</div>
+      <div class="lp-card-h">About 18&times; faster</div>
       <div class="lp-big">18<small> min</small></div>
       <div class="lp-bars">
         <div class="lp-bar"><span class="lp-bar-name">PlasValidate</span>
-          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:5.3%"></span></span>
+          <span class="lp-bar-track"><span class="lp-bar-fill" style="width:5.5%"></span></span>
           <span class="lp-bar-val">18 min</span></div>
         <div class="lp-bar lp-bar-them"><span class="lp-bar-name">EPI2ME</span>
           <span class="lp-bar-track"><span class="lp-bar-fill" style="width:100%"></span></span>
-          <span class="lp-bar-val">5.6 h</span></div>
+          <span class="lp-bar-val">5.3 h</span></div>
       </div>
       <p>wall-clock for all 384 samples, four flow cells, on one workstation with 12 CPU threads and nothing
-        else running, with a fifth of EPI2ME's CPU time. EPI2ME took 5.6 hours on the same 12 CPU threads.
+        else running, with a fifth of EPI2ME's CPU time. EPI2ME took 5.3 hours on the same 12 CPU threads.
         PlasValidate's polishing used a GPU, and without one it took 18 minutes too; EPI2ME ran on CPU.</p>
     </article>
 
