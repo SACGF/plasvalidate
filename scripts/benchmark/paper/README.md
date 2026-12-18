@@ -146,11 +146,11 @@ with a message that says why.
 
 ## Zenodo
 
-No deposit has been made from this repository, and nothing here contacts Zenodo or any other
-service. `.zenodo.json` at the repository root holds the record's metadata, which Zenodo's GitHub
-integration reads when a release is made: title, description, the eight authors and their
+The release the paper describes is archived as https://doi.org/10.5281/zenodo.25378418, from the tag
+`v1.3.5-paper`. Nothing here contacts Zenodo or any other service. `.zenodo.json` at the repository
+root holds the record's metadata, which Zenodo's GitHub integration also reads when a release is made: title, description, the eight authors and their
 affiliations, licence (CC BY-NC 4.0), keywords and links to the repository and the datasets.
-`CITATION.cff` carries the same title and authors. When the paper is published, add its DOI to
+`CITATION.cff` carries the DOI, the paper's title and the same authors. When the paper is published, add its DOI to
 `related_identifiers`.
 
 What the record holds: the tagged release of this repository, which includes this folder (the

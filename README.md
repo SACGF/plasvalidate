@@ -154,7 +154,7 @@ issue. Until it is published, please cite:
 > Pooley AJ, Webb S, Zerella JR, Toubia J, Teng W, Hahn CN, Scott HS, Kok CH. PlasValidate: a
 > web server for reference-free plasmid reconstruction and whole-sample quality control from
 > long-read sequencing. Manuscript in preparation.
-> Software: https://github.com/SACGF/plasvalidate, version 1.3.5.
+> Software: https://github.com/SACGF/plasvalidate, version 1.3.5, https://doi.org/10.5281/zenodo.25378418.
 
 Please also cite the tools PlasValidate runs: miniasm and minipolish, Flye, Medaka,
 pLannotate, minimap2 and abPOA (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
