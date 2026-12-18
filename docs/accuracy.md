@@ -33,20 +33,21 @@ sequences, so its lead does not come from working without them.
 | EPI2ME v1.8.4, published configuration (Canu, given each size) | 346 (90.1%) | 5.3 hours | 16.3 CPU-hours |
 | EPI2ME, Oxford Nanopore's published outputs (v1.7.3) | 345 (89.8%) | - | - |
 | EPI2ME v1.8.4, default configuration (Flye, given each size) | 270 (70.3%) | 7.0 hours | - |
-| Autocycler 0.6.3 (given each size) | 342 (89.1%) | 5.9 hours | 35.9 CPU-hours |
+| Autocycler 0.6.3 (given each size) | 349 (90.9%) | 11.3 hours | 55.8 CPU-hours |
 | PlasCAT pipeline on Unicycler 0.5.1 (given each size) | 224 (58.3%) | 2.7 hours | 12.6 CPU-hours |
 | PlasCAT pipeline on Unicycler 0.4.8, the version it specifies | 0 | 2.5 hours | 10.9 CPU-hours |
 
-Autocycler ran six samples at a time on two threads each, and a stall rule in our run script
-stopped 58 assembler jobs in 51 samples; it completed every sample from its other assemblies.
+Autocycler ran three samples at a time on four threads each, the fewest at which Canu, one of its
+assemblers, will run. A stall rule in our run script stopped 48 assembler jobs in 43 samples; it
+completed every sample from its other assemblies.
 It has no polishing step and is scored as delivered.
 
 PlasValidate was exact on every sample EPI2ME matched, and on 26 more, from 11 clones. Each
 clone was seen on four flow cells, and those are not independent replicates, so the two are
 compared per clone, counting the flow cells on which each matched the design: PlasValidate
 matched on more flow cells than EPI2ME for 11 of the 96 clones, and EPI2ME on more for none
-(two-sided sign test, P = 0.001). Against Autocycler it matched on more for 13 clones and
-Autocycler for none (P = 0.0002). With Flye as its first assembler, PlasValidate matched 371 of
+(two-sided sign test, P = 0.001). Against Autocycler it matched on more for 9 clones and
+Autocycler for none (P = 0.004). With Flye as its first assembler, PlasValidate matched 371 of
 384; the sample that changed (FBC27737 barcode89) was FAILed.
 
 On the same reads basecalled with the faster HAC model, PlasValidate matched 353 of 384 (91.9%)
@@ -193,8 +194,7 @@ in about 34 seconds, a sample took a median of 29 seconds (11-99 s), and all 96 
   15-20%. Most are WARNs: the FAIL alone starts higher (the table below). A second version near
   20% of the reads sits on the line, as barcode68 shows.
 - **Small plasmids.** On plasmids under about 4 kb, a deletion of about 0.6 to 1.3 kb or an
-  insertion of about 0.8 kb carried by a minority of the molecules can be missed: an 800 bp
-  deletion in 30% of a 3 kb plasmid was found 0 of 3 times.
+  insertion of about 0.8 kb carried by a minority of the molecules can be missed.
 - **HAC homopolymers.** On HAC reads, homopolymer lengths are flagged, not corrected, and a
   one-base HAC error in a homopolymer is not always flagged at its own run.
 - **Repeat copy number** can be missed when too few reads span the whole repeat structure, as

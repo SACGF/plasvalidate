@@ -89,11 +89,11 @@ COMMANDS = {
     "EPI2ME default Flye (ms/epi2me/default_flye)": "the same without --assembly_tool and --primers",
     "EPI2ME p12 (epi2me_p12)": "the published configuration with --override_basecaller_cfg "
         "dna_r10.4.1_e8.2_400bps_sup@v4.3.0 -c <4-CPU config> -resume",
-    "Autocycler (ms/autocycler)": "per sample, 6 samples at a time on 12 cores, 2 threads each, under /usr/bin/time "
+    "Autocycler (ms/autocycler)": "per sample, 3 samples at a time on 12 cores, 4 threads each, under /usr/bin/time "
         "-v: autocycler subsample --genome_size <approx_size>; autocycler helper <canu|flye|miniasm|raven> on 4 "
         "subsamples; autocycler compress, cluster, trim and resolve per QC-pass cluster, combine. A stall rule in "
         "the run script (not part of Autocycler) stopped a Flye run silent for 10 min, or a Canu, miniasm or Raven "
-        "step past 15 min: 58 jobs in 51 samples, each of which Autocycler completed from its other assemblies.",
+        "step past 15 min: 48 jobs in 43 samples, each of which Autocycler completed from its other assemblies.",
     "PlasCAT pipeline (ms/plascat, ms/plascat_u051)": "per sample on 12 cores under /usr/bin/time -v: python "
         "denovo_plasmid_assembly.py -l <reads> -a <alias> -d asm -s <approx_size> -c 1000 -v, which runs "
         "filtlong --max_length 20000 --keep_percent 80, rasusa -c 1000 -g <size>b and unicycler -l <reads> "

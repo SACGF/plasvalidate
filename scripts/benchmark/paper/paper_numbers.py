@@ -648,11 +648,13 @@ def sec_speed(ctx: Ctx) -> None:
                 "CPU-hours per flow cell", f"ms/{folder}/sup/*/summary.tsv")
 
 
+AUTOCYCLER_SLOTS = 3     # samples at a time in the run the paper reports
+
+
 def sec_speed_autocycler(ctx: Ctx) -> None:
-    """Autocycler, 2 samples at a time x 6 threads. The 9 samples that froze before the stall
-    rules were rerun under them; each flow cell's wall is the replay of the two-at-a-time order
-    with the per-sample times (the replay with the first times is checked against the measured
-    wall)."""
+    """Autocycler, 3 samples at a time x 4 threads, under the stall rule. The paper reports the
+    measured wall; the replay of the three-at-a-time order with the per-sample times checks it.
+    A run with samples rerun after a freeze keeps their first times in before_watchdog/."""
     root = ctx.inp.path("ms", "autocycler")
     measured = {fc: int(s) for fc, s in re.findall(r"(FBC\d+) DONE wall=(\d+)s", ctx.inp.text(root / "queue.log"))}
     orig, final, cpu_all, cpu_basis, cpu_fc = {}, {}, 0.0, 0.0, Counter()
@@ -667,7 +669,7 @@ def sec_speed_autocycler(ctx: Ctx) -> None:
             cpu_all += t["cpu_s"]
             cpu_fc[fc] += t["cpu_s"]
             cpu_basis += t["cpu_s"] if bc not in EXCLUDED else 0
-        orig[fc], final[fc] = replay_wall(d_orig, 2), replay_wall(d_final, 2)
+        orig[fc], final[fc] = replay_wall(d_orig, AUTOCYCLER_SLOTS), replay_wall(d_final, AUTOCYCLER_SLOTS)
     ctx.add("speed.autocycler.measured_per_fc", "/".join(fmt_int(measured[fc]) for fc in FLOW_CELLS),
             "measured wall per flow cell (s), freezes included", "ms/autocycler/queue.log")
     ctx.add("speed.autocycler.measured", f"{sum(measured.values()) / 3600:.2f} h", "measured wall, four flow cells",

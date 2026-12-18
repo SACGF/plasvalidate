@@ -9,7 +9,7 @@ from the run's own logs and timing files.
 | File | What it holds |
 |---|---|
 | `paper_numbers.py` | works the numbers out; `--check` compares them with `expected.tsv` |
-| `expected.tsv` | each number as the manuscript (v12, 17 Dec 2026) quotes it |
+| `expected.tsv` | each number as the manuscript quotes it (v12 of 17 Dec 2026, with Autocycler's rerun of 18 Dec) |
 | `provenance.py` | builds and verifies the provenance manifest |
 | `provenance/manifest.json` | the dataset, the commits, tool versions and command lines |
 | `provenance/files.tsv` | size and sha256 of 10,862 files: the 776 read files, the sample sheet and designs, every output a number comes from, and the three tables below |
@@ -35,7 +35,9 @@ The runs are given as named folders ("roots"). Each PlasValidate run inside them
 | `epi2me_p12` | EPI2ME's run on the ELP plasmid p12 on 4 CPUs (`out/`, `done_first_run.txt`, `done.txt`) |
 | `elp_designs` | `p12.fasta`, p12's design (BioProject PRJNA1372713) |
 
-Every PlasValidate run is release 1.3.5 (engine 7ef043b, 9 to 15 December 2026). The root and
+Every PlasValidate run is release 1.3.5 (engine 7ef043b, 9 to 15 December 2026). `ms/autocycler/` is
+Autocycler's rerun of 18 December, three samples at a time on four threads each: in the run of 9 December
+each sample had two threads, at which Canu, one of its four assemblers, does not start. The root and
 folder names are those of the October 2026 benchmark, kept so that each number keeps its id: for
 the 1.3.5 round each folder holds that round's run of the same kind (`final2/sup_r1` to `sup_r3`
 are the three timed runs again), and the comparator tools were rerun in the same round.
@@ -71,28 +73,28 @@ The parts of the paper and where each number comes from:
 - **Wall time and CPU-hours**: PlasValidate's three cold runs from `queue_14oct.log` and their
   console logs (CPU time of the engine's processes; GPU time is not counted); EPI2ME's wall from
   `queue.log` and CPU from its Nextflow trace (real time times %CPU); Autocycler from each
-  sample's `/usr/bin/time -v` report and the driver's log (`speed.autocycler.measured`: six
-  samples at a time on two threads each, as the paper reports; the `replay` ids are the October
-  two-at-a-time order replayed, kept for comparison); PlasCAT's wall from `queue_14oct.log` and CPU
+  sample's `/usr/bin/time -v` report and the driver's log (`speed.autocycler.measured`: three
+  samples at a time on four threads each, as the paper reports; the `replay` ids replay that order
+  from the per-sample times, as a check on it); PlasCAT's wall from `queue_14oct.log` and CPU
   from its `summary.tsv`.
 - **Determinism**: the delivered sequences compared byte for byte across the three timed runs,
   and across the four flow cells.
 - **p12**: PlasValidate (`final2/p12_4threads`), EPI2ME, Autocycler and PlasCAT.
 
-## What it found (17 Dec 2026)
+## What it found (18 Dec 2026)
 
 All 69 numbers quoted from the manuscript match the files. `tables/check.txt` has the list, and
 `tables/numbers.tsv` all 274 numbers worked out.
 
 The headline numbers: PlasValidate 372 of 384 (96.9%) against 346 (90.1%) for the EPI2ME rerun,
-26 more samples from 11 clones, P = 0.001; EPI2ME's published outputs 345; Autocycler 342, 13
-clones against none, P = 0.0002; EPI2ME's default Flye configuration 270; the PlasCAT pipeline
+26 more samples from 11 clones, P = 0.001; EPI2ME's published outputs 345; Autocycler 349, 9
+clones against none, P = 0.004; EPI2ME's default Flye configuration 270; the PlasCAT pipeline
 224 (58.3%) on Unicycler 0.5.1 and none on 0.4.8; hac 353 (91.9%) against 332 (86.5%), 16 clones
 against 4, P = 0.012; 341, 355 and 372 exact after the draft, the read-anchored consensus and
 Medaka; design agreement against the verdict (Supplementary Table S8: 346/18/8 and 7/5/0 on sup,
 310/36/7 and 4/26/1 on hac); 26 of 372 exact sup samples flagged (16 for a mixture or minority
 variant, 10 for a homopolymer), 43 of 353 on hac; 17.6 min and 3.3 CPU-hours against 5.3 h and
-16.3 for EPI2ME (18.1 and 4.9 times), Autocycler 5.9 h and 35.9, the PlasCAT pipeline 2.7 h and
+16.3 for EPI2ME (18.1 and 4.9 times), Autocycler 11.3 h and 55.8, the PlasCAT pipeline 2.7 h and
 12.6; byte-identical sequences over the three timed runs (384 of 384) and across flow cells (96
 of 96 sup, 85 of 96 hac); sizes given byte-identical; Flye first 371, the one change (FBC27737
 barcode89) a FAIL; low depth 360, 367 and 365 with no differing sample passing; the hold-out 193

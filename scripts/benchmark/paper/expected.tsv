@@ -14,8 +14,8 @@ sup.pv.misses.all384	barcode02, barcode19, barcode51 (12 samples)	manuscript v12
 sup.pv.misses.verdicts	WARN 4	manuscript v12, Abstract	the other four received QC WARN
 sup.epi2me_rerun.exact	346	manuscript v12, Abstract and Results
 sup.epi2me_rerun.exact.pct_all	90.1%	manuscript v12, Abstract and Results
-sup.autocycler.exact	342	manuscript v12, Results
-sup.autocycler.exact.pct_all	89.1%	manuscript v12, Results
+sup.autocycler.exact	349	manuscript, Autocycler rerun of 18 Dec 2026, Results
+sup.autocycler.exact.pct_all	90.9%	manuscript, Autocycler rerun of 18 Dec 2026, Results
 sup.epi2me_flye.exact	270	manuscript v12, Results
 sup.epi2me_flye.exact.pct_all	70.3%	manuscript v12, Results
 sup.plascat051.exact	224	manuscript v12, Results
@@ -27,9 +27,9 @@ sup.pv_vs_epi2me_rerun.a_only.clones	11	manuscript v12, Results	from 11 clones
 sup.pv_vs_epi2me_rerun.clones_a_better	11	manuscript v12, Results
 sup.pv_vs_epi2me_rerun.clones_b_better	0	manuscript v12, Results
 sup.pv_vs_epi2me_rerun.sign_p	0.000977	manuscript v12, Results	quoted as P = 0.001
-sup.pv_vs_autocycler.clones_a_better	13	manuscript v12, Results
+sup.pv_vs_autocycler.clones_a_better	9	manuscript, Autocycler rerun of 18 Dec 2026, Results
 sup.pv_vs_autocycler.clones_b_better	0	manuscript v12, Results
-sup.pv_vs_autocycler.sign_p	0.000244	manuscript v12, Results	quoted as P = 0.0002
+sup.pv_vs_autocycler.sign_p	0.004	manuscript, Autocycler rerun of 18 Dec 2026, Results
 stages.draft	341	manuscript v12, Results
 stages.refine	355	manuscript v12, Results
 stages.medaka	372	manuscript v12, Results
@@ -65,7 +65,7 @@ speed.pv.cpu_h	3.3	manuscript v12, Results
 speed.epi2me.wall	5.3 h	manuscript v12, Results
 speed.epi2me.cpu_h	16.3	manuscript v12, Results
 speed.ratio.wall	18.1	manuscript v12, Abstract and Results	quoted as approximately 18 times
-speed.autocycler.measured	5.94 h	manuscript v12, Results	quoted as 5.9 h
+speed.autocycler.measured	11.27 h	manuscript, Autocycler rerun of 18 Dec 2026, Results	quoted as 11.3 h
 speed.plascat051.wall	2.7 h	manuscript v12, Results
 persample.first_report	34 s	manuscript v12, Results
 p12.pv.exact	yes	manuscript v12, Results

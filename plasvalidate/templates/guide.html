@@ -331,9 +331,9 @@
         the minimum consensus depth (60x unless a configuration sets another).</li>
       <li><b>Consensus agreement (FAIL).</b> At more than 10% of positions, fewer than 70% of the reads agree
         with the consensus base (both thresholds can be changed in a configuration).</li>
-      <li><b>Homopolymer length uncertain (WARN).</b> In a run of 6 or more of the same base, the reads
-        disagree about its length: another length has at least 0.7 times the reads of the length in the
-        sequence. Nanopore reads often miscount long runs, especially reads basecalled with a
+      <li><b>Homopolymer length uncertain (WARN).</b> In a run of 4 or more of the same base, the reads
+        disagree about its length: a longer length has at least 0.7 times the reads of the length in the
+        sequence, or a shorter one at least 0.9 times. Nanopore reads often miscount long runs, especially reads basecalled with a
         <code>hac</code> model, so check these bases if they matter. Basecalling with <code>sup</code> gives
         fewer of them. Each one is listed in the report.</li>
       <li><b>Checks switched off (WARN).</b> The configuration turned off the mixed-clone, structural or

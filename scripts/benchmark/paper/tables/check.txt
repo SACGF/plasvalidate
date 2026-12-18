@@ -5,8 +5,8 @@ MATCH          	sup.pv.misses.all384	manuscript v12, Abstract and Results: 'barc
 MATCH          	sup.pv.misses.verdicts	manuscript v12, Abstract: 'WARN 4'	worked out: 'WARN 4'	(the other four received QC WARN)
 MATCH          	sup.epi2me_rerun.exact	manuscript v12, Abstract and Results: '346'	worked out: '346'
 MATCH          	sup.epi2me_rerun.exact.pct_all	manuscript v12, Abstract and Results: '90.1%'	worked out: '90.1%'
-MATCH          	sup.autocycler.exact	manuscript v12, Results: '342'	worked out: '342'
-MATCH          	sup.autocycler.exact.pct_all	manuscript v12, Results: '89.1%'	worked out: '89.1%'
+MATCH          	sup.autocycler.exact	manuscript, Autocycler rerun of 18 Dec 2026, Results: '349'	worked out: '349'
+MATCH          	sup.autocycler.exact.pct_all	manuscript, Autocycler rerun of 18 Dec 2026, Results: '90.9%'	worked out: '90.9%'
 MATCH          	sup.epi2me_flye.exact	manuscript v12, Results: '270'	worked out: '270'
 MATCH          	sup.epi2me_flye.exact.pct_all	manuscript v12, Results: '70.3%'	worked out: '70.3%'
 MATCH          	sup.plascat051.exact	manuscript v12, Results: '224'	worked out: '224'
@@ -18,9 +18,9 @@ MATCH          	sup.pv_vs_epi2me_rerun.a_only.clones	manuscript v12, Results: '1
 MATCH          	sup.pv_vs_epi2me_rerun.clones_a_better	manuscript v12, Results: '11'	worked out: '11'
 MATCH          	sup.pv_vs_epi2me_rerun.clones_b_better	manuscript v12, Results: '0'	worked out: '0'
 MATCH          	sup.pv_vs_epi2me_rerun.sign_p	manuscript v12, Results: '0.000977'	worked out: '0.000977'	(quoted as P = 0.001)
-MATCH          	sup.pv_vs_autocycler.clones_a_better	manuscript v12, Results: '13'	worked out: '13'
+MATCH          	sup.pv_vs_autocycler.clones_a_better	manuscript, Autocycler rerun of 18 Dec 2026, Results: '9'	worked out: '9'
 MATCH          	sup.pv_vs_autocycler.clones_b_better	manuscript v12, Results: '0'	worked out: '0'
-MATCH          	sup.pv_vs_autocycler.sign_p	manuscript v12, Results: '0.000244'	worked out: '0.000244'	(quoted as P = 0.0002)
+MATCH          	sup.pv_vs_autocycler.sign_p	manuscript, Autocycler rerun of 18 Dec 2026, Results: '0.004'	worked out: '0.004'
 MATCH          	stages.draft	manuscript v12, Results: '341'	worked out: '341'
 MATCH          	stages.refine	manuscript v12, Results: '355'	worked out: '355'
 MATCH          	stages.medaka	manuscript v12, Results: '372'	worked out: '372'
@@ -56,7 +56,7 @@ MATCH          	speed.pv.cpu_h	manuscript v12, Results: '3.3'	worked out: '3.3'
 MATCH          	speed.epi2me.wall	manuscript v12, Results: '5.3 h'	worked out: '5.3 h'
 MATCH          	speed.epi2me.cpu_h	manuscript v12, Results: '16.3'	worked out: '16.3'
 MATCH          	speed.ratio.wall	manuscript v12, Abstract and Results: '18.1'	worked out: '18.1'	(quoted as approximately 18 times)
-MATCH          	speed.autocycler.measured	manuscript v12, Results: '5.94 h'	worked out: '5.94 h'	(quoted as 5.9 h)
+MATCH          	speed.autocycler.measured	manuscript, Autocycler rerun of 18 Dec 2026, Results: '11.27 h'	worked out: '11.27 h'	(quoted as 11.3 h)
 MATCH          	speed.plascat051.wall	manuscript v12, Results: '2.7 h'	worked out: '2.7 h'
 MATCH          	persample.first_report	manuscript v12, Results: '34 s'	worked out: '34 s'
 MATCH          	p12.pv.exact	manuscript v12, Results: 'yes'	worked out: 'yes'
