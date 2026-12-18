@@ -1375,7 +1375,7 @@ def extract(run_dir: Path, barcode: str, sample_sheet: Path | None = None) -> di
                 _show("homopolymer length uncertain at", "homopolymer lengths uncertain:")
             items.append(["Homopolymer lengths",
                           f"{len(_hp)} not backed by the reads" if _hp
-                          else "every run of 6 or more backed by the reads",
+                          else "every run of 4 or more backed by the reads",
                           "warn" if _hp else "pass"])
         # No structural variants - FAIL (red) when a read subpopulation clearly carries a large
         # indel, on both strands; WARN (amber) when it does less clearly, or when too few reads

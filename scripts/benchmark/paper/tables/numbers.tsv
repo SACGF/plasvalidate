@@ -68,28 +68,28 @@ sup.pv_vs_epi2me_flye.a_only.clones	61		clones among the first's extra matches	m
 sup.pv_vs_epi2me_flye.clones_a_better	61		clones (of 94) the first matches on more flow cells	ms/cold_r1 against ms/epi2me/default_flye
 sup.pv_vs_epi2me_flye.clones_b_better	0		clones the second matches on more flow cells	ms/cold_r1 against ms/epi2me/default_flye
 sup.pv_vs_epi2me_flye.sign_p	8.67e-19	8.673617379884035e-19	two-sided sign test over those clones	ms/cold_r1 against ms/epi2me/default_flye
-sup.autocycler.exact	342		exact matches to the design, 376 scored samples	ms/autocycler
-sup.autocycler.exact.pct	91.0%		as a share of the scored samples	ms/autocycler
-sup.autocycler.exact.pct_all	89.1%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	ms/autocycler
-sup.autocycler.exact.per_fc	84/85/86/87		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/autocycler
-sup.pv_vs_autocycler.both	342		samples both match	ms/cold_r1 against ms/autocycler
-sup.pv_vs_autocycler.a_only	30		samples only the first matches	ms/cold_r1 against ms/autocycler
+sup.autocycler.exact	349		exact matches to the design, 376 scored samples	ms/autocycler
+sup.autocycler.exact.pct	92.8%		as a share of the scored samples	ms/autocycler
+sup.autocycler.exact.pct_all	90.9%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	ms/autocycler
+sup.autocycler.exact.per_fc	86/86/89/88		exact per flow cell (FBC24981/FBC27737/FBC27807/FBC27848), 94 scored each	ms/autocycler
+sup.pv_vs_autocycler.both	349		samples both match	ms/cold_r1 against ms/autocycler
+sup.pv_vs_autocycler.a_only	23		samples only the first matches	ms/cold_r1 against ms/autocycler
 sup.pv_vs_autocycler.b_only	0		samples only the second matches	ms/cold_r1 against ms/autocycler
 sup.pv_vs_autocycler.neither	4		scored samples neither matches	ms/cold_r1 against ms/autocycler
 sup.pv_vs_autocycler.neither.all	12		samples neither matches, barcodes 02 and 19 included	ms/cold_r1 against ms/autocycler
-sup.pv_vs_autocycler.a_only.clones	13		clones among the first's extra matches	ms/cold_r1 against ms/autocycler
-sup.pv_vs_autocycler.clones_a_better	13		clones (of 94) the first matches on more flow cells	ms/cold_r1 against ms/autocycler
+sup.pv_vs_autocycler.a_only.clones	9		clones among the first's extra matches	ms/cold_r1 against ms/autocycler
+sup.pv_vs_autocycler.clones_a_better	9		clones (of 94) the first matches on more flow cells	ms/cold_r1 against ms/autocycler
 sup.pv_vs_autocycler.clones_b_better	0		clones the second matches on more flow cells	ms/cold_r1 against ms/autocycler
-sup.pv_vs_autocycler.sign_p	0.000244	0.000244140625	two-sided sign test over those clones	ms/cold_r1 against ms/autocycler
-sup.autocycler_vs_epi2me_rerun.both	333		samples both match	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.a_only	9		samples only the first matches	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.b_only	13		samples only the second matches	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.neither	21		scored samples neither matches	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.neither.all	29		samples neither matches, barcodes 02 and 19 included	ms/autocycler against ms/epi2me/published
+sup.pv_vs_autocycler.sign_p	0.004	0.00390625	two-sided sign test over those clones	ms/cold_r1 against ms/autocycler
+sup.autocycler_vs_epi2me_rerun.both	341		samples both match	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.a_only	8		samples only the first matches	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.b_only	5		samples only the second matches	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.neither	22		scored samples neither matches	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.neither.all	30		samples neither matches, barcodes 02 and 19 included	ms/autocycler against ms/epi2me/published
 sup.autocycler_vs_epi2me_rerun.a_only.clones	7		clones among the first's extra matches	ms/autocycler against ms/epi2me/published
 sup.autocycler_vs_epi2me_rerun.clones_a_better	5		clones (of 94) the first matches on more flow cells	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.clones_b_better	5		clones the second matches on more flow cells	ms/autocycler against ms/epi2me/published
-sup.autocycler_vs_epi2me_rerun.sign_p	1	1.0	two-sided sign test over those clones	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.clones_b_better	3		clones the second matches on more flow cells	ms/autocycler against ms/epi2me/published
+sup.autocycler_vs_epi2me_rerun.sign_p	0.727	0.7265625	two-sided sign test over those clones	ms/autocycler against ms/epi2me/published
 sup.plascat048.exact	0		exact matches to the design, 376 scored samples	ms/plascat/sup
 sup.plascat048.exact.pct	0.0%		as a share of the scored samples	ms/plascat/sup
 sup.plascat048.exact.pct_all	0.0%		as a share of all 384 samples, barcodes 02 and 19 counted as non-matches	ms/plascat/sup
@@ -156,18 +156,18 @@ speed.ratio.wall	18.1	18.1185208596713	EPI2ME wall over PlasValidate's mean	as a
 speed.ratio.cpu	4.9	4.924616416967053	EPI2ME CPU-hours over PlasValidate's	as above
 speed.epi2me_flye.per_fc_s	6,161/7,626/6,085/5,312		EPI2ME default Flye, wall (s) on FBC24981, FBC27737, FBC27807, FBC27848	ms/queue.log
 speed.epi2me_flye.per_fc	103/127/101/89		the same in minutes, rounded	ms/queue.log
-speed.autocycler.measured_per_fc	4,233/6,784/6,559/3,803		measured wall per flow cell (s), freezes included	ms/autocycler/queue.log
-speed.autocycler.measured	5.94 h		measured wall, four flow cells	ms/autocycler/queue.log
-speed.autocycler.replay_first_per_fc	12,331/17,489/17,983/10,457		replayed wall per flow cell with the first (frozen) runs' times (s)	ms/autocycler/*.time
-speed.autocycler.replay_check	within 11424 s	11423.75	largest gap between that replay and the measured wall	as above
-speed.autocycler.replay_per_fc	12,331/17,489/17,983/10,457		replayed wall per flow cell with the reruns (s)	ms/autocycler/*.time
-speed.autocycler.replay_per_fc_h	3.43, 4.86, 5.00, 2.90		the same in hours	ms/autocycler/*.time
-speed.autocycler.per_fc_h1	3.4 h, 4.9 h, 5.0 h, 2.9 h		the same to one decimal	ms/autocycler/*.time
-speed.autocycler.wall	16.2 h	16.18318611111111	replayed wall, four flow cells	ms/autocycler/*.time
-speed.autocycler.wall_2dp	16.18 h		the same to two decimals	ms/autocycler/*.time
-speed.autocycler.per_fc_cpu_h	8.9, 9.9, 10.1, 7.0		CPU-hours per flow cell	ms/autocycler/*.time
-speed.autocycler.cpu_h	35.9	35.868730555555544	CPU-hours, 384 samples (reruns in place)	ms/autocycler/*.time
-speed.autocycler.cpu_h_376	35.4	35.37240833333332	CPU-hours over the 376 scored samples	ms/autocycler/*.time
+speed.autocycler.measured_per_fc	8,304/12,150/12,623/7,496		measured wall per flow cell (s), freezes included	ms/autocycler/queue.log
+speed.autocycler.measured	11.27 h		measured wall, four flow cells	ms/autocycler/queue.log
+speed.autocycler.replay_first_per_fc	8,304/12,150/12,622/7,496		replayed wall per flow cell with the first (frozen) runs' times (s)	ms/autocycler/*.time
+speed.autocycler.replay_check	within 1 s	1.2200000000011642	largest gap between that replay and the measured wall	as above
+speed.autocycler.replay_per_fc	8,304/12,150/12,622/7,496		replayed wall per flow cell with the reruns (s)	ms/autocycler/*.time
+speed.autocycler.replay_per_fc_h	2.31, 3.38, 3.51, 2.08		the same in hours	ms/autocycler/*.time
+speed.autocycler.per_fc_h1	2.3 h, 3.4 h, 3.5 h, 2.1 h		the same to one decimal	ms/autocycler/*.time
+speed.autocycler.wall	11.3 h	11.269961111111112	replayed wall, four flow cells	ms/autocycler/*.time
+speed.autocycler.wall_2dp	11.27 h		the same to two decimals	ms/autocycler/*.time
+speed.autocycler.per_fc_cpu_h	13.3, 16.1, 15.5, 11.0		CPU-hours per flow cell	ms/autocycler/*.time
+speed.autocycler.cpu_h	55.8	55.84394166666668	CPU-hours, 384 samples (reruns in place)	ms/autocycler/*.time
+speed.autocycler.cpu_h_376	55.0	55.00736944444447	CPU-hours over the 376 scored samples	ms/autocycler/*.time
 speed.plascat048.wall	2.5 h	8848	wall, four flow cells	ms/queue_14oct.log
 speed.plascat048.per_fc	38/37/37/35		wall per flow cell, minutes rounded	ms/queue_14oct.log
 speed.plascat048.cpu_h	10.9	10.891036111111111	CPU-hours, 384 samples	ms/plascat/sup/*/summary.tsv
