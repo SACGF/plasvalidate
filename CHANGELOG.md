@@ -26,7 +26,7 @@
   - `docs/accuracy.md` no longer says an 800 bp deletion was found 0 of 3 times: no run on file backs the
     count. The limit on small plasmids stays. The README's graphical abstract has the numbers above.
   - `CITATION.cff` and `.zenodo.json` (now at the repository root) carry the paper's title and its eight
-    authors.
+    authors. The release is archived as https://doi.org/10.5281/zenodo.25378418, from the tag `v1.3.5-paper`.
 - **The report and the guide give the homopolymer check's real rule.** The report's checklist said every run
   of 6 or more is backed by the reads, and the guide described the rule up to 1.3.2. Runs have been judged
   from 4 since 1.3.3, with 0.7 for a longer length and 0.9 for a shorter one. Only the wording changes.
