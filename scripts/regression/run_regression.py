@@ -36,7 +36,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 GOLDEN = HERE / "golden.tsv"
-FIELDS = ("group", "barcode", "backend", "verdict", "length", "sha256", "reasons")
+# circle_sha256 is of the circle in a fixed frame, whatever base the delivered sequence starts at
+FIELDS = ("group", "barcode", "backend", "verdict", "length", "sha256", "circle_sha256", "reasons")
+# --sequence-only: with no pLannotate database the origin of replication isn't found, so the same
+# circle is delivered from another base
+SEQUENCE_KEYS = ("length", "circle_sha256")
 EXAMPLE = REPO / "plasvalidate" / "example_data" / "sample"
 # Groups that run another group's reads again with extra options that must change nothing
 # delivered: each barcode is compared with that group's golden row (no golden rows of their
@@ -126,6 +130,7 @@ def results(group: str, run_dir: Path, barcodes: list[str], be: str,
     if not installed:
         sys.path.insert(0, str(REPO))
     from validation_engine.export import _final_fasta
+    from validation_engine.steps.reorient import sequence_canonical
     qc = {}
     with open(run_dir / "qc_summary.tsv", newline="") as fh:
         for r in csv.DictReader(fh, delimiter="\t"):
@@ -140,6 +145,8 @@ def results(group: str, run_dir: Path, barcodes: list[str], be: str,
         out.append({"group": group, "barcode": bc, "backend": be,
                     "verdict": row.get("verdict", "none"), "length": str(len(seq)),
                     "sha256": hashlib.sha256(seq.encode()).hexdigest() if seq else "none",
+                    "circle_sha256": (hashlib.sha256(sequence_canonical(seq)[0].encode()).hexdigest()
+                                      if seq else "none"),
                     "reasons": " | ".join(reasons)})
     return out
 
@@ -154,7 +161,7 @@ def compare(got: list[dict], golden: dict[tuple, dict], *,
         if g is None:
             lines.append(f"{name}: no golden value for the {r['backend']} backend (--record)")
             continue
-        changed = [f"{k} {g[k]!r} -> {r[k]!r}" for k in keys if g[k] != r[k]]
+        changed = [f"{k} {g.get(k)!r} -> {r.get(k)!r}" for k in keys if g.get(k) != r.get(k)]
         if changed:
             lines.append(f"{name}: " + "; ".join(changed))
     return lines
@@ -168,7 +175,7 @@ def write_golden(rows: list[dict], path: Path = GOLDEN) -> None:
         w = csv.DictWriter(fh, FIELDS, delimiter="\t", lineterminator="\n")
         w.writeheader()
         for key in sorted(keep):
-            w.writerow({k: keep[key][k] for k in FIELDS})
+            w.writerow({k: keep[key].get(k, "") for k in FIELDS})
 
 
 def tool_env() -> dict:
@@ -207,8 +214,9 @@ def main(argv=None) -> int:
     ap.add_argument("--installed", action="store_true",
                     help="run the installed validation_engine, not this checkout's")
     ap.add_argument("--sequence-only", action="store_true",
-                    help="compare the delivered sequences only, not verdicts or reasons (CI, "
-                         "which has no pLannotate database, so annotates nothing)")
+                    help="compare the delivered circles only, not verdicts, reasons or the base "
+                         "they start at (CI, which has no pLannotate database, so annotates "
+                         "nothing and finds no origin to start at)")
     args = ap.parse_args(argv)
     args.out = args.out.resolve()               # the runs start in the repo root
     if args.cpu:
@@ -254,7 +262,7 @@ def main(argv=None) -> int:
         write_golden(got, args.golden)
         print(f"recorded {len(got)} sample(s) ({be}) in {args.golden}")
         return 0
-    changes = compare(got, read_golden(args.golden), keys=("length", "sha256") if args.sequence_only
+    changes = compare(got, read_golden(args.golden), keys=SEQUENCE_KEYS if args.sequence_only
                       else ("verdict", "length", "sha256", "reasons"))
     for line in changes:
         print("CHANGED " + line)
