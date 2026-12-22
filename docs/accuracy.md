@@ -101,8 +101,9 @@ homopolymer rule flags fewer correct clones than 1.3.2's did (18 on SUP and 35 o
 `scripts/benchmark/homopolymer/`). The match counts, verdicts and timings on this page are
 1.3.5's (engine 7ef043b, the runs of 9 to 15 December 2026).
 
-The benchmark holds preparations a single consensus can hide, and PlasValidate flagged every
-one above its detection floor:
+Some benchmark preparations show a second plasmid or version that a single consensus can hide.
+What each sample truly holds isn't known independently, so these are examples, not a measure of
+sensitivity, which was measured on controlled mixtures (`scripts/benchmark/lod/`):
 
 - **A second plasmid.** Barcodes 11 and 17 hold a second plasmid in 31-53% of their
   plasmid-length reads on every flow cell. PlasValidate delivers the majority plasmid, which
