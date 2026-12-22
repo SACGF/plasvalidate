@@ -132,6 +132,20 @@ delivered and planted: 373 sequences, the runs flagged identical to `score.py`'s
 three, four hac samples of FBC27807: 5.98 to 6.13 s, 11.21 to 11.66 s, 14.99 to 15.28 s, 15.13 to
 15.62 s), under 1% of a sample.
 
+## Repeated on 1.3.5 (21 Dec 2026)
+
+The held-out half was measured again with 1.3.5 (engine 7ef043b) on the sequences 1.3.5 delivered: hac
+and sup at full depth, and the 100x sup tier. The rule was not changed. **Every count is the same**:
+
+| held-out half | hac | sup |
+|---|---|---|
+| wrong runs caught | 350 / 350 (planted 341 / 341, real 9 / 9) | 362 / 364 (planted 360 / 360, real 2 / 4) |
+| correct clones warned | 16 / 193 | 8 / 200 |
+
+At 100x (sup) 7 of 194 correct clones warn, as before. The two runs missed are the same two, barcode22's
+C9 delivered as C8. `qc.uncertain_homopolymers` of 1.3.5, on the support step's own tables, flags the runs
+`score.py` flags in all 993 sequences. The tuning half was not measured again.
+
 ## Pre-registration
 
 Fixed before the test half is scored (`score.py --set test` refuses to run until this file is
